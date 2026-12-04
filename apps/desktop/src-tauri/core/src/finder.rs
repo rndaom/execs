@@ -571,13 +571,17 @@ mod tests {
 
     #[cfg(windows)]
     fn link_dir(target: &Path, link: &Path) {
-        let status = std::process::Command::new("cmd")
+        let output = std::process::Command::new("cmd")
             .args(["/d", "/c", "mklink", "/j"])
             .arg(link)
             .arg(target)
-            .status()
+            .output()
             .unwrap();
-        assert!(status.success(), "could not create test junction");
+        assert!(
+            output.status.success(),
+            "could not create test junction: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 
     #[test]
@@ -831,8 +835,8 @@ mod tests {
         let linked_citadel = dir.join("linked-citadel");
         fs::create_dir_all(linked_citadel.join("game")).unwrap();
         link_dir(
-            &real.join("game/citadel"),
-            &linked_citadel.join("game/citadel"),
+            &real.join("game").join("citadel"),
+            &linked_citadel.join("game").join("citadel"),
         );
         assert!(matches!(
             normalize_deadlock_root(&linked_citadel),

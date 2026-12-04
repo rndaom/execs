@@ -44,16 +44,28 @@ impl Default for AppPreferences {
     }
 }
 
+fn is_default_active_game(game: &GameId) -> bool {
+    *game == GameId::default()
+}
+
 /// Settings files written by earlier versions may carry keys this struct does
 /// not have, such as `inheritBinds`. Unknown keys are ignored, so they load.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
     pub schema: u32,
-    #[serde(rename = "activeGame", default)]
+    #[serde(
+        rename = "activeGame",
+        default,
+        skip_serializing_if = "is_default_active_game"
+    )]
     pub active_game: GameId,
     #[serde(rename = "tf2Root", default)]
     pub tf2_root: String,
-    #[serde(rename = "deadlockRoot", default)]
+    #[serde(
+        rename = "deadlockRoot",
+        default,
+        skip_serializing_if = "String::is_empty"
+    )]
     pub deadlock_root: String,
     #[serde(default)]
     pub preferences: AppPreferences,
@@ -832,6 +844,12 @@ mod tests {
         fs::write(&file, br#"{"schema":1,"tf2Root":"D:/tf2"}"#).unwrap();
         assert_eq!(active_game_from(&file).unwrap(), GameId::Tf2);
         assert!(load_settings_from(&file).unwrap().deadlock_root.is_empty());
+
+        // TF2-only preference updates preserve the legacy settings shape with no extra keys.
+        set_app_preferences_to(&file, AppPreferences::default()).unwrap();
+        let tf2_json = fs::read_to_string(&file).unwrap();
+        assert!(!tf2_json.contains("activeGame"));
+        assert!(!tf2_json.contains("deadlockRoot"));
 
         let deadlock = dir.join("Deadlock");
         write_deadlock(&deadlock);
