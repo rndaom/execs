@@ -566,7 +566,7 @@ export function ModsPane({
           />
         </div>
 
-        <div hidden={task !== "installed"}>
+        <div hidden={task !== "installed"} className="max-w-[var(--content-max)]">
           <ModList
             key={profileId}
             first
@@ -594,7 +594,7 @@ export function ModsPane({
           <ModContentAudit payload={payload} mods={mods} />
         </div>
 
-        <div hidden={task !== "casual"}>
+        <div hidden={task !== "casual"} className="max-w-[var(--content-max)]">
           {status?.gameinfoBypassWanted && !status.gameinfoBypassed ? (
             <Alert tone="warn" testId="mods-bypass-reset" className="mb-4">
               <span className="flex flex-wrap items-center justify-between gap-3">

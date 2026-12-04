@@ -1,0 +1,177 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { App } from "../App";
+import { createPreviewApi } from "../lib/preview-bridge";
+
+let root: Root;
+let box: HTMLDivElement;
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  window.matchMedia = vi
+    .fn()
+    .mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() });
+  box = document.createElement("div");
+  document.body.append(box);
+  root = createRoot(box);
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  box.remove();
+  delete document.documentElement.dataset.game;
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+async function openGameMenu() {
+  const trigger = box.querySelector<HTMLButtonElement>('[data-testid="game-switch-trigger"]');
+  expect(trigger).not.toBeNull();
+  await act(async () => trigger?.click());
+  const menu = box.querySelector<HTMLElement>('[data-testid="game-switch-menu"]');
+  expect(menu).not.toBeNull();
+  return { trigger, menu };
+}
+
+it("switches between TF2 and Deadlock via the logo dropdown and toggles the document theme", async () => {
+  const api = createPreviewApi("settings-comfig");
+  const setActiveGame = vi.spyOn(api, "setActiveGame");
+
+  await act(async () => root.render(<App api={api} preview="settings-comfig" />));
+  await act(async () => vi.dynamicImportSettled());
+
+  expect(document.documentElement.dataset.game).toBeUndefined();
+  expect(box.querySelector('[data-testid="settings-pane-comfig"]')).not.toBeNull();
+
+  const { menu } = await openGameMenu();
+  const options = menu?.querySelectorAll('[role="menuitemradio"]');
+  expect(options?.length).toBe(2);
+  expect(menu?.querySelectorAll("svg").length).toBeGreaterThanOrEqual(2);
+  expect(box.querySelector('[data-testid="game-switch-tf2"] svg')).not.toBeNull();
+  expect(box.querySelector('[data-testid="game-switch-deadlock"] svg')).not.toBeNull();
+  expect(menu?.textContent).toContain("Team Fortress 2");
+  expect(menu?.textContent).toContain("Deadlock");
+
+  const toDeadlock = box.querySelector<HTMLButtonElement>('[data-testid="game-switch-deadlock"]');
+  expect(toDeadlock).not.toBeNull();
+  await act(async () => toDeadlock?.click());
+
+  expect(setActiveGame).toHaveBeenCalledWith("deadlock");
+  expect(document.documentElement.dataset.game).toBe("deadlock");
+  expect(box.textContent).toContain("Find Deadlock");
+  expect(box.querySelector('[data-testid="game-switch-menu"]')).toBeNull();
+
+  await openGameMenu();
+  const toTf2 = box.querySelector<HTMLButtonElement>('[data-testid="game-switch-tf2"]');
+  expect(toTf2).not.toBeNull();
+  await act(async () => toTf2?.click());
+
+  expect(setActiveGame).toHaveBeenLastCalledWith("tf2");
+  expect(document.documentElement.dataset.game).toBeUndefined();
+  expect(box.querySelector('[data-testid="settings-pane-comfig"]')).not.toBeNull();
+});
+
+it("closes the game switcher dropdown on Escape", async () => {
+  await act(async () =>
+    root.render(<App api={createPreviewApi("deadlock-ready")} preview="deadlock-ready" />),
+  );
+  await act(async () => vi.dynamicImportSettled());
+
+  await openGameMenu();
+  await act(async () => {
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  });
+  expect(box.querySelector('[data-testid="game-switch-menu"]')).toBeNull();
+});
+
+it("renders the confirmed Deadlock sidebar workspace with build version, Guide, App settings and launch", async () => {
+  const api = createPreviewApi("deadlock-ready");
+  const launchDeadlock = vi.spyOn(api, "launchDeadlock");
+
+  await act(async () => root.render(<App api={api} preview="deadlock-ready" />));
+  await act(async () => vi.dynamicImportSettled());
+
+  expect(document.documentElement.dataset.game).toBe("deadlock");
+  expect(box.querySelector('[data-testid="deadlock-workspace"]')).not.toBeNull();
+  expect(box.querySelector('[data-testid="deadlock-tab-mods"]')).not.toBeNull();
+  expect(box.querySelector('[data-testid="deadlock-tab-files"]')).not.toBeNull();
+  expect(box.querySelector('[data-testid="deadlock-tab-launch"]')).not.toBeNull();
+  expect(box.querySelector('[data-testid="deadlock-guide-open"]')).not.toBeNull();
+  expect(box.querySelector('[data-testid="deadlock-write-lock"]')).toBeNull();
+
+  // Switch Mods view to Mod setup to view build version & install location
+  await act(async () => {
+    box.querySelector<HTMLButtonElement>("#deadlock-mods-task-setup")?.click();
+  });
+  expect(box.querySelector('[data-testid="deadlock-client-version"]')?.textContent).toBe("6895");
+
+  const launch = box.querySelector<HTMLButtonElement>('[data-testid="launch-deadlock"]');
+  expect(launch).not.toBeNull();
+  await act(async () => launch?.click());
+  expect(launchDeadlock).toHaveBeenCalledOnce();
+
+  const appSettings = box.querySelector<HTMLButtonElement>('[data-testid="deadlock-app-settings"]');
+  expect(appSettings).not.toBeNull();
+  await act(async () => appSettings?.click());
+  expect(box.querySelector('[data-testid="app-settings"]')).not.toBeNull();
+  expect(box.querySelector('[data-testid="deadlock-tab-mods"]')).not.toBeNull();
+
+  await act(async () =>
+    box.querySelector<HTMLButtonElement>('[data-testid="deadlock-tab-mods"]')?.click(),
+  );
+  expect(box.querySelector('[data-testid="app-settings"]')).toBeNull();
+  expect(box.querySelector('[data-testid="deadlock-install-path"]')).not.toBeNull();
+});
+
+it("shows a teal write-lock banner and hides launch while Deadlock is running", async () => {
+  const api = createPreviewApi("deadlock-locked");
+
+  await act(async () => root.render(<App api={api} preview="deadlock-locked" />));
+  await act(async () => vi.dynamicImportSettled());
+
+  expect(document.documentElement.dataset.game).toBe("deadlock");
+  expect(box.querySelector('[data-testid="deadlock-workspace"]')).not.toBeNull();
+  const banner = box.querySelector('[data-testid="deadlock-write-lock"]');
+  expect(banner?.textContent).toContain("Deadlock is running");
+  expect(banner?.className).toContain("border-brand/50");
+  expect(banner?.className).toContain("bg-brand/10");
+  expect(banner?.className).not.toContain("border-warn/50");
+  expect(box.querySelector('[data-testid="launch-deadlock"]')).toBeNull();
+  expect(box.textContent).toContain("Game running");
+});
+
+it("guards dirty TF2 drafts before switching to Deadlock and stays on TF2 when cancelled", async () => {
+  vi.useFakeTimers();
+  const api = createPreviewApi("settings-hud-installed");
+  const setActiveGame = vi.spyOn(api, "setActiveGame");
+
+  await act(async () => root.render(<App api={api} preview="settings-hud-installed" />));
+  await act(async () => vi.dynamicImportSettled());
+
+  const toggle = box.querySelector<HTMLButtonElement>('[data-testid="hud-opt-minmode"]');
+  expect(toggle).not.toBeNull();
+  await act(async () => toggle?.click());
+
+  await openGameMenu();
+  const toDeadlock = box.querySelector<HTMLButtonElement>('[data-testid="game-switch-deadlock"]');
+  expect(toDeadlock).not.toBeNull();
+  await act(async () => toDeadlock?.click());
+
+  expect(setActiveGame).not.toHaveBeenCalled();
+  const modal = box.querySelector('[data-testid="files-exit-guard"]');
+  expect(modal).not.toBeNull();
+  const cancel = [...box.querySelectorAll("button")].find(
+    (item) => item.textContent?.trim() === "Cancel",
+  );
+  expect(cancel).not.toBeNull();
+  await act(async () => cancel?.click());
+
+  expect(setActiveGame).not.toHaveBeenCalled();
+  expect(document.documentElement.dataset.game).toBeUndefined();
+});

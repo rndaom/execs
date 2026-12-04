@@ -41,6 +41,8 @@
   --color-error: #e58276;
   --color-danger: #a9453c;
   --color-danger-hover: #943f36;
+  /* Code editor syntax accent distinct from brand orange/teal and green strings. */
+  --color-syntax-number: #8cb4cf;
 
   /* Team colours survive only where they name a TF2 team. */
   --color-team-red: #b8383b;
@@ -71,6 +73,47 @@
   --motion-move: 220ms;
   --ease-out: cubic-bezier(0.2, 0, 0, 1);
   --ease-reversible: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+@property --color-brand {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #d98449;
+}
+
+@property --color-brand-hover {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #e69a61;
+}
+
+@property --color-on-brand {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #151310;
+}
+
+@property --color-warn {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #e28b5e;
+}
+
+:root {
+  --color-brand-tf2: #d98449;
+  --color-brand-deadlock: #4ea899;
+  transition:
+    --color-brand 420ms var(--ease-out),
+    --color-brand-hover 420ms var(--ease-out),
+    --color-on-brand 420ms var(--ease-out),
+    --color-warn 420ms var(--ease-out);
+}
+
+[data-game="deadlock"] {
+  --color-brand: #4ea899;
+  --color-brand-hover: #63bfb0;
+  --color-on-brand: #0e1413;
+  --color-warn: #68c4b4;
 }
 
 html,
@@ -181,6 +224,10 @@ a:focus-visible,
   animation: spinner-tick 900ms cubic-bezier(0.65, 0, 0.35, 1) infinite;
 }
 
+.spinner[data-game="deadlock"] {
+  animation: spinner-tick-half 1200ms cubic-bezier(0.65, 0, 0.35, 1) infinite;
+}
+
 .spinner > svg {
   display: block;
 }
@@ -191,6 +238,15 @@ a:focus-visible,
   }
   to {
     transform: rotate(90deg);
+  }
+}
+
+@keyframes spinner-tick-half {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(180deg);
   }
 }
 
@@ -465,15 +521,27 @@ a:focus-visible,
     padding: 32px var(--content-pad) 32px;
   }
 
-  /* The backpack grid is sized to the window, so it keeps the wide column. */
+  /* The backpack grid keeps the wide column. */
   .settings-content[data-pane="inventory"] {
     max-width: var(--content-max);
+  }
+
+  /* Mods spans the workspace so its card grid scales across wide monitors. */
+  .settings-content[data-pane="mods"] {
+    max-width: none;
   }
 
   /* The editor takes the full width; its title keeps every pane's position. */
   .settings-content[data-pane="files"] {
     max-width: none;
     padding: 32px var(--content-pad) 16px;
+  }
+
+  .mods-gb-grid {
+    display: grid;
+    min-width: 0;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
+    gap: 12px;
   }
 
   .settings-pane {

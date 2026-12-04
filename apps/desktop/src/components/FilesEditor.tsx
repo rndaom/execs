@@ -107,6 +107,103 @@ class EditorSessionBoundary extends Component<EditorSessionBoundaryProps> {
   }
 }
 
+export function editorLanguageKind(path: string): "cfg" | "keyvalues" {
+  return /\.(?:vcfg|vdf|txt|gi)$/i.test(path.trim()) ? "keyvalues" : "cfg";
+}
+
+function scanQuotedToken(line: string, contentStart: number): { inner: string; after: string } {
+  let i = contentStart;
+  while (i < line.length) {
+    const ch = line[i];
+    if (ch === "\\") {
+      i += 2;
+      continue;
+    }
+    if (ch === '"') {
+      return { inner: line.slice(contentStart, i), after: line.slice(i + 1) };
+    }
+    i += 1;
+  }
+  return { inner: line.slice(contentStart), after: "" };
+}
+
+function hasSameLineValue(after: string): boolean {
+  const rest = after.trimStart();
+  if (!rest) return false;
+  if (rest.startsWith('"')) return true;
+  if (rest.startsWith("//") || rest.startsWith("{") || rest.startsWith("}")) return false;
+  const withoutComment = rest.replace(/\/\/.*$/, "").trim();
+  if (!withoutComment || /^\[[^\]]*\](?:\s*\{)?$/.test(withoutComment)) return false;
+  return true;
+}
+
+type KeyValuesQuoteKind = "section" | "key" | "bool" | "number" | "string";
+type KeyValuesState = { slot: number; quote: KeyValuesQuoteKind | null };
+
+function classifyKeyValuesValue(raw: string): "bool" | "number" | "string" {
+  if (/^(?:true|false)$/i.test(raw)) return "bool";
+  if (/^[-+]?(?:\d+\.?\d*|\.\d+)$/.test(raw)) return "number";
+  return "string";
+}
+
+const keyValuesLanguage = StreamLanguage.define<KeyValuesState>({
+  startState: () => ({ slot: 0, quote: null }),
+  token(stream, state) {
+    if (stream.sol()) {
+      state.slot = 0;
+      state.quote = null;
+    }
+    if (state.quote !== null) {
+      if (stream.eat('"')) {
+        state.quote = null;
+        state.slot += 1;
+        return "punctuation";
+      }
+      const kind = state.quote;
+      while (!stream.eol()) {
+        const ch = stream.next();
+        if (ch === "\\") {
+          if (!stream.eol()) stream.next();
+        } else if (ch === '"') {
+          stream.backUp(1);
+          break;
+        }
+      }
+      if (kind === "section") return "typeName";
+      if (kind === "key") return "propertyName";
+      return kind;
+    }
+    if (stream.eatSpace()) return null;
+    if (stream.match("//")) {
+      stream.skipToEnd();
+      return "comment";
+    }
+    if (stream.eat("{") || stream.eat("}")) return "brace";
+    if (stream.match(/^\[[^\]]*\]/)) {
+      state.slot += 1;
+      return "meta";
+    }
+    if (stream.eat('"')) {
+      const { inner, after } = scanQuotedToken(stream.string, stream.pos);
+      state.quote =
+        state.slot === 0
+          ? hasSameLineValue(after)
+            ? "key"
+            : "section"
+          : classifyKeyValuesValue(inner);
+      return "punctuation";
+    }
+    stream.match(/^[^\s"{}[\]/]+/) || stream.next();
+    const raw = stream.current();
+    const slot = state.slot;
+    state.slot += 1;
+    if (slot === 0) {
+      return hasSameLineValue(stream.string.slice(stream.pos)) ? "propertyName" : "typeName";
+    }
+    return classifyKeyValuesValue(raw);
+  },
+});
+
 const cfgLanguage = StreamLanguage.define<{ command: boolean }>({
   startState: () => ({ command: true }),
   token(stream, state) {
@@ -133,10 +230,15 @@ const cfgLanguage = StreamLanguage.define<{ command: boolean }>({
 });
 const colors = syntaxHighlighting(
   HighlightStyle.define([
-    { tag: tags.comment, color: "var(--color-ink-muted)", fontStyle: "italic" },
+    { tag: tags.comment, color: "var(--color-ink-faint)", fontStyle: "italic" },
     { tag: tags.keyword, color: "var(--color-ink)", fontWeight: "600" },
+    { tag: tags.typeName, color: "var(--color-brand)", fontWeight: "600" },
+    { tag: tags.propertyName, color: "var(--color-ink)" },
     { tag: tags.string, color: "var(--color-ok)" },
-    { tag: tags.number, color: "var(--color-ink-muted)" },
+    { tag: tags.number, color: "var(--color-syntax-number)" },
+    { tag: tags.bool, color: "var(--color-brand-hover)" },
+    { tag: tags.punctuation, color: "var(--color-ink-faint)" },
+    { tag: tags.meta, color: "var(--color-ink-muted)" },
   ]),
 );
 const theme = EditorView.theme(
@@ -332,7 +434,7 @@ export function FilesEditor(props: FilesEditorProps) {
       drawSelection(),
       highlightActiveLine(),
       history(),
-      cfgLanguage,
+      editorLanguageKind(latest.current.path) === "keyvalues" ? keyValuesLanguage : cfgLanguage,
       colors,
       theme,
       search({ top: true }),
@@ -412,7 +514,9 @@ export function FilesEditor(props: FilesEditorProps) {
         defaultKeymap: false,
         override: [
           (context) => {
-            if (latest.current.readOnly) return null;
+            if (latest.current.readOnly || editorLanguageKind(latest.current.path) !== "cfg") {
+              return null;
+            }
             const result = cfgCompletions(
               context.state.doc.toString(),
               context.pos,

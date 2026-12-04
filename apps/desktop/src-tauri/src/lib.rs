@@ -715,6 +715,35 @@ pub fn run() {
             commands::finder::confirm_tf2_root,
             commands::finder::get_tf2_root,
             commands::finder::get_missing_tf2_root,
+            commands::finder::scan_deadlock_installs,
+            commands::finder::browse_deadlock_root,
+            commands::finder::confirm_deadlock_root,
+            commands::finder::get_deadlock_root,
+            commands::finder::get_missing_deadlock_root,
+            commands::finder::deadlock_write_lock,
+            commands::deadlock::get_deadlock_library,
+            commands::deadlock::get_deadlock_profile_detail,
+            commands::deadlock::capture_deadlock_profile,
+            commands::deadlock::create_deadlock_profile,
+            commands::deadlock::switch_deadlock_profile,
+            commands::deadlock::rename_deadlock_profile,
+            commands::deadlock::delete_deadlock_profile,
+            commands::deadlock::adopt_deadlock_live_gameinfo,
+            commands::deadlock::reset_deadlock_profile_gameinfo_to_stock,
+            commands::deadlock::install_deadlock_gamebanana_mod,
+            commands::deadlock::import_deadlock_mod_dialog,
+            commands::deadlock::confirm_deadlock_staged_mod,
+            commands::deadlock::cancel_deadlock_staged_mod,
+            commands::deadlock::set_deadlock_mod_enabled,
+            commands::deadlock::reorder_deadlock_mods,
+            commands::deadlock::remove_deadlock_mod,
+            commands::deadlock::get_deadlock_launch_sync_status,
+            commands::deadlock::set_deadlock_launch_options,
+            commands::deadlock::adopt_deadlock_steam_launch_options,
+            commands::deadlock::get_deadlock_cfg_files,
+            commands::deadlock::save_deadlock_cfg_file,
+            commands::deadlock::delete_deadlock_cfg_file,
+            commands::finder::launch_deadlock,
             commands::app_settings::run_automatic_tidy_up,
             commands::app_settings::tidy_up_again,
             commands::finder::tf2_write_lock,
@@ -737,6 +766,7 @@ pub fn run() {
             commands::restore_points::restore_restore_point,
             commands::app_settings::get_app_settings,
             commands::app_settings::set_app_preferences,
+            commands::app_settings::set_active_game,
             commands::app_settings::get_storage_usage,
             commands::app_settings::clear_download_caches,
             commands::app_settings::get_hud_backups,
@@ -859,11 +889,18 @@ pub fn run() {
             }
         })
         .setup(move |app| {
+            if let Some(window) = app.get_webview_window("main") {
+                configure_window_decorations(&window);
+            }
             restore_window_placement(app);
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+            }
             bind_mouse::install(app)?;
             app.manage(write_gate);
             app.manage(commands::library::PendingProfileImport::default());
             app.manage(commands::mod_import::PendingModImport::default());
+            app.manage(commands::deadlock::PendingDeadlockModInstall::default());
             app.manage(HitsoundCacheGate::default());
             if let Some(token) = restored_launch {
                 spawn_launch_monitor(token, data_dir);
@@ -873,6 +910,42 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("error while running execs");
+}
+
+/// Suppress GTK3's Wayland headerbar when Hyprland provides server-side titlebars.
+#[cfg(any(target_os = "linux", test))]
+fn disable_linux_decorations_for_env(hyprland_sig: Option<&std::ffi::OsStr>) -> bool {
+    hyprland_sig.is_some_and(|value| !value.is_empty())
+}
+
+pub(crate) fn should_disable_linux_decorations() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        disable_linux_decorations_for_env(
+            std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").as_deref(),
+        )
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
+pub(crate) fn configure_window_decorations(window: &tauri::WebviewWindow) {
+    #[cfg(target_os = "linux")]
+    if should_disable_linux_decorations() {
+        use gtk::prelude::{GtkWindowExt, WidgetExt};
+        let _ = window.set_decorations(false);
+        if let Ok(gtk_win) = window.gtk_window() {
+            gtk_win.set_decorated(false);
+            if let Some(titlebar) = gtk_win.titlebar() {
+                titlebar.set_no_show_all(true);
+                titlebar.hide();
+            }
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = window;
 }
 
 /// Reopen the main window where it was, unless that monitor is gone.
@@ -939,7 +1012,8 @@ const MAX_CONSECUTIVE_PANICS: u32 = 10;
 
 fn spawn_lock_poller(app: AppHandle) {
     std::thread::spawn(move || {
-        let mut last = None;
+        let mut last_tf2 = None;
+        let mut last_deadlock = None;
         let mut panics = 0u32;
         loop {
             // The whole tick, emit included: an emit panic would otherwise
@@ -947,18 +1021,24 @@ fn spawn_lock_poller(app: AppHandle) {
             // its last value forever.
             let app = app.clone();
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let running = execs_core::is_tf2_running();
+                let names = execs_core::process_lock::live_process_names();
+                let tf2 = execs_core::process_lock::tf2_running_among(&names);
+                let deadlock = execs_core::process_lock::deadlock_running_among(&names);
                 // Unconditionally on the first tick: the webview subscribes
                 // after `setup` runs, and a change-only emit would drop the
                 // opening state.
-                if last != Some(running) {
-                    let _ = app.emit("tf2-running", running);
+                if last_tf2 != Some(tf2) {
+                    let _ = app.emit("tf2-running", tf2);
                 }
-                running
+                if last_deadlock != Some(deadlock) {
+                    let _ = app.emit("deadlock-running", deadlock);
+                }
+                (tf2, deadlock)
             }));
             match outcome {
-                Ok(running) => {
-                    last = Some(running);
+                Ok((tf2, deadlock)) => {
+                    last_tf2 = Some(tf2);
+                    last_deadlock = Some(deadlock);
                     panics = 0;
                 }
                 Err(_) => {
@@ -967,6 +1047,7 @@ fn spawn_lock_poller(app: AppHandle) {
                         // Say so once, then stop. A stuck lock indicator the
                         // UI knows about beats one it does not.
                         let _ = app.emit("tf2-lock-unavailable", true);
+                        let _ = app.emit("deadlock-lock-unavailable", true);
                         return;
                     }
                 }
@@ -974,6 +1055,22 @@ fn spawn_lock_poller(app: AppHandle) {
             std::thread::sleep(Duration::from_secs(1));
         }
     });
+}
+
+#[cfg(test)]
+mod decoration_tests {
+    use std::ffi::OsStr;
+
+    use super::disable_linux_decorations_for_env;
+
+    #[test]
+    fn linux_decorations_are_disabled_only_with_non_empty_hyprland_signature() {
+        assert!(!disable_linux_decorations_for_env(None));
+        assert!(!disable_linux_decorations_for_env(Some(OsStr::new(""))));
+        assert!(disable_linux_decorations_for_env(Some(OsStr::new(
+            "sig_123"
+        ))));
+    }
 }
 
 #[cfg(test)]

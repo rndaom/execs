@@ -1,4 +1,5 @@
 import { FolderOpen } from "@phosphor-icons/react";
+import type { ReactNode } from "react";
 import { OnboardingFrame } from "./components/OnboardingFrame";
 import { OperationError } from "./components/ui/OperationError";
 import { useAppStatus } from "./hooks/useAppStatus";
@@ -12,6 +13,7 @@ export function FirstRunExisting({
   path,
   draftName,
   reasons,
+  gameSwitcher,
   onDraftName,
   onSave,
   onChange,
@@ -19,6 +21,7 @@ export function FirstRunExisting({
   path: string;
   draftName: string;
   reasons: string[];
+  gameSwitcher?: ReactNode;
   onDraftName: (name: string) => void;
   onSave: () => void;
   onChange: () => void;
@@ -31,6 +34,7 @@ export function FirstRunExisting({
       title="Keep your current setup"
       width="wide"
       testId="first-run-existing"
+      headerRight={gameSwitcher}
       steps={[
         { label: "Find TF2", state: "complete" },
         { label: "Confirm folder", state: "complete" },

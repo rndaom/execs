@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::net::{self, RemoteSource, MIB};
 
 pub const TF2_GAME_ID: u64 = 297;
+pub const DEADLOCK_GAME_ID: u64 = 20948;
 
 const API: &str = "https://gamebanana.com/apiv11";
 
@@ -299,6 +300,8 @@ struct ProfilePage {
     name: String,
     #[serde(rename = "_sProfileUrl", default)]
     profile_url: String,
+    #[serde(rename = "_aSubmitter", default)]
+    submitter: Option<NamedRow>,
     #[serde(rename = "_aRootCategory", default)]
     root_category: Option<CategoryRow>,
     /// The immediate category, which tells a HUD apart from other GUI mods.
@@ -322,6 +325,7 @@ pub struct GameBananaProfile {
     pub id: u64,
     pub name: String,
     pub url: String,
+    pub author: Option<String>,
     pub updated_at: Option<i64>,
     /// `Mod`, `Hud`, or the Sounds slot a hit or kill sound upload is made for.
     pub route: GameBananaModRoute,
@@ -378,6 +382,7 @@ fn index_sort(sort: &str) -> Result<&'static str, String> {
 /// installability allow-list still has to be checked page by page when no one
 /// installable category is selected because the API rejects a multi-category
 /// filter.
+#[cfg(test)]
 pub fn search_mods(
     section: GameBananaSection,
     query: &str,
@@ -387,9 +392,41 @@ pub fn search_mods(
     include_mature: bool,
     refresh: bool,
 ) -> Result<GameBananaPage, String> {
-    let url = search_url(section, query, sort, category, page, include_mature)?;
+    search_mods_for_game(
+        TF2_GAME_ID,
+        section,
+        query,
+        sort,
+        category,
+        page,
+        include_mature,
+        refresh,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn search_mods_for_game(
+    game_id: u64,
+    section: GameBananaSection,
+    query: &str,
+    sort: &str,
+    category: Option<u64>,
+    page: u32,
+    include_mature: bool,
+    refresh: bool,
+) -> Result<GameBananaPage, String> {
+    let url = search_url_for_game(
+        game_id,
+        section,
+        query,
+        sort,
+        category,
+        page,
+        include_mature,
+    )?;
     let (response, cache): (IndexResponse, _) = fetch_json(&url, LIST_TTL, refresh)?;
-    Ok(page_from(
+    Ok(page_from_for_game(
+        game_id,
         section,
         response,
         category,
@@ -398,7 +435,28 @@ pub fn search_mods(
     ))
 }
 
+#[cfg(test)]
 fn search_url(
+    section: GameBananaSection,
+    query: &str,
+    sort: &str,
+    category: Option<u64>,
+    page: u32,
+    include_mature: bool,
+) -> Result<String, String> {
+    search_url_for_game(
+        TF2_GAME_ID,
+        section,
+        query,
+        sort,
+        category,
+        page,
+        include_mature,
+    )
+}
+
+fn search_url_for_game(
+    game_id: u64,
     section: GameBananaSection,
     query: &str,
     sort: &str,
@@ -410,7 +468,7 @@ fn search_url(
         return Err("GameBanana pages start at 1.".into());
     }
     let mut url = format!(
-        "{API}/{}/Index?_nPage={}&_nPerpage={PAGE_SIZE}&_aFilters[Generic_Game]={TF2_GAME_ID}&_sSort={}",
+        "{API}/{}/Index?_nPage={}&_nPerpage={PAGE_SIZE}&_aFilters[Generic_Game]={game_id}&_sSort={}",
         section.model(),
         page,
         index_sort(sort)?
@@ -435,7 +493,26 @@ fn search_url(
     Ok(url)
 }
 
+#[cfg(test)]
 fn page_from(
+    section: GameBananaSection,
+    response: IndexResponse,
+    category: Option<u64>,
+    include_mature: bool,
+    cache: GameBananaCacheInfo,
+) -> GameBananaPage {
+    page_from_for_game(
+        TF2_GAME_ID,
+        section,
+        response,
+        category,
+        include_mature,
+        cache,
+    )
+}
+
+fn page_from_for_game(
+    game_id: u64,
     section: GameBananaSection,
     response: IndexResponse,
     category: Option<u64>,
@@ -449,9 +526,9 @@ fn page_from(
         .records
         .iter()
         .filter(|record| record.model.is_empty() || record.model == section.model())
-        .map(|record| record_to_mod(section, record))
+        .map(|record| record_to_mod_for_game(game_id, section, record))
         .filter(|record| category.is_none_or_matches(record))
-        .filter(|record| is_browsable_category(&record.category))
+        .filter(|record| is_browsable_category_for(game_id, &record.category))
         .filter(|record| include_mature || !record.mature)
         .collect();
     let per_page = if response.metadata.per_page == 0 {
@@ -502,13 +579,18 @@ impl CategoryFilter for Option<u64> {
     }
 }
 
-fn record_to_mod(section: GameBananaSection, record: &RawRecord) -> GameBananaMod {
+fn record_to_mod_for_game(
+    game_id: u64,
+    section: GameBananaSection,
+    record: &RawRecord,
+) -> GameBananaMod {
     let category = record.root_category.as_ref();
     let sub_category = record.sub_category.as_ref();
     let category_id = category
         .and_then(|row| category_id_from_url(&row.profile_url, section))
         .unwrap_or(0);
-    let is_gui = section == GameBananaSection::Mod
+    let is_gui = game_id == TF2_GAME_ID
+        && section == GameBananaSection::Mod
         && (category_id == 1644
             || category.is_some_and(|row| row.name.eq_ignore_ascii_case("GUIs")));
     GameBananaMod {
@@ -527,8 +609,10 @@ fn record_to_mod(section: GameBananaSection, record: &RawRecord) -> GameBananaMo
         // custom packs; the installer still refuses a payload that is a HUD.
         route: if is_gui && sub_category.is_some_and(is_hud_category) {
             GameBananaModRoute::Hud
-        } else {
+        } else if game_id == TF2_GAME_ID {
             sound_slot_route(section, category_id).unwrap_or(GameBananaModRoute::Mod)
+        } else {
+            GameBananaModRoute::Mod
         },
         likes: record.likes,
         views: record.views,
@@ -647,18 +731,27 @@ const EXCLUDED_CATEGORIES: [&str; 3] = ["decal tool", "prefabs", "serverside wea
 ///
 /// The endpoint refuses a request with no `_sSort`, so `a_to_z` is passed
 /// explicitly rather than left to a default that does not exist.
+#[cfg(test)]
 pub fn categories(
     section: GameBananaSection,
     refresh: bool,
 ) -> Result<Vec<GameBananaCategory>, String> {
+    categories_for_game(TF2_GAME_ID, section, refresh)
+}
+
+pub fn categories_for_game(
+    game_id: u64,
+    section: GameBananaSection,
+    refresh: bool,
+) -> Result<Vec<GameBananaCategory>, String> {
     let url = format!(
-        "{API}/{}/Categories?_idGameRow={TF2_GAME_ID}&_sSort=a_to_z",
+        "{API}/{}/Categories?_idGameRow={game_id}&_sSort=a_to_z",
         section.model()
     );
     let (raw, _): (Vec<RawCategory>, _) = fetch_json(&url, CATEGORY_TTL, refresh)?;
     Ok(raw
         .into_iter()
-        .filter(|category| is_browsable_category(&category.name))
+        .filter(|category| is_browsable_category_for(game_id, &category.name))
         .map(|category| GameBananaCategory {
             id: category.id,
             name: category.name,
@@ -671,8 +764,13 @@ pub fn is_excluded_category(name: &str) -> bool {
     EXCLUDED_CATEGORIES.contains(&lower.as_str())
 }
 
+fn is_browsable_category_for(game_id: u64, name: &str) -> bool {
+    !name.trim().is_empty() && (game_id != TF2_GAME_ID || !is_excluded_category(name))
+}
+
+#[cfg(test)]
 fn is_browsable_category(name: &str) -> bool {
-    !name.trim().is_empty() && !is_excluded_category(name)
+    is_browsable_category_for(TF2_GAME_ID, name)
 }
 
 fn is_gui_category(category: &CategoryRow) -> bool {
@@ -693,20 +791,38 @@ pub fn submission_profile(
     section: GameBananaSection,
     id: u64,
 ) -> Result<GameBananaProfile, String> {
+    submission_profile_for_game(TF2_GAME_ID, section, id)
+}
+
+pub fn submission_profile_for_game(
+    game_id: u64,
+    section: GameBananaSection,
+    id: u64,
+) -> Result<GameBananaProfile, String> {
     // ProfilePage exposes the immediate category (e.g. Training or HUDs),
     // not its root. Request the root explicitly so descendants cannot bypass
     // the same install policy applied to All and search results.
     let url = format!(
-        "{API}/{}/{id}?_csvProperties=_idRow,_sName,_sProfileUrl,_aRootCategory,_aCategory,_aGame,_tsDateUpdated",
+        "{API}/{}/{id}?_csvProperties=_idRow,_sName,_sProfileUrl,_aSubmitter,_aRootCategory,_aCategory,_aGame,_tsDateUpdated",
         section.model()
     );
     let page: ProfilePage =
         net::get_json_for(&net::api_client()?, &url, RemoteSource::GameBananaApi)
             .map_err(|err| format!("Could not read that GameBanana mod ({err})"))?;
-    profile_from(page, id, section)
+    profile_from_for_game(game_id, page, id, section)
 }
 
+#[cfg(test)]
 fn profile_from(
+    page: ProfilePage,
+    id: u64,
+    section: GameBananaSection,
+) -> Result<GameBananaProfile, String> {
+    profile_from_for_game(TF2_GAME_ID, page, id, section)
+}
+
+fn profile_from_for_game(
+    game_id: u64,
     page: ProfilePage,
     id: u64,
     section: GameBananaSection,
@@ -714,39 +830,54 @@ fn profile_from(
     if page.id != id {
         return Err("GameBanana returned a different mod than the one requested.".into());
     }
-    if page.game.as_ref().map(|game| game.id) != Some(TF2_GAME_ID) {
-        return Err("That GameBanana mod is not listed for Team Fortress 2.".into());
+    if page.game.as_ref().map(|game| game.id) != Some(game_id) {
+        let game_name = match game_id {
+            DEADLOCK_GAME_ID => "Deadlock",
+            _ => "Team Fortress 2",
+        };
+        return Err(format!(
+            "That GameBanana mod is not listed for {game_name}."
+        ));
     }
     let category = page
         .root_category
         .as_ref()
         .ok_or("Could not verify that mod's GameBanana category. Try again later.")?;
-    if !is_browsable_category(&category.name) {
+    if !is_browsable_category_for(game_id, &category.name) {
         return Err("That GameBanana category cannot be installed from Mods.".into());
     }
-    let is_hud = section == GameBananaSection::Mod
+    let is_hud = game_id == TF2_GAME_ID
+        && section == GameBananaSection::Mod
         && is_gui_category(category)
         && is_hud_category(
             page.category
                 .as_ref()
                 .ok_or("Could not verify that mod's GameBanana category. Try again later.")?,
         );
-    let route = match category_id_from_url(&category.profile_url, section) {
-        _ if is_hud => GameBananaModRoute::Hud,
-        Some(category_id) => {
-            sound_slot_route(section, category_id).unwrap_or(GameBananaModRoute::Mod)
+    let route = if game_id != TF2_GAME_ID {
+        GameBananaModRoute::Mod
+    } else {
+        match category_id_from_url(&category.profile_url, section) {
+            _ if is_hud => GameBananaModRoute::Hud,
+            Some(category_id) => {
+                sound_slot_route(section, category_id).unwrap_or(GameBananaModRoute::Mod)
+            }
+            // A sound whose category cannot be verified might be a hit or kill
+            // sound, so it is neither installed as a pack nor offered to Sounds.
+            None if section == GameBananaSection::Sound => {
+                return Err(
+                    "Could not verify that sound's GameBanana category. Try again later.".into(),
+                )
+            }
+            None => GameBananaModRoute::Mod,
         }
-        // A sound whose category cannot be verified might be a hit or kill
-        // sound, so it is neither installed as a pack nor offered to Sounds.
-        None if section == GameBananaSection::Sound => {
-            return Err(
-                "Could not verify that sound's GameBanana category. Try again later.".into(),
-            )
-        }
-        None => GameBananaModRoute::Mod,
     };
     Ok(GameBananaProfile {
         updated_at: valid_timestamp(page.updated),
+        author: page
+            .submitter
+            .map(|submitter| submitter.name.trim().to_string())
+            .filter(|name| !name.is_empty()),
         name: if page.name.is_empty() {
             format!("GameBanana {} {id}", section.model().to_ascii_lowercase())
         } else {
@@ -806,6 +937,7 @@ pub struct GameBananaDownloadVariant {
 pub struct DownloadPick {
     pub url: String,
     pub file_name: String,
+    pub description: String,
 }
 
 /// The first four bytes of every VPK, v1 or v2: `0x55AA1234` little-endian.
@@ -947,6 +1079,7 @@ fn pick_file_by_id(
     Ok(DownloadPick {
         url: validated_download_url(chosen).expect("validated above"),
         file_name: chosen.file.clone(),
+        description: chosen.description.trim().chars().take(1000).collect(),
     })
 }
 
@@ -1667,7 +1800,14 @@ mod tests {
             DownloadPick {
                 url: "https://gamebanana.com/dl/2".into(),
                 file_name: "middle.vpk".into(),
+                description: String::new(),
             }
+        );
+        assert_eq!(
+            pick_file_by_id(files.clone(), 3, FileUse::Pack)
+                .unwrap()
+                .description,
+            "Class select remake"
         );
         assert!(pick_file_by_id(files.clone(), 1, FileUse::Pack).is_ok());
         assert!(pick_file_by_id(files, 999, FileUse::Pack).is_err());
@@ -2076,6 +2216,7 @@ mod tests {
                     "_idRow": 7,
                     "_sName": "A sound",
                     "_sProfileUrl": "https://gamebanana.com/sounds/7",
+                    "_aSubmitter": { "_sName": "  SoundMaker  " },
                     "_aRootCategory": category,
                     "_aGame": { "_idRow": 297 }
                 }))
@@ -2088,6 +2229,7 @@ mod tests {
             "_sName": "Hitsound", "_sProfileUrl": "https://gamebanana.com/sounds/cats/381"
         }))
         .unwrap();
+        assert_eq!(hit.author.as_deref(), Some("SoundMaker"));
         assert_eq!(hit.route, GameBananaModRoute::HitSound);
         assert_eq!(hit.url, "https://gamebanana.com/sounds/7");
         assert!(hit.require_pack().unwrap_err().contains("Sounds"));
@@ -2138,6 +2280,65 @@ mod tests {
         assert!(pick_file_by_id(files, 3, FileUse::Sound)
             .unwrap_err()
             .contains("WAV"));
+    }
+
+    #[test]
+    fn deadlock_browsing_and_profiles_use_game_20948_without_tf2_routing() {
+        let url = search_url_for_game(
+            DEADLOCK_GAME_ID,
+            GameBananaSection::Mod,
+            "calico",
+            "new",
+            None,
+            1,
+            false,
+        )
+        .unwrap();
+        assert!(url.contains("Generic_Game]=20948"));
+
+        let response: IndexResponse = serde_json::from_value(serde_json::json!({
+            "_aRecords": [
+                { "_idRow": 10, "_sModelName": "Mod", "_sName": "HUD++",
+                  "_aRootCategory": { "_sName": "GUIs", "_sProfileUrl": "https://gamebanana.com/mods/cats/1644" },
+                  "_aSubCategory": { "_sName": "HUDs", "_sProfileUrl": "https://gamebanana.com/mods/cats/1649" } },
+                { "_idRow": 11, "_sModelName": "Mod", "_sName": "Prefab Pack",
+                  "_aRootCategory": { "_sName": "Prefabs" } }
+            ]
+        }))
+        .unwrap();
+        let page = page_from_for_game(
+            DEADLOCK_GAME_ID,
+            GameBananaSection::Mod,
+            response,
+            None,
+            false,
+            network_cache_info(),
+        );
+        assert_eq!(page.records.len(), 2);
+        assert_eq!(page.records[0].route, GameBananaModRoute::Mod);
+        assert_eq!(page.records[1].route, GameBananaModRoute::Mod);
+
+        let dl_page: ProfilePage = serde_json::from_value(serde_json::json!({
+            "_idRow": 99,
+            "_sName": "Deadlock Sound",
+            "_aGame": { "_idRow": 20948 },
+            "_aRootCategory": { "_sName": "Skins", "_sProfileUrl": "https://gamebanana.com/sounds/cats/381" }
+        }))
+        .unwrap();
+        let profile =
+            profile_from_for_game(DEADLOCK_GAME_ID, dl_page, 99, GameBananaSection::Sound).unwrap();
+        assert_eq!(profile.route, GameBananaModRoute::Mod);
+
+        let tf2_page: ProfilePage = serde_json::from_value(serde_json::json!({
+            "_idRow": 7,
+            "_sName": "TF2 Mod",
+            "_aGame": { "_idRow": 297 },
+            "_aRootCategory": { "_sName": "Skins" }
+        }))
+        .unwrap();
+        let err = profile_from_for_game(DEADLOCK_GAME_ID, tf2_page, 7, GameBananaSection::Mod)
+            .unwrap_err();
+        assert!(err.contains("Deadlock"), "{err}");
     }
 
     /// Hits the live API. Ignored so CI stays offline:

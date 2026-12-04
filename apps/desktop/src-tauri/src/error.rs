@@ -10,7 +10,7 @@
 //! existing TS `invokeErrorMessage` already reads a `message` field off an
 //! object, so the UI keeps working unchanged while `code` becomes available.
 
-use execs_core::{ProfileError, Tf2RootError, WriteLockError};
+use execs_core::{DeadlockRootError, ProfileError, Tf2RootError, WriteLockError};
 use serde::Serialize;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -73,6 +73,12 @@ impl From<WriteLockError> for CommandError {
 
 impl From<Tf2RootError> for CommandError {
     fn from(err: Tf2RootError) -> Self {
+        Self::new(err.code(), err.message())
+    }
+}
+
+impl From<DeadlockRootError> for CommandError {
+    fn from(err: DeadlockRootError) -> Self {
         Self::new(err.code(), err.message())
     }
 }

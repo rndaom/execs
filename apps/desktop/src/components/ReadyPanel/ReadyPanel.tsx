@@ -33,6 +33,7 @@ export function ReadyPanel({
   launchBlockAction,
   launchWarning,
   onLaunchBlocked,
+  gameSwitcher,
   settings,
   onDraftName,
   onSave,
@@ -60,6 +61,7 @@ export function ReadyPanel({
   launchBlockAction?: string;
   launchWarning?: string | null;
   onLaunchBlocked?: () => void;
+  gameSwitcher?: ReactNode;
   settings?: ReactNode;
   onDraftName: (name: string) => void;
   onSave: () => void;
@@ -154,6 +156,7 @@ export function ReadyPanel({
         onBlocked={onLaunchBlocked}
         onLaunch={onLaunch}
         onCancelLaunch={onCancelLaunch}
+        gameSwitcher={gameSwitcher}
         menu={
           <ProfileMenu
             library={library}

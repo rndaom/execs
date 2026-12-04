@@ -1,7 +1,9 @@
 import { useLayoutEffect, useRef } from "react";
 import { motionHold } from "../lib/entrance";
+import type { GameId } from "../lib/game";
 import { prefersReducedMotion } from "../lib/motion";
-import { Tf2Mark } from "./ui/Spinner";
+import { useActiveGame } from "./GameContext";
+import { GameMark } from "./ui/Spinner";
 import { Wordmark } from "./ui/Wordmark";
 
 const EASE_OUT = "cubic-bezier(0.2, 0, 0, 1)";
@@ -23,11 +25,14 @@ export function BootSplash({
   status,
   leaving,
   onDone,
+  game,
 }: {
   status: string;
   leaving: boolean;
   onDone: () => void;
+  game?: GameId;
 }) {
+  const activeGame = useActiveGame();
   const root = useRef<HTMLDivElement>(null);
   const done = useRef(onDone);
   done.current = onDone;
@@ -116,7 +121,7 @@ export function BootSplash({
     >
       <div className="boot-splash-veil" />
       <span className="boot-splash-emblem" aria-hidden="true">
-        <Tf2Mark size={36} />
+        <GameMark game={game ?? activeGame} size={36} />
       </span>
       <div className="boot-splash-copy">
         <div className="boot-splash-word">

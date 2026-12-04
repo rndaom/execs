@@ -1,3 +1,5 @@
+import { DEADLOCK_EMBLEM_OUTER, insideDeadlockEmblem } from "./deadlock-emblem";
+import type { GameId } from "./game";
 import { EMBLEM_OUTER, insideTf2Emblem } from "./tf2-emblem";
 
 /**
@@ -55,12 +57,19 @@ export const DOT_RADIUS_MAX = INK_RADIUS;
  * Place the emblem so roughly two thirds of it shows: its centre sits inside
  * the corner, scaled to the surface's shorter side.
  */
-export function fieldLayout(width: number, height: number, spacing = FIELD_SPACING): FieldLayout {
+export function fieldLayout(
+  width: number,
+  height: number,
+  spacing = FIELD_SPACING,
+  game: GameId = "tf2",
+): FieldLayout {
   const radius = Math.max(160, Math.min(width, height) * 0.54);
   const cx = width - radius * 0.42;
   const cy = height - radius * 0.38;
   const reach = radius * 2.1;
-  const toEmblem = EMBLEM_OUTER / radius;
+  const outer = game === "deadlock" ? DEADLOCK_EMBLEM_OUTER : EMBLEM_OUTER;
+  const inside = game === "deadlock" ? insideDeadlockEmblem : insideTf2Emblem;
+  const toEmblem = outer / radius;
   const third = spacing / 3;
   const dots: FieldDot[] = [];
   const columns = Math.ceil(width / spacing) + 1;
@@ -79,9 +88,7 @@ export function fieldLayout(width: number, height: number, spacing = FIELD_SPACI
       if (distance <= radius + spacing) {
         for (let sy = -1; sy <= 1; sy += 1) {
           for (let sx = -1; sx <= 1; sx += 1) {
-            if (
-              insideTf2Emblem((x + sx * third - cx) * toEmblem, (y + sy * third - cy) * toEmblem)
-            ) {
+            if (inside((x + sx * third - cx) * toEmblem, (y + sy * third - cy) * toEmblem)) {
               hits += 1;
             }
           }

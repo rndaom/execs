@@ -474,4 +474,60 @@ describe("GameBananaBrowser presentation", () => {
     await act(async () => Promise.resolve());
     expect(document.activeElement).toBe(input);
   });
+
+  it("supports checkbox multi-select and Files… reopening for Deadlock listings", async () => {
+    const onInstall = vi.fn(async () => true as const);
+    const onInstallMany = vi.fn(async () => true as const);
+    await act(async () => {
+      root.render(
+        <GameBananaBrowser
+          api={api()}
+          active
+          game="deadlock"
+          installed={[
+            {
+              id: "dl-1",
+              name: "A very descriptive rocket trail",
+              source: { kind: "gamebanana", id: 11, url: "https://gamebanana.com/mods/11" },
+              pack: "pak01_dir.vpk",
+              files: 1,
+              bytes: 1_000,
+              installedAt: "2026-12-04T00:00:00Z",
+            },
+          ]}
+          installedFileIds={new Map([["mod:11", new Set([111])]])}
+          locked={false}
+          running={false}
+          onInstall={onInstall}
+          onInstallMany={onInstallMany}
+        />,
+      );
+    });
+    await act(async () => Promise.resolve());
+
+    const filesBtn = box.querySelector<HTMLButtonElement>('[data-testid="mods-gb-files-11"]');
+    expect(filesBtn?.textContent).toBe("Files…");
+    expect(box.querySelector('[data-testid="mods-gb-manage-11"]')).not.toBeNull();
+
+    await act(async () => filesBtn?.click());
+    await act(async () => Promise.resolve());
+
+    const first = box.querySelector<HTMLInputElement>('[data-testid="mods-gb-file-111"]');
+    const second = box.querySelector<HTMLInputElement>('[data-testid="mods-gb-file-112"]');
+    expect(first?.type).toBe("checkbox");
+    expect(first?.checked).toBe(false);
+    expect(second?.checked).toBe(true);
+    expect(box.querySelector('[data-testid="mods-gb-file-choice"]')?.textContent).toContain(
+      "Installed",
+    );
+
+    await act(async () => {
+      first?.click();
+    });
+    const submit = box.querySelector<HTMLButtonElement>('[data-testid="mods-gb-install-selected"]');
+    expect(submit?.textContent).toBe("Download and install (2)");
+    await act(async () => submit?.click());
+    await act(async () => Promise.resolve());
+    expect(onInstallMany).toHaveBeenCalledWith(11, [112, 111], "mod");
+  });
 });

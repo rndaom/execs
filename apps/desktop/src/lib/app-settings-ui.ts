@@ -1,3 +1,5 @@
+import type { GameId } from "./game";
+
 export type MotionPreference = "system" | "reduce";
 
 export type AppPreferences = {
@@ -8,6 +10,7 @@ export type AppPreferences = {
 export type AppSettingsPayload = {
   preferences: AppPreferences;
   dataDirectory: string;
+  activeGame: GameId;
 };
 
 export const DEFAULT_APP_PREFERENCES: AppPreferences = {

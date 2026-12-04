@@ -7,11 +7,13 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::hash::{metadata_is_link, read_small_text_bounded};
-use crate::steam_inf::steam_inf_app_id;
+use crate::steam_inf::{steam_inf_app_id, steam_inf_client_version};
 use crate::vdf::{installdir_from_acf, parse_vdf, steam_libraries, SteamLibrary};
 
 const DEFAULT_INSTALLDIR: &str = "Team Fortress 2";
 const TF2_APP: &str = "440";
+const DEFAULT_DEADLOCK_INSTALLDIR: &str = "Deadlock";
+const DEADLOCK_APP: &str = "1422450";
 const MAX_STEAM_INF_BYTES: usize = 64 * 1024;
 const MAX_LIBRARYFOLDERS_BYTES: usize = 16 * 1024 * 1024;
 const MAX_APPMANIFEST_BYTES: usize = 1024 * 1024;
@@ -19,6 +21,17 @@ const MAX_APPMANIFEST_BYTES: usize = 1024 * 1024;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tf2Install {
     pub path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeadlockInstall {
+    pub path: String,
+    #[serde(
+        rename = "clientVersion",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub client_version: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,6 +62,40 @@ impl Tf2RootError {
             }
             Self::InvalidPath { reason } => {
                 format!("That TF2 folder cannot be used safely: {reason}")
+            }
+            Self::Io(err) => format!("Could not write settings: {err}"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeadlockRootError {
+    MissingSteamInf,
+    WrongApp { app_id: String },
+    InvalidPath { reason: String },
+    Io(String),
+}
+
+impl DeadlockRootError {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::MissingSteamInf => "MissingSteamInf",
+            Self::WrongApp { .. } => "WrongApp",
+            Self::InvalidPath { .. } => "InvalidPath",
+            Self::Io(_) => "Io",
+        }
+    }
+
+    pub fn message(&self) -> String {
+        match self {
+            Self::MissingSteamInf => {
+                "That folder doesn't look like a Deadlock install. Pick the Deadlock folder (it contains game/citadel), game, or game/citadel itself.".into()
+            }
+            Self::WrongApp { app_id } => {
+                format!("That install is not Deadlock (steam.inf app {app_id}, expected 1422450).")
+            }
+            Self::InvalidPath { reason } => {
+                format!("That Deadlock folder cannot be used safely: {reason}")
             }
             Self::Io(err) => format!("Could not write settings: {err}"),
         }
@@ -178,8 +225,105 @@ pub fn normalize_tf2_root(picked: &Path) -> Result<PathBuf, Tf2RootError> {
     }
 }
 
+/// Accept a Deadlock root, `game/`, or `game/citadel/`. Folder name alone is never enough.
+pub fn normalize_deadlock_root(picked: &Path) -> Result<PathBuf, DeadlockRootError> {
+    let root_inf = picked.join("game").join("citadel").join("steam.inf");
+    let game_inf = picked.join("citadel").join("steam.inf");
+    let picked_inf = picked.join("steam.inf");
+
+    let (root, inf_path) = if root_inf.is_file() {
+        (picked.to_path_buf(), root_inf)
+    } else if game_inf.is_file() {
+        let parent = picked.parent().ok_or(DeadlockRootError::MissingSteamInf)?;
+        (parent.to_path_buf(), game_inf)
+    } else if picked_inf.is_file() {
+        let game_dir = picked.parent().ok_or(DeadlockRootError::MissingSteamInf)?;
+        let parent = game_dir
+            .parent()
+            .ok_or(DeadlockRootError::MissingSteamInf)?;
+        (parent.to_path_buf(), picked_inf)
+    } else {
+        return Err(DeadlockRootError::MissingSteamInf);
+    };
+
+    let canonical_root = fs::canonicalize(&root).map_err(|_| DeadlockRootError::MissingSteamInf)?;
+    let game_path = canonical_root.join("game");
+    if fs::symlink_metadata(&game_path).is_ok_and(|meta| metadata_is_link(&meta)) {
+        return Err(DeadlockRootError::InvalidPath {
+            reason: "its game directory is a link or junction".into(),
+        });
+    }
+    let canonical_game =
+        fs::canonicalize(&game_path).map_err(|_| DeadlockRootError::MissingSteamInf)?;
+    if canonical_game.parent() != Some(canonical_root.as_path()) {
+        return Err(DeadlockRootError::InvalidPath {
+            reason: "its game directory resolves outside the selected folder".into(),
+        });
+    }
+    let citadel_path = canonical_game.join("citadel");
+    if fs::symlink_metadata(&citadel_path).is_ok_and(|meta| metadata_is_link(&meta)) {
+        return Err(DeadlockRootError::InvalidPath {
+            reason: "its game/citadel directory is a link or junction".into(),
+        });
+    }
+    let canonical_citadel =
+        fs::canonicalize(&citadel_path).map_err(|_| DeadlockRootError::MissingSteamInf)?;
+    if canonical_citadel.parent() != Some(canonical_game.as_path()) {
+        return Err(DeadlockRootError::InvalidPath {
+            reason: "its game/citadel directory resolves outside the game folder".into(),
+        });
+    }
+    if fs::symlink_metadata(&inf_path).is_ok_and(|meta| metadata_is_link(&meta)) {
+        return Err(DeadlockRootError::InvalidPath {
+            reason: "game/citadel/steam.inf is a link".into(),
+        });
+    }
+    let canonical_inf =
+        fs::canonicalize(&inf_path).map_err(|_| DeadlockRootError::MissingSteamInf)?;
+    if canonical_inf.parent() != Some(canonical_citadel.as_path()) {
+        return Err(DeadlockRootError::InvalidPath {
+            reason: "game/citadel/steam.inf resolves outside game/citadel".into(),
+        });
+    }
+    if canonical_root.to_str().is_none() {
+        return Err(DeadlockRootError::InvalidPath {
+            reason: "its path is not valid Unicode".into(),
+        });
+    }
+
+    let text = read_small_text_bounded(&canonical_inf, MAX_STEAM_INF_BYTES).map_err(|err| {
+        if err.kind() == std::io::ErrorKind::NotFound {
+            DeadlockRootError::MissingSteamInf
+        } else {
+            DeadlockRootError::InvalidPath {
+                reason: format!("game/citadel/steam.inf cannot be read safely ({err})"),
+            }
+        }
+    })?;
+    match steam_inf_app_id(&text) {
+        Some(id) if id == DEADLOCK_APP => Ok(user_path(&canonical_root)),
+        Some(id) => Err(DeadlockRootError::WrongApp { app_id: id }),
+        None => Err(DeadlockRootError::WrongApp {
+            app_id: "missing".into(),
+        }),
+    }
+}
+
+pub fn read_deadlock_client_version(root: &Path) -> Option<String> {
+    let inf_path = root.join("game").join("citadel").join("steam.inf");
+    if fs::symlink_metadata(&inf_path).is_ok_and(|meta| metadata_is_link(&meta)) {
+        return None;
+    }
+    let text = read_small_text_bounded(&inf_path, MAX_STEAM_INF_BYTES).ok()?;
+    steam_inf_client_version(&text)
+}
+
 pub fn scan_tf2_installs() -> Vec<Tf2Install> {
     scan_tf2_installs_in(&discover_steam_roots())
+}
+
+pub fn scan_deadlock_installs() -> Vec<DeadlockInstall> {
+    scan_deadlock_installs_in(&discover_steam_roots())
 }
 
 pub fn scan_tf2_installs_in(steam_roots: &[PathBuf]) -> Vec<Tf2Install> {
@@ -206,6 +350,43 @@ pub fn scan_tf2_installs_in(steam_roots: &[PathBuf]) -> Vec<Tf2Install> {
                 };
                 if seen.insert(key.clone()) {
                     out.push(Tf2Install { path: key });
+                }
+            }
+        }
+    }
+
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    out
+}
+
+pub fn scan_deadlock_installs_in(steam_roots: &[PathBuf]) -> Vec<DeadlockInstall> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+
+    for steam in steam_roots {
+        let Some(steam) = existing_canonical(steam) else {
+            continue;
+        };
+        for lib in libraries_for_steam(&steam) {
+            let Some(lib_path) = existing_canonical(Path::new(&lib.path)) else {
+                continue;
+            };
+            if !library_has_app(&lib, &lib_path, DEADLOCK_APP) {
+                continue;
+            }
+            let installdir = read_installdir_for(&lib_path, DEADLOCK_APP)
+                .unwrap_or_else(|| DEFAULT_DEADLOCK_INSTALLDIR.into());
+            let root = lib_path.join("steamapps").join("common").join(installdir);
+            if let Ok(valid) = normalize_deadlock_root(&root) {
+                let Some(key) = valid.to_str().map(str::to_owned) else {
+                    continue;
+                };
+                if seen.insert(key.clone()) {
+                    let client_version = read_deadlock_client_version(&valid);
+                    out.push(DeadlockInstall {
+                        path: key,
+                        client_version,
+                    });
                 }
             }
         }
@@ -259,17 +440,27 @@ fn libraries_for_steam(steam: &Path) -> Vec<SteamLibrary> {
     libs
 }
 
-fn library_has_tf2(parsed: &SteamLibrary, lib_path: &Path) -> bool {
-    parsed.apps.iter().any(|app| app == TF2_APP)
+fn library_has_app(parsed: &SteamLibrary, lib_path: &Path, app_id: &str) -> bool {
+    parsed.apps.iter().any(|app| app == app_id)
         || lib_path
             .join("steamapps")
-            .join("appmanifest_440.acf")
+            .join(format!("appmanifest_{app_id}.acf"))
             .is_file()
 }
 
-fn read_installdir(lib_path: &Path) -> Option<String> {
-    let acf = lib_path.join("steamapps").join("appmanifest_440.acf");
+fn library_has_tf2(parsed: &SteamLibrary, lib_path: &Path) -> bool {
+    library_has_app(parsed, lib_path, TF2_APP)
+}
+
+fn read_installdir_for(lib_path: &Path, app_id: &str) -> Option<String> {
+    let acf = lib_path
+        .join("steamapps")
+        .join(format!("appmanifest_{app_id}.acf"));
     installdir_from_acf(&read_small_text_bounded(&acf, MAX_APPMANIFEST_BYTES).ok()?)
+}
+
+fn read_installdir(lib_path: &Path) -> Option<String> {
+    read_installdir_for(lib_path, TF2_APP)
 }
 
 #[cfg(windows)]
@@ -565,6 +756,114 @@ mod tests {
             .set_len(MAX_APPMANIFEST_BYTES as u64 + 1)
             .unwrap();
         assert_eq!(read_installdir(&steam), None);
+        cleanup(&dir);
+    }
+
+    fn deadlock_tree(root: &Path, app_id: &str, client_version: Option<&str>) {
+        let mut text = format!("ProductName=citadel\nappID={app_id}\n");
+        if let Some(version) = client_version {
+            text = format!("ClientVersion={version}\n{text}");
+        }
+        write_file(&root.join("game/citadel/steam.inf"), &text);
+    }
+
+    #[test]
+    fn normalizes_deadlock_root_game_and_citadel_folders() {
+        let dir = crate::test_temp_dir();
+        let root = dir.join("Deadlock");
+        deadlock_tree(&root, "1422450", Some("6895"));
+
+        let from_root = normalize_deadlock_root(&root).unwrap();
+        let from_game = normalize_deadlock_root(&root.join("game")).unwrap();
+        let from_citadel = normalize_deadlock_root(&root.join("game/citadel")).unwrap();
+        assert_eq!(from_root, from_game);
+        assert_eq!(from_root, from_citadel);
+        assert!(from_root.ends_with("Deadlock"));
+        assert_eq!(
+            read_deadlock_client_version(&from_root).as_deref(),
+            Some("6895")
+        );
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn rejects_deadlock_wrong_app_missing_and_oversized_inf() {
+        let dir = crate::test_temp_dir();
+        let tf2 = dir.join("TF2");
+        deadlock_tree(&tf2, "440", None);
+        match normalize_deadlock_root(&tf2) {
+            Err(DeadlockRootError::WrongApp { app_id }) => assert_eq!(app_id, "440"),
+            other => panic!("expected WrongApp, got {other:?}"),
+        }
+        assert_eq!(
+            normalize_deadlock_root(&dir),
+            Err(DeadlockRootError::MissingSteamInf)
+        );
+
+        let oversized = dir.join("Oversized");
+        let inf = oversized.join("game/citadel/steam.inf");
+        fs::create_dir_all(inf.parent().unwrap()).unwrap();
+        fs::File::create(&inf)
+            .unwrap()
+            .set_len(MAX_STEAM_INF_BYTES as u64 + 1)
+            .unwrap();
+        assert!(matches!(
+            normalize_deadlock_root(&oversized),
+            Err(DeadlockRootError::InvalidPath { .. })
+        ));
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn rejects_symlinked_deadlock_boundaries() {
+        let dir = crate::test_temp_dir();
+        let real = dir.join("real");
+        deadlock_tree(&real, "1422450", Some("6895"));
+
+        let linked_game = dir.join("linked-game");
+        fs::create_dir_all(&linked_game).unwrap();
+        link_dir(&real.join("game"), &linked_game.join("game"));
+        assert!(matches!(
+            normalize_deadlock_root(&linked_game),
+            Err(DeadlockRootError::InvalidPath { .. })
+        ));
+
+        let linked_citadel = dir.join("linked-citadel");
+        fs::create_dir_all(linked_citadel.join("game")).unwrap();
+        link_dir(
+            &real.join("game/citadel"),
+            &linked_citadel.join("game/citadel"),
+        );
+        assert!(matches!(
+            normalize_deadlock_root(&linked_citadel),
+            Err(DeadlockRootError::InvalidPath { .. })
+        ));
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn scan_deadlock_finds_listed_library_and_reads_client_version() {
+        let dir = crate::test_temp_dir();
+        let steam = dir.join("Steam");
+        let extra = dir.join("FastLib");
+        let deadlock_root = extra.join("steamapps/common/Deadlock");
+        deadlock_tree(&deadlock_root, "1422450", Some("6895"));
+        write_file(
+            &extra.join("steamapps/appmanifest_1422450.acf"),
+            "\"AppState\"\n{\n\t\"appid\"\t\t\"1422450\"\n\t\"installdir\"\t\t\"Deadlock\"\n}\n",
+        );
+        write_file(
+            &steam.join("steamapps/libraryfolders.vdf"),
+            &format!(
+                "\"libraryfolders\"\n{{\n\t\"0\"\n\t{{\n\t\t\"path\"\t\t\"{}\"\n\t\t\"apps\"\n\t\t{{\n\t\t\t\"1422450\"\t\t\"1\"\n\t\t}}\n\t}}\n}}\n",
+                vdf_path(&extra)
+            ),
+        );
+
+        let found = scan_deadlock_installs_in(&[steam]);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].path.contains("Deadlock"));
+        assert_eq!(found[0].client_version.as_deref(), Some("6895"));
         cleanup(&dir);
     }
 }

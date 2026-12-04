@@ -161,6 +161,7 @@ it.each([
   vi.spyOn(api, "getAppSettings").mockResolvedValue({
     preferences: DEFAULT_APP_PREFERENCES,
     dataDirectory: dataPath,
+    activeGame: "tf2",
   });
   const copy = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal("navigator", { clipboard: { writeText: copy } });
