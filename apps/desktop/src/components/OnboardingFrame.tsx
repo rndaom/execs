@@ -18,6 +18,7 @@ export function OnboardingFrame({
   testId,
   steps,
   compact = false,
+  headerRight,
   children,
   footer,
 }: {
@@ -30,6 +31,7 @@ export function OnboardingFrame({
   steps?: readonly OnboardingStep[];
   /** Keep the longer preset/addon workspace close to its heading. */
   compact?: boolean;
+  headerRight?: ReactNode;
   children?: ReactNode;
   footer?: ReactNode;
 }) {
@@ -41,8 +43,9 @@ export function OnboardingFrame({
         width === "wide" ? "max-w-[880px]" : "max-w-[640px]"
       }`}
     >
-      <div className="flex w-full items-center border-b border-edge pb-4">
+      <div className="flex w-full items-center justify-between gap-3 border-b border-edge pb-4">
         <Wordmark target />
+        {headerRight}
       </div>
       <div
         className={

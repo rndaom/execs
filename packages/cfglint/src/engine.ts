@@ -1,6 +1,7 @@
 import { argumentFindings } from "./arguments.ts";
 import { lookupCommand, suggestCvarByRemovingOneCharacter } from "./catalog.ts";
 import { lookupCvar } from "./corpus.ts";
+import { lookupDeadlockCommand } from "./deadlock-catalog.ts";
 import { evaluateStartup } from "./execution.ts";
 import { parseCommands } from "./parser.ts";
 import {
@@ -77,6 +78,8 @@ export function lint(files: CfgFile[], opts: LintOptions = {}): LintResult {
     (opts.engineManagedConfigPaths ?? []).map(normalizePath),
   );
   const advisoryPaths = new Set((opts.advisoryPaths ?? []).map(normalizePath));
+  const game = opts.game ?? "tf2";
+  const isModules = (path: string) => game === "tf2" && isModulesData(path);
   const trust = opts.trust ?? "provided";
   // Rules that exist to catch a hostile config, not a bad one. In the player's
   // own cfg these are legitimate things to bind, so they advise instead of
@@ -264,7 +267,7 @@ export function lint(files: CfgFile[], opts: LintOptions = {}): LintResult {
 
   // modules.cfg is mastercomfig data (name=level lines), not commands.
   for (const [path, { file }] of parsed) {
-    if (!isModulesData(path)) continue;
+    if (!isModules(path)) continue;
     for (const line of file.text.split("\n")) {
       const m = line.trim().match(MODULE_LINE_RE);
       if (m) moduleLevels[m[1].toLowerCase()] = m[2].toLowerCase();
@@ -342,7 +345,7 @@ export function lint(files: CfgFile[], opts: LintOptions = {}): LintResult {
       );
     }
     // Credentials never enter generic argument messages or reference values.
-    if (name !== "password" && !RCON_NAMES.has(name)) {
+    if (game === "tf2" && name !== "password" && !RCON_NAMES.has(name)) {
       for (const finding of argumentFindings(cmd)) {
         report(
           finding.tier,
@@ -568,7 +571,11 @@ export function lint(files: CfgFile[], opts: LintOptions = {}): LintResult {
       );
     }
 
-    const entry = lookupCvar(name);
+    if (game === "deadlock" && lookupDeadlockCommand(name)) {
+      return;
+    }
+
+    const entry = game === "tf2" ? lookupCvar(name) : undefined;
     if (entry && lookupCommand(name)?.kind !== "alias") {
       return;
     }
@@ -621,7 +628,7 @@ export function lint(files: CfgFile[], opts: LintOptions = {}): LintResult {
     if (entry) return; // catalogued comfig alias; availability is conditional
 
     // Unknown token: +forward style actions and one-off community commands land here.
-    const suggestion = suggestCvarByRemovingOneCharacter(name);
+    const suggestion = game === "tf2" ? suggestCvarByRemovingOneCharacter(name) : undefined;
     report(
       "info",
       "unknown-command",
@@ -693,7 +700,7 @@ export function lint(files: CfgFile[], opts: LintOptions = {}): LintResult {
 
   // Roots: files nothing else execs. Deterministic order: autoexec first,
   // then class configs, then the rest alphabetically.
-  const roots = [...parsed.keys()].filter((p) => !execdFrom.has(p) && !isModulesData(p));
+  const roots = [...parsed.keys()].filter((p) => !execdFrom.has(p) && !isModules(p));
   roots.sort((a, b) => rootRank(a) - rootRank(b) || a.localeCompare(b));
   for (const root of roots) {
     if (workExhausted) break;
@@ -702,7 +709,7 @@ export function lint(files: CfgFile[], opts: LintOptions = {}): LintResult {
   // Files only reachable through exec cycles have no root — sweep them too.
   for (const path of parsed.keys()) {
     if (workExhausted) break;
-    if (!visited.has(path) && !isModulesData(path)) {
+    if (!visited.has(path) && !isModules(path)) {
       walkFile(path, 0, [path]);
     }
   }
@@ -715,13 +722,14 @@ export function lint(files: CfgFile[], opts: LintOptions = {}): LintResult {
     [search.startup("config"), search.startup("autoexec")].filter((path) => path !== null)
   )
     .map(normalizePath)
-    .filter((path) => parsed.has(path) && !isModulesData(path));
+    .filter((path) => parsed.has(path) && !isModules(path));
   const execution: ReturnType<typeof evaluateStartup> =
     workExhausted || search.problem
       ? { effective: new Map(), binds: new Map(), bindSources: new Map(), executionComplete: false }
       : evaluateStartup({
           files: parsed,
           entryPoints,
+          game,
           startupAliases: opts.startupAliases ?? {},
           resolveExec,
           payloadCommands,
@@ -734,13 +742,16 @@ export function lint(files: CfgFile[], opts: LintOptions = {}): LintResult {
   const { effective, binds, bindSources, executionComplete } = execution;
 
   // ---- metadata -------------------------------------------------------------
-  const classesTouched = [
-    ...new Set(
-      [...parsed.keys()]
-        .map((p) => CLASS_CFG_NAMES[basename(p)])
-        .filter((c): c is TfClass => Boolean(c)),
-    ),
-  ];
+  const classesTouched =
+    game === "deadlock"
+      ? []
+      : [
+          ...new Set(
+            [...parsed.keys()]
+              .map((p) => CLASS_CFG_NAMES[basename(p)])
+              .filter((c): c is TfClass => Boolean(c)),
+          ),
+        ];
 
   const tierOrder = { block: 0, warn: 1, info: 2 };
   findings.sort(

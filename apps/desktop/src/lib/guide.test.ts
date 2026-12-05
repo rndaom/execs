@@ -14,5 +14,8 @@ describe("guide links", () => {
   it("uses main for development builds and an unknown version", () => {
     expect(guideUrl("mods", "0.2.2", true)).toContain("/blob/main/docs/guide/mods.md");
     expect(guideUrl("mods", "", false)).toContain("/blob/main/docs/guide/mods.md");
+    expect(guideUrl("deadlock", "0.3.0", false)).toBe(
+      "https://github.com/rndaom/execs/blob/v0.3.0/docs/guide/deadlock.md",
+    );
   });
 });

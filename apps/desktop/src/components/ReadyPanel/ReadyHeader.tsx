@@ -20,6 +20,11 @@ export function ReadyHeader({
   blockedAction,
   onBlocked,
   launchWarning,
+  launchLabel = "Launch TF2",
+  launchTestId = "launch-tf2",
+  copyPathTestId = "install-path-copy",
+  launchWarningTitle = "Choose which launch options to use before launching TF2.",
+  gameSwitcher,
   menu,
   onLaunch,
   onCancelLaunch,
@@ -33,6 +38,11 @@ export function ReadyHeader({
   onBlocked?: () => void;
   /** Shown beside Launch TF2 when Steam's launch options differ from the profile. */
   launchWarning?: string | null;
+  launchLabel?: string;
+  launchTestId?: string;
+  copyPathTestId?: string;
+  launchWarningTitle?: string;
+  gameSwitcher?: ReactNode;
   menu: ReactNode;
   onLaunch: () => void;
   onCancelLaunch: () => void;
@@ -59,6 +69,8 @@ export function ReadyHeader({
         <span className="text-[18px] font-semibold tracking-tight text-ink">execs</span>
       </div>
 
+      {gameSwitcher}
+
       {menu}
 
       <div className="mx-1 hidden h-7 w-px bg-edge md:block" />
@@ -69,7 +81,7 @@ export function ReadyHeader({
         </span>
         <button
           type="button"
-          data-testid="install-path-copy"
+          data-testid={copyPathTestId}
           title={feedback === "copied" ? "Copied" : `Copy install path — ${path}`}
           aria-label={feedback === "copied" ? "Copied install path" : "Copy install path"}
           onClick={() => void copy(path)}
@@ -100,7 +112,7 @@ export function ReadyHeader({
             <p
               data-testid="launch-sync-warning"
               className="t-meta flex min-w-0 items-center gap-1.5 text-warn"
-              title="Choose which launch options to use before launching TF2."
+              title={launchWarningTitle}
             >
               <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-warn" />
               <span className="truncate">{launchWarning}</span>
@@ -108,7 +120,7 @@ export function ReadyHeader({
           ) : null}
           <button
             type="button"
-            data-testid="launch-tf2"
+            data-testid={launchTestId}
             onClick={launching ? onCancelLaunch : onLaunch}
             disabled={launching ? false : disabled}
             aria-describedby={!launching && disabled && blockedReason ? reasonId : undefined}
@@ -120,7 +132,7 @@ export function ReadyHeader({
             }
           >
             <Play size={13} weight="fill" className="text-brand" />
-            {launching ? "Release launch wait" : "Launch TF2"}
+            {launching ? "Release launch wait" : launchLabel}
           </button>
           {!launching && disabled && blockedReason ? (
             <>

@@ -1,8 +1,8 @@
-//! Finding, confirming and locking the TF2 install.
+//! Finding, confirming and locking the TF2 and Deadlock installs.
 
 use std::path::Path;
 
-use execs_core::{Tf2Install, WriteLock};
+use execs_core::{DeadlockInstall, GameId, Tf2Install, WriteLock};
 use tauri::AppHandle;
 use tauri_plugin_dialog::DialogExt;
 
@@ -72,4 +72,83 @@ pub async fn get_missing_tf2_root() -> Result<Option<String>, CommandError> {
 #[tauri::command]
 pub async fn tf2_write_lock() -> Result<WriteLock, CommandError> {
     blocking(|| Ok(execs_core::write_lock_status())).await
+}
+
+fn deadlock_install_from_root(root: &Path) -> DeadlockInstall {
+    DeadlockInstall {
+        path: root.to_string_lossy().into_owned(),
+        client_version: execs_core::read_deadlock_client_version(root),
+    }
+}
+
+#[tauri::command]
+pub async fn scan_deadlock_installs() -> Result<Vec<DeadlockInstall>, CommandError> {
+    blocking(|| Ok(execs_core::scan_deadlock_installs())).await
+}
+
+#[tauri::command]
+pub async fn browse_deadlock_root(app: AppHandle) -> Result<Option<DeadlockInstall>, CommandError> {
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("Pick Deadlock")
+            .blocking_pick_folder()
+    })
+    .await
+    .map_err(|err| CommandError::unknown(err.to_string()))?;
+    let Some(picked) = picked else {
+        return Ok(None);
+    };
+    let path = picked
+        .into_path()
+        .map_err(|err| CommandError::unknown(err.to_string()))?;
+    let root = execs_core::normalize_deadlock_root(&path)?;
+    Ok(Some(deadlock_install_from_root(&root)))
+}
+
+#[tauri::command]
+pub async fn confirm_deadlock_root(
+    gate: tauri::State<'_, WriteGate>,
+    path: String,
+) -> Result<DeadlockInstall, CommandError> {
+    let _guard = gate.lock_for_interrupted_recovery().await?;
+    blocking(move || {
+        let root = execs_core::remember_deadlock_root(Path::new(&path))?;
+        Ok(deadlock_install_from_root(&root))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn get_deadlock_root() -> Result<Option<DeadlockInstall>, CommandError> {
+    blocking(|| Ok(execs_core::remembered_deadlock_root().map(|p| deadlock_install_from_root(&p))))
+        .await
+}
+
+#[tauri::command]
+pub async fn get_missing_deadlock_root() -> Result<Option<String>, CommandError> {
+    blocking(|| Ok(execs_core::unavailable_deadlock_root())).await
+}
+
+#[tauri::command]
+pub async fn deadlock_write_lock() -> Result<WriteLock, CommandError> {
+    blocking(|| Ok(execs_core::write_lock_status_for(GameId::Deadlock))).await
+}
+
+#[tauri::command]
+pub async fn launch_deadlock(gate: tauri::State<'_, WriteGate>) -> Result<(), CommandError> {
+    let _guard = gate.lock_for_interrupted_recovery().await?;
+    blocking(|| {
+        if execs_core::remembered_deadlock_root().is_none() {
+            return Err(CommandError::new(
+                "NoConfirmedRoot",
+                "Choose your Deadlock folder first.",
+            ));
+        }
+        execs_core::refuse_if_deadlock_running()?;
+        crate::external_open::open_url(GameId::Deadlock.steam_rungame_url())
+            .map_err(|err| CommandError::unknown(err.to_string()))?;
+        Ok(())
+    })
+    .await
 }

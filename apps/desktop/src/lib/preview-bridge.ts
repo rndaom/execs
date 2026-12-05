@@ -12,6 +12,15 @@ import {
   type AbsorbDelta,
   BridgeError,
   type ComfigState,
+  type DeadlockCfgFile,
+  type DeadlockGameInfoCheck,
+  type DeadlockInstall,
+  type DeadlockLibrary,
+  type DeadlockModConflict,
+  type DeadlockModInstallOutcome,
+  type DeadlockModView,
+  type DeadlockProfileDetail,
+  type DeadlockProfileSummary,
   type FilesSource,
   type GameBananaDownloadVariant,
   type GameBananaFileUse,
@@ -36,8 +45,10 @@ import {
 } from "./bridge";
 import { PREVIEW_COMFIG_STATE } from "./comfig-ui";
 import { previewCrosshairRecord } from "./crosshair-ui";
+import { validateDeadlockCfgPath } from "./deadlock-ui";
 import { isNewCfgPath } from "./files-create";
 import { editorPathFits, editorTextBytes } from "./files-limits";
+import type { GameId } from "./game";
 import { defaultGameplay, managedCfgScopeOf, parseCvarMap } from "./gameplay-ui";
 import { PREVIEW_HUD_BROWSER_CATALOG, PREVIEW_HUD_BROWSER_STATS } from "./hud-browser-preview";
 import {
@@ -71,11 +82,16 @@ import {
   PREVIEW_PROFILE_MODS,
 } from "./mods-ui";
 import {
+  PREVIEW_DEADLOCK_MISSING_ROOT,
   PREVIEW_MISSING_ROOT,
   type PreviewState,
   previewConfirmed,
+  previewDeadlockConfirmed,
+  previewDeadlockInstalls,
+  previewDeadlockLocked,
   previewFirstRunKind,
   previewFirstRunReasons,
+  previewGame,
   previewInstalls,
   previewLibrary,
   previewLocked,
@@ -165,10 +181,104 @@ const BROWSED: Tf2Install = {
   path: "/home/user/.local/share/Steam/steamapps/common/Team Fortress 2",
 };
 
+const DEADLOCK_BROWSED: DeadlockInstall = {
+  path: "/home/user/.local/share/Steam/steamapps/common/Deadlock",
+  clientVersion: "6895",
+};
+
+const PREVIEW_DEADLOCK_CATEGORIES = [
+  { id: 30001, name: "Skins" },
+  { id: 30002, name: "GUIs" },
+  { id: 30003, name: "Audio" },
+];
+
+const PREVIEW_DEADLOCK_RECORDS: GameBananaMod[] = [
+  {
+    id: 900_001,
+    section: "mod",
+    name: "HUD++",
+    author: "HoppCX, jcStani",
+    category: "GUIs",
+    categoryId: 30002,
+    subCategory: "HUDs",
+    route: "mod",
+    likes: 410,
+    views: 19_200,
+    downloads: 8_400,
+    addedAt: 1_760_000_000,
+    updatedAt: 1_761_000_000,
+    modifiedAt: 1_761_000_000,
+    thumb: null,
+    url: "https://gamebanana.com/mods/900001",
+    mature: false,
+  },
+  {
+    id: 900_002,
+    section: "mod",
+    name: "Clean Minimap Icons",
+    author: "lane_clarity",
+    category: "GUIs",
+    categoryId: 30002,
+    subCategory: "Minimap",
+    route: "mod",
+    likes: 285,
+    views: 11_800,
+    downloads: 5_100,
+    addedAt: 1_759_500_000,
+    updatedAt: 1_760_900_000,
+    modifiedAt: 1_760_900_000,
+    thumb: null,
+    url: "https://gamebanana.com/mods/900002",
+    mature: false,
+  },
+  {
+    id: 900_003,
+    section: "mod",
+    name: "Shadow Haze Skin",
+    author: "occult_atelier",
+    category: "Skins",
+    categoryId: 30001,
+    subCategory: "Haze",
+    route: "mod",
+    likes: 530,
+    views: 24_600,
+    downloads: 12_900,
+    addedAt: 1_760_400_000,
+    updatedAt: 1_761_200_000,
+    modifiedAt: 1_761_200_000,
+    thumb: null,
+    url: "https://gamebanana.com/mods/900003",
+    mature: false,
+  },
+  {
+    id: 900_004,
+    section: "mod",
+    name: "Classic Footsteps",
+    author: "acoustik",
+    category: "Audio",
+    categoryId: 30003,
+    subCategory: "SFX",
+    route: "mod",
+    likes: 164,
+    views: 6_400,
+    downloads: 2_310,
+    addedAt: 1_755_000_000,
+    updatedAt: 1_756_000_000,
+    modifiedAt: 1_756_000_000,
+    thumb: null,
+    url: "https://gamebanana.com/mods/900004",
+    mature: false,
+  },
+];
+
 /** Preview listings are found by section too: sounds and mods share ids upstream. */
 function previewGameBananaListing(id: number, section: GameBananaSection) {
-  return (section === "sound" ? PREVIEW_GAMEBANANA_SOUND_RECORDS : PREVIEW_GAMEBANANA_RECORDS).find(
-    (record) => record.id === id,
+  if (section === "sound") {
+    return PREVIEW_GAMEBANANA_SOUND_RECORDS.find((record) => record.id === id);
+  }
+  return (
+    PREVIEW_GAMEBANANA_RECORDS.find((record) => record.id === id) ??
+    PREVIEW_DEADLOCK_RECORDS.find((record) => record.id === id)
   );
 }
 
@@ -177,7 +287,301 @@ function notInPreview(what: string): BridgeError {
 }
 
 export function createPreviewApi(state: PreviewState): Api {
+  let activeGame: GameId = previewGame(state);
   let appPreferences = { checkForUpdatesOnStartup: true, motion: "system" as "system" | "reduce" };
+  let deadlockInstalls: DeadlockInstall[] = previewDeadlockInstalls(state);
+  let deadlockConfirmed: DeadlockInstall | null = previewDeadlockConfirmed(state);
+  const deadlockLivePgiVersion: string | null = "0x8a4f2c91";
+  let deadlockLiveIsCustom = state === "deadlock-gameinfo-mismatch";
+  let deadlockSteamLaunchOptions: string | null = "-console";
+  let deadlockProfiles: {
+    id: string;
+    name: string;
+    createdAt: number;
+    updatedAt: number;
+    gameinfoMode: "stock_managed" | "custom";
+    gameinfoPgi: string | null;
+    addonsEnabled: boolean;
+    launchOptions: string;
+    mods: DeadlockModView[];
+    cfgFiles: DeadlockCfgFile[];
+  }[] = [
+    {
+      id: "dl-main",
+      name: "Main",
+      createdAt: 1_760_000_000_000,
+      updatedAt: 1_761_000_000_000,
+      gameinfoMode: state === "deadlock-gameinfo-mismatch" ? "custom" : "stock_managed",
+      gameinfoPgi: state === "deadlock-gameinfo-mismatch" ? "0x7b1e0a44" : "0x8a4f2c91",
+      addonsEnabled: true,
+      launchOptions: "-console -novid",
+      mods: [
+        {
+          id: "dl-mod-1",
+          name: "HUD++",
+          author: "HoppCX, jcStani",
+          version: "2.4",
+          builtForClient: "6895",
+          source: {
+            kind: "gameBanana",
+            id: 900_001,
+            section: "mod",
+            fileId: 900_0011,
+            fileName: "hud--.zip",
+            pageUrl: "https://gamebanana.com/mods/900001",
+            author: "HoppCX, jcStani",
+            version: "2.4",
+          },
+          enabled: true,
+          blobSha256: "a1b2c3d4",
+          bytes: 3_420_000,
+          filesCount: 24,
+          originalName: "hudpp.vpk",
+          installedAt: 1_761_000_000,
+          slot: 1,
+          pakName: "pak01_dir.vpk",
+          clientMismatch: false,
+          conflictCount: 1,
+        },
+        {
+          id: "dl-mod-2",
+          name: "Clean Minimap Icons",
+          author: "lane_clarity",
+          version: "1.2",
+          builtForClient: "6895",
+          source: { kind: "local", fileName: "clean-minimap.vpk" },
+          enabled: true,
+          blobSha256: "b2c3d4e5",
+          bytes: 1_180_000,
+          filesCount: 14,
+          originalName: "clean-minimap.vpk",
+          installedAt: 1_761_010_000,
+          slot: 2,
+          pakName: "pak02_dir.vpk",
+          clientMismatch: false,
+          conflictCount: 1,
+        },
+        {
+          id: "dl-mod-3",
+          name: "Classic Footsteps",
+          author: "acoustik",
+          version: "0.9",
+          builtForClient: "6400",
+          source: {
+            kind: "gameBanana",
+            id: 900_004,
+            section: "mod",
+            fileId: 900_0041,
+            fileName: "classic-footsteps.zip",
+            pageUrl: "https://gamebanana.com/mods/900004",
+            author: "acoustik",
+            version: "0.9",
+          },
+          enabled: false,
+          blobSha256: "c3d4e5f6",
+          bytes: 2_650_000,
+          filesCount: 18,
+          originalName: "classic-footsteps.vpk",
+          installedAt: 1_756_000_000,
+          slot: null,
+          pakName: null,
+          clientMismatch: true,
+          conflictCount: 0,
+        },
+      ],
+      cfgFiles: [
+        {
+          path: "autoexec.cfg",
+          text: [
+            "fps_max 240",
+            "volume 0.55",
+            "citadel_crosshair_pip_gap 4",
+            'bind "q" "+in_ability1"',
+            "",
+          ].join("\n"),
+          readOnly: false,
+        },
+        {
+          path: "practice.cfg",
+          text: ["sv_cheats 1", "noclip", ""].join("\n"),
+          readOnly: false,
+        },
+        {
+          path: "user_convars_0_slot0.vcfg",
+          text: [
+            '"config"',
+            "{",
+            '\t"convars"',
+            "\t{",
+            '\t\t"citadel_camera_hero_fov"\t\t"90"',
+            '\t\t"citadel_crosshair_pip_gap"\t\t"4"',
+            "\t}",
+            "}",
+            "",
+          ].join("\n"),
+          readOnly: true,
+        },
+        {
+          path: "video.txt",
+          text: ['"video.cfg"', "{", '\t"setting.defaultres"\t\t"1920"', "}", ""].join("\n"),
+          readOnly: true,
+        },
+        {
+          path: "citadel_audio.cfg",
+          text: ["audio_enable_vmix_mastering 0", ""].join("\n"),
+          readOnly: true,
+        },
+      ],
+    },
+    {
+      id: "dl-vanilla",
+      name: "Vanilla",
+      createdAt: 1_759_000_000_000,
+      updatedAt: 1_759_000_000_000,
+      gameinfoMode: "stock_managed",
+      gameinfoPgi: "0x8a4f2c91",
+      addonsEnabled: false,
+      launchOptions: "",
+      mods: [],
+      cfgFiles: [
+        {
+          path: "user_convars_0_slot0.vcfg",
+          text: ['"config"', "{", '\t"convars"', "\t{", "\t}", "}", ""].join("\n"),
+          readOnly: true,
+        },
+        {
+          path: "citadel_audio.cfg",
+          text: ["audio_enable_vmix_mastering 0", ""].join("\n"),
+          readOnly: true,
+        },
+      ],
+    },
+  ];
+  let activeDeadlockProfileId: string | null = "dl-main";
+
+  function deadlockRootRequired(): DeadlockInstall {
+    if (!deadlockConfirmed) {
+      throw new BridgeError("Confirm a Deadlock install folder first.", "NoConfirmedRoot");
+    }
+    return deadlockConfirmed;
+  }
+
+  function refuseIfDeadlockRunningInPreview() {
+    if (previewDeadlockLocked(state)) {
+      throw new BridgeError(
+        "Deadlock is running — execs is read-only until the game quits.",
+        "GameRunning",
+      );
+    }
+  }
+
+  function deadlockGameInfoCheckFor(
+    profile: (typeof deadlockProfiles)[number] | undefined,
+  ): DeadlockGameInfoCheck {
+    const mode = profile?.gameinfoMode ?? (deadlockLiveIsCustom ? "custom" : "stock_managed");
+    const profilePgiVersion = profile?.gameinfoPgi ?? deadlockLivePgiVersion;
+    const pgiMismatch =
+      mode === "custom" &&
+      deadlockLivePgiVersion !== null &&
+      profilePgiVersion !== null &&
+      deadlockLivePgiVersion !== profilePgiVersion;
+    return {
+      mode,
+      livePgiVersion: deadlockLivePgiVersion,
+      profilePgiVersion,
+      pgiMismatch,
+      addonsEnabled: profile?.addonsEnabled ?? true,
+      liveIsCustom: deadlockLiveIsCustom,
+    };
+  }
+
+  function recomputeDeadlockProfile(
+    profile: (typeof deadlockProfiles)[number],
+    clientVersion: string | null | undefined,
+  ): DeadlockProfileDetail {
+    const resolvedClientVersion = clientVersion ?? null;
+    const enabled = profile.mods.filter((m) => m.enabled);
+    const hasOverlap =
+      enabled.some((m) => m.id === "dl-mod-1") && enabled.some((m) => m.id === "dl-mod-2");
+    const conflicts: DeadlockModConflict[] = [];
+    if (hasOverlap) {
+      const firstIdx = enabled.findIndex((m) => m.id === "dl-mod-1");
+      const secondIdx = enabled.findIndex((m) => m.id === "dl-mod-2");
+      const winner = firstIdx < secondIdx ? enabled[firstIdx] : enabled[secondIdx];
+      const loser = firstIdx < secondIdx ? enabled[secondIdx] : enabled[firstIdx];
+      conflicts.push({
+        winnerId: winner.id,
+        winnerName: winner.name,
+        winnerSlot: (firstIdx < secondIdx ? firstIdx : secondIdx) + 1,
+        loserId: loser.id,
+        loserName: loser.name,
+        loserSlot: (firstIdx < secondIdx ? secondIdx : firstIdx) + 1,
+        sharedCount: 2,
+        samplePaths: ["panorama/styles/citadel_hud_minimap.css", "panorama/layout/hud_minimap.xml"],
+      });
+    }
+    let nextSlot = 1;
+    const mods: DeadlockModView[] = profile.mods.map((mod) => {
+      const slot = mod.enabled ? nextSlot++ : null;
+      const conflictCount = conflicts.filter(
+        (c) => c.winnerId === mod.id || c.loserId === mod.id,
+      ).length;
+      return {
+        ...mod,
+        slot,
+        pakName: slot !== null ? `pak${String(slot).padStart(2, "0")}_dir.vpk` : null,
+        clientMismatch:
+          Boolean(mod.builtForClient) &&
+          Boolean(clientVersion) &&
+          mod.builtForClient !== clientVersion,
+        conflictCount,
+      };
+    });
+    profile.mods = mods;
+    return {
+      id: profile.id,
+      name: profile.name,
+      gameinfoMode: profile.gameinfoMode,
+      gameinfoPgi: profile.gameinfoPgi,
+      gameinfoCheck: deadlockGameInfoCheckFor(profile),
+      launchOptions: profile.launchOptions,
+      mods: mods.map((m) => ({ ...m })),
+      conflicts,
+      cfgFiles: profile.cfgFiles.map((f) => ({ ...f })),
+      clientVersion: resolvedClientVersion,
+    };
+  }
+
+  function buildDeadlockLibrary(): DeadlockLibrary {
+    const install = deadlockRootRequired();
+    const active = deadlockProfiles.find((p) => p.id === activeDeadlockProfileId);
+    const profiles: DeadlockProfileSummary[] = deadlockProfiles.map((p) => ({
+      id: p.id,
+      name: p.name,
+      modCount: p.mods.length,
+      enabledModCount: p.mods.filter((m) => m.enabled).length,
+      gameinfoMode: p.gameinfoMode,
+      createdAt: p.createdAt,
+      updatedAt: p.updatedAt,
+    }));
+    return {
+      deadlockRoot: install.path,
+      activeProfileId: activeDeadlockProfileId,
+      profiles,
+      clientVersion: install.clientVersion ?? null,
+      gameinfo: deadlockGameInfoCheckFor(active),
+      liveAddonCount: active ? active.mods.filter((m) => m.enabled).length : 0,
+    };
+  }
+
+  function requireActiveDeadlockProfile() {
+    const install = deadlockRootRequired();
+    const profile = deadlockProfiles.find((p) => p.id === activeDeadlockProfileId);
+    if (!profile) {
+      throw new BridgeError("Save or switch to a Deadlock profile first.", "UnknownProfile");
+    }
+    return { install, profile };
+  }
   let previewDownloadBytes = 1_088_218;
   let previewHudBackups = [
     {
@@ -414,6 +818,350 @@ export function createPreviewApi(state: PreviewState): Api {
     async onTf2LockUnavailable() {
       return () => {};
     },
+    async scanDeadlockInstalls() {
+      return deadlockInstalls;
+    },
+    async browseDeadlockRoot() {
+      if (!deadlockInstalls.some((item) => item.path === DEADLOCK_BROWSED.path)) {
+        deadlockInstalls = [...deadlockInstalls, DEADLOCK_BROWSED];
+      }
+      return DEADLOCK_BROWSED;
+    },
+    async confirmDeadlockRoot(path: string) {
+      deadlockConfirmed = {
+        path,
+        clientVersion: DEADLOCK_BROWSED.clientVersion,
+      };
+      if (!deadlockInstalls.some((item) => item.path === path)) {
+        deadlockInstalls = [...deadlockInstalls, deadlockConfirmed];
+      }
+      return deadlockConfirmed;
+    },
+    async getDeadlockRoot() {
+      return deadlockConfirmed;
+    },
+    async getMissingDeadlockRoot() {
+      return state === "deadlock-missing" ? PREVIEW_DEADLOCK_MISSING_ROOT : null;
+    },
+    async getDeadlockWriteLock() {
+      return { running: previewDeadlockLocked(state) };
+    },
+    async onDeadlockRunning() {
+      return () => {};
+    },
+    async onDeadlockLockUnavailable() {
+      return () => {};
+    },
+    async launchDeadlock() {
+      if (!deadlockConfirmed) {
+        throw new BridgeError("Choose your Deadlock folder first.", "NoConfirmedRoot");
+      }
+      if (previewDeadlockLocked(state)) {
+        throw new BridgeError(
+          "Deadlock is running — execs is read-only until the game quits.",
+          "GameRunning",
+        );
+      }
+    },
+    async getDeadlockLibrary() {
+      return buildDeadlockLibrary();
+    },
+    async getDeadlockProfileDetail() {
+      const install = deadlockRootRequired();
+      const profile = deadlockProfiles.find((p) => p.id === activeDeadlockProfileId);
+      if (!profile) return null;
+      return recomputeDeadlockProfile(profile, install.clientVersion);
+    },
+    async captureDeadlockProfile(name: string) {
+      refuseIfDeadlockRunningInPreview();
+      deadlockRootRequired();
+      const trimmed = name.trim();
+      if (!trimmed) throw new BridgeError("Enter a profile name.", "Io");
+      const active = deadlockProfiles.find((p) => p.id === activeDeadlockProfileId);
+      const id = `dl-${deadlockProfiles.length + 1}`;
+      const now = Date.now();
+      deadlockProfiles = [
+        ...deadlockProfiles,
+        {
+          id,
+          name: trimmed,
+          createdAt: now,
+          updatedAt: now,
+          gameinfoMode: active?.gameinfoMode ?? "stock_managed",
+          gameinfoPgi: deadlockLivePgiVersion,
+          addonsEnabled: true,
+          launchOptions: active?.launchOptions ?? "",
+          mods: active ? active.mods.map((m) => ({ ...m })) : [],
+          cfgFiles: active ? active.cfgFiles.map((f) => ({ ...f })) : [],
+        },
+      ];
+      activeDeadlockProfileId = id;
+      return buildDeadlockLibrary();
+    },
+    async createDeadlockProfile(name: string, activate = true) {
+      refuseIfDeadlockRunningInPreview();
+      deadlockRootRequired();
+      const trimmed = name.trim();
+      if (!trimmed) throw new BridgeError("Enter a profile name.", "Io");
+      const id = `dl-${deadlockProfiles.length + 1}`;
+      const now = Date.now();
+      deadlockProfiles = [
+        ...deadlockProfiles,
+        {
+          id,
+          name: trimmed,
+          createdAt: now,
+          updatedAt: now,
+          gameinfoMode: "stock_managed",
+          gameinfoPgi: deadlockLivePgiVersion,
+          addonsEnabled: false,
+          launchOptions: "",
+          mods: [],
+          cfgFiles: [],
+        },
+      ];
+      if (activate) activeDeadlockProfileId = id;
+      return buildDeadlockLibrary();
+    },
+    async switchDeadlockProfile(id: string) {
+      refuseIfDeadlockRunningInPreview();
+      deadlockRootRequired();
+      const target = deadlockProfiles.find((p) => p.id === id);
+      if (!target) throw new BridgeError("Deadlock profile not found.", "Io");
+      if (
+        target.gameinfoMode === "custom" &&
+        deadlockLivePgiVersion &&
+        target.gameinfoPgi &&
+        deadlockLivePgiVersion !== target.gameinfoPgi
+      ) {
+        throw new BridgeError(
+          `Deadlock updated gameinfo.gi (PGIVersion changed): installed is ${deadlockLivePgiVersion}, profile expects ${target.gameinfoPgi}.`,
+          "GameInfoVersionMismatch",
+        );
+      }
+      activeDeadlockProfileId = target.id;
+      return buildDeadlockLibrary();
+    },
+    async renameDeadlockProfile(id: string, name: string) {
+      deadlockRootRequired();
+      const trimmed = name.trim();
+      if (!trimmed) throw new BridgeError("Enter a profile name.", "Io");
+      deadlockProfiles = deadlockProfiles.map((p) =>
+        p.id === id ? { ...p, name: trimmed, updatedAt: Date.now() } : p,
+      );
+      return buildDeadlockLibrary();
+    },
+    async deleteDeadlockProfile(id: string) {
+      refuseIfDeadlockRunningInPreview();
+      deadlockRootRequired();
+      deadlockProfiles = deadlockProfiles.filter((p) => p.id !== id);
+      if (activeDeadlockProfileId === id) {
+        activeDeadlockProfileId = null;
+      }
+      return buildDeadlockLibrary();
+    },
+    async adoptDeadlockLiveGameinfo() {
+      const { install, profile } = requireActiveDeadlockProfile();
+      profile.gameinfoMode = deadlockLiveIsCustom ? "custom" : "stock_managed";
+      profile.gameinfoPgi = deadlockLivePgiVersion;
+      profile.updatedAt = Date.now();
+      return recomputeDeadlockProfile(profile, install.clientVersion);
+    },
+    async resetDeadlockProfileGameinfoToStock() {
+      refuseIfDeadlockRunningInPreview();
+      const { install, profile } = requireActiveDeadlockProfile();
+      profile.gameinfoMode = "stock_managed";
+      profile.gameinfoPgi = deadlockLivePgiVersion;
+      deadlockLiveIsCustom = false;
+      profile.updatedAt = Date.now();
+      return recomputeDeadlockProfile(profile, install.clientVersion);
+    },
+    async installDeadlockGameBananaMod(
+      id: number,
+      fileId: number,
+      section: GameBananaSection = "mod",
+    ): Promise<DeadlockModInstallOutcome> {
+      refuseIfDeadlockRunningInPreview();
+      const { install, profile } = requireActiveDeadlockProfile();
+      const listing = previewGameBananaListing(id, section);
+      const variants = await api.gameBananaDownloadVariants(id, section);
+      const pickedVariant = variants.find((v) => v.id === fileId);
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      if (!listing || !pickedVariant) {
+        throw notInPreview(`Installing Deadlock mod ${id}`);
+      }
+      if (
+        !profile.mods.some(
+          (m) =>
+            m.source.kind === "gameBanana" &&
+            m.source.id === id &&
+            m.source.section === section &&
+            m.source.fileId === fileId,
+        )
+      ) {
+        const label =
+          variants.length > 1 && pickedVariant.description
+            ? `${listing.name} — ${pickedVariant.description}`
+            : listing.name;
+        profile.mods = [
+          ...profile.mods,
+          {
+            id: `dl-gb-${id}-${fileId}`,
+            name: label,
+            author: listing.author,
+            version: "1.0",
+            builtForClient: install.clientVersion ?? null,
+            source: {
+              kind: "gameBanana",
+              id,
+              section,
+              fileId,
+              fileName: pickedVariant.fileName,
+              pageUrl: listing.url,
+              author: listing.author,
+              version: "1.0",
+            },
+            enabled: true,
+            blobSha256: `gb-${id}-${fileId}`,
+            bytes: pickedVariant.sizeBytes ?? 2_100_000,
+            filesCount: 16,
+            originalName: `${pickedVariant.fileName.replace(/\.[^.]+$/, "")}.vpk`,
+            installedAt: Math.floor(Date.now() / 1000),
+            slot: null,
+            pakName: null,
+            clientMismatch: false,
+            conflictCount: 0,
+          },
+        ];
+        profile.addonsEnabled = true;
+      }
+      return {
+        kind: "installed",
+        detail: recomputeDeadlockProfile(profile, install.clientVersion),
+      };
+    },
+    async importDeadlockModDialog(): Promise<DeadlockModInstallOutcome | null> {
+      refuseIfDeadlockRunningInPreview();
+      const { install, profile } = requireActiveDeadlockProfile();
+      const id = `dl-local-${profile.mods.length + 1}`;
+      profile.mods = [
+        ...profile.mods,
+        {
+          id,
+          name: `Custom Addon ${profile.mods.length + 1}`,
+          author: null,
+          version: null,
+          builtForClient: install.clientVersion ?? null,
+          source: { kind: "local", fileName: `custom-addon-${profile.mods.length + 1}.vpk` },
+          enabled: true,
+          blobSha256: id,
+          bytes: 840_000,
+          filesCount: 9,
+          originalName: `custom-addon-${profile.mods.length + 1}.vpk`,
+          installedAt: Math.floor(Date.now() / 1000),
+          slot: null,
+          pakName: null,
+          clientMismatch: false,
+          conflictCount: 0,
+        },
+      ];
+      profile.addonsEnabled = true;
+      return {
+        kind: "installed",
+        detail: recomputeDeadlockProfile(profile, install.clientVersion),
+      };
+    },
+    async confirmDeadlockStagedMod() {
+      const { install, profile } = requireActiveDeadlockProfile();
+      return recomputeDeadlockProfile(profile, install.clientVersion);
+    },
+    async cancelDeadlockStagedMod() {},
+    async setDeadlockModEnabled(modId: string, enabled: boolean) {
+      refuseIfDeadlockRunningInPreview();
+      const { install, profile } = requireActiveDeadlockProfile();
+      profile.mods = profile.mods.map((m) => (m.id === modId ? { ...m, enabled } : m));
+      profile.addonsEnabled = profile.mods.some((m) => m.enabled);
+      return recomputeDeadlockProfile(profile, install.clientVersion);
+    },
+    async reorderDeadlockMods(modIds: string[]) {
+      refuseIfDeadlockRunningInPreview();
+      const { install, profile } = requireActiveDeadlockProfile();
+      const byId = new Map(profile.mods.map((m) => [m.id, m]));
+      const reordered = modIds
+        .map((id) => byId.get(id))
+        .filter((m): m is DeadlockModView => m !== undefined);
+      const rest = profile.mods.filter((m) => !modIds.includes(m.id));
+      profile.mods = [...reordered, ...rest];
+      return recomputeDeadlockProfile(profile, install.clientVersion);
+    },
+    async removeDeadlockMod(modId: string) {
+      refuseIfDeadlockRunningInPreview();
+      const { install, profile } = requireActiveDeadlockProfile();
+      profile.mods = profile.mods.filter((m) => m.id !== modId);
+      profile.addonsEnabled = profile.mods.some((m) => m.enabled);
+      return recomputeDeadlockProfile(profile, install.clientVersion);
+    },
+    async getDeadlockLaunchSyncStatus() {
+      const { profile } = requireActiveDeadlockProfile();
+      return {
+        profileOptions: profile.launchOptions,
+        steamOptions: deadlockSteamLaunchOptions,
+        inSync:
+          deadlockSteamLaunchOptions !== null &&
+          profile.launchOptions === deadlockSteamLaunchOptions,
+        steamRunning: false,
+      };
+    },
+    async setDeadlockLaunchOptions(options: string, writeSteam: boolean) {
+      const { profile } = requireActiveDeadlockProfile();
+      const cleaned = Array.from(options)
+        .filter((ch) => ch.charCodeAt(0) >= 32)
+        .join("")
+        .replace(/\s+(-autoconfig|-default|\+quit)(?=\s|$)/gi, "")
+        .trim();
+      profile.launchOptions = cleaned;
+      if (writeSteam) {
+        deadlockSteamLaunchOptions = cleaned;
+      }
+      return {
+        launchOptions: cleaned,
+        steamWrite: writeSteam ? ("written" as const) : ("not_requested" as const),
+      };
+    },
+    async adoptDeadlockSteamLaunchOptions() {
+      const { profile } = requireActiveDeadlockProfile();
+      const adopted = deadlockSteamLaunchOptions ?? "";
+      profile.launchOptions = adopted;
+      return {
+        launchOptions: adopted,
+        steamWrite: "written" as const,
+      };
+    },
+    async getDeadlockCfgFiles() {
+      const { profile } = requireActiveDeadlockProfile();
+      return profile.cfgFiles.map((f) => ({ ...f }));
+    },
+    async saveDeadlockCfgFile(path: string, text: string) {
+      refuseIfDeadlockRunningInPreview();
+      const { profile } = requireActiveDeadlockProfile();
+      const problem = validateDeadlockCfgPath(path);
+      if (problem) throw new BridgeError(problem, "Io");
+      const existing = profile.cfgFiles.findIndex((f) => f.path === path);
+      if (existing >= 0) {
+        profile.cfgFiles = profile.cfgFiles.map((f, i) => (i === existing ? { ...f, text } : f));
+      } else {
+        profile.cfgFiles = [...profile.cfgFiles, { path, text, readOnly: false }].sort((a, b) =>
+          a.path.localeCompare(b.path),
+        );
+      }
+      return profile.cfgFiles.map((f) => ({ ...f }));
+    },
+    async deleteDeadlockCfgFile(path: string) {
+      refuseIfDeadlockRunningInPreview();
+      const { profile } = requireActiveDeadlockProfile();
+      profile.cfgFiles = profile.cfgFiles.filter((f) => f.path !== path);
+      return profile.cfgFiles.map((f) => ({ ...f }));
+    },
 
     // --- library ------------------------------------------------------------
     async getProfileLibrary() {
@@ -615,7 +1363,11 @@ export function createPreviewApi(state: PreviewState): Api {
       throw new BridgeError("Uninstall is not available in the browser preview.", "PreviewOnly");
     },
     async getAppSettings() {
-      return { preferences: { ...appPreferences }, dataDirectory: "/home/user/.local/share/execs" };
+      return {
+        preferences: { ...appPreferences },
+        dataDirectory: "/home/user/.local/share/execs",
+        activeGame,
+      };
     },
     async getStorageUsage() {
       const groups = [
@@ -725,7 +1477,19 @@ export function createPreviewApi(state: PreviewState): Api {
         );
       }
       appPreferences = { ...preferences };
-      return { preferences: { ...appPreferences }, dataDirectory: "/home/user/.local/share/execs" };
+      return {
+        preferences: { ...appPreferences },
+        dataDirectory: "/home/user/.local/share/execs",
+        activeGame,
+      };
+    },
+    async setActiveGame(game: GameId) {
+      activeGame = game;
+      return {
+        preferences: { ...appPreferences },
+        dataDirectory: "/home/user/.local/share/execs",
+        activeGame,
+      };
     },
     async absorbOwned() {
       if (hudOwnershipPending)
@@ -1463,10 +2227,15 @@ export function createPreviewApi(state: PreviewState): Api {
       includeMature = false,
       _refresh = false,
       section: GameBananaSection = "mod",
+      game: GameId = "tf2",
     ) {
       const needle = query.trim().toLowerCase();
       const records =
-        section === "sound" ? PREVIEW_GAMEBANANA_SOUND_RECORDS : PREVIEW_GAMEBANANA_RECORDS;
+        game === "deadlock"
+          ? PREVIEW_DEADLOCK_RECORDS
+          : section === "sound"
+            ? PREVIEW_GAMEBANANA_SOUND_RECORDS
+            : PREVIEW_GAMEBANANA_RECORDS;
       const matching = records.filter((record) => {
         const hitsQuery = needle === "" || record.name.toLowerCase().includes(needle);
         return (
@@ -1496,7 +2265,12 @@ export function createPreviewApi(state: PreviewState): Api {
         cache: { source: "network" as const, freshForMs: 10 * 60_000 },
       };
     },
-    async gameBananaModCategories(_refresh = false, section: GameBananaSection = "mod") {
+    async gameBananaModCategories(
+      _refresh = false,
+      section: GameBananaSection = "mod",
+      game: GameId = "tf2",
+    ) {
+      if (game === "deadlock") return PREVIEW_DEADLOCK_CATEGORIES;
       return section === "sound"
         ? PREVIEW_GAMEBANANA_SOUND_CATEGORIES
         : PREVIEW_GAMEBANANA_CATEGORIES;
@@ -1570,6 +2344,50 @@ export function createPreviewApi(state: PreviewState): Api {
           supported: true,
           splitPart: false,
         });
+      }
+      if (id === 900_001) {
+        return [
+          {
+            id: 9_000_011,
+            fileName: "hud--.zip",
+            description: "Main HUD",
+            sizeBytes: 3_420_000,
+            addedAt: listing.addedAt,
+            supported: true,
+            splitPart: false,
+          },
+          {
+            id: 9_000_012,
+            fileName: "hud--optional-font.rar",
+            description: "Minimal font addon",
+            sizeBytes: 640_000,
+            addedAt: listing.addedAt,
+            supported: true,
+            splitPart: false,
+          },
+        ];
+      }
+      if (id === 900_003) {
+        return [
+          {
+            id: 9_000_031,
+            fileName: "shadow-haze-blue.rar",
+            description: "Blue skin",
+            sizeBytes: 18_150_000,
+            addedAt: listing.addedAt,
+            supported: true,
+            splitPart: false,
+          },
+          {
+            id: 9_000_032,
+            fileName: "shadow-haze-voicelines.rar",
+            description: "VOICELINES",
+            sizeBytes: 8_680_000,
+            addedAt: listing.addedAt,
+            supported: true,
+            splitPart: false,
+          },
+        ];
       }
       return files;
     },

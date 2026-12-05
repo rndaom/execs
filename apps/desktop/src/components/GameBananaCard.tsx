@@ -1,6 +1,7 @@
 import { ArrowClockwise, ArrowSquareOut, Check, Image } from "@phosphor-icons/react";
 import { useState } from "react";
 import type { GameBananaMod } from "../lib/bridge";
+import type { GameId } from "../lib/game";
 import { gameBananaSoundSlot } from "../lib/gamebanana-browser-ui";
 import { GAMEBANANA_MAP_NOTE, GAMEBANANA_MAPS_CATEGORY } from "../lib/mods-ui";
 import { Spinner } from "./ui/Spinner";
@@ -20,6 +21,7 @@ export type GameBananaInstallState =
  */
 export function GameBananaCard({
   mod,
+  game = "tf2",
   meta,
   installed,
   locked,
@@ -32,6 +34,7 @@ export function GameBananaCard({
   onManage,
 }: {
   mod: GameBananaMod;
+  game?: GameId;
   meta: string;
   installed: boolean;
   locked: boolean;
@@ -55,9 +58,9 @@ export function GameBananaCard({
   const working = installing || loading;
   // Hit and kill sounds are chosen in Sounds; preparing them writes nothing to
   // TF2, so a running game does not block it.
-  const soundSlot = gameBananaSoundSlot(mod);
+  const soundSlot = game === "deadlock" ? null : gameBananaSoundSlot(mod);
   // A HUD listing installs as the profile's one HUD, not as a custom pack.
-  const hud = mod.route === "hud";
+  const hud = game === "deadlock" ? false : mod.route === "hud";
   const installLabel = installing
     ? soundSlot
       ? "Preparing…"
@@ -69,7 +72,9 @@ export function GameBananaCard({
         : soundSlot
           ? "Use in Sounds"
           : running
-            ? "Close TF2 to install"
+            ? game === "deadlock"
+              ? "Close Deadlock to install"
+              : "Close TF2 to install"
             : hud
               ? "Install HUD"
               : "Install";
@@ -168,6 +173,29 @@ export function GameBananaCard({
           >
             Open HUD
           </button>
+        ) : installed && game === "deadlock" ? (
+          <div className="ml-auto flex items-center gap-1">
+            <button
+              type="button"
+              data-testid={`mods-gb-files-${mod.id}`}
+              className={`btn ${failed ? "btn-primary" : "btn-quiet"} gap-1.5`}
+              aria-label={failed ? `Retry ${mod.name}` : `Browse files for ${mod.name}`}
+              aria-describedby={failed ? failureId : undefined}
+              disabled={working || locked}
+              onClick={onInstall}
+            >
+              {failed ? <ArrowClockwise size={15} /> : null}
+              {working ? installLabel : failed ? "Retry" : "Files…"}
+            </button>
+            <button
+              type="button"
+              data-testid={`mods-gb-manage-${mod.id}`}
+              className="btn btn-ghost"
+              onClick={onManage}
+            >
+              Manage
+            </button>
+          </div>
         ) : installed ? (
           <button
             type="button"

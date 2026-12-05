@@ -16,23 +16,11 @@ use crate::profile::{load_library_from, load_manifest, profiles_dir, ProfileErro
 use crate::vdf::{parse_vdf, serialize_vdf, VdfMap, VdfValue};
 
 const TF2_APP: &str = "440";
+pub const DEADLOCK_APP: &str = "1422450";
 const STEAM_ID64_BASE: u64 = 76561197960265728;
 const RECOMMENDED_LAUNCH_OPTIONS: &str = "-novid -nojoy -nosteamcontroller -nohltv -particles 1";
 const MAX_LOCALCONFIG_BYTES: usize = 16 * 1024 * 1024;
 const MAX_LOGINUSERS_BYTES: usize = 1024 * 1024;
-
-const LAUNCH_OPTIONS_PATH: &[&str] = &[
-    "UserLocalConfigStore",
-    "Software",
-    "Valve",
-    "Steam",
-    "apps",
-    "440",
-    "LaunchOptions",
-];
-
-const LAUNCH_OPTIONS_PATH_FROM_STORE: &[&str] =
-    &["Software", "Valve", "Steam", "apps", "440", "LaunchOptions"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SteamAccount {
@@ -71,12 +59,62 @@ pub fn read_launch_options_from(steam_roots: &[PathBuf]) -> String {
 /// Steam's saved TF2 launch options, or `None` when no account has a readable
 /// `localconfig.vdf`. An account without TF2 options reads as empty.
 fn read_steam_launch_options_from(steam_roots: &[PathBuf]) -> Option<String> {
-    let account = pick_steam_account_from(steam_roots)?;
+    read_steam_launch_options_for_app_from(TF2_APP, steam_roots)
+}
+
+/// Steam's saved launch options for any app id (`"440"`, `"1422450"`, etc.),
+/// or `None` when no account has a readable `localconfig.vdf`.
+pub fn read_steam_launch_options_for_app_from(
+    app_id: &str,
+    steam_roots: &[PathBuf],
+) -> Option<String> {
+    let account = pick_steam_account_for_app_from(steam_roots, app_id)?;
     let text = read_small_text_bounded(&account.localconfig(), MAX_LOCALCONFIG_BYTES).ok()?;
     let vdf = parse_vdf(&text).ok()?;
-    Some(sanitize_launch_options(
-        &launch_options_from_localconfig(&vdf).unwrap_or_default(),
-    ))
+    let raw = launch_options_from_localconfig_for_app(&vdf, app_id).unwrap_or_default();
+    Some(sanitize_launch_options_for_app(app_id, &raw))
+}
+
+pub fn write_steam_launch_options_for_app_from<I, S>(
+    app_id: &str,
+    steam_roots: &[PathBuf],
+    options: &str,
+    process_names: I,
+) -> Result<LaunchWriteResult, ProfileError>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let steam_running = steam_running_among(process_names);
+    if steam_running {
+        return Ok(LaunchWriteResult {
+            written: false,
+            reason: LaunchWriteReason::SteamOpen,
+        });
+    }
+    let Some(account) = pick_steam_account_for_app_from(steam_roots, app_id) else {
+        return Ok(LaunchWriteResult {
+            written: false,
+            reason: LaunchWriteReason::NoAccount,
+        });
+    };
+    let sanitized = sanitize_launch_options_for_app(app_id, options);
+    let prepared = prepare_localconfig_update_for_app(account, app_id, &sanitized)?;
+    backup_localconfig_once(
+        &prepared.account.steam_root,
+        &prepared.path,
+        prepared.original.as_bytes(),
+    )?;
+    write_atomic_within(
+        &prepared.account.steam_root,
+        &prepared.path,
+        prepared.serialized.as_bytes(),
+    )
+    .map_err(|err| ProfileError::Io(err.to_string()))?;
+    Ok(LaunchWriteResult {
+        written: true,
+        reason: LaunchWriteReason::Written,
+    })
 }
 
 /// Official mastercomfig recommended set. Same on Windows and Linux (no `gamemoderun`).
@@ -197,6 +235,14 @@ fn prepare_localconfig_update(
     account: SteamAccount,
     options: &str,
 ) -> Result<PreparedLocalconfigUpdate, ProfileError> {
+    prepare_localconfig_update_for_app(account, TF2_APP, &sanitize_launch_options(options))
+}
+
+fn prepare_localconfig_update_for_app(
+    account: SteamAccount,
+    app_id: &str,
+    options: &str,
+) -> Result<PreparedLocalconfigUpdate, ProfileError> {
     let path = account.localconfig();
     validate_existing_file_within(&account.steam_root, &path)?;
     let original = read_small_text_bounded(&path, MAX_LOCALCONFIG_BYTES)
@@ -207,7 +253,7 @@ fn prepare_localconfig_update(
             "Refusing to rewrite localconfig.vdf: its Steam settings root is missing.".into(),
         ));
     }
-    set_launch_options_in_vdf(&mut vdf, &sanitize_launch_options(options));
+    set_launch_options_in_vdf_for_app(&mut vdf, app_id, options);
     let serialized = serialize_vdf(&vdf);
     // We re-emit the whole file through our own writer, so anything our parser
     // does not model would be silently corrupted. Read our own output back and
@@ -590,20 +636,37 @@ fn ensure_library_usable(profiles_dir: &Path, tf2_root: &Path) -> Result<(), Pro
     Ok(())
 }
 
-fn set_launch_options_in_vdf(vdf: &mut VdfMap, options: &str) {
+fn set_launch_options_in_vdf_for_app(vdf: &mut VdfMap, app_id: &str, options: &str) {
+    let full_path = [
+        "UserLocalConfigStore",
+        "Software",
+        "Valve",
+        "Steam",
+        "apps",
+        app_id,
+        "LaunchOptions",
+    ];
+    let store_path = [
+        "Software",
+        "Valve",
+        "Steam",
+        "apps",
+        app_id,
+        "LaunchOptions",
+    ];
     if vdf
         .get("UserLocalConfigStore")
         .and_then(VdfValue::as_obj)
         .is_some()
     {
-        vdf.set_path(LAUNCH_OPTIONS_PATH, options);
+        vdf.set_path(&full_path, options);
         return;
     }
     if vdf.get("Software").and_then(VdfValue::as_obj).is_some() {
-        vdf.set_path(LAUNCH_OPTIONS_PATH_FROM_STORE, options);
+        vdf.set_path(&store_path, options);
         return;
     }
-    vdf.set_path(LAUNCH_OPTIONS_PATH, options);
+    vdf.set_path(&full_path, options);
 }
 
 pub fn find_cloud_config() -> Option<PathBuf> {
@@ -642,6 +705,13 @@ fn cloud_parent_is_safe(account: &SteamAccount) -> bool {
 }
 
 pub fn pick_steam_account_from(steam_roots: &[PathBuf]) -> Option<SteamAccount> {
+    pick_steam_account_for_app_from(steam_roots, TF2_APP)
+}
+
+pub fn pick_steam_account_for_app_from(
+    steam_roots: &[PathBuf],
+    app_id: &str,
+) -> Option<SteamAccount> {
     let mut candidates = Vec::new();
     for steam_root in steam_roots {
         let userdata = steam_root.join("userdata");
@@ -691,13 +761,13 @@ pub fn pick_steam_account_from(steam_roots: &[PathBuf]) -> Option<SteamAccount> 
     }
 
     // `MostRecent` describes the account Steam actually selected. Consult it
-    // before the TF2-directory heuristic: a newly logged-in account may not
-    // have created userdata/<id>/440 yet, while an older account has.
+    // before the app-directory heuristic: a newly logged-in account may not
+    // have created userdata/<id>/<app> yet, while an older account has.
     if let Some(preferred) = prefer_most_recent(steam_roots, &candidates) {
         return Some(preferred);
     }
 
-    let with_440: Vec<SteamAccount> = candidates
+    let with_app: Vec<SteamAccount> = candidates
         .iter()
         .filter(|account| {
             validate_dir_within(
@@ -706,21 +776,21 @@ pub fn pick_steam_account_from(steam_roots: &[PathBuf]) -> Option<SteamAccount> 
                     .steam_root
                     .join("userdata")
                     .join(&account.account_id)
-                    .join(TF2_APP),
+                    .join(app_id),
             )
             .is_ok()
         })
         .cloned()
         .collect();
 
-    let pool = if with_440.is_empty() {
+    let pool = if with_app.is_empty() {
         &candidates
     } else {
-        &with_440
+        &with_app
     };
 
     pool.iter()
-        .filter(|account| localconfig_mentions_440(&account.localconfig()))
+        .filter(|account| localconfig_mentions_app(&account.localconfig(), app_id))
         .max_by_key(|account| localconfig_mtime(&account.localconfig()))
         .cloned()
         .or_else(|| {
@@ -736,22 +806,37 @@ pub fn pick_steam_account_from(steam_roots: &[PathBuf]) -> Option<SteamAccount> 
 /// and including `%command%` is kept exactly as written, and only the TF2
 /// arguments after it are checked. Dropping `%command%` while keeping its
 /// wrapper would turn the wrapper into TF2 arguments and break the launch.
+/// Remove destructive launch flags that a Deadlock profile should not persist,
+/// preserving `%command%` Steam wrappers verbatim.
+pub fn sanitize_deadlock_launch_options(raw: &str) -> String {
+    let cleaned: String = raw.chars().filter(|ch| !ch.is_control()).collect();
+    rebuild_launch_options_for_app(&cleaned, true, true)
+}
+
+fn sanitize_launch_options_for_app(app_id: &str, raw: &str) -> String {
+    if app_id == DEADLOCK_APP {
+        sanitize_deadlock_launch_options(raw)
+    } else {
+        sanitize_launch_options(raw)
+    }
+}
+
 pub fn sanitize_launch_options(raw: &str) -> String {
-    rebuild_launch_options(raw, true)
+    rebuild_launch_options_for_app(raw, true, false)
 }
 
 /// The same layout `sanitize_launch_options` produces, without removing
 /// anything, so a caller can tell whether sanitizing would change a string.
 fn normalize_launch_options(raw: &str) -> String {
-    rebuild_launch_options(raw, false)
+    rebuild_launch_options_for_app(raw, false, false)
 }
 
-fn rebuild_launch_options(raw: &str, drop_forbidden: bool) -> String {
+fn rebuild_launch_options_for_app(raw: &str, drop_forbidden: bool, is_deadlock: bool) -> String {
     let (wrapper, arguments) = split_steam_wrapper(raw.trim());
     let arguments = split_launch_commands(arguments)
         .into_iter()
         .filter_map(|command| {
-            let sanitized = sanitize_launch_command(&command, drop_forbidden);
+            let sanitized = sanitize_launch_command(&command, drop_forbidden, is_deadlock);
             (!sanitized.is_empty()).then_some(sanitized)
         })
         .collect::<Vec<_>>()
@@ -801,7 +886,7 @@ fn split_steam_wrapper(raw: &str) -> (Option<&str>, &str) {
 
 const STEAM_COMMAND_TOKEN: &str = "%command%";
 
-fn sanitize_launch_command(raw: &str, drop_forbidden: bool) -> String {
+fn sanitize_launch_command(raw: &str, drop_forbidden: bool, is_deadlock: bool) -> String {
     let tokens = tokenize_launch_options(raw);
     if !drop_forbidden {
         return tokens
@@ -814,7 +899,7 @@ fn sanitize_launch_command(raw: &str, drop_forbidden: bool) -> String {
     let mut i = 0;
     while i < tokens.len() {
         let normalized = normalized_launch_token(&tokens[i].value);
-        if normalized == "-dxlevel" || normalized.starts_with("-dxlevel") {
+        if !is_deadlock && (normalized == "-dxlevel" || normalized.starts_with("-dxlevel")) {
             if normalized == "-dxlevel"
                 && i + 1 < tokens.len()
                 && !normalized_launch_token(&tokens[i + 1].value).starts_with('-')
@@ -826,16 +911,23 @@ fn sanitize_launch_command(raw: &str, drop_forbidden: bool) -> String {
             i += 1;
             continue;
         }
-        if launch_token_is_forbidden(&normalized) {
+        let is_forbidden = |tok: &str| {
+            if is_deadlock {
+                deadlock_token_is_forbidden(tok)
+            } else {
+                launch_token_is_forbidden(tok)
+            }
+        };
+        if is_forbidden(&normalized) {
             i += 1;
             continue;
         }
         // A quoted shell fragment can contain multiple effective words. Drop
         // the whole fragment if any one is forbidden; leaving `bash -c` behind
-        // is safer than persisting a hidden destructive TF2 option.
+        // is safer than persisting a hidden destructive option.
         if normalized
             .split(|ch: char| ch.is_whitespace() || ch == ';')
-            .any(launch_token_is_forbidden)
+            .any(is_forbidden)
         {
             i += 1;
             continue;
@@ -963,6 +1055,10 @@ fn launch_token_is_forbidden(token: &str) -> bool {
         || token.contains(STEAM_COMMAND_TOKEN)
 }
 
+fn deadlock_token_is_forbidden(token: &str) -> bool {
+    matches!(token, "-autoconfig" | "-default" | "+quit") || token.contains(STEAM_COMMAND_TOKEN)
+}
+
 fn prefer_most_recent(steam_roots: &[PathBuf], pool: &[SteamAccount]) -> Option<SteamAccount> {
     for steam_root in steam_roots {
         let loginusers = steam_root.join("config").join("loginusers.vdf");
@@ -1011,35 +1107,39 @@ fn steamid64_to_account(id: &str) -> Option<String> {
     n.checked_sub(STEAM_ID64_BASE).map(|id| id.to_string())
 }
 
-fn launch_options_from_localconfig(vdf: &VdfMap) -> Option<String> {
+fn launch_options_from_localconfig_for_app(vdf: &VdfMap, app_id: &str) -> Option<String> {
     let store = vdf
         .get("UserLocalConfigStore")
         .and_then(VdfValue::as_obj)
         .unwrap_or(vdf);
     let apps = vdf_get_obj(store, &["Software", "Valve", "Steam", "apps"])?;
-    let app = apps.get(TF2_APP)?.as_obj()?;
+    let app = apps.get(app_id)?.as_obj()?;
     app.get("LaunchOptions")
         .and_then(VdfValue::as_str)
         .map(str::to_string)
 }
 
-fn localconfig_mentions_440(path: &Path) -> bool {
+fn launch_options_from_localconfig(vdf: &VdfMap) -> Option<String> {
+    launch_options_from_localconfig_for_app(vdf, TF2_APP)
+}
+
+fn localconfig_mentions_app(path: &Path, app_id: &str) -> bool {
     let Ok(text) = read_small_text_bounded(path, MAX_LOCALCONFIG_BYTES) else {
         return false;
     };
     let Ok(vdf) = parse_vdf(&text) else {
         return false;
     };
-    launch_options_from_localconfig(&vdf).is_some() || vdf_has_app_440(&vdf)
+    launch_options_from_localconfig_for_app(&vdf, app_id).is_some() || vdf_has_app(&vdf, app_id)
 }
 
-fn vdf_has_app_440(vdf: &VdfMap) -> bool {
+fn vdf_has_app(vdf: &VdfMap, app_id: &str) -> bool {
     let store = vdf
         .get("UserLocalConfigStore")
         .and_then(VdfValue::as_obj)
         .unwrap_or(vdf);
     vdf_get_obj(store, &["Software", "Valve", "Steam", "apps"])
-        .and_then(|apps| apps.get(TF2_APP))
+        .and_then(|apps| apps.get(app_id))
         .is_some()
 }
 
@@ -2113,6 +2213,45 @@ mod tests {
             load_manifest(&profiles, &id).unwrap().launch_options,
             "-novid"
         );
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn deadlock_app_launch_options_round_trip_without_touching_tf2() {
+        let dir = crate::test_temp_dir();
+        let steam = dir.join("Steam");
+        write_account(&steam, "111", "-novid -nojoy");
+        let roots = [steam.clone()];
+
+        assert_eq!(
+            sanitize_deadlock_launch_options("gamemoderun %command% -novid -autoconfig +quit -dev"),
+            "gamemoderun %command% -novid -dev"
+        );
+
+        let steam_res = write_steam_launch_options_for_app_from(
+            DEADLOCK_APP,
+            &roots,
+            "-console -vulkan",
+            ["steam.exe", "steam"],
+        )
+        .unwrap();
+        assert!(!steam_res.written);
+        assert_eq!(steam_res.reason, LaunchWriteReason::SteamOpen);
+
+        let res = write_steam_launch_options_for_app_from(
+            DEADLOCK_APP,
+            &roots,
+            "mangohud %command% -novid -autoconfig +citadel_hud_visible 1",
+            Vec::<String>::new(),
+        )
+        .unwrap();
+        assert!(res.written);
+        assert_eq!(
+            read_steam_launch_options_for_app_from(DEADLOCK_APP, &roots).as_deref(),
+            Some("mangohud %command% -novid +citadel_hud_visible 1")
+        );
+        // App 440 stays untouched.
+        assert_eq!(read_launch_options_from(&roots), "-novid -nojoy");
         cleanup(&dir);
     }
 }

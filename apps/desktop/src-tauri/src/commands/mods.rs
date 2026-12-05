@@ -132,7 +132,9 @@ pub async fn check_mod_updates() -> Result<Vec<ModUpdateStatus>, CommandError> {
 /// bypasses a still-fresh native cache entry without changing the canonical
 /// request URL.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn search_gamebanana_mods(
+    game: Option<execs_core::GameId>,
     section: Option<String>,
     query: String,
     sort: String,
@@ -141,11 +143,13 @@ pub async fn search_gamebanana_mods(
     include_mature: Option<bool>,
     refresh: Option<bool>,
 ) -> Result<GameBananaPage, CommandError> {
+    let game_id = game.unwrap_or_default().gamebanana_game_id();
     let include_mature = include_mature.unwrap_or(false);
     let refresh = refresh.unwrap_or(false);
     let section = GameBananaSection::parse(section.as_deref())?;
     blocking(move || {
-        Ok(gamebanana::search_mods(
+        Ok(gamebanana::search_mods_for_game(
+            game_id,
             section,
             &query,
             &sort,
@@ -160,11 +164,20 @@ pub async fn search_gamebanana_mods(
 
 #[tauri::command]
 pub async fn gamebanana_mod_categories(
+    game: Option<execs_core::GameId>,
     section: Option<String>,
     refresh: Option<bool>,
 ) -> Result<Vec<GameBananaCategory>, CommandError> {
+    let game_id = game.unwrap_or_default().gamebanana_game_id();
     let section = GameBananaSection::parse(section.as_deref())?;
-    blocking(move || Ok(gamebanana::categories(section, refresh.unwrap_or(false))?)).await
+    blocking(move || {
+        Ok(gamebanana::categories_for_game(
+            game_id,
+            section,
+            refresh.unwrap_or(false),
+        )?)
+    })
+    .await
 }
 
 /// Show the author's file names and descriptions before a specific file is

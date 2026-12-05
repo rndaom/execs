@@ -1,0 +1,723 @@
+import { BookOpen, FolderOpen, GearSix, Package, Play, Plus } from "@phosphor-icons/react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AutosaveActivity } from "../hooks/useAutosave";
+import type { Api } from "../lib/api";
+import {
+  type DeadlockInstall,
+  type DeadlockLaunchSyncStatus,
+  type DeadlockLibrary,
+  type DeadlockModInstallOutcome,
+  type DeadlockProfileDetail,
+  type GameBananaSection,
+  invokeErrorMessage,
+  openExternal,
+} from "../lib/bridge";
+import {
+  DEADLOCK_TAB_GROUPS,
+  DEADLOCK_TAB_LABELS,
+  type DeadlockModsTask,
+  type DeadlockTab,
+  deadlockLaunchSyncWarning,
+} from "../lib/deadlock-ui";
+import { guideUrl } from "../lib/guide";
+import type { ModInstallResult } from "../lib/mods-ui";
+import { WorkspaceShell } from "../SettingsLayout";
+import { DeadlockFilesPane } from "./deadlock/DeadlockFilesPane";
+import { DeadlockLaunchPane } from "./deadlock/DeadlockLaunchPane";
+import { DeadlockModsPane, type DeadlockStagedPrompt } from "./deadlock/DeadlockModsPane";
+import { DeadlockProfileMenu } from "./deadlock/DeadlockProfileMenu";
+import { ReadyHeader } from "./ReadyPanel/ReadyHeader";
+import { Alert } from "./ui/Alert";
+import { OperationError } from "./ui/OperationError";
+import { Loading } from "./ui/Spinner";
+import { SaveAlertSlot, useToast } from "./ui/Toast";
+import type { TabIcon } from "./ui/tabIcons";
+
+const DEADLOCK_TAB_ICONS: Record<DeadlockTab, TabIcon> = {
+  mods: Package,
+  files: FolderOpen,
+  launch: Play,
+};
+
+/**
+ * The main Deadlock workspace once an install is confirmed: shared ReadyHeader,
+ * profile menu, unified WorkspaceShell sidebar (Mods / Files / Launch), and
+ * utility links matching the TF2 workspace.
+ */
+export function DeadlockWorkspace({
+  api,
+  install,
+  running,
+  busy,
+  error,
+  onDismissError,
+  gameSwitcher,
+  appSettingsOpen,
+  appSettingsContent,
+  appVersion = "",
+  initialTab = "mods",
+  initialModsTask = "browse",
+  onLaunch,
+  onChangeInstall,
+  onOpenAppSettings,
+  onCloseAppSettings,
+}: {
+  api: Api;
+  install: DeadlockInstall;
+  running: boolean;
+  busy: boolean;
+  error: string | null;
+  onDismissError: () => void;
+  gameSwitcher: ReactNode;
+  appSettingsOpen: boolean;
+  appSettingsContent?: ReactNode;
+  appVersion?: string;
+  initialTab?: DeadlockTab;
+  initialModsTask?: DeadlockModsTask;
+  onLaunch: () => void;
+  onChangeInstall: () => void;
+  onOpenAppSettings: () => void;
+  onCloseAppSettings: () => void;
+}) {
+  const toast = useToast();
+  const [tab, setTab] = useState<DeadlockTab>(initialTab);
+  const [modsTask, setModsTask] = useState<DeadlockModsTask>(initialModsTask);
+  const [library, setLibrary] = useState<DeadlockLibrary | null>(null);
+  const [detail, setDetail] = useState<DeadlockProfileDetail | null>(null);
+  const [launchSync, setLaunchSync] = useState<DeadlockLaunchSyncStatus | null>(null);
+  const [localBusy, setLocalBusy] = useState(false);
+  const [localError, setLocalError] = useState<string | null>(null);
+  const [profileMenuRequest, setProfileMenuRequest] = useState(0);
+  const [setupName, setSetupName] = useState("Main");
+  const [filesDirty, setFilesDirty] = useState(false);
+  const [launchDirty, setLaunchDirty] = useState(false);
+  const [stagedPrompt, setStagedPrompt] = useState<DeadlockStagedPrompt | null>(null);
+  const stagedResolverRef = useRef<
+    ((outcome: "installed" | "cancelled" | { failed: string }) => void) | null
+  >(null);
+
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
+
+  useEffect(() => {
+    setModsTask(initialModsTask);
+  }, [initialModsTask]);
+
+  const refreshState = useCallback(async () => {
+    try {
+      const [nextLib, nextDetail] = await Promise.all([
+        api.getDeadlockLibrary(),
+        api.getDeadlockProfileDetail(),
+      ]);
+      setLibrary(nextLib);
+      setDetail(nextDetail);
+      if (nextDetail) {
+        try {
+          setLaunchSync(await api.getDeadlockLaunchSyncStatus());
+        } catch {
+          setLaunchSync(null);
+        }
+      } else {
+        setLaunchSync(null);
+      }
+    } catch (err) {
+      setLocalError(invokeErrorMessage(err));
+    }
+  }, [api]);
+
+  useEffect(() => {
+    void install.path;
+    void refreshState();
+  }, [install.path, refreshState]);
+
+  useEffect(() => {
+    if (tab !== "launch" || !detail) return;
+    let cancelled = false;
+    void api
+      .getDeadlockLaunchSyncStatus()
+      .then((sync) => {
+        if (!cancelled) setLaunchSync(sync);
+      })
+      .catch(() => {
+        if (!cancelled) setLaunchSync(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [api, tab, detail]);
+
+  const changedTabs = useMemo(() => {
+    const next = new Set<DeadlockTab>();
+    if (filesDirty) next.add("files");
+    if (launchDirty) next.add("launch");
+    return next;
+  }, [filesDirty, launchDirty]);
+
+  const combinedBusy = busy || localBusy;
+  const combinedError = error ?? localError;
+
+  function clearErrors() {
+    onDismissError();
+    setLocalError(null);
+  }
+
+  function openTab(next: DeadlockTab) {
+    if (appSettingsOpen) onCloseAppSettings();
+    setTab(next);
+  }
+
+  async function runAction<T>(
+    fn: () => Promise<T>,
+    feedback?: { source: string; success?: string; failure?: string; quiet?: boolean },
+  ): Promise<T | null> {
+    setLocalError(null);
+    setLocalBusy(true);
+    if (feedback) toast.startSave(feedback.source);
+    try {
+      const result = await fn();
+      if (feedback) {
+        if (feedback.quiet) toast.noteQuietSave();
+        else toast.finishSave(feedback.success, feedback.source);
+      }
+      return result;
+    } catch (err) {
+      const message = invokeErrorMessage(err) || "Operation failed.";
+      setLocalError(message);
+      if (feedback) {
+        toast.failSave(message, feedback.failure ?? "Could not save", feedback.source);
+      }
+      return null;
+    } finally {
+      setLocalBusy(false);
+    }
+  }
+
+  async function handleCaptureProfile(name: string): Promise<boolean> {
+    const next = await runAction(() => api.captureDeadlockProfile(name), {
+      source: "deadlock:profile-capture",
+      success: "Profile saved",
+    });
+    if (!next) return false;
+    setLibrary(next);
+    await refreshState();
+    return true;
+  }
+
+  async function handleCreateProfile(name: string): Promise<boolean> {
+    const next = await runAction(() => api.createDeadlockProfile(name, true), {
+      source: "deadlock:profile-create",
+      success: "Profile created",
+    });
+    if (!next) return false;
+    setLibrary(next);
+    await refreshState();
+    return true;
+  }
+
+  async function handleSwitchProfile(id: string): Promise<void> {
+    const next = await runAction(() => api.switchDeadlockProfile(id), {
+      source: "deadlock:profile-switch",
+      success: "Profile switched",
+    });
+    if (next) setLibrary(next);
+    await refreshState();
+  }
+
+  async function handleRenameProfile(id: string, name: string): Promise<boolean> {
+    const next = await runAction(() => api.renameDeadlockProfile(id, name), {
+      source: "deadlock:profile-rename",
+      success: "Profile renamed",
+    });
+    if (!next) return false;
+    setLibrary(next);
+    await refreshState();
+    return true;
+  }
+
+  async function handleDeleteProfile(id: string): Promise<boolean> {
+    const next = await runAction(() => api.deleteDeadlockProfile(id), {
+      source: "deadlock:profile-delete",
+      success: "Profile deleted",
+    });
+    if (!next) return false;
+    setLibrary(next);
+    await refreshState();
+    return true;
+  }
+
+  async function handleAdoptLiveGameinfo() {
+    const next = await runAction(() => api.adoptDeadlockLiveGameinfo(), {
+      source: "deadlock:gameinfo-adopt",
+      success: "Adopted gameinfo.gi",
+    });
+    if (next) {
+      setDetail(next);
+      await refreshState();
+    }
+  }
+
+  async function handleResetGameinfoToStock() {
+    const next = await runAction(() => api.resetDeadlockProfileGameinfoToStock(), {
+      source: "deadlock:gameinfo-reset",
+      success: "Reset gameinfo.gi to stock",
+    });
+    if (next) {
+      setDetail(next);
+      await refreshState();
+    }
+  }
+
+  function waitForStagedPrompt(
+    outcome: Extract<DeadlockModInstallOutcome, { kind: "chooseVpks" }>,
+  ): Promise<"installed" | "cancelled" | { failed: string }> {
+    return new Promise((resolve) => {
+      stagedResolverRef.current = resolve;
+      setStagedPrompt({
+        stagingId: outcome.stagingId,
+        archiveName: outcome.archiveName,
+        displayName: outcome.displayName,
+        entries: outcome.entries,
+      });
+    });
+  }
+
+  async function handleConfirmStaged(selectedPaths: string[]) {
+    const prompt = stagedPrompt;
+    if (!prompt) return;
+    setLocalError(null);
+    setLocalBusy(true);
+    toast.startSave("deadlock:mod-install", "Installing selected mods…");
+    try {
+      const next = await api.confirmDeadlockStagedMod(prompt.stagingId, selectedPaths);
+      setDetail(next);
+      setStagedPrompt(null);
+      stagedResolverRef.current?.("installed");
+      stagedResolverRef.current = null;
+    } catch (err) {
+      const message = invokeErrorMessage(err);
+      setLocalError(message);
+      toast.failSave(message, "Could not install", "deadlock:mod-install");
+      setStagedPrompt(null);
+      stagedResolverRef.current?.({ failed: message });
+      stagedResolverRef.current = null;
+    } finally {
+      setLocalBusy(false);
+    }
+  }
+
+  async function handleCancelStaged() {
+    const prompt = stagedPrompt;
+    if (!prompt) return;
+    setStagedPrompt(null);
+    try {
+      await api.cancelDeadlockStagedMod(prompt.stagingId);
+    } catch {}
+    stagedResolverRef.current?.("cancelled");
+    stagedResolverRef.current = null;
+  }
+
+  async function handleImportMod() {
+    setLocalError(null);
+    setLocalBusy(true);
+    try {
+      const outcome = await api.importDeadlockModDialog();
+      if (!outcome) return;
+      if (outcome.kind === "installed") {
+        setDetail(outcome.detail);
+        await refreshState();
+        toast.finishSave("Mod imported", "deadlock:mod-import");
+        return;
+      }
+      setLocalBusy(false);
+      const picked = await waitForStagedPrompt(outcome);
+      if (picked === "installed") {
+        await refreshState();
+        toast.finishSave("Mod imported", "deadlock:mod-install");
+      }
+    } catch (err) {
+      const message = invokeErrorMessage(err);
+      setLocalError(message);
+      toast.failSave(message, "Could not import", "deadlock:mod-import");
+    } finally {
+      setLocalBusy(false);
+    }
+  }
+
+  async function handleInstallGameBananaMany(
+    id: number,
+    fileIds: number[],
+    section: GameBananaSection,
+  ): Promise<ModInstallResult> {
+    if (fileIds.length === 0) return true;
+    setLocalError(null);
+    setLocalBusy(true);
+    let installedCount = 0;
+    try {
+      for (let index = 0; index < fileIds.length; index += 1) {
+        toast.startSave(
+          "deadlock:mod-install",
+          fileIds.length > 1 ? `Installing ${index + 1} of ${fileIds.length}…` : "Installing mod…",
+        );
+        const outcome = await api.installDeadlockGameBananaMod(id, fileIds[index], section);
+        if (outcome.kind === "installed") {
+          setDetail(outcome.detail);
+          installedCount += 1;
+          continue;
+        }
+        toast.cancelSave("deadlock:mod-install");
+        setLocalBusy(false);
+        const picked = await waitForStagedPrompt(outcome);
+        setLocalBusy(true);
+        if (picked === "installed") {
+          installedCount += 1;
+        } else if (typeof picked === "object") {
+          if (installedCount > 0) await refreshState();
+          return picked;
+        }
+      }
+      if (installedCount > 0) {
+        await refreshState();
+        toast.finishSave(
+          installedCount > 1 ? `Installed ${installedCount} files` : "Mod installed",
+          "deadlock:mod-install",
+        );
+      } else {
+        toast.cancelSave("deadlock:mod-install");
+      }
+      return true;
+    } catch (err) {
+      const message = invokeErrorMessage(err);
+      setLocalError(message);
+      toast.failSave(message, "Could not install", "deadlock:mod-install");
+      if (installedCount > 0) await refreshState();
+      return { failed: message };
+    } finally {
+      setLocalBusy(false);
+    }
+  }
+
+  async function handleInstallGameBanana(
+    id: number,
+    fileId: number,
+    section: GameBananaSection,
+  ): Promise<ModInstallResult> {
+    return handleInstallGameBananaMany(id, [fileId], section);
+  }
+
+  async function handleToggleMod(modId: string, enabled: boolean) {
+    const next = await runAction(() => api.setDeadlockModEnabled(modId, enabled), {
+      source: "deadlock:mod-toggle",
+      success: enabled ? "Mod enabled" : "Mod disabled",
+    });
+    if (next) {
+      setDetail(next);
+      await refreshState();
+    }
+  }
+
+  async function handleReorderMods(modIds: string[]) {
+    const next = await runAction(() => api.reorderDeadlockMods(modIds), {
+      source: "deadlock:mod-reorder",
+      quiet: true,
+    });
+    if (next) setDetail(next);
+  }
+
+  async function handleRemoveMod(modId: string) {
+    const next = await runAction(() => api.removeDeadlockMod(modId), {
+      source: "deadlock:mod-remove",
+      success: "Mod removed",
+    });
+    if (next) {
+      setDetail(next);
+      await refreshState();
+    }
+  }
+
+  async function handleSaveLaunchOptions(options: string, writeSteam: boolean): Promise<boolean> {
+    const res = await runAction(() => api.setDeadlockLaunchOptions(options, writeSteam), {
+      source: "deadlock:launch-save",
+      success: writeSteam ? "Written to Steam" : undefined,
+      quiet: !writeSteam,
+    });
+    if (!res) return false;
+    setDetail((curr) => (curr ? { ...curr, launchOptions: res.launchOptions } : curr));
+    await refreshState();
+    return true;
+  }
+
+  async function handleAdoptSteamLaunchOptions(): Promise<boolean> {
+    const res = await runAction(() => api.adoptDeadlockSteamLaunchOptions(), {
+      source: "deadlock:launch-adopt",
+      success: "Adopted Steam options",
+    });
+    if (!res) return false;
+    setDetail((curr) => (curr ? { ...curr, launchOptions: res.launchOptions } : curr));
+    await refreshState();
+    return true;
+  }
+
+  async function handleSaveCfgFile(path: string, text: string): Promise<boolean> {
+    const nextFiles = await runAction(() => api.saveDeadlockCfgFile(path, text), {
+      source: "deadlock:cfg-save",
+      success: `Saved ${path}`,
+    });
+    if (!nextFiles) return false;
+    setDetail((curr) => (curr ? { ...curr, cfgFiles: nextFiles } : curr));
+    return true;
+  }
+
+  async function handleDeleteCfgFile(path: string): Promise<boolean> {
+    const nextFiles = await runAction(() => api.deleteDeadlockCfgFile(path), {
+      source: "deadlock:cfg-delete",
+      success: `Deleted ${path}`,
+    });
+    if (!nextFiles) return false;
+    setDetail((curr) => (curr ? { ...curr, cfgFiles: nextFiles } : curr));
+    return true;
+  }
+
+  const trimmedSetup = setupName.trim();
+  const canCreateFirst =
+    trimmedSetup.length > 0 && trimmedSetup.length <= 80 && !running && !combinedBusy;
+  const gameinfo = library?.gameinfo ?? null;
+
+  return (
+    <section
+      data-testid="deadlock-workspace"
+      className="flex min-h-0 w-full flex-1 flex-col overflow-hidden"
+    >
+      <ReadyHeader
+        path={install.path}
+        running={running}
+        launching={false}
+        disabled={combinedBusy}
+        blockedReason={combinedBusy ? "Wait for the current operation to finish." : undefined}
+        launchWarning={deadlockLaunchSyncWarning(launchSync)}
+        launchLabel="Launch Deadlock"
+        launchTestId="launch-deadlock"
+        copyPathTestId="deadlock-install-path-copy"
+        launchWarningTitle="Steam's launch options differ from this profile."
+        gameSwitcher={gameSwitcher}
+        onLaunch={onLaunch}
+        onCancelLaunch={() => undefined}
+        menu={
+          <DeadlockProfileMenu
+            library={library}
+            running={running}
+            busy={combinedBusy}
+            openRequest={profileMenuRequest}
+            onSwitch={handleSwitchProfile}
+            onCapture={handleCaptureProfile}
+            onCreate={handleCreateProfile}
+            onRename={handleRenameProfile}
+            onDelete={handleDeleteProfile}
+            onChangeInstall={onChangeInstall}
+          />
+        }
+      />
+
+      <SaveAlertSlot />
+      <OperationError message={combinedError} onDismiss={clearErrors} />
+
+      {library && detail ? (
+        <WorkspaceShell
+          tab={tab}
+          groups={DEADLOCK_TAB_GROUPS}
+          labels={DEADLOCK_TAB_LABELS}
+          icons={DEADLOCK_TAB_ICONS}
+          navLabel="Deadlock"
+          tabTestIdPrefix="deadlock-tab"
+          onTab={openTab}
+          scrollIdentity={`${install.path}:${detail.id}`}
+          page={appSettingsOpen ? "app" : null}
+          changed={changedTabs}
+          utility={
+            <>
+              <button
+                type="button"
+                data-testid="deadlock-guide-open"
+                className="settings-nav-item"
+                title={`Guide for ${appSettingsOpen ? "App settings" : DEADLOCK_TAB_LABELS[tab]}`}
+                onClick={() =>
+                  void openExternal(
+                    guideUrl(
+                      appSettingsOpen ? "app-settings" : "deadlock",
+                      appVersion,
+                      import.meta.env.DEV,
+                    ),
+                  ).catch(() => {})
+                }
+              >
+                <BookOpen size={16} aria-hidden="true" />
+                <span className="settings-nav-label">Guide</span>
+              </button>
+              <button
+                type="button"
+                data-testid="deadlock-app-settings"
+                data-active={appSettingsOpen ? "true" : "false"}
+                aria-current={appSettingsOpen ? "page" : undefined}
+                onClick={onOpenAppSettings}
+                className="settings-nav-item"
+              >
+                <GearSix size={16} aria-hidden="true" />
+                <span className="settings-nav-label">App settings</span>
+              </button>
+            </>
+          }
+        >
+          <div hidden={appSettingsOpen}>
+            <div hidden={tab !== "mods"}>
+              <DeadlockModsPane
+                api={api}
+                active={!appSettingsOpen && tab === "mods"}
+                install={install}
+                library={library}
+                detail={detail}
+                running={running}
+                busy={combinedBusy}
+                initialTask={modsTask}
+                stagedPrompt={stagedPrompt}
+                onConfirmStaged={handleConfirmStaged}
+                onCancelStaged={handleCancelStaged}
+                onImportMod={handleImportMod}
+                onToggleMod={handleToggleMod}
+                onReorderMods={handleReorderMods}
+                onRemoveMod={handleRemoveMod}
+                onInstallGameBanana={handleInstallGameBanana}
+                onInstallGameBananaMany={handleInstallGameBananaMany}
+                onAdoptLiveGameinfo={handleAdoptLiveGameinfo}
+                onResetGameinfoToStock={handleResetGameinfoToStock}
+                onChangeInstall={onChangeInstall}
+              />
+            </div>
+
+            <div hidden={tab !== "files"}>
+              <DeadlockFilesPane
+                detail={detail}
+                active={!appSettingsOpen && tab === "files"}
+                running={running}
+                busy={combinedBusy}
+                onSaveFile={handleSaveCfgFile}
+                onDeleteFile={handleDeleteCfgFile}
+                onDirtyChange={setFilesDirty}
+              />
+            </div>
+
+            <div hidden={tab !== "launch"}>
+              <AutosaveActivity.Provider value={!appSettingsOpen && tab === "launch"}>
+                <DeadlockLaunchPane
+                  detail={detail}
+                  active={!appSettingsOpen && tab === "launch"}
+                  launchSync={launchSync}
+                  running={running}
+                  busy={combinedBusy}
+                  onSaveLaunchOptions={handleSaveLaunchOptions}
+                  onAdoptSteamLaunchOptions={handleAdoptSteamLaunchOptions}
+                  onDirtyChange={setLaunchDirty}
+                />
+              </AutosaveActivity.Provider>
+            </div>
+          </div>
+
+          {appSettingsOpen ? appSettingsContent : null}
+        </WorkspaceShell>
+      ) : appSettingsOpen && appSettingsContent ? (
+        <div className="settings-scroll">
+          <div className="settings-content">{appSettingsContent}</div>
+        </div>
+      ) : (
+        <div className="flex flex-1 flex-col items-center justify-center p-6 text-center">
+          {!library ? (
+            <p className="t-meta" role="status">
+              <Loading>Loading profiles…</Loading>
+            </p>
+          ) : library.profiles.length > 0 ? (
+            <>
+              <p className="eyebrow">No active profile</p>
+              <h1 className="t-pane mt-3">Choose a profile</h1>
+              <p className="t-body mt-3 max-w-md text-ink-muted">
+                {running
+                  ? "Close Deadlock before switching to a saved profile."
+                  : "Switching profiles replaces your installed Deadlock addons and cfg files."}
+              </p>
+              <button
+                type="button"
+                onClick={() => setProfileMenuRequest((r) => r + 1)}
+                disabled={combinedBusy}
+                className="btn btn-primary mt-6"
+              >
+                Choose profile
+              </button>
+            </>
+          ) : (
+            <div className="flex w-full max-w-lg flex-col items-center">
+              <p className="eyebrow">Profile library</p>
+              <h1 className="t-pane mt-3">Save your first profile</h1>
+              <p className="t-body mt-2 max-w-md text-ink-muted">
+                {library.liveAddonCount} live addon VPK(s) found in game/citadel/addons.
+              </p>
+
+              {gameinfo?.pgiMismatch ? (
+                <Alert tone="warn" testId="deadlock-pgi-mismatch" className="mt-4 w-full text-left">
+                  <span>
+                    Deadlock updated gameinfo.gi (live PGIVersion{" "}
+                    <code className="font-mono text-ink">
+                      {gameinfo.livePgiVersion ?? "unknown"}
+                    </code>
+                    ).
+                  </span>
+                </Alert>
+              ) : null}
+
+              <div className="mt-5 flex w-full flex-wrap items-center justify-center gap-2">
+                <label className="sr-only" htmlFor="deadlock-first-profile-name">
+                  Profile name
+                </label>
+                <input
+                  id="deadlock-first-profile-name"
+                  data-testid="deadlock-first-profile-name"
+                  type="text"
+                  maxLength={80}
+                  disabled={running || combinedBusy}
+                  value={setupName}
+                  onChange={(event) => setSetupName(event.target.value)}
+                  className="input min-w-52 flex-1"
+                />
+                <button
+                  type="button"
+                  data-testid="deadlock-first-capture"
+                  disabled={!canCreateFirst}
+                  onClick={() => void handleCaptureProfile(trimmedSetup)}
+                  className="btn btn-primary"
+                >
+                  Save current setup
+                </button>
+                <button
+                  type="button"
+                  data-testid="deadlock-first-create-empty"
+                  disabled={!canCreateFirst}
+                  onClick={() => void handleCreateProfile(trimmedSetup)}
+                  className="btn btn-ghost"
+                >
+                  <Plus size={14} aria-hidden="true" />
+                  New empty profile
+                </button>
+              </div>
+              <button
+                type="button"
+                data-testid="deadlock-change-install"
+                onClick={onChangeInstall}
+                disabled={combinedBusy || running}
+                className="btn btn-quiet mt-4"
+              >
+                Change install
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}

@@ -11,10 +11,12 @@ pub mod comfig;
 pub mod content_index;
 pub mod crosshair;
 pub mod custom_folders;
+pub mod deadlock;
 pub mod disk_space;
 pub mod files_workspace;
 pub mod finder;
 pub mod first_run;
+pub mod game;
 pub mod game_resolution;
 pub mod hash;
 pub mod health;
@@ -95,11 +97,26 @@ pub use crosshair::{
     apply_crosshairs, extract_stock_crosshair_sprites, remove_crosshairs, stored_pack_crosshair,
     CrosshairAsset, CrosshairAssetFormat, StockCrosshairSprite,
 };
+pub use deadlock::{
+    adopt_deadlock_live_gameinfo, adopt_deadlock_steam_launch_options, capture_deadlock_profile,
+    create_deadlock_profile, deadlock_launch_sync_status, delete_deadlock_cfg_file,
+    delete_deadlock_profile, inspect_deadlock_mod_payload, install_deadlock_mod_bytes,
+    install_deadlock_staged_vpks, load_deadlock_library, load_deadlock_profile_detail,
+    read_deadlock_cfg_files, remove_deadlock_mod, rename_deadlock_profile, reorder_deadlock_mods,
+    reset_deadlock_profile_gameinfo_to_stock, save_deadlock_cfg_file, set_deadlock_launch_options,
+    set_deadlock_mod_enabled, switch_deadlock_profile, DeadlockArchiveVpkEntry, DeadlockCfgFile,
+    DeadlockLaunchSyncStatus, DeadlockLibrary, DeadlockModConflict, DeadlockModRecord,
+    DeadlockModSource, DeadlockModView, DeadlockProfileDetail, DeadlockProfileSummary,
+    DeadlockSetLaunchResult, DeadlockStagedVpk, GameInfoCheck, GameInfoMode,
+};
 pub use finder::{
-    discover_steam_roots, normalize_tf2_root, scan_tf2_installs, scan_tf2_installs_in, Tf2Install,
+    discover_steam_roots, normalize_deadlock_root, normalize_tf2_root,
+    read_deadlock_client_version, scan_deadlock_installs, scan_deadlock_installs_in,
+    scan_tf2_installs, scan_tf2_installs_in, DeadlockInstall, DeadlockRootError, Tf2Install,
     Tf2RootError,
 };
 pub use first_run::{classify_first_run, FirstRunClass, FirstRunKind};
+pub use game::GameId;
 pub use hitsound::{
     apply_hitsounds, clamp_boost_db, extract_stock_hitsounds, inspect_wav, prepare_hitsound_wav,
     prepare_hitsound_wav_boosted, preview_wav, remove_hitsounds, stored_hitsound, HitsoundChange,
@@ -129,8 +146,9 @@ pub use mods::{
     ModContent, ModRecord, ModSource, ParticleSource,
 };
 pub use process_lock::{
-    is_tf2_running, os_description, refuse_if_running, refuse_if_running_among, write_lock_status,
-    WriteLock, WriteLockError,
+    is_deadlock_running, is_game_running, is_tf2_running, os_description,
+    refuse_if_deadlock_running, refuse_if_game_running, refuse_if_running, refuse_if_running_among,
+    write_lock_status, write_lock_status_for, WriteLock, WriteLockError,
 };
 pub use profile::{
     init_library, load_library, load_manifest, profile_mutation_status_to, profiles_dir,
@@ -140,9 +158,11 @@ pub use profile::{
     ViewmodelRecord, ViewmodelSource, ViewmodelSourceFingerprint, VIEWMODEL_BUILD_RECIPE_SCHEMA,
 };
 pub use settings::{
-    execs_data_dir, remember_tf2_root, remember_tf2_root_to, remembered_tf2_root,
-    remembered_tf2_root_from, settings_file, try_execs_data_dir, unavailable_tf2_root,
-    unavailable_tf2_root_from, Settings,
+    active_game_from, execs_data_dir, remember_deadlock_root, remember_deadlock_root_to,
+    remember_tf2_root, remember_tf2_root_to, remembered_deadlock_root,
+    remembered_deadlock_root_from, remembered_tf2_root, remembered_tf2_root_from,
+    set_active_game_to, settings_file, try_execs_data_dir, unavailable_deadlock_root,
+    unavailable_deadlock_root_from, unavailable_tf2_root, unavailable_tf2_root_from, Settings,
 };
 pub use surface::{inventory_live_surface, CfgLayer, LiveInventory};
 pub use switch::{switch_profile, switch_profile_with_progress, SwitchProgress, SwitchStep};

@@ -5,8 +5,14 @@ User-facing changes only. The release workflow publishes the matching
 
 ## [Unreleased]
 
+### Added
+
+- Game switcher for Team Fortress 2 and Deadlock, with Deadlock install detection, write lock while Deadlock runs, Launch Deadlock, and a per-game accent colour and dot backdrop.
+- Deadlock profiles: switch setups, manage `pak01_dir.vpk`–`pak99_dir.vpk` addons with slot priority and file-overlap detection, browse and install single or multiple files from Deadlock GameBanana listings (and reopen `Files…` on installed cards or pick specific `.vpk` entries inside multi-mod archives), manage `gameinfo.gi` search paths with `PGIVersion` checks, edit Steam launch options (`1422450`), inspect live `.vcfg`/`video.txt` and `citadel_*.cfg` files read-only, and edit and lint user `.cfg` files.
+
 ### Fixed
 
+- Linux on Hyprland no longer shows a duplicate GTK titlebar beneath the compositor's window bar.
 - Crosshair and Sounds: when another pack replaces the same files, Show in Mods now opens Custom
   packs with that pack marked, instead of only opening Mods.
 - HUD and Viewmodels: importing something that belongs in Mods now says so and offers Open Mods,

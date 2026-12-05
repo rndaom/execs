@@ -7,7 +7,7 @@ import { EditorView } from "@codemirror/view";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { FilesEditor, type FilesEditorProps } from "./FilesEditor";
+import { editorLanguageKind, FilesEditor, type FilesEditorProps } from "./FilesEditor";
 
 let root: Root;
 let box: HTMLDivElement;
@@ -464,5 +464,83 @@ describe("Files editor model isolation", () => {
       );
     });
     expect(document.querySelector('[role="menu"][aria-label="Editor actions"]')).not.toBeNull();
+  });
+});
+
+describe("Files editor syntax highlighting", () => {
+  it("selects KeyValues vs cfg mode by file extension", () => {
+    expect(editorLanguageKind("user_convars_0_slot0.vcfg")).toBe("keyvalues");
+    expect(editorLanguageKind("video.TXT")).toBe("keyvalues");
+    expect(editorLanguageKind("gameinfo.gi")).toBe("keyvalues");
+    expect(editorLanguageKind("scripts/items_game.vdf")).toBe("keyvalues");
+    expect(editorLanguageKind("cfg/autoexec.cfg")).toBe("cfg");
+  });
+
+  it("highlights KeyValues sections, keys, booleans, numbers, strings, conditionals, and comments distinctly", async () => {
+    props = {
+      ...props,
+      path: "user_convars_0_slot0.vcfg",
+      readOnly: true,
+      value: [
+        "// Valve settings",
+        '"config"',
+        "{",
+        '  "convars"',
+        "  {",
+        '    "citadel_21x9_clamp_hud"  "true"',
+        '    "citadel_camera_hero_fov"  "90"',
+        '    "MOUSE1"  "+attack" [$WIN32]',
+        '    "escaped"  "say \\"hi\\""',
+        '    "empty"  ""',
+        "  }",
+        "}",
+      ].join("\n"),
+    };
+    render();
+    await finishEditorMeasure(editor());
+
+    const tokenClassFor = (text: string): string => {
+      const spans = [...box.querySelectorAll<HTMLElement>(".cm-line span")];
+      const match = spans.find((span) => span.textContent === text);
+      if (!match) {
+        throw new Error(`Missing token span for ${JSON.stringify(text)}`);
+      }
+      return match.className;
+    };
+
+    const commentClass = tokenClassFor("// Valve settings");
+    const sectionClass = tokenClassFor("convars");
+    const keyClass = tokenClassFor("citadel_camera_hero_fov");
+    const boolClass = tokenClassFor("true");
+    const numberClass = tokenClassFor("90");
+    const stringClass = tokenClassFor("+attack");
+    const escapedClass = tokenClassFor('say \\"hi\\"');
+    const conditionalClass = tokenClassFor("[$WIN32]");
+
+    expect(commentClass).not.toBe("");
+    expect(sectionClass).not.toBe("");
+    expect(keyClass).not.toBe("");
+    expect(boolClass).not.toBe("");
+    expect(numberClass).not.toBe("");
+    expect(stringClass).not.toBe("");
+    expect(escapedClass).toBe(stringClass);
+    expect(conditionalClass).not.toBe("");
+
+    // Keys and KeyValues values must not all collapse into the same green string class.
+    expect(keyClass).not.toBe(stringClass);
+    expect(sectionClass).not.toBe(keyClass);
+    expect(boolClass).not.toBe(stringClass);
+    expect(numberClass).not.toBe(stringClass);
+    expect(commentClass).not.toBe(stringClass);
+    expect(new Set([sectionClass, keyClass, boolClass, numberClass, stringClass]).size).toBe(5);
+    expect(box.textContent).toContain('"empty"  ""');
+
+    // Switching back to a .cfg file restores .cfg highlighting.
+    props = { ...props, path: "cfg/autoexec.cfg", readOnly: false, value: 'echo "hello"' };
+    render();
+    await finishEditorMeasure(editor());
+    const cfgKeywordClass = tokenClassFor("echo");
+    const cfgStringClass = tokenClassFor('"hello"');
+    expect(cfgKeywordClass).not.toBe(cfgStringClass);
   });
 });

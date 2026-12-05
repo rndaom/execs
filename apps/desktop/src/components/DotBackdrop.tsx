@@ -15,6 +15,7 @@ import {
   STIR_PUSH,
   stepStir,
 } from "../lib/dot-field";
+import type { GameId } from "../lib/game";
 import { prefersReducedMotion } from "../lib/motion";
 
 /**
@@ -58,7 +59,7 @@ function token(name: string, fallback: string) {
  * redrawn while dots move; the clearing is a small separate layer that follows
  * the text. Reduced motion keeps the still image.
  */
-export function DotBackdrop() {
+export function DotBackdrop({ game = "tf2" }: { game?: GameId }) {
   const host = useRef<HTMLDivElement | null>(null);
   const canvas = useRef<HTMLCanvasElement | null>(null);
   const clearing = useRef<HTMLCanvasElement | null>(null);
@@ -72,10 +73,20 @@ export function DotBackdrop() {
     // The contexts are requested once the surface has a real size.
     let context: CanvasRenderingContext2D | null = null;
     let maskContext: CanvasRenderingContext2D | null = null;
-    const accent = token("--color-brand", "#d98449");
+    const accent =
+      game === "deadlock"
+        ? token("--color-brand-deadlock", "#4ea899")
+        : token("--color-brand-tf2", "#d98449");
     const faint = token("--color-ink-faint", "#ada59e");
     const page = token("--color-bg", "#100f0e");
     const still = reducedMotion();
+    const fade =
+      !still && typeof frameElement.animate === "function"
+        ? frameElement.animate([{ opacity: 0 }, { opacity: 1 }], {
+            duration: 320,
+            easing: "cubic-bezier(0.2, 0, 0, 1)",
+          })
+        : null;
 
     let layout = EMPTY_FIELD;
     let stir = createStir(0);
@@ -204,7 +215,7 @@ export function DotBackdrop() {
       ratio = Math.min(window.devicePixelRatio || 1, 2);
       element.width = Math.round(width * ratio);
       element.height = Math.round(height * ratio);
-      layout = fieldLayout(width, height);
+      layout = fieldLayout(width, height, FIELD_SPACING, game);
       stir = createStir(layout.dots.length);
       // Each clearing pixel covers one grid cell, centred on its dot.
       const { spacing, originX, originY, columns, rows } = layout;
@@ -280,6 +291,7 @@ export function DotBackdrop() {
     document.documentElement.addEventListener("pointerleave", onLeave);
     window.addEventListener("blur", onLeave);
     return () => {
+      fade?.cancel();
       if (frame !== 0) cancelAnimationFrame(frame);
       observer?.disconnect();
       stopWatching?.();
@@ -287,7 +299,7 @@ export function DotBackdrop() {
       document.documentElement.removeEventListener("pointerleave", onLeave);
       window.removeEventListener("blur", onLeave);
     };
-  }, []);
+  }, [game]);
 
   return (
     <div ref={host} aria-hidden="true" className="dot-backdrop">

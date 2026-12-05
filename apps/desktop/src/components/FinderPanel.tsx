@@ -1,15 +1,19 @@
 import { CheckCircle, WarningCircle } from "@phosphor-icons/react";
+import type { ReactNode } from "react";
 import type { Tf2Install } from "../lib/bridge";
 import { formatInstallLabel } from "../lib/finder-ui";
+import { GAME_LABELS, type GameId } from "../lib/game";
 import { OnboardingFrame } from "./OnboardingFrame";
 import { OperationError } from "./ui/OperationError";
 import { Loading } from "./ui/Spinner";
 
 /**
- * Find TF2. Flat rows separated by hairlines — the install list is a list, not
- * a card — inside the shared onboarding frame.
+ * Find the active game install. Flat rows separated by hairlines — the install
+ * list is a list, not a card — inside the shared onboarding frame.
  */
 export function FinderPanel({
+  game = "tf2",
+  gameSwitcher,
   scanning,
   installs,
   selected,
@@ -26,6 +30,8 @@ export function FinderPanel({
   onRetryMissing,
   onKeepCurrent,
 }: {
+  game?: GameId;
+  gameSwitcher?: ReactNode;
   scanning: boolean;
   installs: Tf2Install[];
   selected: string | null;
@@ -40,23 +46,28 @@ export function FinderPanel({
   confirmed?: boolean;
   /** The read setup is still waiting for once that beat has passed. */
   waitingFor?: string | null;
-  /** The saved TF2 folder when it no longer holds TF2, such as a disconnected drive. */
+  /** The saved folder when it no longer holds the game, such as a disconnected drive. */
   missing?: string | null;
   onRetryMissing?: () => void;
   /** Set while Change install is open: goes back to the install it left. */
   onKeepCurrent?: () => void;
 }) {
+  const labels = GAME_LABELS[game];
   return (
     <OnboardingFrame
-      title="Find your Team Fortress 2 install"
+      title={labels.finderTitle}
       width="wide"
+      headerRight={gameSwitcher}
       steps={[
-        { label: "Find TF2", state: selected ? "complete" : "current" },
+        { label: labels.finderStep, state: selected ? "complete" : "current" },
         {
           label: "Confirm folder",
           state: confirmed ? "complete" : selected ? "current" : "upcoming",
         },
-        { label: "Set up profile", state: confirmed ? "current" : "upcoming" },
+        {
+          label: game === "deadlock" ? "Ready" : "Set up profile",
+          state: confirmed ? "current" : "upcoming",
+        },
       ]}
     >
       {missing && !confirmed ? (
@@ -72,8 +83,9 @@ export function FinderPanel({
               className="mt-1 shrink-0 text-warn"
             />
             <span className="min-w-0">
-              execs can't find TF2 at <span className="break-all text-ink">{missing}</span>. Connect
-              the drive and retry, or choose where TF2 is now.
+              execs can't find {labels.shortName} at{" "}
+              <span className="break-all text-ink">{missing}</span>. Connect the drive and retry, or
+              choose where {labels.shortName} is now.
             </span>
           </p>
           <button type="button" onClick={onRetryMissing} disabled={busy} className="btn btn-ghost">
@@ -83,7 +95,7 @@ export function FinderPanel({
       ) : null}
       <div className="surface px-5">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-edge py-4">
-          <h2 className="t-section">TF2 location</h2>
+          <h2 className="t-section">{labels.finderSection}</h2>
           {confirmed ? null : <p className="t-meta">Nothing is written until you confirm.</p>}
         </div>
         {scanning ? (
@@ -91,7 +103,9 @@ export function FinderPanel({
             <Loading>Scanning Steam libraries…</Loading>
           </p>
         ) : installs.length === 0 ? (
-          <p className="t-meta py-5">No install found. Use Browse to choose the TF2 folder.</p>
+          <p className="t-meta py-5">
+            No install found. Use Browse to choose the {labels.shortName} folder.
+          </p>
         ) : (
           <ul className="flex flex-col">
             {installs.map((install, index) => {

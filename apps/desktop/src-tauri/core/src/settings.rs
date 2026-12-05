@@ -6,7 +6,10 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 
 use crate::archive::read_regular_file_bounded_within;
-use crate::finder::{normalize_tf2_root, user_path_string, Tf2RootError};
+use crate::finder::{
+    normalize_deadlock_root, normalize_tf2_root, user_path_string, DeadlockRootError, Tf2RootError,
+};
+use crate::game::GameId;
 use crate::hash::{validate_dir_within, write_atomic_within};
 use crate::profile::ProfileError;
 
@@ -41,13 +44,29 @@ impl Default for AppPreferences {
     }
 }
 
+fn is_default_active_game(game: &GameId) -> bool {
+    *game == GameId::default()
+}
+
 /// Settings files written by earlier versions may carry keys this struct does
 /// not have, such as `inheritBinds`. Unknown keys are ignored, so they load.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
     pub schema: u32,
+    #[serde(
+        rename = "activeGame",
+        default,
+        skip_serializing_if = "is_default_active_game"
+    )]
+    pub active_game: GameId,
     #[serde(rename = "tf2Root", default)]
     pub tf2_root: String,
+    #[serde(
+        rename = "deadlockRoot",
+        default,
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub deadlock_root: String,
     #[serde(default)]
     pub preferences: AppPreferences,
     /// Where the main window was when execs last closed. Additive: older
@@ -90,7 +109,9 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             schema: SETTINGS_SCHEMA,
+            active_game: GameId::default(),
             tf2_root: String::new(),
+            deadlock_root: String::new(),
             preferences: AppPreferences::default(),
             window: None,
         }
@@ -330,12 +351,73 @@ pub fn remember_tf2_root_to(file: &Path, root: &Path) -> Result<PathBuf, Tf2Root
     Ok(valid)
 }
 
+pub fn active_game_from(file: &Path) -> Result<GameId, String> {
+    Ok(read_settings_from(file)?.unwrap_or_default().active_game)
+}
+
+pub fn set_active_game_to(file: &Path, game: GameId) -> Result<GameId, String> {
+    let _guard = SETTINGS_WRITES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut settings = read_settings_from(file)?.unwrap_or_default();
+    settings.active_game = game;
+    save_settings_to(file, &settings)?;
+    Ok(settings.active_game)
+}
+
 pub fn remembered_tf2_root() -> Option<PathBuf> {
     remembered_tf2_root_from(&settings_file())
 }
 
 pub fn remember_tf2_root(root: &Path) -> Result<PathBuf, Tf2RootError> {
     remember_tf2_root_to(&settings_file(), root)
+}
+
+/// Re-validates `game/citadel/steam.inf`. A moved or non-1422450 root is treated as unconfirmed.
+pub fn remembered_deadlock_root_from(file: &Path) -> Option<PathBuf> {
+    let _guard = SETTINGS_WRITES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut settings = load_settings_from(file)?;
+    let valid = normalize_deadlock_root(Path::new(&settings.deadlock_root)).ok()?;
+    let cleaned = user_path_string(&valid);
+    if settings.deadlock_root != cleaned {
+        settings.deadlock_root = cleaned;
+        let _ = save_settings_to(file, &settings);
+    }
+    Some(valid)
+}
+
+pub fn unavailable_deadlock_root() -> Option<String> {
+    unavailable_deadlock_root_from(&settings_file())
+}
+
+pub fn unavailable_deadlock_root_from(file: &Path) -> Option<String> {
+    let settings = load_settings_from(file)?;
+    let saved = settings.deadlock_root.trim();
+    (!saved.is_empty() && normalize_deadlock_root(Path::new(saved)).is_err())
+        .then(|| saved.to_string())
+}
+
+pub fn remember_deadlock_root_to(file: &Path, root: &Path) -> Result<PathBuf, DeadlockRootError> {
+    let valid = normalize_deadlock_root(root)?;
+    let _guard = SETTINGS_WRITES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut settings = read_settings_from(file)
+        .map_err(DeadlockRootError::Io)?
+        .unwrap_or_default();
+    settings.deadlock_root = user_path_string(&valid);
+    save_settings_to(file, &settings).map_err(DeadlockRootError::Io)?;
+    Ok(valid)
+}
+
+pub fn remembered_deadlock_root() -> Option<PathBuf> {
+    remembered_deadlock_root_from(&settings_file())
+}
+
+pub fn remember_deadlock_root(root: &Path) -> Result<PathBuf, DeadlockRootError> {
+    remember_deadlock_root_to(&settings_file(), root)
 }
 
 #[cfg(test)]
@@ -743,6 +825,55 @@ mod tests {
         let migrated = load_settings_from(&file).unwrap();
         assert_eq!(migrated.tf2_root, user_path_string(&normalized));
         assert!(!fs::read_to_string(&file).unwrap().contains(r"\\?\"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn write_deadlock(root: &Path) {
+        let inf = root.join("game/citadel/steam.inf");
+        fs::create_dir_all(inf.parent().unwrap()).unwrap();
+        let mut file = fs::File::create(inf).unwrap();
+        file.write_all(b"ClientVersion=6895\nProductName=citadel\nappID=1422450\n")
+            .unwrap();
+    }
+
+    #[test]
+    fn legacy_settings_default_active_game_to_tf2_and_deadlock_root_round_trips() {
+        let dir = crate::test_temp_dir();
+        let file = dir.join("execs").join("settings.json");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, br#"{"schema":1,"tf2Root":"D:/tf2"}"#).unwrap();
+        assert_eq!(active_game_from(&file).unwrap(), GameId::Tf2);
+        assert!(load_settings_from(&file).unwrap().deadlock_root.is_empty());
+
+        // TF2-only preference updates preserve the legacy settings shape with no extra keys.
+        set_app_preferences_to(&file, AppPreferences::default()).unwrap();
+        let tf2_json = fs::read_to_string(&file).unwrap();
+        assert!(!tf2_json.contains("activeGame"));
+        assert!(!tf2_json.contains("deadlockRoot"));
+
+        let deadlock = dir.join("Deadlock");
+        write_deadlock(&deadlock);
+        let stored = remember_deadlock_root_to(&file, &deadlock).unwrap();
+        assert_eq!(
+            remembered_deadlock_root_from(&file).as_deref(),
+            Some(stored.as_path())
+        );
+        assert_eq!(
+            set_active_game_to(&file, GameId::Deadlock).unwrap(),
+            GameId::Deadlock
+        );
+        let saved = load_settings_from(&file).unwrap();
+        assert_eq!(saved.active_game, GameId::Deadlock);
+        assert_eq!(saved.tf2_root, "D:/tf2");
+        assert!(saved.deadlock_root.contains("Deadlock"));
+
+        assert_eq!(unavailable_deadlock_root_from(&file), None);
+        fs::remove_file(deadlock.join("game/citadel/steam.inf")).unwrap();
+        assert_eq!(remembered_deadlock_root_from(&file), None);
+        assert_eq!(
+            unavailable_deadlock_root_from(&file),
+            Some(saved.deadlock_root)
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

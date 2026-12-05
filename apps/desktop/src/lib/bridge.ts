@@ -7,6 +7,7 @@ import type {
   StorageReport,
 } from "./app-settings-ui";
 import { editorPathFits, editorTextBytes, FILES_EDITOR_MAX_FILE_BYTES } from "./files-limits";
+import type { GameId } from "./game";
 import type { InstallHealth } from "./health-ui";
 import type { InventoryCraftRequest, InventoryCraftResult } from "./inventory-crafting";
 import type { RestorePoint, RestorePointList } from "./restore-points-ui";
@@ -177,6 +178,11 @@ export function getInventorySteamImage(image: string, size: 192 | 360): Promise<
 
 export type Tf2Install = {
   path: string;
+};
+
+export type DeadlockInstall = {
+  path: string;
+  clientVersion?: string | null;
 };
 
 export type WriteLock = {
@@ -351,6 +357,45 @@ export async function onTf2LockUnavailable(handler: () => void): Promise<Unliste
   return listen("tf2-lock-unavailable", handler);
 }
 
+export async function scanDeadlockInstalls(): Promise<DeadlockInstall[]> {
+  return call<DeadlockInstall[]>("scan_deadlock_installs");
+}
+
+export async function browseDeadlockRoot(): Promise<DeadlockInstall | null> {
+  return call<DeadlockInstall | null>("browse_deadlock_root");
+}
+
+export async function confirmDeadlockRoot(path: string): Promise<DeadlockInstall> {
+  return call<DeadlockInstall>("confirm_deadlock_root", { path });
+}
+
+export async function getDeadlockRoot(): Promise<DeadlockInstall | null> {
+  return call<DeadlockInstall | null>("get_deadlock_root");
+}
+
+/** The saved Deadlock folder when it no longer holds Deadlock, such as a disconnected drive. */
+export async function getMissingDeadlockRoot(): Promise<string | null> {
+  return call<string | null>("get_missing_deadlock_root");
+}
+
+export async function getDeadlockWriteLock(): Promise<WriteLock> {
+  return call<WriteLock>("deadlock_write_lock");
+}
+
+export async function onDeadlockRunning(handler: (running: boolean) => void): Promise<UnlistenFn> {
+  return listen<boolean>("deadlock-running", (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function onDeadlockLockUnavailable(handler: () => void): Promise<UnlistenFn> {
+  return listen("deadlock-lock-unavailable", handler);
+}
+
+export async function launchDeadlock(): Promise<void> {
+  return call<void>("launch_deadlock");
+}
+
 export async function getProfileLibrary(): Promise<ProfileLibrary> {
   return call<ProfileLibrary>("get_profile_library");
 }
@@ -452,6 +497,10 @@ export function getAppSettings(): Promise<AppSettingsPayload> {
 
 export function setAppPreferences(preferences: AppPreferences): Promise<AppSettingsPayload> {
   return call("set_app_preferences", { preferences });
+}
+
+export function setActiveGame(game: GameId): Promise<AppSettingsPayload> {
+  return call("set_active_game", { game });
 }
 
 export function getStorageUsage(): Promise<StorageReport> {
@@ -1626,8 +1675,10 @@ export async function searchGameBananaMods(
   includeMature = false,
   refresh = false,
   section: GameBananaSection = "mod",
+  game: GameId = "tf2",
 ): Promise<GameBananaPage> {
   return call<GameBananaPage>("search_gamebanana_mods", {
+    game,
     section,
     query,
     sort,
@@ -1641,8 +1692,9 @@ export async function searchGameBananaMods(
 export async function gameBananaModCategories(
   refresh = false,
   section: GameBananaSection = "mod",
+  game: GameId = "tf2",
 ): Promise<GameBananaCategory[]> {
-  return call<GameBananaCategory[]>("gamebanana_mod_categories", { refresh, section });
+  return call<GameBananaCategory[]>("gamebanana_mod_categories", { game, refresh, section });
 }
 
 /** What a GameBanana file will be used as, which decides the file types offered. */
@@ -1916,4 +1968,239 @@ export async function installAppUpdate(onProgress: (step: AppUpdateStep) => void
   } finally {
     unlisten();
   }
+}
+
+// ---------------------------------------------------------------------------
+// Deadlock profiles, gameinfo.gi, mods, launch options, and cfg files
+// ---------------------------------------------------------------------------
+
+export type DeadlockGameInfoMode = "stock_managed" | "custom";
+
+export type DeadlockGameInfoCheck = {
+  mode: DeadlockGameInfoMode;
+  livePgiVersion: string | null;
+  profilePgiVersion: string | null;
+  pgiMismatch: boolean;
+  addonsEnabled: boolean;
+  liveIsCustom: boolean;
+};
+
+export type DeadlockModSource =
+  | { kind: "external" }
+  | { kind: "local"; fileName: string }
+  | {
+      kind: "gameBanana";
+      id: number;
+      section: string;
+      fileId: number;
+      fileName: string;
+      pageUrl: string;
+      author?: string | null;
+      version?: string | null;
+    };
+
+export type DeadlockModView = {
+  id: string;
+  name: string;
+  author?: string | null;
+  version?: string | null;
+  builtForClient?: string | null;
+  source: DeadlockModSource;
+  enabled: boolean;
+  blobSha256: string;
+  bytes: number;
+  filesCount: number;
+  originalName: string;
+  installedAt: number;
+  slot?: number | null;
+  pakName?: string | null;
+  clientMismatch: boolean;
+  conflictCount: number;
+};
+
+export type DeadlockModConflict = {
+  winnerId: string;
+  winnerName: string;
+  winnerSlot: number;
+  loserId: string;
+  loserName: string;
+  loserSlot: number;
+  sharedCount: number;
+  samplePaths: string[];
+};
+
+export type DeadlockCfgFile = {
+  path: string;
+  text: string;
+  readOnly: boolean;
+};
+
+export type DeadlockProfileSummary = {
+  id: string;
+  name: string;
+  modCount: number;
+  enabledModCount: number;
+  gameinfoMode: DeadlockGameInfoMode;
+  createdAt: number;
+  updatedAt: number;
+};
+
+export type DeadlockLibrary = {
+  deadlockRoot: string;
+  activeProfileId: string | null;
+  profiles: DeadlockProfileSummary[];
+  clientVersion: string | null;
+  gameinfo: DeadlockGameInfoCheck;
+  liveAddonCount: number;
+};
+
+export type DeadlockProfileDetail = {
+  id: string;
+  name: string;
+  gameinfoMode: DeadlockGameInfoMode;
+  gameinfoPgi: string | null;
+  gameinfoCheck: DeadlockGameInfoCheck;
+  launchOptions: string;
+  mods: DeadlockModView[];
+  conflicts: DeadlockModConflict[];
+  cfgFiles: DeadlockCfgFile[];
+  clientVersion: string | null;
+};
+
+export type DeadlockArchiveVpkEntry = {
+  archivePath: string;
+  title: string;
+  bytes: number;
+  filesCount: number;
+  builtForClient?: string;
+};
+
+export type DeadlockModInstallOutcome =
+  | { kind: "installed"; detail: DeadlockProfileDetail }
+  | {
+      kind: "chooseVpks";
+      stagingId: string;
+      archiveName: string;
+      displayName: string;
+      entries: DeadlockArchiveVpkEntry[];
+    };
+
+export type DeadlockLaunchSyncStatus = {
+  profileOptions: string;
+  steamOptions: string | null;
+  inSync: boolean;
+  steamRunning: boolean;
+};
+
+export type DeadlockSetLaunchResult = {
+  launchOptions: string;
+  steamWrite: SteamWriteStatus;
+};
+
+export async function getDeadlockLibrary(): Promise<DeadlockLibrary> {
+  return call<DeadlockLibrary>("get_deadlock_library");
+}
+
+export async function getDeadlockProfileDetail(): Promise<DeadlockProfileDetail | null> {
+  return call<DeadlockProfileDetail | null>("get_deadlock_profile_detail");
+}
+
+export async function captureDeadlockProfile(name: string): Promise<DeadlockLibrary> {
+  return call<DeadlockLibrary>("capture_deadlock_profile", { name });
+}
+
+export async function createDeadlockProfile(
+  name: string,
+  activate = true,
+): Promise<DeadlockLibrary> {
+  return call<DeadlockLibrary>("create_deadlock_profile", { name, activate });
+}
+
+export async function switchDeadlockProfile(id: string): Promise<DeadlockLibrary> {
+  return call<DeadlockLibrary>("switch_deadlock_profile", { id });
+}
+
+export async function renameDeadlockProfile(id: string, name: string): Promise<DeadlockLibrary> {
+  return call<DeadlockLibrary>("rename_deadlock_profile", { id, name });
+}
+
+export async function deleteDeadlockProfile(id: string): Promise<DeadlockLibrary> {
+  return call<DeadlockLibrary>("delete_deadlock_profile", { id });
+}
+
+export async function adoptDeadlockLiveGameinfo(): Promise<DeadlockProfileDetail> {
+  return call<DeadlockProfileDetail>("adopt_deadlock_live_gameinfo");
+}
+
+export async function resetDeadlockProfileGameinfoToStock(): Promise<DeadlockProfileDetail> {
+  return call<DeadlockProfileDetail>("reset_deadlock_profile_gameinfo_to_stock");
+}
+
+export async function installDeadlockGameBananaMod(
+  id: number,
+  fileId: number,
+  section: GameBananaSection = "mod",
+): Promise<DeadlockModInstallOutcome> {
+  return call<DeadlockModInstallOutcome>("install_deadlock_gamebanana_mod", {
+    id,
+    fileId,
+    section,
+  });
+}
+
+export async function importDeadlockModDialog(): Promise<DeadlockModInstallOutcome | null> {
+  return call<DeadlockModInstallOutcome | null>("import_deadlock_mod_dialog");
+}
+
+export async function confirmDeadlockStagedMod(
+  stagingId: string,
+  selectedPaths: string[],
+): Promise<DeadlockProfileDetail> {
+  return call<DeadlockProfileDetail>("confirm_deadlock_staged_mod", { stagingId, selectedPaths });
+}
+
+export async function cancelDeadlockStagedMod(stagingId: string): Promise<void> {
+  return call<void>("cancel_deadlock_staged_mod", { stagingId });
+}
+
+export async function setDeadlockModEnabled(
+  modId: string,
+  enabled: boolean,
+): Promise<DeadlockProfileDetail> {
+  return call<DeadlockProfileDetail>("set_deadlock_mod_enabled", { modId, enabled });
+}
+
+export async function reorderDeadlockMods(modIds: string[]): Promise<DeadlockProfileDetail> {
+  return call<DeadlockProfileDetail>("reorder_deadlock_mods", { modIds });
+}
+
+export async function removeDeadlockMod(modId: string): Promise<DeadlockProfileDetail> {
+  return call<DeadlockProfileDetail>("remove_deadlock_mod", { modId });
+}
+
+export async function getDeadlockLaunchSyncStatus(): Promise<DeadlockLaunchSyncStatus> {
+  return call<DeadlockLaunchSyncStatus>("get_deadlock_launch_sync_status");
+}
+
+export async function setDeadlockLaunchOptions(
+  options: string,
+  writeSteam: boolean,
+): Promise<DeadlockSetLaunchResult> {
+  return call<DeadlockSetLaunchResult>("set_deadlock_launch_options", { options, writeSteam });
+}
+
+export async function adoptDeadlockSteamLaunchOptions(): Promise<DeadlockSetLaunchResult> {
+  return call<DeadlockSetLaunchResult>("adopt_deadlock_steam_launch_options");
+}
+
+export async function getDeadlockCfgFiles(): Promise<DeadlockCfgFile[]> {
+  return call<DeadlockCfgFile[]>("get_deadlock_cfg_files");
+}
+
+export async function saveDeadlockCfgFile(path: string, text: string): Promise<DeadlockCfgFile[]> {
+  return call<DeadlockCfgFile[]>("save_deadlock_cfg_file", { path, text });
+}
+
+export async function deleteDeadlockCfgFile(path: string): Promise<DeadlockCfgFile[]> {
+  return call<DeadlockCfgFile[]>("delete_deadlock_cfg_file", { path });
 }

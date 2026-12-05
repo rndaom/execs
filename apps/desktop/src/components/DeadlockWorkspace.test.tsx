@@ -1,0 +1,485 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createPreviewApi } from "../lib/preview-bridge";
+import { DeadlockWorkspace } from "./DeadlockWorkspace";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let box: HTMLDivElement;
+let root: Root;
+
+const SAMPLE_INSTALL = {
+  path: "/home/user/.local/share/Steam/steamapps/common/Deadlock",
+  clientVersion: "6895",
+};
+
+beforeEach(() => {
+  Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
+  Range.prototype.getBoundingClientRect = () =>
+    ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0 }) as DOMRect;
+  box = document.createElement("div");
+  document.body.appendChild(box);
+  root = createRoot(box);
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  box.remove();
+});
+
+async function flushUi() {
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 15));
+  });
+}
+
+describe("DeadlockWorkspace", () => {
+  it("shows PGI mismatch actions in Mod setup and switches profiles via header menu", async () => {
+    const api = createPreviewApi("deadlock-gameinfo-mismatch");
+    const adoptGi = vi.spyOn(api, "adoptDeadlockLiveGameinfo");
+    const resetGi = vi.spyOn(api, "resetDeadlockProfileGameinfoToStock");
+    const switchProfile = vi.spyOn(api, "switchDeadlockProfile");
+
+    await act(async () =>
+      root.render(
+        <DeadlockWorkspace
+          api={api}
+          install={SAMPLE_INSTALL}
+          running={false}
+          busy={false}
+          error={null}
+          onDismissError={() => {}}
+          gameSwitcher={<div />}
+          appSettingsOpen={false}
+          initialModsTask="setup"
+          onLaunch={() => {}}
+          onChangeInstall={() => {}}
+          onOpenAppSettings={() => {}}
+          onCloseAppSettings={() => {}}
+        />,
+      ),
+    );
+    await flushUi();
+
+    expect(box.querySelector('[data-testid="deadlock-pgi-mismatch"]')).not.toBeNull();
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-adopt-gameinfo"]')?.click();
+    });
+    await flushUi();
+    expect(adoptGi).toHaveBeenCalledOnce();
+    expect(box.querySelector('[data-testid="deadlock-pgi-mismatch"]')).toBeNull();
+
+    // Switch to Vanilla profile via header profile menu
+    await act(async () => {
+      box
+        .querySelector<HTMLButtonElement>('[data-testid="deadlock-profile-switch-dl-vanilla"]')
+        ?.click();
+    });
+    await flushUi();
+    expect(switchProfile).toHaveBeenCalledWith("dl-vanilla");
+
+    // Return to Main profile and verify stock reset button isn't called unexpectedly
+    await act(async () => {
+      box
+        .querySelector<HTMLButtonElement>('[data-testid="deadlock-profile-switch-dl-main"]')
+        ?.click();
+    });
+    await flushUi();
+    expect(resetGi).toHaveBeenCalledTimes(0);
+  });
+
+  it("renders installed mods slots, conflicts, build mismatch, reorder, toggle, and modal remove", async () => {
+    const api = createPreviewApi("deadlock-mods");
+    const toggleSpy = vi.spyOn(api, "setDeadlockModEnabled");
+    const reorderSpy = vi.spyOn(api, "reorderDeadlockMods");
+    const removeSpy = vi.spyOn(api, "removeDeadlockMod");
+
+    await act(async () =>
+      root.render(
+        <DeadlockWorkspace
+          api={api}
+          install={SAMPLE_INSTALL}
+          running={false}
+          busy={false}
+          error={null}
+          onDismissError={() => {}}
+          gameSwitcher={<div />}
+          appSettingsOpen={false}
+          initialTab="mods"
+          initialModsTask="installed"
+          onLaunch={() => {}}
+          onChangeInstall={() => {}}
+          onOpenAppSettings={() => {}}
+          onCloseAppSettings={() => {}}
+        />,
+      ),
+    );
+    await flushUi();
+
+    expect(box.querySelector('[data-testid="deadlock-mod-slot-dl-mod-1"]')?.textContent).toBe(
+      "pak01",
+    );
+    expect(box.querySelector('[data-testid="deadlock-mod-slot-dl-mod-2"]')?.textContent).toBe(
+      "pak02",
+    );
+    expect(box.querySelector('[data-testid="deadlock-mod-slot-dl-mod-3"]')?.textContent).toBe(
+      "Off",
+    );
+    expect(
+      box.querySelector('[data-testid="deadlock-mod-mismatch-dl-mod-3"]')?.textContent,
+    ).toContain("6400");
+    expect(box.querySelector('[data-testid="deadlock-mod-conflicts"]')).not.toBeNull();
+
+    // Move mod 2 up into slot 1
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-mod-up-dl-mod-2"]')?.click();
+    });
+    await flushUi();
+    expect(reorderSpy).toHaveBeenCalledWith(["dl-mod-2", "dl-mod-1", "dl-mod-3"]);
+
+    // Enable mod 3
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-mod-toggle-dl-mod-3"]')?.click();
+    });
+    await flushUi();
+    expect(toggleSpy).toHaveBeenCalledWith("dl-mod-3", true);
+
+    // Remove mod 3 through shared Modal confirmation
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-mod-remove-dl-mod-3"]')?.click();
+    });
+    await flushUi();
+    await act(async () => {
+      box
+        .querySelector<HTMLButtonElement>('[data-testid="deadlock-mod-confirm-remove-dl-mod-3"]')
+        ?.click();
+    });
+    await flushUi();
+    expect(removeSpy).toHaveBeenCalledWith("dl-mod-3");
+  });
+
+  it("loads Deadlock GameBanana listings under Mods -> Browse and installs multiple files + reopening Files", async () => {
+    const api = createPreviewApi("deadlock-browse");
+    const installSpy = vi.spyOn(api, "installDeadlockGameBananaMod");
+
+    await act(async () =>
+      root.render(
+        <DeadlockWorkspace
+          api={api}
+          install={SAMPLE_INSTALL}
+          running={false}
+          busy={false}
+          error={null}
+          onDismissError={() => {}}
+          gameSwitcher={<div />}
+          appSettingsOpen={false}
+          initialTab="mods"
+          initialModsTask="browse"
+          onLaunch={() => {}}
+          onChangeInstall={() => {}}
+          onOpenAppSettings={() => {}}
+          onCloseAppSettings={() => {}}
+        />,
+      ),
+    );
+    await flushUi();
+
+    expect(box.querySelector('[data-testid="mods-gb-card-900003"]')).not.toBeNull();
+    expect(box.querySelector('[data-testid="mods-gb-installed-900001"]')).not.toBeNull();
+    // Already-installed Deadlock cards expose Files… alongside Manage so companion uploads remain reachable.
+    expect(
+      box.querySelector<HTMLButtonElement>('[data-testid="mods-gb-files-900001"]')?.textContent,
+    ).toBe("Files…");
+    expect(
+      box.querySelector<HTMLButtonElement>('[data-testid="mods-gb-manage-900001"]')?.textContent,
+    ).toBe("Manage");
+
+    const installBtn = box.querySelector<HTMLButtonElement>(
+      '[data-testid="mods-gb-card-900003"] [data-testid="mods-gb-install-900003"]',
+    );
+    await act(async () => installBtn?.click());
+    await flushUi();
+
+    // Select both the primary skin and companion voicelines uploads.
+    await act(async () => {
+      box.querySelector<HTMLInputElement>('[data-testid="mods-gb-file-9000031"]')?.click();
+      box.querySelector<HTMLInputElement>('[data-testid="mods-gb-file-9000032"]')?.click();
+    });
+    const confirmBtn = box.querySelector<HTMLButtonElement>(
+      '[data-testid="mods-gb-install-selected"]',
+    );
+    expect(confirmBtn?.textContent).toBe("Download and install (2)");
+    await act(async () => confirmBtn?.click());
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 950));
+    });
+    expect(installSpy).toHaveBeenNthCalledWith(1, 900_003, 9_000_031, "mod");
+    expect(installSpy).toHaveBeenNthCalledWith(2, 900_003, 9_000_032, "mod");
+
+    // Reopening Files… on the now-installed card marks both uploads Installed.
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="mods-gb-files-900003"]')?.click();
+    });
+    await flushUi();
+    const modal = document.querySelector('[data-testid="mods-gb-file-choice"]');
+    expect(modal?.textContent).toContain("Installed");
+    await act(async () => {
+      modal?.querySelector<HTMLButtonElement>("button.btn-quiet")?.click();
+    });
+  });
+
+  it("prompts for .vpk selection when an imported Deadlock archive contains multiple .vpk files", async () => {
+    const api = createPreviewApi("deadlock-mods");
+    vi.spyOn(api, "importDeadlockModDialog").mockResolvedValue({
+      kind: "chooseVpks",
+      stagingId: "stage-123",
+      archiveName: "mcginnis_bundle.rar",
+      displayName: "Engineer as McGinnis",
+      entries: [
+        {
+          archivePath: "Blue/pak01_dir.vpk",
+          title: "Engineer as McGinnis — Blue",
+          bytes: 18_150_000,
+          filesCount: 221,
+          builtForClient: "6895",
+        },
+        {
+          archivePath: "Red/pak01_dir.vpk",
+          title: "Engineer as McGinnis — Red",
+          bytes: 18_410_000,
+          filesCount: 221,
+          builtForClient: "6895",
+        },
+        {
+          archivePath: "Voicelines/pak02_dir.vpk",
+          title: "Engineer as McGinnis — Voicelines",
+          bytes: 8_680_000,
+          filesCount: 140,
+          builtForClient: "6895",
+        },
+      ],
+    });
+    const confirmStagedSpy = vi.spyOn(api, "confirmDeadlockStagedMod");
+
+    await act(async () =>
+      root.render(
+        <DeadlockWorkspace
+          api={api}
+          install={SAMPLE_INSTALL}
+          running={false}
+          busy={false}
+          error={null}
+          onDismissError={() => {}}
+          gameSwitcher={<div />}
+          appSettingsOpen={false}
+          initialTab="mods"
+          initialModsTask="installed"
+          onLaunch={() => {}}
+          onChangeInstall={() => {}}
+          onOpenAppSettings={() => {}}
+          onCloseAppSettings={() => {}}
+        />,
+      ),
+    );
+    await flushUi();
+
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-mods-import"]')?.click();
+    });
+    await flushUi();
+
+    const picker = document.querySelector('[data-testid="deadlock-vpk-choice"]');
+    expect(picker?.textContent).toContain("Engineer as McGinnis — Blue");
+    expect(picker?.textContent).toContain("Blue/pak01_dir.vpk");
+    await act(async () => {
+      picker?.querySelector<HTMLInputElement>('[data-testid="deadlock-vpk-entry-0"]')?.click();
+      picker?.querySelector<HTMLInputElement>('[data-testid="deadlock-vpk-entry-2"]')?.click();
+    });
+    await flushUi();
+    await act(async () => {
+      picker
+        ?.querySelector<HTMLButtonElement>('[data-testid="deadlock-vpk-install-selected"]')
+        ?.click();
+    });
+    await flushUi();
+    expect(confirmStagedSpy).toHaveBeenCalledWith("stage-123", [
+      "Blue/pak01_dir.vpk",
+      "Voicelines/pak02_dir.vpk",
+    ]);
+  });
+
+  it("handles Launch token chips, Add option composer, autosave blur, and Steam adopt", async () => {
+    const api = createPreviewApi("deadlock-launch");
+    const setLaunch = vi.spyOn(api, "setDeadlockLaunchOptions");
+    const adoptSteam = vi.spyOn(api, "adoptDeadlockSteamLaunchOptions");
+
+    await act(async () =>
+      root.render(
+        <DeadlockWorkspace
+          api={api}
+          install={SAMPLE_INSTALL}
+          running={false}
+          busy={false}
+          error={null}
+          onDismissError={() => {}}
+          gameSwitcher={<div />}
+          appSettingsOpen={false}
+          initialTab="launch"
+          onLaunch={() => {}}
+          onChangeInstall={() => {}}
+          onOpenAppSettings={() => {}}
+          onCloseAppSettings={() => {}}
+        />,
+      ),
+    );
+    await flushUi();
+
+    expect(box.querySelector('[data-testid="deadlock-launch-sync"]')?.textContent).toContain(
+      "differ",
+    );
+
+    // Add -vulkan via Add option composer, then blur Launch string to flush autosave
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-launch-add-open"]')?.click();
+    });
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-preset-vulkan"]')?.click();
+    });
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-launch-add-submit"]')?.click();
+    });
+    const input = box.querySelector<HTMLTextAreaElement>('[data-testid="deadlock-launch-input"]');
+    expect(input?.value).toBe("-console -novid -vulkan");
+    await act(async () => {
+      input?.focus();
+      input?.blur();
+    });
+    await flushUi();
+    expect(setLaunch).toHaveBeenCalledWith("-console -novid -vulkan", false);
+
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-launch-adopt-steam"]')?.click();
+    });
+    await flushUi();
+    expect(adoptSteam).toHaveBeenCalledOnce();
+  });
+
+  it("lints Deadlock cfg files cleanly, toggles Problems, and blocks citadel_* file creation", async () => {
+    const api = createPreviewApi("deadlock-files");
+    const saveCfg = vi.spyOn(api, "saveDeadlockCfgFile");
+
+    await act(async () =>
+      root.render(
+        <DeadlockWorkspace
+          api={api}
+          install={SAMPLE_INSTALL}
+          running={false}
+          busy={false}
+          error={null}
+          onDismissError={() => {}}
+          gameSwitcher={<div />}
+          appSettingsOpen={false}
+          initialTab="files"
+          onLaunch={() => {}}
+          onChangeInstall={() => {}}
+          onOpenAppSettings={() => {}}
+          onCloseAppSettings={() => {}}
+        />,
+      ),
+    );
+    await flushUi();
+
+    expect(box.querySelector('[data-testid="deadlock-file-autoexec.cfg"]')).not.toBeNull();
+    expect(
+      box.querySelector('[data-testid="deadlock-file-user_convars_0_slot0.vcfg"]'),
+    ).not.toBeNull();
+    expect(box.querySelector('[data-testid="deadlock-file-citadel_audio.cfg"]')).not.toBeNull();
+    expect(box.querySelector('[data-testid="deadlock-files-findings"]')).toBeNull();
+
+    await act(async () => {
+      box
+        .querySelector<HTMLButtonElement>('[data-testid="deadlock-files-problems-toggle"]')
+        ?.click();
+    });
+    expect(box.querySelector('[data-testid="deadlock-files-findings"]')?.textContent).toContain(
+      "No problems",
+    );
+
+    // Selecting a live read-only Deadlock config hides Save/Delete and shows Read-only
+    await act(async () => {
+      box
+        .querySelector<HTMLButtonElement>('[data-testid="deadlock-file-user_convars_0_slot0.vcfg"]')
+        ?.click();
+    });
+    expect(box.querySelector('[data-testid="deadlock-file-save"]')).toBeNull();
+    expect(box.querySelector('[data-testid="deadlock-file-delete"]')).toBeNull();
+    expect(box.querySelector('[data-testid="deadlock-settings-files"]')?.textContent).toContain(
+      "Read-only",
+    );
+
+    // Switching back to editable autoexec.cfg restores editor controls
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-file-autoexec.cfg"]')?.click();
+    });
+    expect(box.querySelector('[data-testid="deadlock-file-save"]')).not.toBeNull();
+
+    // Creating a protected citadel_* file is rejected inline in the left rail
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-files-new"]')?.click();
+    });
+    const input = box.querySelector<HTMLInputElement>('[data-testid="deadlock-new-cfg-name"]');
+    expect(input).not.toBeNull();
+    await act(async () => {
+      if (input) {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+        setter?.call(input, "citadel_bad.cfg");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+    await flushUi();
+    expect(box.querySelector('[data-testid="deadlock-new-cfg-error"]')).not.toBeNull();
+    expect(saveCfg).not.toHaveBeenCalled();
+  });
+
+  it("locks Deadlock write actions while running and shows Guide and App settings utilities", async () => {
+    const api = createPreviewApi("deadlock-locked");
+    const openAppSettings = vi.fn();
+
+    await act(async () =>
+      root.render(
+        <DeadlockWorkspace
+          api={api}
+          install={SAMPLE_INSTALL}
+          running={true}
+          busy={false}
+          error={null}
+          onDismissError={() => {}}
+          gameSwitcher={<div />}
+          appSettingsOpen={false}
+          initialTab="mods"
+          initialModsTask="installed"
+          onLaunch={() => {}}
+          onChangeInstall={() => {}}
+          onOpenAppSettings={openAppSettings}
+          onCloseAppSettings={() => {}}
+        />,
+      ),
+    );
+    await flushUi();
+
+    expect(
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-mods-import"]')?.disabled,
+    ).toBe(true);
+    expect(
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-mod-toggle-dl-mod-1"]')
+        ?.disabled,
+    ).toBe(true);
+    expect(box.querySelector('[data-testid="deadlock-guide-open"]')).not.toBeNull();
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-app-settings"]')?.click();
+    });
+    expect(openAppSettings).toHaveBeenCalledOnce();
+  });
+});

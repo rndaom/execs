@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { insideDeadlockEmblem } from "./deadlock-emblem";
 import {
   cellsIn,
   createPointer,
   createStir,
+  FIELD_SPACING,
   type FieldLayout,
   fieldLayout,
   forEachDotIn,
@@ -23,6 +25,23 @@ describe("insideTf2Emblem", () => {
     expect(insideTf2Emblem(12, 0)).toBe(false);
     const angle = (7 * Math.PI) / 180;
     expect(insideTf2Emblem(8 * Math.cos(angle), 8 * Math.sin(angle))).toBe(false);
+  });
+});
+
+describe("insideDeadlockEmblem", () => {
+  it("has a diagonal-broken outer ring, eight-wedge wheel, horizontal eye and iris ring", () => {
+    expect(insideDeadlockEmblem(10.2, 0)).toBe(true);
+    expect(insideDeadlockEmblem(0, 10.2)).toBe(true);
+    expect(insideDeadlockEmblem(7.2, 7.2)).toBe(false);
+    expect(insideDeadlockEmblem(8.9, 0)).toBe(false);
+    expect(insideDeadlockEmblem(3.5, 5.5)).toBe(true);
+    expect(insideDeadlockEmblem(6.8, 3.0)).toBe(true);
+    expect(insideDeadlockEmblem(5.0, 0)).toBe(false);
+    expect(insideDeadlockEmblem(1.2, 4.5)).toBe(true);
+    expect(insideDeadlockEmblem(1.8, 0)).toBe(true);
+    expect(insideDeadlockEmblem(0, 1.8)).toBe(true);
+    expect(insideDeadlockEmblem(0, 0)).toBe(false);
+    expect(insideDeadlockEmblem(12, 0)).toBe(false);
   });
 });
 
@@ -95,6 +114,23 @@ describe("fieldLayout", () => {
     expect(between.c1).toBeLessThan(between.c0);
     const all = cellsIn(layout, -Infinity, -Infinity, Infinity, Infinity);
     expect(all).toEqual({ c0: 0, r0: 0, c1: layout.columns - 1, r1: layout.rows - 1 });
+  });
+
+  it("lays out the Deadlock emblem cleanly with a distinct ink pattern from TF2", () => {
+    const tf2 = fieldLayout(1000, 740, FIELD_SPACING, "tf2");
+    const deadlock = fieldLayout(1000, 740, FIELD_SPACING, "deadlock");
+    const deadlockInk = deadlock.dots.filter((dot) => dot.ink > 0);
+    expect(deadlockInk.length).toBeGreaterThan(200);
+    for (const dot of deadlock.dots) {
+      expect(dot.alpha).toBeLessThanOrEqual(dot.ink > 0 ? 0.26 : 0.065);
+      expect(dot.radius).toBeLessThanOrEqual(2.4);
+    }
+    const tf2InkSet = new Set(
+      tf2.dots.filter((dot) => dot.ink > 0).map((dot) => `${dot.x},${dot.y}`),
+    );
+    const deadlockInkSet = new Set(deadlockInk.map((dot) => `${dot.x},${dot.y}`));
+    const differs = [...deadlockInkSet].some((coord) => !tf2InkSet.has(coord));
+    expect(differs).toBe(true);
   });
 });
 

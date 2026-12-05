@@ -23,6 +23,7 @@ function payload(preferences = DEFAULT_APP_PREFERENCES): AppSettingsPayload {
   return {
     preferences: { ...preferences },
     dataDirectory: "C:\\Users\\Player\\AppData\\Roaming\\execs",
+    activeGame: "tf2",
   };
 }
 

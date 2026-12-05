@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { OnboardingFrame } from "./components/OnboardingFrame";
 import { PresetSummary } from "./components/PresetSummary";
 import { OperationError } from "./components/ui/OperationError";
@@ -24,6 +25,7 @@ export function SetupWizard({
   addons,
   creating = false,
   startFrom = null,
+  gameSwitcher,
   onDraftName,
   onPreset,
   onToggleAddon,
@@ -38,6 +40,7 @@ export function SetupWizard({
   creating?: boolean;
   /** `null` on first run: there is no active profile to start from. */
   startFrom?: StartFrom | null;
+  gameSwitcher?: ReactNode;
   onDraftName: (name: string) => void;
   onPreset: (preset: ComfigPresetId) => void;
   onToggleAddon: (id: OfficialAddonId) => void;
@@ -56,6 +59,7 @@ export function SetupWizard({
       title="Build your TF2 profile"
       width="wide"
       compact
+      headerRight={creating ? undefined : gameSwitcher}
       steps={
         creating
           ? undefined
