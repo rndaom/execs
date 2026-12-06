@@ -15,6 +15,7 @@ import shadowAfter from "../assets/deadlock-previews/shadow-after.webp";
 import shadowBefore from "../assets/deadlock-previews/shadow-before.webp";
 import ssaoAfter from "../assets/deadlock-previews/ssao-after.webp";
 import ssaoBefore from "../assets/deadlock-previews/ssao-before.webp";
+import type { BeforeAfterMedia } from "../components/ui/BeforeAfterPreview";
 import type {
   DeadlockParticlePruning,
   DeadlockPerfConfig,
@@ -67,6 +68,8 @@ export function perfModsEqual(a: DeadlockPerfModsConfig, b: DeadlockPerfModsConf
     a.lowDetailMap === b.lowDetailMap
   );
 }
+
+export type { BeforeAfterMedia };
 
 export const DEADLOCK_FOV_PREVIEW_SRC = fovWide;
 
@@ -420,27 +423,6 @@ export function estimatedHorizontalFov(aspectRatio: number): number {
   const horizRad = 2 * Math.atan(tanHalfVertical * eff);
   return Math.round((horizRad * 180) / Math.PI);
 }
-
-export type BeforeAfterMedia =
-  | {
-      kind: "image";
-      beforeSrc: string;
-      afterSrc: string;
-      altBefore: string;
-      altAfter: string;
-    }
-  | {
-      kind: "video";
-      beforeSrc: string;
-      afterSrc: string;
-      posterBefore?: string;
-      posterAfter?: string;
-    }
-  | {
-      kind: "pending";
-      beforeDetail: string;
-      afterDetail: string;
-    };
 
 export type DeadlockPreviewSpec = {
   settingId: string;

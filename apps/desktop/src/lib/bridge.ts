@@ -2493,3 +2493,109 @@ export async function setDeadlockHpBarsConfig(
 ): Promise<DeadlockProfileDetail> {
   return call<DeadlockProfileDetail>("set_deadlock_hpbars_config", { config });
 }
+
+// ---------------------------------------------------------------------------
+// Source 1 3D model viewer & custom pack asset inspector
+// ---------------------------------------------------------------------------
+
+export type SourceSubmesh = {
+  bodypart: string;
+  materialSlot: number;
+  indexOffset: number;
+  indexCount: number;
+  isHand: boolean;
+};
+
+export type SourceMaterial = {
+  name: string;
+  width: number;
+  height: number;
+  rgbaB64: string | null;
+  color: [number, number, number];
+  alphaTest: boolean;
+  translucent: boolean;
+  doubleSided: boolean;
+};
+
+export type DecodedSourceModel = {
+  modelPath: string;
+  name: string;
+  vertexCount: number;
+  triangleCount: number;
+  boundsMin: [number, number, number];
+  boundsMax: [number, number, number];
+  positionsB64: string;
+  normalsB64: string;
+  uvsB64: string;
+  indicesB64: string;
+  skinFamilies: number[][];
+  submeshes: SourceSubmesh[];
+  materials: SourceMaterial[];
+};
+
+export type ModInspectModelEntry = {
+  path: string;
+  label: string;
+  hasStockCounterpart: boolean;
+};
+
+export type ModInspectAssetEntry = {
+  path: string;
+  label: string;
+  bytes: number;
+};
+
+export type ModInspectInventory = {
+  modId: string;
+  modName: string;
+  pack: string;
+  models: ModInspectModelEntry[];
+  textures: ModInspectAssetEntry[];
+  sounds: ModInspectAssetEntry[];
+  truncated: boolean;
+};
+
+export type ModInspectTexture = {
+  path: string;
+  width: number;
+  height: number;
+  frames: number;
+  rgbaB64: string;
+};
+
+export type ModInspectSound = {
+  path: string;
+  mime: string;
+  dataB64: string;
+  bytes: number;
+};
+
+export async function loadStockTf2Model(modelPath: string): Promise<DecodedSourceModel> {
+  return call<DecodedSourceModel>("load_stock_tf2_model", { modelPath });
+}
+
+export async function inspectProfileMod(modId: string): Promise<ModInspectInventory> {
+  return call<ModInspectInventory>("inspect_profile_mod", { modId });
+}
+
+export async function loadProfileModModel(
+  modId: string,
+  modelPath: string,
+  useStock = false,
+): Promise<DecodedSourceModel> {
+  return call<DecodedSourceModel>("load_profile_mod_model", { modId, modelPath, useStock });
+}
+
+export async function loadProfileModTexture(
+  modId: string,
+  texturePath: string,
+): Promise<ModInspectTexture> {
+  return call<ModInspectTexture>("load_profile_mod_texture", { modId, texturePath });
+}
+
+export async function loadProfileModSound(
+  modId: string,
+  soundPath: string,
+): Promise<ModInspectSound> {
+  return call<ModInspectSound>("load_profile_mod_sound", { modId, soundPath });
+}

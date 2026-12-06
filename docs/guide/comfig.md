@@ -12,7 +12,7 @@ Comfig manages [mastercomfig](https://comfig.app) for the active profile: the pr
 | Low | Fewer effects, higher performance. |
 | Custom | No preset. Set each module yourself. |
 
-Profiles that still use a retired preset (Medium High, Medium Low, Destitute) keep it until you pick another one.
+Profiles that still use a retired preset (Medium High, Medium Low, Destitute) keep it until you pick another one. Use the **Left** and **Right** pickers below the presets to compare any two presets side by side with the drag slider.
 
 ## Addons
 
@@ -25,7 +25,7 @@ The addon names say what they do. The less obvious ones:
 
 ## Modules
 
-The **Modules** tab lists every mastercomfig module, grouped into Networking, Graphics, HUD and Sound. Search by name, or show one group or only the modules you changed. **Use preset** inherits the preset's value; **Module default** writes mastercomfig's own default for that module even when the preset would set something else.
+The **Modules** tab lists every mastercomfig module, grouped into Networking, Graphics, HUD and Sound. Search by name, or show one group or only the modules you changed. **Use preset** inherits the preset's value; **Module default** writes mastercomfig's own default for that module even when the preset would set something else. Visual modules with a **Preview** button open an inline before/after comparison.
 
 ## Updates
 

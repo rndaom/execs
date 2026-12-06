@@ -725,7 +725,10 @@ where
     detail_from_manifest(profiles_dir, &manifest)
 }
 
-fn pack_files(manifest: &ProfileManifest, pack: &str) -> Vec<crate::profile::ProfileFile> {
+pub(crate) fn pack_files(
+    manifest: &ProfileManifest,
+    pack: &str,
+) -> Vec<crate::profile::ProfileFile> {
     let exact = format!("tf/custom/{pack}");
     let prefix = format!("tf/custom/{pack}/");
     manifest

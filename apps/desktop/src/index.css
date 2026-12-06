@@ -2473,7 +2473,7 @@ a:focus-visible,
 
   .comfig-module {
     display: grid;
-    grid-template-columns: minmax(9rem, 12rem) minmax(0, 1fr);
+    grid-template-columns: minmax(9rem, 12rem) minmax(0, 1fr) auto;
     align-items: center;
     gap: 8px 20px;
     padding-block: 10px;
@@ -2484,9 +2484,24 @@ a:focus-visible,
     justify-self: start;
   }
 
+  .comfig-module-preview-btn {
+    justify-self: end;
+    white-space: nowrap;
+  }
+
+  .comfig-module-preview {
+    grid-column: 1 / -1;
+    max-width: 680px;
+    padding-top: 6px;
+  }
+
   @media (max-width: 900px) {
     .comfig-module {
       grid-template-columns: minmax(0, 1fr);
+    }
+
+    .comfig-module-preview-btn {
+      justify-self: start;
     }
   }
 
@@ -4144,6 +4159,50 @@ a:focus-visible,
     font-size: 10.5px;
     font-weight: 600;
     color: var(--color-ink);
+  }
+
+  .viewmodel-stage {
+    position: relative;
+    overflow: hidden;
+    aspect-ratio: 16 / 9;
+    width: 100%;
+    max-width: 680px;
+    background: var(--color-bg);
+  }
+
+  .viewmodel-stage-layer {
+    position: absolute;
+    inset: 0;
+    transition: opacity var(--motion) var(--ease-out);
+  }
+
+  .crosshair-scene-image {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    pointer-events: none;
+    user-select: none;
+  }
+
+  .crosshair-scene-thumb {
+    object-fit: cover;
+  }
+
+  .mod-texture-stage {
+    background-color: var(--color-bg);
+    background-image:
+      linear-gradient(45deg, rgb(255 255 255 / 0.04) 25%, transparent 25%),
+      linear-gradient(-45deg, rgb(255 255 255 / 0.04) 25%, transparent 25%),
+      linear-gradient(45deg, transparent 75%, rgb(255 255 255 / 0.04) 75%),
+      linear-gradient(-45deg, transparent 75%, rgb(255 255 255 / 0.04) 75%);
+    background-size: 20px 20px;
+    background-position:
+      0 0,
+      0 10px,
+      10px -10px,
+      -10px 0;
   }
 
   /* Deadlock HP Bars — Live Combat Strip stage & bar visual renderer */
