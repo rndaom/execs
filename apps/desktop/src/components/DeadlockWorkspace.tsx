@@ -476,6 +476,17 @@ export function DeadlockWorkspace({
     return true;
   }
 
+  async function handleRebuildPerfMods(): Promise<boolean> {
+    const next = await runAction(() => api.rebuildDeadlockPerfMods(), {
+      source: "deadlock:perf-rebuild-mods",
+      success: "Rebuilt performance packs",
+    });
+    if (!next) return false;
+    setDetail(next);
+    await refreshState();
+    return true;
+  }
+
   async function handleCleanDeadVideoKeys(): Promise<string[] | null> {
     const res = await runAction(() => api.cleanDeadlockVideoDeadKeys(), {
       source: "deadlock:video-clean",
@@ -497,11 +508,19 @@ export function DeadlockWorkspace({
   async function handleApplyConfigImport(
     overrides: DeadlockPerfOverrides,
     extraConvars: Record<string, string>,
+    packStagingId?: string | null,
+    selectedPackVpks?: string[],
   ): Promise<boolean> {
-    const next = await runAction(() => api.applyDeadlockConfigImport(overrides, extraConvars), {
-      source: "deadlock:config-import-apply",
-      success: "Applied imported overrides",
-    });
+    const next = await runAction(
+      () => api.applyDeadlockConfigImport(overrides, extraConvars, packStagingId, selectedPackVpks),
+      {
+        source: "deadlock:config-import-apply",
+        success:
+          selectedPackVpks && selectedPackVpks.length > 0
+            ? "Imported pack mods and overrides"
+            : "Applied imported overrides",
+      },
+    );
     if (!next) return false;
     setDetail(next);
     await refreshState();
@@ -659,9 +678,14 @@ export function DeadlockWorkspace({
                 running={running}
                 busy={combinedBusy}
                 onSavePerfConfig={handleSavePerfConfig}
+                onRebuildPerfMods={handleRebuildPerfMods}
                 onCleanDeadVideoKeys={handleCleanDeadVideoKeys}
                 onImportConfigDialog={handleImportConfigDialog}
                 onApplyConfigImport={handleApplyConfigImport}
+                onOpenInstalledMods={() => {
+                  setModsTask("installed");
+                  openTab("mods");
+                }}
                 onDirtyChange={setPerfDirty}
               />
             </div>

@@ -2019,7 +2019,8 @@ export type DeadlockModSource =
       author?: string | null;
       version?: string | null;
     }
-  | { kind: "hitsoundPack" };
+  | { kind: "hitsoundPack" }
+  | { kind: "perfMod"; packId: string };
 
 export type DeadlockModView = {
   id: string;
@@ -2078,15 +2079,29 @@ export type DeadlockLibrary = {
 
 export type DeadlockPerfPreset = "stock" | "competitive" | "competitive_plus";
 
+export type DeadlockParticlePruning = "off" | "standard" | "reduced_tracers";
+
+export type DeadlockPerfModsConfig = {
+  soundUpdateCap: boolean;
+  particlePruning: DeadlockParticlePruning;
+  brighterLighting: boolean;
+  lowDetailMap: boolean;
+};
+
 export type DeadlockPerfOverrides = {
   aspectRatio?: number;
   skipUnchangedEntityCallbacks?: boolean;
   clothSimulation?: boolean;
   cacheHudLayers?: boolean;
+  colorCorrection?: boolean;
   ragdollDuration?: number;
   healthBarTickAmount?: number;
   shadowQuality?: number;
   upscaling?: number;
+  dlssSettingsMode?: number;
+  dlssPreset?: number;
+  fsrRcasSharpness?: number;
+  fsr2Sharpness?: number;
   antialiasing?: number;
   renderScale?: number;
   textureMipBias?: number;
@@ -2096,6 +2111,8 @@ export type DeadlockPerfOverrides = {
   effectsBloom?: boolean;
   areaLights?: boolean;
   depthOfField?: boolean;
+  lightSensitivityMode?: boolean;
+  fullscreenGamma?: number;
   fpsMax?: number;
   lowLatency?: number;
   vsync?: boolean;
@@ -2105,6 +2122,7 @@ export type DeadlockPerfOverrides = {
 export type DeadlockPerfConfig = {
   preset: DeadlockPerfPreset;
   overrides: DeadlockPerfOverrides;
+  mods?: DeadlockPerfModsConfig;
   extraConvars?: Record<string, string>;
 };
 
@@ -2138,6 +2156,8 @@ export type DeadlockConfigImportReview = {
   ignoredKeys: string[];
   skippedHardwareKeys: string[];
   skippedLineCount: number;
+  packStagingId?: string | null;
+  packVpks?: DeadlockArchiveVpkEntry[];
 };
 
 export type DeadlockHitsoundSource =
@@ -2340,6 +2360,10 @@ export async function setDeadlockPerfConfig(
   return call<DeadlockProfileDetail>("set_deadlock_perf_config", { config });
 }
 
+export async function rebuildDeadlockPerfMods(): Promise<DeadlockProfileDetail> {
+  return call<DeadlockProfileDetail>("rebuild_deadlock_perf_mods");
+}
+
 export async function cleanDeadlockVideoDeadKeys(): Promise<DeadlockVideoCleanupResult> {
   return call<DeadlockVideoCleanupResult>("clean_deadlock_video_dead_keys");
 }
@@ -2351,8 +2375,15 @@ export async function importDeadlockConfigDialog(): Promise<DeadlockConfigImport
 export async function applyDeadlockConfigImport(
   overrides: DeadlockPerfOverrides,
   extraConvars: Record<string, string>,
+  packStagingId?: string | null,
+  selectedPackVpks?: string[],
 ): Promise<DeadlockProfileDetail> {
-  return call<DeadlockProfileDetail>("apply_deadlock_config_import", { overrides, extraConvars });
+  return call<DeadlockProfileDetail>("apply_deadlock_config_import", {
+    overrides,
+    extraConvars,
+    ...(packStagingId ? { packStagingId } : {}),
+    ...(selectedPackVpks && selectedPackVpks.length > 0 ? { selectedPackVpks } : {}),
+  });
 }
 
 export async function pickDeadlockHitsoundDialog(): Promise<DeadlockHitsoundAssetInfo | null> {

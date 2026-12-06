@@ -744,6 +744,7 @@ pub fn run() {
             commands::deadlock::save_deadlock_cfg_file,
             commands::deadlock::delete_deadlock_cfg_file,
             commands::deadlock::set_deadlock_perf_config,
+            commands::deadlock::rebuild_deadlock_perf_mods,
             commands::deadlock::clean_deadlock_video_dead_keys,
             commands::deadlock::import_deadlock_config_dialog,
             commands::deadlock::apply_deadlock_config_import,

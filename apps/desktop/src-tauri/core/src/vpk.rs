@@ -172,6 +172,93 @@ pub fn read_vpk_dir_file_filtered_bounded_partial(
     )
 }
 
+/// Read up to `max_prefix_bytes` from each VPK entry matching `keep`, along
+/// with each entry's full uncompressed byte length. Used for streaming textures
+/// where only the header and smallest mip levels are needed.
+pub fn read_vpk_dir_file_prefixes_filtered(
+    path: &Path,
+    keep: &dyn Fn(&str) -> bool,
+    max_prefix_bytes: usize,
+    max_matches: usize,
+) -> Result<BTreeMap<String, (u64, Vec<u8>)>, VpkError> {
+    let limits = limits_for_path(path);
+    let (tree, on_disk_len) = read_tree_from_path(path, limits)?;
+    let mut out: BTreeMap<String, (u64, Vec<u8>)> = BTreeMap::new();
+    let mut dir_file: Option<File> = None;
+    let mut archives: BTreeMap<u16, (File, u64)> = BTreeMap::new();
+
+    walk_vpk_tree(&tree, on_disk_len, limits, &mut |entry| {
+        if !keep(&entry.rel) {
+            return Ok(());
+        }
+        if out.len() >= max_matches {
+            return Err(VpkError("Too many matching VPK members.".into()));
+        }
+        let preload_len = entry.preload.len();
+        let tail_len = entry.length as usize;
+        let total_len = (preload_len as u64).saturating_add(u64::from(entry.length));
+        let want = max_prefix_bytes.min(total_len as usize);
+        let mut buf = Vec::with_capacity(want);
+        let preload_take = preload_len.min(want);
+        buf.extend_from_slice(&entry.preload[..preload_take]);
+        let need_tail = want.saturating_sub(preload_take).min(tail_len);
+        if need_tail > 0 {
+            if entry.archive_index == DIR_ARCHIVE {
+                let start = entry
+                    .data_base
+                    .checked_add(u64::from(entry.offset))
+                    .ok_or_else(|| VpkError("VPK directory entry offset overflows.".into()))?;
+                let end = start
+                    .checked_add(u64::from(entry.length))
+                    .ok_or_else(|| VpkError("VPK directory entry size overflows.".into()))?;
+                if end > entry.data_end {
+                    return Err(VpkError(
+                        "VPK directory entry runs past the archive.".into(),
+                    ));
+                }
+                if dir_file.is_none() {
+                    let (opened, _, _, _) = open_regular_no_follow(path, false)?;
+                    dir_file = Some(opened);
+                }
+                let f = dir_file.as_mut().expect("dir file opened");
+                f.seek(SeekFrom::Start(start))
+                    .map_err(|err| VpkError(err.to_string()))?;
+                append_exact(f, &mut buf, need_tail)?;
+            } else {
+                if let std::collections::btree_map::Entry::Vacant(slot) =
+                    archives.entry(entry.archive_index)
+                {
+                    let sibling = sibling_archive_path(path, entry.archive_index)?;
+                    ensure_same_archive_parent(path, &sibling)?;
+                    let (opened, _, _, _) = open_regular_no_follow(&sibling, false)?;
+                    let len = opened
+                        .metadata()
+                        .map_err(|err| VpkError(err.to_string()))?
+                        .len();
+                    slot.insert((opened, len));
+                }
+                let (archive, available) = archives
+                    .get_mut(&entry.archive_index)
+                    .expect("sibling opened");
+                let start = u64::from(entry.offset);
+                let end = start
+                    .checked_add(u64::from(entry.length))
+                    .ok_or_else(|| VpkError("VPK archive entry offset overflows.".into()))?;
+                if end > *available {
+                    return Err(VpkError("VPK archive data is truncated.".into()));
+                }
+                archive
+                    .seek(SeekFrom::Start(start))
+                    .map_err(|err| VpkError(err.to_string()))?;
+                append_exact(archive, &mut buf, need_tail)?;
+            }
+        }
+        out.insert(entry.rel, (total_len, buf));
+        Ok(())
+    })?;
+    Ok(out)
+}
+
 /// Validate a single-file VPK on disk and extract only selected metadata
 /// entries in a single pass, without materializing large asset payloads or
 /// clamping `on_disk_len` to TF2's 512 MiB materialization budget.

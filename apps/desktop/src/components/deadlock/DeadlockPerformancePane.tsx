@@ -1,8 +1,10 @@
-import { Eye, EyeSlash, FolderPlus, Trash } from "@phosphor-icons/react";
+import { ArrowsClockwise, Eye, EyeSlash, FolderPlus, Package, Trash } from "@phosphor-icons/react";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import type {
   DeadlockConfigImportReview,
+  DeadlockParticlePruning,
   DeadlockPerfConfig,
+  DeadlockPerfModsConfig,
   DeadlockPerfOverrides,
   DeadlockPerfPreset,
   DeadlockProfileDetail,
@@ -15,13 +17,17 @@ import {
   deadlockPerfSummary,
   ENGINE_OVERRIDE_KEYS,
   effectiveAspectRatio,
+  enabledPerfModsCount,
+  HEALTH_BAR_TICKS_OFF,
   type OverrideKey,
   perfConfigsEqual,
   presetBaseValues,
   resolveDeadlockPerf,
+  resolveDeadlockPerfMods,
   setPerfOverride,
   VISUALS_OVERRIDE_KEYS,
 } from "../../lib/deadlock-perf-ui";
+import { formatDeadlockBytes } from "../../lib/deadlock-ui";
 import { Alert } from "../ui/Alert";
 import { ApplyBar } from "../ui/ApplyBar";
 import { BeforeAfterPreview } from "../ui/BeforeAfterPreview";
@@ -112,9 +118,9 @@ function PerfSettingRow({
 }
 
 /**
- * Deadlock Performance pane organized into four focused sub-tabs:
- * Overview (presets + zooming FOV preview), Visuals, Engine & pacing,
- * and Import & cleanup.
+ * Deadlock Performance pane organized into five focused sub-tabs:
+ * Overview (presets + zooming FOV preview), Performance mods, Visuals,
+ * Engine & pacing, and Import & cleanup.
  */
 export function DeadlockPerformancePane({
   detail,
@@ -122,9 +128,11 @@ export function DeadlockPerformancePane({
   running,
   busy,
   onSavePerfConfig,
+  onRebuildPerfMods,
   onCleanDeadVideoKeys,
   onImportConfigDialog,
   onApplyConfigImport,
+  onOpenInstalledMods,
   onDirtyChange,
 }: {
   detail: DeadlockProfileDetail;
@@ -132,12 +140,16 @@ export function DeadlockPerformancePane({
   running: boolean;
   busy: boolean;
   onSavePerfConfig: (config: DeadlockPerfConfig) => Promise<boolean>;
+  onRebuildPerfMods?: () => Promise<boolean>;
   onCleanDeadVideoKeys: () => Promise<string[] | null>;
   onImportConfigDialog: () => Promise<DeadlockConfigImportReview | null>;
   onApplyConfigImport: (
     overrides: DeadlockPerfOverrides,
     extraConvars: Record<string, string>,
+    packStagingId?: string | null,
+    selectedPackVpks?: string[],
   ) => Promise<boolean>;
+  onOpenInstalledMods?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
 }) {
   const [view, setView] = useState<DeadlockPerfTab>("overview");
@@ -145,6 +157,7 @@ export function DeadlockPerformancePane({
   const [openPreviewId, setOpenPreviewId] = useState<string | null>(null);
   const [importReview, setImportReview] = useState<DeadlockConfigImportReview | null>(null);
   const [includeExtraConvars, setIncludeExtraConvars] = useState(false);
+  const [selectedPackVpks, setSelectedPackVpks] = useState<string[]>([]);
 
   useEffect(() => {
     void detail.id;
@@ -170,8 +183,8 @@ export function DeadlockPerformancePane({
       const base = presetBaseValues(draft.preset);
       const overridden = new Set<OverrideKey>();
       const isDiff = (key: OverrideKey) =>
-        key === "aspectRatio"
-          ? Math.abs(resolvedPerf.aspectRatio - base.aspectRatio) > 0.005
+        key === "aspectRatio" || key === "fullscreenGamma"
+          ? Math.abs(resolvedPerf[key] - base[key]) > 0.005
           : resolvedPerf[key] !== base[key];
 
       let overview = 0;
@@ -208,6 +221,11 @@ export function DeadlockPerformancePane({
   const deadKeys = detail.performanceStatus.deadVideoKeys;
   const extraEntries = Object.entries(draft.extraConvars ?? {});
   const toolsCount = deadKeys.length + extraEntries.length;
+  const perfMods = resolveDeadlockPerfMods(draft);
+  const modsCount = enabledPerfModsCount(draft);
+  const stalePerfMods = detail.mods.filter(
+    (mod) => mod.source.kind === "perfMod" && mod.clientMismatch,
+  );
 
   function updateSetting<K extends OverrideKey>(
     key: K,
@@ -216,10 +234,27 @@ export function DeadlockPerformancePane({
     setDraft((curr) => setPerfOverride(curr, key, value));
   }
 
+  function updatePerfMod<K extends keyof DeadlockPerfModsConfig>(
+    key: K,
+    value: DeadlockPerfModsConfig[K],
+  ) {
+    setDraft((curr) => {
+      const nextMods: DeadlockPerfModsConfig = {
+        ...resolveDeadlockPerfMods(curr),
+        [key]: value,
+      };
+      return {
+        ...curr,
+        mods: nextMods,
+      };
+    });
+  }
+
   function selectPreset(preset: DeadlockPerfPreset) {
     setDraft((curr) => ({
       preset,
       overrides: {},
+      ...(curr.mods ? { mods: curr.mods } : {}),
       ...(curr.extraConvars && Object.keys(curr.extraConvars).length > 0
         ? { extraConvars: curr.extraConvars }
         : {}),
@@ -240,15 +275,23 @@ export function DeadlockPerformancePane({
     if (review) {
       setImportReview(review);
       setIncludeExtraConvars(false);
+      setSelectedPackVpks((review.packVpks ?? []).map((entry) => entry.archivePath));
     }
   }
 
   async function handleConfirmImport() {
     if (!importReview) return;
     const extras = includeExtraConvars ? importReview.extraConvars : {};
-    const ok = await onApplyConfigImport(importReview.overridesPatch, extras);
+    const packVpks = importReview.packVpks ?? [];
+    const ok = await onApplyConfigImport(
+      importReview.overridesPatch,
+      extras,
+      packVpks.length > 0 ? importReview.packStagingId : undefined,
+      packVpks.length > 0 ? selectedPackVpks : undefined,
+    );
     if (ok) {
       setImportReview(null);
+      setSelectedPackVpks([]);
     }
   }
 
@@ -294,6 +337,11 @@ export function DeadlockPerformancePane({
               id: "overview",
               label: "Overview",
               meta: overviewCount > 0 ? overviewCount : undefined,
+            },
+            {
+              id: "mods",
+              label: "Performance mods",
+              meta: stalePerfMods.length > 0 ? "Update" : modsCount > 0 ? modsCount : undefined,
             },
             {
               id: "visuals",
@@ -422,6 +470,145 @@ export function DeadlockPerformancePane({
           </div>
         ) : null}
 
+        {view === "mods" ? (
+          <div id="deadlock-perf-mods" className="pt-5">
+            {stalePerfMods.length > 0 && onRebuildPerfMods ? (
+              <Alert tone="warn" testId="deadlock-perf-mods-stale" className="mb-4">
+                <span className="flex flex-wrap items-center justify-between gap-3">
+                  <span className="min-w-52 flex-1">
+                    Deadlock updated — rebuild your {stalePerfMods.length} performance{" "}
+                    {stalePerfMods.length === 1 ? "pack" : "packs"} to match the installed build.
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="deadlock-perf-rebuild-mods"
+                    disabled={locked}
+                    onClick={() => void onRebuildPerfMods()}
+                    className="btn btn-primary shrink-0"
+                  >
+                    <ArrowsClockwise size={14} aria-hidden="true" />
+                    Rebuild packs
+                  </button>
+                </span>
+              </Alert>
+            ) : null}
+
+            <section aria-labelledby="deadlock-perf-mods-engine-heading">
+              <h2 id="deadlock-perf-mods-engine-heading" className="eyebrow">
+                Engine boosts
+              </h2>
+              <div className="mt-2">
+                <PerfSettingRow
+                  id="perf-mod-sound-cap"
+                  label="Sound update cap"
+                  description="Updates active 3D audio at 60 Hz instead of every frame. Looks and sounds the same."
+                  impact="VPK mod"
+                  control={
+                    <Switch
+                      checked={perfMods.soundUpdateCap}
+                      disabled={locked}
+                      label="Sound update cap"
+                      testId="deadlock-perf-mod-sound-cap"
+                      onChange={(next) => updatePerfMod("soundUpdateCap", next)}
+                    />
+                  }
+                />
+              </div>
+            </section>
+
+            <PaneSection id="deadlock-perf-mods-effects" title="Effects & map">
+              <div className="mt-2">
+                <PerfSettingRow
+                  id="perf-mod-particles"
+                  label="Particle pruning"
+                  description="Strips glow, smoke, sparks, and map haze while keeping ability shapes and warnings."
+                  impact="VPK mod"
+                  control={
+                    <Segmented
+                      label="Particle pruning"
+                      size="sm"
+                      testIdPrefix="deadlock-perf-mod-particles"
+                      value={perfMods.particlePruning}
+                      disabled={locked}
+                      options={[
+                        { id: "off", label: "Off" },
+                        { id: "standard", label: "Standard" },
+                        { id: "reduced_tracers", label: "Reduced tracers" },
+                      ]}
+                      onChange={(val) =>
+                        updatePerfMod("particlePruning", val as DeadlockParticlePruning)
+                      }
+                    />
+                  }
+                />
+
+                <PerfSettingRow
+                  id="perf-mod-brighter-lighting"
+                  label="Brighter lighting"
+                  description="Removes vignette, base bloom, and lamp glow with flatter, brighter shadows."
+                  impact="VPK mod"
+                  control={
+                    <Switch
+                      checked={perfMods.brighterLighting}
+                      disabled={locked}
+                      label="Brighter lighting"
+                      testId="deadlock-perf-mod-brighter-lighting"
+                      onChange={(next) => updatePerfMod("brighterLighting", next)}
+                    />
+                  }
+                />
+
+                <PerfSettingRow
+                  id="perf-mod-low-detail-map"
+                  label="Low detail map"
+                  description="Caps world architecture textures to 64×64 to reduce VRAM use and stutter."
+                  impact="VPK mod"
+                  control={
+                    <Switch
+                      checked={perfMods.lowDetailMap}
+                      disabled={locked}
+                      label="Low detail map"
+                      testId="deadlock-perf-mod-low-detail-map"
+                      onChange={(next) => updatePerfMod("lowDetailMap", next)}
+                    />
+                  }
+                />
+              </div>
+            </PaneSection>
+
+            <div className="perf-row mt-2">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="t-meta min-w-52 flex-1">
+                  Built from your installed Deadlock files and managed alongside your other mods.
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  {onOpenInstalledMods ? (
+                    <button
+                      type="button"
+                      data-testid="deadlock-perf-open-mods"
+                      onClick={onOpenInstalledMods}
+                      className="btn btn-quiet"
+                    >
+                      <Package size={14} aria-hidden="true" />
+                      Installed mods
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    data-testid="deadlock-perf-import-pack"
+                    disabled={locked}
+                    onClick={() => void handleStartImport()}
+                    className="btn btn-ghost"
+                  >
+                    <FolderPlus size={14} aria-hidden="true" />
+                    Import pack (.zip)…
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
         {view === "visuals" ? (
           <div className="pt-5">
             <section aria-labelledby="deadlock-perf-sharpness-heading">
@@ -485,6 +672,114 @@ export function DeadlockPerformancePane({
                     />
                   }
                 />
+
+                {resolved.upscaling === 4 ? (
+                  <>
+                    <PerfSettingRow
+                      id="perf-dlss-quality"
+                      label="DLSS quality"
+                      overridden={overriddenKeys.has("dlssSettingsMode")}
+                      control={
+                        <Segmented
+                          label="DLSS quality"
+                          size="sm"
+                          testIdPrefix="deadlock-perf-dlss-mode"
+                          value={String(resolved.dlssSettingsMode)}
+                          disabled={locked}
+                          options={[
+                            { id: "0", label: "Auto" },
+                            { id: "1", label: "Perf" },
+                            { id: "2", label: "Balanced" },
+                            { id: "3", label: "Quality" },
+                            { id: "4", label: "DLAA" },
+                          ]}
+                          onChange={(val) => updateSetting("dlssSettingsMode", Number(val))}
+                        />
+                      }
+                    />
+
+                    <PerfSettingRow
+                      id="perf-dlss-model"
+                      label="DLSS model"
+                      description="Transformer is sharper; CNN is slightly lighter."
+                      overridden={overriddenKeys.has("dlssPreset")}
+                      control={
+                        <Segmented
+                          label="DLSS model"
+                          size="sm"
+                          testIdPrefix="deadlock-perf-dlss-preset"
+                          value={String(resolved.dlssPreset)}
+                          disabled={locked}
+                          options={[
+                            { id: "6", label: "CNN" },
+                            { id: "10", label: "Transformer" },
+                          ]}
+                          onChange={(val) => updateSetting("dlssPreset", Number(val))}
+                        />
+                      }
+                    />
+                  </>
+                ) : null}
+
+                {resolved.upscaling === 1 ? (
+                  <PerfSettingRow
+                    id="perf-fsr-sharpness"
+                    label="FSR sharpness"
+                    overridden={overriddenKeys.has("fsrRcasSharpness")}
+                    control={
+                      <div className="flex items-center gap-3">
+                        <input
+                          id="deadlock-fsr-sharpness"
+                          data-testid="deadlock-perf-fsr-sharpness"
+                          aria-label="FSR sharpness"
+                          type="range"
+                          min={0}
+                          max={100}
+                          step={5}
+                          value={resolved.fsrRcasSharpness}
+                          disabled={locked}
+                          onChange={(event) =>
+                            updateSetting("fsrRcasSharpness", Number(event.target.value))
+                          }
+                          className="range w-32 sm:w-40"
+                        />
+                        <span className="tnum w-11 text-right text-[13px] font-medium text-ink">
+                          {resolved.fsrRcasSharpness}%
+                        </span>
+                      </div>
+                    }
+                  />
+                ) : null}
+
+                {resolved.upscaling === 2 ? (
+                  <PerfSettingRow
+                    id="perf-fsr2-sharpness"
+                    label="FSR 2 sharpness"
+                    overridden={overriddenKeys.has("fsr2Sharpness")}
+                    control={
+                      <div className="flex items-center gap-3">
+                        <input
+                          id="deadlock-fsr2-sharpness"
+                          data-testid="deadlock-perf-fsr2-sharpness"
+                          aria-label="FSR 2 sharpness"
+                          type="range"
+                          min={0}
+                          max={100}
+                          step={5}
+                          value={resolved.fsr2Sharpness}
+                          disabled={locked}
+                          onChange={(event) =>
+                            updateSetting("fsr2Sharpness", Number(event.target.value))
+                          }
+                          className="range w-32 sm:w-40"
+                        />
+                        <span className="tnum w-11 text-right text-[13px] font-medium text-ink">
+                          {resolved.fsr2Sharpness}%
+                        </span>
+                      </div>
+                    }
+                  />
+                ) : null}
 
                 <PerfSettingRow
                   id="perf-aa"
@@ -677,6 +972,67 @@ export function DeadlockPerformancePane({
                     />
                   }
                 />
+
+                <PerfSettingRow
+                  id="perf-color-correction"
+                  label="Color correction"
+                  description="Off removes dark color grading for flatter contrast."
+                  overridden={overriddenKeys.has("colorCorrection")}
+                  control={
+                    <Switch
+                      checked={resolved.colorCorrection}
+                      disabled={locked}
+                      label="Color correction"
+                      testId="deadlock-perf-color-correction"
+                      onChange={(next) => updateSetting("colorCorrection", next)}
+                    />
+                  }
+                />
+
+                <PerfSettingRow
+                  id="perf-light-sensitivity"
+                  label="Reduce flashing effects"
+                  description="Softens intense ability and hit flashes."
+                  overridden={overriddenKeys.has("lightSensitivityMode")}
+                  control={
+                    <Switch
+                      checked={resolved.lightSensitivityMode}
+                      disabled={locked}
+                      label="Reduce flashing effects"
+                      testId="deadlock-perf-light-sensitivity"
+                      onChange={(next) => updateSetting("lightSensitivityMode", next)}
+                    />
+                  }
+                />
+
+                <PerfSettingRow
+                  id="perf-gamma"
+                  label="Fullscreen brightness"
+                  description="Exclusive fullscreen only. Lower gamma is brighter."
+                  overridden={overriddenKeys.has("fullscreenGamma")}
+                  control={
+                    <div className="flex items-center gap-3">
+                      <input
+                        id="deadlock-fullscreen-gamma"
+                        data-testid="deadlock-perf-gamma"
+                        aria-label="Fullscreen brightness gamma"
+                        type="range"
+                        min={1.6}
+                        max={2.6}
+                        step={0.05}
+                        value={Number(resolved.fullscreenGamma.toFixed(2))}
+                        disabled={locked}
+                        onChange={(event) =>
+                          updateSetting("fullscreenGamma", Number(event.target.value))
+                        }
+                        className="range w-32 sm:w-40"
+                      />
+                      <span className="tnum w-11 text-right text-[13px] font-medium text-ink">
+                        {resolved.fullscreenGamma.toFixed(2)}
+                      </span>
+                    </div>
+                  }
+                />
               </div>
             </PaneSection>
           </div>
@@ -754,6 +1110,7 @@ export function DeadlockPerformancePane({
                       value={String(resolved.ragdollDuration)}
                       disabled={locked}
                       options={[
+                        { id: "0", label: "0s" },
                         { id: "1", label: "1s" },
                         { id: "2", label: "2s" },
                         { id: "5", label: "5s (Stock)" },
@@ -766,6 +1123,7 @@ export function DeadlockPerformancePane({
                 <PerfSettingRow
                   id="perf-hp-ticks"
                   label="Health bar ticks"
+                  description="Off saves ~1% FPS and pairs with custom HP bars."
                   overridden={overriddenKeys.has("healthBarTickAmount")}
                   control={
                     <Segmented
@@ -775,6 +1133,7 @@ export function DeadlockPerformancePane({
                       value={String(resolved.healthBarTickAmount)}
                       disabled={locked}
                       options={[
+                        { id: String(HEALTH_BAR_TICKS_OFF), label: "Off" },
                         { id: "100", label: "100" },
                         { id: "200", label: "200" },
                         { id: "250", label: "250 (Stock)" },
@@ -935,8 +1294,10 @@ export function DeadlockPerformancePane({
             <div className="perf-row">
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div className="min-w-0 flex-1">
-                  <p className="t-row">Import community config</p>
-                  <p className="t-meta mt-0.5">gameinfo.gi, video.txt, or .cfg.</p>
+                  <p className="t-row">Import community config or pack</p>
+                  <p className="t-meta mt-0.5">
+                    gameinfo.gi, video.txt, .cfg, or CompLock .zip pack.
+                  </p>
                 </div>
                 <button
                   type="button"
@@ -1080,6 +1441,75 @@ export function DeadlockPerformancePane({
               </p>
             ) : null}
 
+            {(importReview.packVpks ?? []).length > 0 ? (
+              <div className="surface p-3" data-testid="deadlock-import-pack-vpks">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="eyebrow">
+                      Mods in pack ({selectedPackVpks.length}/{(importReview.packVpks ?? []).length}
+                      )
+                    </p>
+                    <p className="t-meta mt-0.5">
+                      Installed as normal profile mods in Installed mods.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      className="btn btn-quiet"
+                      disabled={locked}
+                      onClick={() =>
+                        setSelectedPackVpks(
+                          (importReview.packVpks ?? []).map((entry) => entry.archivePath),
+                        )
+                      }
+                    >
+                      Select all
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-quiet"
+                      disabled={locked || selectedPackVpks.length === 0}
+                      onClick={() => setSelectedPackVpks([])}
+                    >
+                      Clear
+                    </button>
+                  </div>
+                </div>
+                <ul className="mt-2 space-y-2">
+                  {(importReview.packVpks ?? []).map((entry) => {
+                    const checked = selectedPackVpks.includes(entry.archivePath);
+                    return (
+                      <li
+                        key={entry.archivePath}
+                        className="flex flex-wrap items-center justify-between gap-2 border-b border-edge pb-2 last:border-b-0 last:pb-0"
+                      >
+                        <label className="flex cursor-pointer items-center gap-2 text-[13.5px] font-medium text-ink">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            disabled={locked}
+                            onChange={(event) => {
+                              setSelectedPackVpks((curr) =>
+                                event.target.checked
+                                  ? [...curr, entry.archivePath]
+                                  : curr.filter((p) => p !== entry.archivePath),
+                              );
+                            }}
+                          />
+                          <span>{entry.title}</span>
+                        </label>
+                        <span className="t-meta tnum font-mono">
+                          {entry.filesCount} {entry.filesCount === 1 ? "file" : "files"} ·{" "}
+                          {formatDeadlockBytes(entry.bytes)}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ) : null}
+
             {importReview.matchedSettings.length > 0 ? (
               <div className="surface p-3">
                 <p className="eyebrow">Matched settings ({importReview.matchedSettings.length})</p>
@@ -1100,9 +1530,9 @@ export function DeadlockPerformancePane({
                   ))}
                 </ul>
               </div>
-            ) : (
+            ) : (importReview.packVpks ?? []).length === 0 ? (
               <p className="t-meta">No curated settings matched this file.</p>
-            )}
+            ) : null}
 
             {Object.keys(importReview.extraConvars).length > 0 ? (
               <div className="surface p-3">
@@ -1136,12 +1566,15 @@ export function DeadlockPerformancePane({
                 disabled={
                   locked ||
                   (importReview.matchedSettings.length === 0 &&
+                    selectedPackVpks.length === 0 &&
                     (!includeExtraConvars || Object.keys(importReview.extraConvars).length === 0))
                 }
                 onClick={() => void handleConfirmImport()}
                 className="btn btn-primary"
               >
-                Apply imported overrides
+                {(importReview.packVpks ?? []).length > 0
+                  ? "Apply imported pack"
+                  : "Apply imported overrides"}
               </button>
             </div>
           </div>

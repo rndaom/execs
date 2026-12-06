@@ -699,6 +699,21 @@ pub async fn set_deadlock_perf_config(
 }
 
 #[tauri::command]
+pub async fn rebuild_deadlock_perf_mods(
+    gate: tauri::State<'_, WriteGate>,
+) -> Result<DeadlockProfileDetail, CommandError> {
+    let _guard = gate.lock_for_write().await?;
+    let detail = blocking(move || {
+        let root = confirmed_deadlock_root()?;
+        let profile_id = active_deadlock_profile_id(&root)?;
+        execs_core::rebuild_deadlock_perf_mods(&root, &profile_id).map_err(map_deadlock_err)
+    })
+    .await?;
+    execs_core::activity_log::record("done", "Rebuilt Deadlock performance packs");
+    Ok(detail)
+}
+
+#[tauri::command]
 pub async fn clean_deadlock_video_dead_keys(
     gate: tauri::State<'_, WriteGate>,
 ) -> Result<DeadlockVideoCleanupResult, CommandError> {
@@ -720,6 +735,7 @@ pub async fn clean_deadlock_video_dead_keys(
 #[tauri::command]
 pub async fn import_deadlock_config_dialog(
     app: AppHandle,
+    pending: tauri::State<'_, PendingDeadlockModInstall>,
 ) -> Result<Option<DeadlockConfigImportReview>, CommandError> {
     let (started_root, started_profile) = blocking(|| {
         execs_core::refuse_if_deadlock_running()?;
@@ -732,8 +748,11 @@ pub async fn import_deadlock_config_dialog(
     let picked = tauri::async_runtime::spawn_blocking(move || {
         app.dialog()
             .file()
-            .set_title("Import Deadlock config")
-            .add_filter("Deadlock configs", &["gi", "txt", "cfg", "vcfg"])
+            .set_title("Import Deadlock config or pack")
+            .add_filter(
+                "Deadlock configs & packs",
+                &["gi", "txt", "cfg", "vcfg", "zip"],
+            )
             .blocking_pick_file()
     })
     .await
@@ -745,6 +764,50 @@ pub async fn import_deadlock_config_dialog(
     let path = picked
         .into_path()
         .map_err(|err| CommandError::unknown(err.to_string()))?;
+
+    let pending_ref = pending.inner();
+    let is_zip = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+
+    if is_zip {
+        let (root, profile_id, file_name, staged_pack) = blocking(move || {
+            let root = confirmed_deadlock_root()?;
+            let profile_id = active_deadlock_profile_id(&root)?;
+            if root != started_root || profile_id != started_profile {
+                return Err(CommandError::new(
+                    "ProfileChanged",
+                    "The active Deadlock profile changed while choosing that file. Try again.",
+                ));
+            }
+            let file_name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("pack.zip")
+                .to_string();
+            let staged_pack =
+                execs_core::inspect_deadlock_pack_archive(&root, &profile_id, &path, &file_name)
+                    .map_err(map_deadlock_err)?;
+            Ok((root, profile_id, file_name, staged_pack))
+        })
+        .await?;
+
+        let mut review = staged_pack.review;
+        if !staged_pack.staged_vpks.is_empty() {
+            let staging_id = push_staged_archive(
+                pending_ref,
+                StagedDeadlockArchive {
+                    root,
+                    profile_id,
+                    source: DeadlockModSource::Local { file_name },
+                    entries: staged_pack.staged_vpks,
+                },
+            );
+            review.pack_staging_id = Some(staging_id);
+        }
+        return Ok(Some(review));
+    }
 
     blocking(move || {
         let root = confirmed_deadlock_root()?;
@@ -777,18 +840,56 @@ pub async fn import_deadlock_config_dialog(
 #[tauri::command]
 pub async fn apply_deadlock_config_import(
     gate: tauri::State<'_, WriteGate>,
+    pending: tauri::State<'_, PendingDeadlockModInstall>,
     overrides: DeadlockPerfOverrides,
     extra_convars: BTreeMap<String, String>,
+    pack_staging_id: Option<String>,
+    selected_pack_vpks: Option<Vec<String>>,
 ) -> Result<DeadlockProfileDetail, CommandError> {
     let _guard = gate.lock_for_write().await?;
+    let selected_vpks = selected_pack_vpks.unwrap_or_default();
+    let staged_pack = match pack_staging_id.as_deref() {
+        Some(id) if !selected_vpks.is_empty() => {
+            let Some(staged) = take_staged_archive(pending.inner(), id) else {
+                return Err(CommandError::new(
+                    "ImportReviewExpired",
+                    "That pack selection expired. Import the archive again.",
+                ));
+            };
+            Some(staged)
+        }
+        Some(id) => {
+            let _ = take_staged_archive(pending.inner(), id);
+            None
+        }
+        None => None,
+    };
+
     let detail = blocking(move || {
+        execs_core::refuse_if_deadlock_running()?;
         let root = confirmed_deadlock_root()?;
         let profile_id = active_deadlock_profile_id(&root)?;
+        if let Some(staged) = staged_pack {
+            if root != staged.root || profile_id != staged.profile_id {
+                return Err(CommandError::new(
+                    "ProfileChanged",
+                    "The active Deadlock profile changed before that pack was installed. Try again.",
+                ));
+            }
+            execs_core::install_deadlock_staged_vpks(
+                &root,
+                &profile_id,
+                &staged.entries,
+                &selected_vpks,
+                staged.source,
+            )
+            .map_err(map_deadlock_err)?;
+        }
         execs_core::apply_deadlock_config_import(&root, &profile_id, overrides, extra_convars)
             .map_err(map_deadlock_err)
     })
     .await?;
-    execs_core::activity_log::record("done", "Applied imported Deadlock config overrides");
+    execs_core::activity_log::record("done", "Applied imported Deadlock config/pack");
     Ok(detail)
 }
 
