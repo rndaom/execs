@@ -5,13 +5,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use execs_core::deadlock::gameinfo::MAX_GAMEINFO_BYTES;
-use execs_core::hash::read_small_text_bounded;
+use execs_core::hash::{read_small_file_bounded, read_small_text_bounded};
+use execs_core::hitsound::HITSOUND_MAX_BYTES;
 use execs_core::mods::DEADLOCK_MAX_MOD_BYTES;
 use execs_core::{
-    DeadlockArchiveVpkEntry, DeadlockCfgFile, DeadlockConfigImportReview, DeadlockLaunchSyncStatus,
-    DeadlockLibrary, DeadlockModSource, DeadlockPerfConfig, DeadlockPerfOverrides,
-    DeadlockProfileDetail, DeadlockSetLaunchResult, DeadlockStagedVpk, DeadlockVideoCleanupResult,
-    ProfileError,
+    DeadlockArchiveVpkEntry, DeadlockCfgFile, DeadlockConfigImportReview,
+    DeadlockHitsoundAssetInfo, DeadlockHitsoundConfig, DeadlockHitsoundSlot,
+    DeadlockHitsoundSource, DeadlockHitsoundWaveform, DeadlockLaunchSyncStatus, DeadlockLibrary,
+    DeadlockModSource, DeadlockPerfConfig, DeadlockPerfOverrides, DeadlockProfileDetail,
+    DeadlockSetLaunchResult, DeadlockStagedVpk, DeadlockVideoCleanupResult, ProfileError,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
@@ -787,5 +789,90 @@ pub async fn apply_deadlock_config_import(
     })
     .await?;
     execs_core::activity_log::record("done", "Applied imported Deadlock config overrides");
+    Ok(detail)
+}
+
+#[tauri::command]
+pub async fn pick_deadlock_hitsound_dialog(
+    app: AppHandle,
+) -> Result<Option<DeadlockHitsoundAssetInfo>, CommandError> {
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("Choose Deadlock hitsound audio")
+            .add_filter("Audio files", &["wav", "mp3", "ogg", "oga"])
+            .blocking_pick_file()
+    })
+    .await
+    .map_err(|err| CommandError::unknown(err.to_string()))?;
+
+    let Some(picked) = picked else {
+        return Ok(None);
+    };
+    let path = picked
+        .into_path()
+        .map_err(|err| CommandError::unknown(err.to_string()))?;
+
+    blocking(move || {
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("hitsound.wav")
+            .to_string();
+        let bytes = read_small_file_bounded(&path, HITSOUND_MAX_BYTES)
+            .map_err(|err| CommandError::unknown(err.to_string()))?;
+        execs_core::import_deadlock_hitsound_audio(&file_name, &bytes)
+            .map(Some)
+            .map_err(map_deadlock_err)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn import_deadlock_hitsound_bytes(
+    file_name: String,
+    bytes: Vec<u8>,
+) -> Result<DeadlockHitsoundAssetInfo, CommandError> {
+    blocking(move || {
+        execs_core::import_deadlock_hitsound_audio(&file_name, &bytes).map_err(map_deadlock_err)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn inspect_deadlock_hitsound_source(
+    source: DeadlockHitsoundSource,
+) -> Result<Option<DeadlockHitsoundWaveform>, CommandError> {
+    blocking(move || {
+        execs_core::inspect_deadlock_hitsound_source(&source).map_err(map_deadlock_err)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn render_deadlock_hitsound_preview(
+    slot: DeadlockHitsoundSlot,
+) -> Result<tauri::ipc::Response, CommandError> {
+    let bytes = blocking(move || {
+        execs_core::render_deadlock_hitsound_preview_wav(&slot).map_err(map_deadlock_err)
+    })
+    .await?;
+    Ok(tauri::ipc::Response::new(bytes.unwrap_or_default()))
+}
+
+#[tauri::command]
+pub async fn set_deadlock_hitsounds_config(
+    gate: tauri::State<'_, WriteGate>,
+    config: DeadlockHitsoundConfig,
+) -> Result<DeadlockProfileDetail, CommandError> {
+    let _guard = gate.lock_for_write().await?;
+    let detail = blocking(move || {
+        let root = confirmed_deadlock_root()?;
+        let profile_id = active_deadlock_profile_id(&root)?;
+        execs_core::set_deadlock_hitsounds_config(&root, &profile_id, config)
+            .map_err(map_deadlock_err)
+    })
+    .await?;
+    execs_core::activity_log::record("done", "Saved Deadlock hitsounds");
     Ok(detail)
 }

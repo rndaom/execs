@@ -6,12 +6,14 @@ import {
   Play,
   Plus,
   SlidersHorizontal,
+  SpeakerHigh,
 } from "@phosphor-icons/react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AutosaveActivity } from "../hooks/useAutosave";
 import type { Api } from "../lib/api";
 import {
   type DeadlockConfigImportReview,
+  type DeadlockHitsoundConfig,
   type DeadlockInstall,
   type DeadlockLaunchSyncStatus,
   type DeadlockLibrary,
@@ -38,6 +40,7 @@ import { DeadlockLaunchPane } from "./deadlock/DeadlockLaunchPane";
 import { DeadlockModsPane, type DeadlockStagedPrompt } from "./deadlock/DeadlockModsPane";
 import { DeadlockPerformancePane } from "./deadlock/DeadlockPerformancePane";
 import { DeadlockProfileMenu } from "./deadlock/DeadlockProfileMenu";
+import { DeadlockSoundsPane } from "./deadlock/DeadlockSoundsPane";
 import { ReadyHeader } from "./ReadyPanel/ReadyHeader";
 import { Alert } from "./ui/Alert";
 import { OperationError } from "./ui/OperationError";
@@ -47,6 +50,7 @@ import type { TabIcon } from "./ui/tabIcons";
 
 const DEADLOCK_TAB_ICONS: Record<DeadlockTab, TabIcon> = {
   performance: SlidersHorizontal,
+  sounds: SpeakerHigh,
   mods: Package,
   files: FolderOpen,
   launch: Play,
@@ -54,7 +58,7 @@ const DEADLOCK_TAB_ICONS: Record<DeadlockTab, TabIcon> = {
 
 /**
  * The main Deadlock workspace once an install is confirmed: shared ReadyHeader,
- * profile menu, unified WorkspaceShell sidebar (Performance / Mods / Files / Launch),
+ * profile menu, unified WorkspaceShell sidebar (Performance / Sounds / Mods / Files / Launch),
  * and utility links matching the TF2 workspace.
  */
 export function DeadlockWorkspace({
@@ -103,6 +107,7 @@ export function DeadlockWorkspace({
   const [profileMenuRequest, setProfileMenuRequest] = useState(0);
   const [setupName, setSetupName] = useState("Main");
   const [perfDirty, setPerfDirty] = useState(false);
+  const [soundsDirty, setSoundsDirty] = useState(false);
   const [filesDirty, setFilesDirty] = useState(false);
   const [launchDirty, setLaunchDirty] = useState(false);
   const [stagedPrompt, setStagedPrompt] = useState<DeadlockStagedPrompt | null>(null);
@@ -164,10 +169,11 @@ export function DeadlockWorkspace({
   const changedTabs = useMemo(() => {
     const next = new Set<DeadlockTab>();
     if (perfDirty) next.add("performance");
+    if (soundsDirty) next.add("sounds");
     if (filesDirty) next.add("files");
     if (launchDirty) next.add("launch");
     return next;
-  }, [perfDirty, filesDirty, launchDirty]);
+  }, [perfDirty, soundsDirty, filesDirty, launchDirty]);
 
   const combinedBusy = busy || localBusy;
   const combinedError = error ?? localError;
@@ -536,6 +542,17 @@ export function DeadlockWorkspace({
     return true;
   }
 
+  async function handleSaveHitsounds(config: DeadlockHitsoundConfig): Promise<void> {
+    const nextDetail = await runAction(() => api.setDeadlockHitsoundsConfig(config), {
+      source: "deadlock:hitsounds-save",
+      success: "Hitsounds saved",
+    });
+    if (nextDetail) {
+      setDetail(nextDetail);
+      await refreshState();
+    }
+  }
+
   const trimmedSetup = setupName.trim();
   const canCreateFirst =
     trimmedSetup.length > 0 && trimmedSetup.length <= 80 && !running && !combinedBusy;
@@ -637,6 +654,22 @@ export function DeadlockWorkspace({
                 onImportConfigDialog={handleImportConfigDialog}
                 onApplyConfigImport={handleApplyConfigImport}
                 onDirtyChange={setPerfDirty}
+              />
+            </div>
+
+            <div hidden={tab !== "sounds"}>
+              <DeadlockSoundsPane
+                api={api}
+                detail={detail}
+                active={!appSettingsOpen && tab === "sounds"}
+                running={running}
+                busy={combinedBusy}
+                onSaveHitsounds={handleSaveHitsounds}
+                onOpenInstalledMods={() => {
+                  setModsTask("installed");
+                  openTab("mods");
+                }}
+                onDirtyChange={setSoundsDirty}
               />
             </div>
 

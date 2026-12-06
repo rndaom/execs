@@ -15,6 +15,14 @@ The **Performance** pane configures Deadlock presets and individual settings on 
 - **Engine & pacing:** Tune CPU ConVars (`cloth_update`, unchanged entity callbacks, Panorama HUD layer caching, ragdoll duration, health bar ticks) and `machine_convars.vcfg` frame-rate / latency / network settings.
 - **Import & cleanup:** Remove ignored dead `setting.*` lines from `video.txt` and safely extract overrides when importing a community `gameinfo.gi`, `video.txt`, or `.cfg`. execs edits existing files in place, preserves GPU/display keys and matchmaking-checked `gameinfo.gi` sections, and keeps `.orig` backups so later in-game menu changes survive.
 
+## Sounds
+
+The **Sounds** pane customizes Deadlock's **Body hit**, **Headshot**, and **Kill** hit indicators directly on your active profile while Deadlock is closed:
+
+- Pick **Stock Deadlock sound**, choose one of six built-in synthesized presets, or import/drop your own `.wav`, `.mp3`, or `.ogg` audio file (up to 8 MB).
+- Drag the waveform handles (or click **Auto-trim silence**) to trim start and end points, adjust **Volume** (`-18 dB` to `+12 dB`) and **Pitch** (`50%`–`200%`), and test with **Play** or **Rapid fire ×5**.
+- Clicking **Save sounds** compiles each active slot into Source 2 `.vsnd_c` audio and packs it into **execs Hitsounds**, a managed addon `.vpk` in your profile's **Mods** list so it works alongside GameBanana mods and switches cleanly per profile. Resetting all slots to Stock removes the pack automatically.
+
 ## Mods and slot priority
 
 The **Mods** pane organizes everything under three views — **Browse**, **Installed mods**, and **Mod setup**:

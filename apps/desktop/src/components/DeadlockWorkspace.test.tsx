@@ -548,4 +548,51 @@ describe("DeadlockWorkspace", () => {
     await flushUi();
     expect(applyImportSpy).toHaveBeenCalledOnce();
   });
+
+  it("saves Deadlock hitsounds from Sounds tab and jumps to Installed mods", async () => {
+    const api = createPreviewApi("deadlock-sounds");
+    const saveHitsoundsSpy = vi.spyOn(api, "setDeadlockHitsoundsConfig");
+
+    await act(async () =>
+      root.render(
+        <DeadlockWorkspace
+          api={api}
+          install={SAMPLE_INSTALL}
+          running={false}
+          busy={false}
+          error={null}
+          onDismissError={() => {}}
+          gameSwitcher={<div />}
+          appSettingsOpen={false}
+          initialTab="sounds"
+          onLaunch={() => {}}
+          onChangeInstall={() => {}}
+          onOpenAppSettings={() => {}}
+          onCloseAppSettings={() => {}}
+        />,
+      ),
+    );
+    await flushUi();
+
+    expect(box.querySelector('[data-testid="deadlock-sounds-pane"]')).not.toBeNull();
+    await act(async () => {
+      box
+        .querySelector<HTMLButtonElement>('[data-testid="deadlock-sounds-preset-crisp-tick"]')
+        ?.click();
+    });
+    await flushUi();
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-sounds-save"]')?.click();
+    });
+    await flushUi();
+    expect(saveHitsoundsSpy).toHaveBeenCalledOnce();
+
+    const showModsBtn = box.querySelector<HTMLButtonElement>(
+      '[data-testid="deadlock-sounds-open-mods"]',
+    );
+    expect(showModsBtn).not.toBeNull();
+    await act(async () => showModsBtn?.click());
+    await flushUi();
+    expect(box.textContent).toContain("execs Hitsounds");
+  });
 });
