@@ -135,12 +135,14 @@ fn sanitize_audio_display_name(raw: &str) -> String {
         .next()
         .unwrap_or("custom.wav")
         .trim();
-    let cleaned: String = base
-        .chars()
-        .filter(|ch| !ch.is_control())
-        .take(MAX_CUSTOM_AUDIO_NAME_BYTES)
-        .collect();
-    if cleaned.is_empty() {
+    let mut cleaned = String::new();
+    for ch in base.chars().filter(|ch| !ch.is_control()) {
+        if cleaned.len() + ch.len_utf8() > MAX_CUSTOM_AUDIO_NAME_BYTES {
+            break;
+        }
+        cleaned.push(ch);
+    }
+    if cleaned.trim().is_empty() {
         "custom.wav".into()
     } else {
         cleaned

@@ -591,26 +591,54 @@ fn prune_unused_blobs(data_dir: &Path, index: &DeadlockIndex) {
     if !blobs_dir.is_dir() {
         return;
     }
-    let mut keep = BTreeSet::new();
+    let mut keep_vpk = BTreeSet::new();
+    let mut keep_audio = BTreeSet::new();
     for meta in &index.profiles {
         if let Ok(manifest) = load_manifest(data_dir, &meta.id) {
             for m in manifest.mods {
-                keep.insert(m.blob_sha256);
+                keep_vpk.insert(m.blob_sha256);
+            }
+            for slot in [
+                &manifest.hitsounds.body,
+                &manifest.hitsounds.headshot,
+                &manifest.hitsounds.kill,
+            ] {
+                if let DeadlockHitsoundSource::Custom { sha256, .. } = &slot.source {
+                    keep_audio.insert(sha256.clone());
+                }
             }
         }
     }
     let Ok(entries) = fs::read_dir(&blobs_dir) else {
         return;
     };
+    let audio_grace = std::time::Duration::from_secs(3600);
+    let now = SystemTime::now();
     for entry in entries.flatten() {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().to_string();
-        let stem = name
+        if let Some(sha) = name
             .strip_suffix(".vpk")
-            .or_else(|| name.strip_suffix(".index.json"));
-        if let Some(sha) = stem {
-            if !keep.contains(sha) {
+            .or_else(|| name.strip_suffix(".index.json"))
+        {
+            if !keep_vpk.contains(sha) {
                 let _ = remove_file_force_within(&blobs_dir, &path);
+            }
+        } else if let Some(sha) = name
+            .strip_prefix("audio-")
+            .and_then(|s| s.strip_suffix(".wav"))
+        {
+            if !keep_audio.contains(sha) {
+                // Keep recently imported draft clips so an unsaved Sounds edit is not evicted.
+                let is_recent = entry
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|mtime| now.duration_since(mtime).ok())
+                    .is_some_and(|age| age < audio_grace);
+                if !is_recent {
+                    let _ = remove_file_force_within(&blobs_dir, &path);
+                }
             }
         }
     }
@@ -2920,9 +2948,10 @@ where
         .unwrap_or(true);
 
     if let Some(vpk_bytes) = build_hitsound_pack_bytes_in(data_dir, &config)? {
-        if existing_idx.is_none() && manifest.mods.len() >= MAX_ADDON_SLOTS {
+        let enabled_count = manifest.mods.iter().filter(|m| m.enabled).count();
+        if existing_idx.is_none() && was_enabled && enabled_count >= MAX_ADDON_SLOTS {
             return Err(ProfileError::Io(format!(
-                "Deadlock supports at most {MAX_ADDON_SLOTS} addon slots per profile."
+                "Deadlock supports at most {MAX_ADDON_SLOTS} enabled addon slots per profile."
             )));
         }
         let info = inspect_vpk_bytes(&vpk_bytes)?;

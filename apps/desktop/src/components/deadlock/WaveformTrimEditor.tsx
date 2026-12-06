@@ -1,5 +1,5 @@
 import { ArrowCounterClockwise, Scissors } from "@phosphor-icons/react";
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import type { DeadlockHitsoundWaveform } from "../../lib/bridge";
 import {
   clampTrimRange,
@@ -25,7 +25,22 @@ export function WaveformTrimEditor({
   onChange: (next: { trimStartMs: number; trimEndMs: number | undefined }) => void;
 }) {
   const trackRef = useRef<HTMLDivElement | null>(null);
-  const durationMs = Math.max(DEADLOCK_HITSOUND_MIN_TRIM_MS, waveform?.durationMs ?? 100);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(
+    () => () => {
+      dragCleanupRef.current?.();
+      dragCleanupRef.current = null;
+    },
+    [],
+  );
+
+  const fallbackDuration = Math.max(100, trimEndMs ?? 0);
+  const durationMs = Math.max(
+    DEADLOCK_HITSOUND_MIN_TRIM_MS,
+    waveform?.durationMs ?? fallbackDuration,
+  );
+  const controlsDisabled = Boolean(disabled) || waveform === null;
   const effectiveEndMs =
     trimEndMs !== undefined && trimEndMs !== null
       ? Math.min(durationMs, Math.max(trimStartMs + DEADLOCK_HITSOUND_MIN_TRIM_MS, trimEndMs))
@@ -64,8 +79,9 @@ export function WaveformTrimEditor({
   }
 
   function startDrag(handle: "start" | "end", event: React.PointerEvent<HTMLButtonElement>) {
-    if (disabled) return;
+    if (controlsDisabled) return;
     event.preventDefault();
+    dragCleanupRef.current?.();
     const target = event.currentTarget;
     target.setPointerCapture?.(event.pointerId);
 
@@ -81,18 +97,22 @@ export function WaveformTrimEditor({
     };
 
     const onMove = (moveEvent: PointerEvent) => update(moveEvent.clientX);
-    const onUp = () => {
+    const cleanup = () => {
       window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
+      window.removeEventListener("pointerup", cleanup);
+      window.removeEventListener("pointercancel", cleanup);
+      if (dragCleanupRef.current === cleanup) {
+        dragCleanupRef.current = null;
+      }
     };
+    dragCleanupRef.current = cleanup;
     window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
+    window.addEventListener("pointerup", cleanup);
+    window.addEventListener("pointercancel", cleanup);
   }
 
   function handleKeyStep(handle: "start" | "end", event: React.KeyboardEvent<HTMLButtonElement>) {
-    if (disabled) return;
+    if (controlsDisabled) return;
     const step = event.shiftKey ? 25 : 5;
     let delta = 0;
     if (event.key === "ArrowLeft") delta = -step;
@@ -192,7 +212,7 @@ export function WaveformTrimEditor({
           aria-valuemax={Math.max(0, effectiveEndMs - DEADLOCK_HITSOUND_MIN_TRIM_MS)}
           aria-valuenow={trimStartMs}
           data-testid="waveform-handle-start"
-          disabled={disabled}
+          disabled={controlsDisabled}
           onPointerDown={(event) => startDrag("start", event)}
           onKeyDown={(event) => handleKeyStep("start", event)}
           className="waveform-handle absolute inset-y-0 z-10 w-3 -translate-x-1/2 cursor-ew-resize"
@@ -209,7 +229,7 @@ export function WaveformTrimEditor({
           aria-valuemax={durationMs}
           aria-valuenow={effectiveEndMs}
           data-testid="waveform-handle-end"
-          disabled={disabled}
+          disabled={controlsDisabled}
           onPointerDown={(event) => startDrag("end", event)}
           onKeyDown={(event) => handleKeyStep("end", event)}
           className="waveform-handle absolute inset-y-0 z-10 w-3 -translate-x-1/2 cursor-ew-resize"

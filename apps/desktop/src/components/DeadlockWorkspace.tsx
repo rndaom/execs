@@ -58,7 +58,7 @@ const DEADLOCK_TAB_ICONS: Record<DeadlockTab, TabIcon> = {
 
 /**
  * The main Deadlock workspace once an install is confirmed: shared ReadyHeader,
- * profile menu, unified WorkspaceShell sidebar (Performance / Mods / Files / Launch),
+ * profile menu, unified WorkspaceShell sidebar (Performance / Sounds / Mods / Files / Launch),
  * and utility links matching the TF2 workspace.
  */
 export function DeadlockWorkspace({

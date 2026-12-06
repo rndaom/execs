@@ -84,20 +84,24 @@ export function DeadlockSoundsPane({
 
   const audioCtxRef = useRef<AudioContext | null>(null);
   const activeNodesRef = useRef<AudioBufferSourceNode[]>([]);
-  const fallbackAudioRef = useRef<HTMLAudioElement | null>(null);
+  const fallbackAudiosRef = useRef<HTMLAudioElement[]>([]);
   const fallbackTimersRef = useRef<number[]>([]);
   const fallbackUrlRef = useRef<string | null>(null);
+  const playbackSeqRef = useRef(0);
+  const fetchedWaveformsRef = useRef<Set<string>>(new Set());
+  const mountedRef = useRef(true);
+  const profileIdRef = useRef(detail.id);
+  profileIdRef.current = detail.id;
 
   const profileId = detail.id;
   const savedJson = useMemo(() => JSON.stringify(detail.hitsounds), [detail.hitsounds]);
 
-  // Reset draft whenever the active profile or its saved hitsounds change.
+  // Reset draft only when the active profile or its saved hitsounds actually change.
   useEffect(() => {
     void profileId;
-    void savedJson;
-    setDraft(cloneHitsoundConfig(detail.hitsounds));
+    setDraft(cloneHitsoundConfig(JSON.parse(savedJson) as DeadlockHitsoundConfig));
     setLocalError(null);
-  }, [profileId, savedJson, detail.hitsounds]);
+  }, [profileId, savedJson]);
 
   const dirty = useMemo(
     () => !hitsoundConfigsEqual(draft, detail.hitsounds),
@@ -109,6 +113,7 @@ export function DeadlockSoundsPane({
   }, [dirty, onDirtyChange]);
 
   const stopPlayback = useCallback(() => {
+    playbackSeqRef.current += 1;
     for (const node of activeNodesRef.current) {
       try {
         node.stop();
@@ -121,14 +126,14 @@ export function DeadlockSoundsPane({
       window.clearTimeout(timer);
     }
     fallbackTimersRef.current = [];
-    if (fallbackAudioRef.current) {
+    for (const audio of fallbackAudiosRef.current) {
       try {
-        fallbackAudioRef.current.pause();
+        audio.pause();
       } catch {
         // jsdom does not implement pause().
       }
-      fallbackAudioRef.current = null;
     }
+    fallbackAudiosRef.current = [];
     if (fallbackUrlRef.current) {
       URL.revokeObjectURL(fallbackUrlRef.current);
       fallbackUrlRef.current = null;
@@ -140,7 +145,18 @@ export function DeadlockSoundsPane({
     if (!active) stopPlayback();
   }, [active, stopPlayback]);
 
-  useEffect(() => () => stopPlayback(), [stopPlayback]);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      stopPlayback();
+      const ctx = audioCtxRef.current;
+      audioCtxRef.current = null;
+      if (ctx) {
+        void ctx.close().catch(() => {});
+      }
+    };
+  }, [stopPlayback]);
 
   const currentSlot = draft[slotKind];
   const slotMeta =
@@ -148,10 +164,11 @@ export function DeadlockSoundsPane({
   const currentSourceKey = hitsoundSourceKey(currentSlot.source);
   const currentWaveform = waveforms[currentSourceKey] ?? null;
 
-  // Fetch waveform metadata whenever a non-Stock source is selected and not yet cached.
+  // Fetch waveform metadata whenever a non-Stock source is selected and not yet fetched.
   useEffect(() => {
     if (currentSlot.source.kind === "stock") return;
-    if (waveforms[currentSourceKey]) return;
+    if (fetchedWaveformsRef.current.has(currentSourceKey)) return;
+    fetchedWaveformsRef.current.add(currentSourceKey);
     let cancelled = false;
     void api
       .inspectDeadlockHitsoundSource(currentSlot.source)
@@ -161,6 +178,7 @@ export function DeadlockSoundsPane({
         }
       })
       .catch((err) => {
+        fetchedWaveformsRef.current.delete(currentSourceKey);
         if (!cancelled) {
           setLocalError(invokeErrorMessage(err) || "Could not load waveform.");
         }
@@ -168,7 +186,7 @@ export function DeadlockSoundsPane({
     return () => {
       cancelled = true;
     };
-  }, [api, currentSlot.source, currentSourceKey, waveforms]);
+  }, [api, currentSlot.source, currentSourceKey]);
 
   const hitsoundMod = detail.mods.find((m) => m.id === EXECS_HITSOUNDS_MOD_ID) ?? null;
   const summary = deadlockHitsoundsSummary(draft, hitsoundMod?.pakName);
@@ -202,36 +220,52 @@ export function DeadlockSoundsPane({
     });
   }
 
-  function applyImportedAsset(asset: DeadlockHitsoundAssetInfo) {
+  function applyImportedAsset(
+    asset: DeadlockHitsoundAssetInfo,
+    targetSlotKind: DeadlockHitsoundSlotKind,
+  ) {
     const source: DeadlockHitsoundSource = {
       kind: "custom",
       sha256: asset.sha256,
       name: asset.name,
     };
     const key = hitsoundSourceKey(source);
+    fetchedWaveformsRef.current.add(key);
     setWaveforms((prev) => ({ ...prev, [key]: asset.waveform }));
-    updateSlot(slotKind, {
-      source,
-      trimStartMs: asset.waveform.suggestedTrimStartMs,
-      ...(asset.waveform.suggestedTrimEndMs < asset.waveform.durationMs
-        ? { trimEndMs: asset.waveform.suggestedTrimEndMs }
-        : {}),
-      gainDb: currentSlot.source.kind === "stock" ? 0 : currentSlot.gainDb,
-      pitchPct: currentSlot.source.kind === "stock" ? 100 : currentSlot.pitchPct,
+    setLocalError(null);
+    setDraft((prev) => {
+      const prevSlot = prev[targetSlotKind];
+      return {
+        ...prev,
+        [targetSlotKind]: {
+          source,
+          trimStartMs: asset.waveform.suggestedTrimStartMs,
+          ...(asset.waveform.suggestedTrimEndMs < asset.waveform.durationMs
+            ? { trimEndMs: asset.waveform.suggestedTrimEndMs }
+            : {}),
+          gainDb: prevSlot.source.kind === "stock" ? 0 : prevSlot.gainDb,
+          pitchPct: prevSlot.source.kind === "stock" ? 100 : prevSlot.pitchPct,
+        },
+      };
     });
   }
 
   async function handlePickFile() {
     if (busy || importing) return;
+    const targetSlotKind = slotKind;
+    const targetProfileId = detail.id;
     setLocalError(null);
     setImporting(true);
     try {
       const asset = await api.pickDeadlockHitsoundDialog();
-      if (asset) applyImportedAsset(asset);
+      if (!mountedRef.current || profileIdRef.current !== targetProfileId) return;
+      if (asset) applyImportedAsset(asset, targetSlotKind);
     } catch (err) {
-      setLocalError(invokeErrorMessage(err) || "Could not import that audio file.");
+      if (mountedRef.current && profileIdRef.current === targetProfileId) {
+        setLocalError(invokeErrorMessage(err) || "Could not import that audio file.");
+      }
     } finally {
-      setImporting(false);
+      if (mountedRef.current) setImporting(false);
     }
   }
 
@@ -245,6 +279,8 @@ export function DeadlockSoundsPane({
       setLocalError("Audio files must be 8 MB or smaller.");
       return;
     }
+    const targetSlotKind = slotKind;
+    const targetProfileId = detail.id;
     setLocalError(null);
     setImporting(true);
     try {
@@ -253,11 +289,14 @@ export function DeadlockSoundsPane({
         file.name,
         Array.from(new Uint8Array(buffer)),
       );
-      applyImportedAsset(asset);
+      if (!mountedRef.current || profileIdRef.current !== targetProfileId) return;
+      applyImportedAsset(asset, targetSlotKind);
     } catch (err) {
-      setLocalError(invokeErrorMessage(err) || "Could not import that audio file.");
+      if (mountedRef.current && profileIdRef.current === targetProfileId) {
+        setLocalError(invokeErrorMessage(err) || "Could not import that audio file.");
+      }
     } finally {
-      setImporting(false);
+      if (mountedRef.current) setImporting(false);
     }
   }
 
@@ -267,10 +306,12 @@ export function DeadlockSoundsPane({
       return;
     }
     stopPlayback();
+    const seq = playbackSeqRef.current;
     setLocalError(null);
     setPlayingId(id);
     try {
       const wavBuffer = await api.renderDeadlockHitsoundPreview(slot);
+      if (seq !== playbackSeqRef.current || !mountedRef.current) return;
       if (!wavBuffer || wavBuffer.byteLength === 0) {
         setPlayingId(null);
         return;
@@ -287,8 +328,10 @@ export function DeadlockSoundsPane({
         audioCtxRef.current = ctx;
         if (ctx.state === "suspended") {
           await ctx.resume();
+          if (seq !== playbackSeqRef.current || !mountedRef.current) return;
         }
         const decoded = await ctx.decodeAudioData(wavBuffer.slice(0));
+        if (seq !== playbackSeqRef.current || !mountedRef.current) return;
         const count = rapidFire ? 5 : 1;
         const gapSec = 0.09;
         const startAt = ctx.currentTime + 0.01;
@@ -299,7 +342,11 @@ export function DeadlockSoundsPane({
           src.connect(ctx.destination);
           src.start(startAt + i * gapSec);
           if (i === count - 1) {
-            src.onended = () => setPlayingId((prev) => (prev === id ? null : prev));
+            src.onended = () => {
+              if (seq === playbackSeqRef.current && mountedRef.current) {
+                setPlayingId((prev) => (prev === id ? null : prev));
+              }
+            };
           }
           nodes.push(src);
         }
@@ -309,15 +356,26 @@ export function DeadlockSoundsPane({
 
       // Fallback to HTMLAudioElement when WebAudio is unavailable.
       const url = URL.createObjectURL(new Blob([wavBuffer], { type: "audio/wav" }));
+      if (seq !== playbackSeqRef.current || !mountedRef.current) {
+        URL.revokeObjectURL(url);
+        return;
+      }
       fallbackUrlRef.current = url;
       const playOnce = (isLast: boolean) => {
+        if (seq !== playbackSeqRef.current || !mountedRef.current) return;
         const el = new Audio(url);
-        fallbackAudioRef.current = el;
+        fallbackAudiosRef.current.push(el);
         if (isLast) {
-          el.onended = () => setPlayingId((prev) => (prev === id ? null : prev));
+          el.onended = () => {
+            if (seq === playbackSeqRef.current && mountedRef.current) {
+              setPlayingId((prev) => (prev === id ? null : prev));
+            }
+          };
         }
         void el.play().catch(() => {
-          if (isLast) setPlayingId(null);
+          if (isLast && seq === playbackSeqRef.current && mountedRef.current) {
+            setPlayingId(null);
+          }
         });
       };
       if (rapidFire) {
@@ -329,8 +387,10 @@ export function DeadlockSoundsPane({
         playOnce(true);
       }
     } catch (err) {
-      setPlayingId(null);
-      setLocalError(invokeErrorMessage(err) || "Could not preview that sound.");
+      if (seq === playbackSeqRef.current && mountedRef.current) {
+        setPlayingId(null);
+        setLocalError(invokeErrorMessage(err) || "Could not preview that sound.");
+      }
     }
   }
 
@@ -374,6 +434,13 @@ export function DeadlockSoundsPane({
       {running ? (
         <Alert tone="warn" className="mb-4">
           Close Deadlock before saving custom hitsounds. You can still edit and preview clips now.
+        </Alert>
+      ) : null}
+
+      {hitsoundMod && !hitsoundMod.enabled ? (
+        <Alert tone="warn" className="mb-4" testId="deadlock-sounds-disabled-warning">
+          execs Hitsounds is currently disabled in Mods — enable it there for Deadlock to play these
+          sounds.
         </Alert>
       ) : null}
 
