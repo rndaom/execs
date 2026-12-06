@@ -1258,6 +1258,7 @@ export function SettingsHost({
                 await api.setComfigAddons(addons);
               });
             },
+            loadStockModel: api.loadStockTf2Model,
             onSave: (gameplayText) =>
               write(
                 async () => {
