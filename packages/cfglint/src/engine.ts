@@ -576,8 +576,11 @@ export function lint(files: CfgFile[], opts: LintOptions = {}): LintResult {
       );
     }
 
-    if (game === "deadlock" && lookupDeadlockEntry(name)) {
-      return;
+    if (game === "deadlock") {
+      const dlEntry = lookupDeadlockEntry(name);
+      if (dlEntry && !(dlEntry.kind === "action" && aliases.has(name))) {
+        return;
+      }
     }
 
     const entry = game === "tf2" ? lookupCvar(name) : undefined;

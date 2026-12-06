@@ -45,7 +45,8 @@ pub use perf_mods::{
 pub use profiles::{
     adopt_deadlock_live_gameinfo, adopt_deadlock_live_gameinfo_in,
     adopt_deadlock_steam_launch_options, adopt_deadlock_steam_launch_options_in,
-    apply_deadlock_config_import, apply_deadlock_config_import_in, capture_deadlock_profile,
+    apply_deadlock_config_import, apply_deadlock_config_import_in,
+    apply_deadlock_config_import_with_staged_vpks, capture_deadlock_profile,
     capture_deadlock_profile_in, clean_deadlock_video_dead_keys, clean_deadlock_video_dead_keys_in,
     cleanup_stale_deadlock_staging, cleanup_stale_deadlock_staging_in,
     create_deadlock_download_scratch, create_deadlock_download_scratch_in, create_deadlock_profile,

@@ -90,6 +90,7 @@ function useDeadlockExplicitDraft({
   const owner = `deadlock:${deadlockTab}:${id}:${generation}`;
   const openRef = useRef(onOpen);
   openRef.current = onOpen;
+  const stableOnOpen = useCallback(() => openRef.current(), []);
   const discardRef = useRef(onDiscard);
   discardRef.current = onDiscard;
 
@@ -111,11 +112,11 @@ function useDeadlockExplicitDraft({
         tab: storeTab,
         game: "deadlock",
         label: DEADLOCK_TAB_LABELS[deadlockTab],
-        onOpen: () => openRef.current(),
+        onOpen: stableOnOpen,
       },
       dirty,
     );
-  }, [store, deadlockTab, owner, profile, storeTab, dirty]);
+  }, [store, deadlockTab, owner, profile, storeTab, dirty, stableOnOpen]);
 }
 
 function DeadlockLaunchDraftBoundary({
@@ -140,6 +141,7 @@ function DeadlockLaunchDraftBoundary({
   const owner = `deadlock:launch:${id}:${generation.id}`;
   const openRef = useRef(onOpen);
   openRef.current = onOpen;
+  const stableOnOpen = useCallback(() => openRef.current(), []);
   const discardRef = useRef(onDiscard);
   discardRef.current = onDiscard;
 
@@ -153,13 +155,13 @@ function DeadlockLaunchDraftBoundary({
           tab: "launch",
           game: "deadlock",
           label: DEADLOCK_TAB_LABELS.launch,
-          onOpen: () => openRef.current(),
+          onOpen: stableOnOpen,
           save,
         },
         pending,
       );
     },
-    [store, owner, profile],
+    [store, owner, profile, stableOnOpen],
   );
 
   useEffect(() => {
@@ -257,10 +259,23 @@ export function DeadlockWorkspace({
     ((outcome: "installed" | "cancelled" | { failed: string }) => void) | null
   >(null);
   const stagedInFlightRef = useRef(false);
-  const localBusyRef = useRef(localBusy);
-  localBusyRef.current = localBusy;
+  const mountedRef = useRef(true);
+  const activeWriteCountRef = useRef(0);
+  const launchSyncSeqRef = useRef(0);
   const apiRef = useRef(api);
   apiRef.current = api;
+
+  const beginWrite = useCallback(() => {
+    activeWriteCountRef.current += 1;
+    setLocalBusy(true);
+  }, []);
+
+  const endWrite = useCallback(() => {
+    activeWriteCountRef.current = Math.max(0, activeWriteCountRef.current - 1);
+    if (activeWriteCountRef.current === 0) {
+      setLocalBusy(false);
+    }
+  }, []);
 
   useEffect(() => {
     setTab(initialTab);
@@ -269,6 +284,15 @@ export function DeadlockWorkspace({
   useEffect(() => {
     setModsTask(initialModsTask);
   }, [initialModsTask]);
+
+  useEffect(() => {
+    if (detail !== null) return;
+    setPerfDirty(false);
+    setHpBarsDirty(false);
+    setSoundsDirty(false);
+    setFilesDirty(false);
+    setLaunchDirty(false);
+  }, [detail]);
 
   useEffect(() => {
     onBusyChange?.(localBusy || stagedPrompt !== null);
@@ -282,11 +306,15 @@ export function DeadlockWorkspace({
 
   useEffect(() => {
     if (!settingsDraftStore) return;
-    return settingsDraftStore.registerWriteGuard(() => localBusyRef.current);
+    return settingsDraftStore.registerWriteGuard(
+      () => activeWriteCountRef.current > 0 || stagedPromptRef.current !== null,
+    );
   }, [settingsDraftStore]);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       const pending = stagedPromptRef.current;
       if (pending) {
         stagedPromptRef.current = null;
@@ -303,33 +331,49 @@ export function DeadlockWorkspace({
         api.getDeadlockLibrary(),
         api.getDeadlockProfileDetail(),
       ]);
+      if (!mountedRef.current) return;
       setLibrary(nextLib);
       setDetail(nextDetail);
+      const syncSeq = ++launchSyncSeqRef.current;
       if (nextDetail) {
         try {
-          setLaunchSync(await api.getDeadlockLaunchSyncStatus());
+          const sync = await api.getDeadlockLaunchSyncStatus();
+          if (mountedRef.current && launchSyncSeqRef.current === syncSeq) {
+            setLaunchSync(sync);
+          }
         } catch {
-          setLaunchSync(null);
+          if (mountedRef.current && launchSyncSeqRef.current === syncSeq) {
+            setLaunchSync(null);
+          }
         }
       } else {
         setLaunchSync(null);
       }
     } catch (err) {
-      setLocalError(invokeErrorMessage(err));
+      if (mountedRef.current) {
+        setLocalError(invokeErrorMessage(err));
+      }
     }
   }, [api]);
 
+  const activeDetailId = detail?.id ?? null;
   const refreshLaunchSync = useCallback(async () => {
-    if (!detail) {
+    const syncSeq = ++launchSyncSeqRef.current;
+    if (!activeDetailId) {
       setLaunchSync(null);
       return;
     }
     try {
-      setLaunchSync(await api.getDeadlockLaunchSyncStatus());
+      const sync = await api.getDeadlockLaunchSyncStatus();
+      if (mountedRef.current && launchSyncSeqRef.current === syncSeq) {
+        setLaunchSync(sync);
+      }
     } catch {
-      setLaunchSync(null);
+      if (mountedRef.current && launchSyncSeqRef.current === syncSeq) {
+        setLaunchSync(null);
+      }
     }
-  }, [api, detail]);
+  }, [api, activeDetailId]);
 
   useEffect(() => {
     void install.path;
@@ -337,29 +381,19 @@ export function DeadlockWorkspace({
   }, [install.path, refreshState]);
 
   useEffect(() => {
-    if (tab !== "launch" || !detail) return;
-    let cancelled = false;
-    void api
-      .getDeadlockLaunchSyncStatus()
-      .then((sync) => {
-        if (!cancelled) setLaunchSync(sync);
-      })
-      .catch(() => {
-        if (!cancelled) setLaunchSync(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [api, tab, detail]);
+    if (tab !== "launch" || !activeDetailId) return;
+    void refreshLaunchSync();
+  }, [tab, activeDetailId, refreshLaunchSync]);
 
   useEffect(() => {
-    if (!detail) return;
+    if (!activeDetailId) return;
     const onFocus = () => {
+      if (activeWriteCountRef.current > 0) return;
       void refreshLaunchSync();
     };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [detail, refreshLaunchSync]);
+  }, [activeDetailId, refreshLaunchSync]);
 
   const changedTabs = useMemo(() => {
     const next = new Set<DeadlockTab>();
@@ -390,7 +424,7 @@ export function DeadlockWorkspace({
     deadlockTab: "performance",
     storeTab: "comfig",
     profile: profileId,
-    dirty: perfDirty,
+    dirty: detail !== null && perfDirty,
     generation: paneResetGen.performance,
     onOpen: () => openTab("performance"),
     onDiscard: () => {
@@ -403,7 +437,7 @@ export function DeadlockWorkspace({
     deadlockTab: "hud",
     storeTab: "hud",
     profile: profileId,
-    dirty: hpBarsDirty,
+    dirty: detail !== null && hpBarsDirty,
     generation: paneResetGen.hud,
     onOpen: () => openTab("hud"),
     onDiscard: () => {
@@ -416,7 +450,7 @@ export function DeadlockWorkspace({
     deadlockTab: "sounds",
     storeTab: "sounds",
     profile: profileId,
-    dirty: soundsDirty,
+    dirty: detail !== null && soundsDirty,
     generation: paneResetGen.sounds,
     onOpen: () => openTab("sounds"),
     onDiscard: () => {
@@ -429,7 +463,7 @@ export function DeadlockWorkspace({
     deadlockTab: "files",
     storeTab: "files",
     profile: profileId,
-    dirty: filesDirty,
+    dirty: detail !== null && filesDirty,
     generation: paneResetGen.files,
     onOpen: () => openTab("files"),
     onDiscard: () => {
@@ -468,7 +502,7 @@ export function DeadlockWorkspace({
     feedback?: { source: string; success?: string; failure?: string; quiet?: boolean },
   ): Promise<T | null> {
     setLocalError(null);
-    setLocalBusy(true);
+    beginWrite();
     if (feedback) toast.startSave(feedback.source);
     try {
       const result = await fn();
@@ -485,7 +519,7 @@ export function DeadlockWorkspace({
       }
       return null;
     } finally {
-      setLocalBusy(false);
+      endWrite();
     }
   }
 
@@ -581,25 +615,28 @@ export function DeadlockWorkspace({
   ): Promise<"installed" | "cancelled" | { failed: string }> {
     return new Promise((resolve) => {
       stagedResolverRef.current = resolve;
-      setStagedPrompt({
+      const nextPrompt: DeadlockStagedPrompt = {
         stagingId: outcome.stagingId,
         archiveName: outcome.archiveName,
         displayName: outcome.displayName,
         entries: outcome.entries,
-      });
+      };
+      stagedPromptRef.current = nextPrompt;
+      setStagedPrompt(nextPrompt);
     });
   }
 
   async function handleConfirmStaged(selectedPaths: string[]) {
-    const prompt = stagedPrompt;
+    const prompt = stagedPromptRef.current;
     if (!prompt || stagedInFlightRef.current) return;
     stagedInFlightRef.current = true;
     setLocalError(null);
-    setLocalBusy(true);
+    beginWrite();
     toast.startSave("deadlock:mod-install", "Installing selected mods…");
     try {
       const next = await api.confirmDeadlockStagedMod(prompt.stagingId, selectedPaths);
       setDetail(next);
+      stagedPromptRef.current = null;
       setStagedPrompt(null);
       stagedResolverRef.current?.("installed");
       stagedResolverRef.current = null;
@@ -608,20 +645,22 @@ export function DeadlockWorkspace({
       setLocalError(message);
       toast.failSave(message, "Could not install", "deadlock:mod-install");
       if (code === "ImportReviewExpired" || code === "ProfileChanged") {
+        stagedPromptRef.current = null;
         setStagedPrompt(null);
         stagedResolverRef.current?.({ failed: message });
         stagedResolverRef.current = null;
       }
     } finally {
       stagedInFlightRef.current = false;
-      setLocalBusy(false);
+      endWrite();
     }
   }
 
   async function handleCancelStaged() {
-    const prompt = stagedPrompt;
+    const prompt = stagedPromptRef.current;
     if (!prompt || stagedInFlightRef.current) return;
     stagedInFlightRef.current = true;
+    stagedPromptRef.current = null;
     setStagedPrompt(null);
     try {
       await api.cancelDeadlockStagedMod(prompt.stagingId);
@@ -633,28 +672,32 @@ export function DeadlockWorkspace({
 
   async function handleImportMod() {
     setLocalError(null);
-    setLocalBusy(true);
+    let writing = true;
+    beginWrite();
     try {
       const outcome = await api.importDeadlockModDialog();
-      if (!outcome) return;
+      if (!outcome || !mountedRef.current) return;
       if (outcome.kind === "installed") {
         setDetail(outcome.detail);
         await refreshState();
         toast.finishSave("Mod imported", "deadlock:mod-import");
         return;
       }
-      setLocalBusy(false);
+      writing = false;
+      endWrite();
       const picked = await waitForStagedPrompt(outcome);
+      if (!mountedRef.current) return;
       if (picked === "installed") {
         await refreshState();
         toast.finishSave("Mod imported", "deadlock:mod-install");
       }
     } catch (err) {
+      if (!mountedRef.current) return;
       const message = invokeErrorMessage(err);
       setLocalError(message);
       toast.failSave(message, "Could not import", "deadlock:mod-import");
     } finally {
-      setLocalBusy(false);
+      if (writing) endWrite();
     }
   }
 
@@ -665,24 +708,35 @@ export function DeadlockWorkspace({
   ): Promise<ModInstallResult> {
     if (fileIds.length === 0) return true;
     setLocalError(null);
-    setLocalBusy(true);
+    let writing = true;
+    beginWrite();
     let installedCount = 0;
     try {
       for (let index = 0; index < fileIds.length; index += 1) {
+        if (!mountedRef.current) return true;
         toast.startSave(
           "deadlock:mod-install",
           fileIds.length > 1 ? `Installing ${index + 1} of ${fileIds.length}…` : "Installing mod…",
         );
         const outcome = await api.installDeadlockGameBananaMod(id, fileIds[index], section);
+        if (!mountedRef.current) {
+          if (outcome.kind === "chooseVpks") {
+            void apiRef.current.cancelDeadlockStagedMod(outcome.stagingId).catch(() => {});
+          }
+          return true;
+        }
         if (outcome.kind === "installed") {
           setDetail(outcome.detail);
           installedCount += 1;
           continue;
         }
         toast.cancelSave("deadlock:mod-install");
-        setLocalBusy(false);
+        writing = false;
+        endWrite();
         const picked = await waitForStagedPrompt(outcome);
-        setLocalBusy(true);
+        if (!mountedRef.current) return true;
+        writing = true;
+        beginWrite();
         if (picked === "installed") {
           installedCount += 1;
         } else if (typeof picked === "object") {
@@ -690,6 +744,7 @@ export function DeadlockWorkspace({
           return picked;
         }
       }
+      if (!mountedRef.current) return true;
       if (installedCount > 0) {
         await refreshState();
         toast.finishSave(
@@ -701,13 +756,14 @@ export function DeadlockWorkspace({
       }
       return true;
     } catch (err) {
+      if (!mountedRef.current) return { failed: invokeErrorMessage(err) };
       const message = invokeErrorMessage(err);
       setLocalError(message);
       toast.failSave(message, "Could not install", "deadlock:mod-install");
       if (installedCount > 0) await refreshState();
       return { failed: message };
     } finally {
-      setLocalBusy(false);
+      if (writing) endWrite();
     }
   }
 
@@ -821,7 +877,7 @@ export function DeadlockWorkspace({
 
   async function handleSaveLaunchOptions(options: string, writeSteam: boolean): Promise<boolean> {
     setLocalError(null);
-    setLocalBusy(true);
+    beginWrite();
     toast.startSave("deadlock:launch-save");
     try {
       const res = await api.setDeadlockLaunchOptions(options, writeSteam);
@@ -850,7 +906,7 @@ export function DeadlockWorkspace({
       toast.failSave(message, "Could not save", "deadlock:launch-save");
       return false;
     } finally {
-      setLocalBusy(false);
+      endWrite();
     }
   }
 
@@ -1118,7 +1174,8 @@ export function DeadlockWorkspace({
           <DeadlockStagedVpkModal
             open={!appSettingsOpen}
             prompt={stagedPrompt}
-            locked={running || combinedBusy}
+            locked={combinedBusy}
+            running={running}
             onConfirm={handleConfirmStaged}
             onCancel={handleCancelStaged}
           />

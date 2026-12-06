@@ -255,7 +255,6 @@ export function App({
     filesDraftStore,
     activeGame === "deadlock" ? deadlockLock.running : lock.running,
     busy ||
-      deadlockWorkspaceBusy ||
       launchingDeadlock ||
       hudReviewBusy ||
       appSettings.saving ||

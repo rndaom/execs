@@ -802,6 +802,7 @@ pub async fn clean_deadlock_video_dead_keys(
 #[tauri::command]
 pub async fn import_deadlock_config_dialog(
     app: AppHandle,
+    gate: tauri::State<'_, WriteGate>,
     pending: tauri::State<'_, PendingDeadlockModInstall>,
 ) -> Result<Option<DeadlockConfigImportReview>, CommandError> {
     let (started_root, started_profile) = blocking(|| {
@@ -832,6 +833,7 @@ pub async fn import_deadlock_config_dialog(
         .into_path()
         .map_err(|err| CommandError::unknown(err.to_string()))?;
 
+    let _guard = gate.lock_for_deadlock_write().await?;
     let pending_ref = pending.inner();
     let is_zip = path
         .extension()
@@ -915,6 +917,17 @@ pub async fn apply_deadlock_config_import(
 ) -> Result<DeadlockProfileDetail, CommandError> {
     let _guard = gate.lock_for_deadlock_write().await?;
     let selected_vpks = selected_pack_vpks.unwrap_or_default();
+
+    // Run preflight before consuming the staged archive so transient blockers
+    // (such as Deadlock running) leave the staged pack intact for retry.
+    let (root, profile_id) = blocking(|| {
+        execs_core::refuse_if_deadlock_running()?;
+        let root = confirmed_deadlock_root()?;
+        let profile_id = active_deadlock_profile_id(&root)?;
+        Ok((root, profile_id))
+    })
+    .await?;
+
     let staged_entry = match pack_staging_id.as_deref() {
         Some(id) if !selected_vpks.is_empty() => {
             let Some(staged) = take_staged_archive(pending.inner(), id) else {
@@ -923,65 +936,39 @@ pub async fn apply_deadlock_config_import(
                     "That pack selection expired. Import the archive again.",
                 ));
             };
+            if root != staged.root || profile_id != staged.profile_id {
+                return Err(CommandError::new(
+                    "ProfileChanged",
+                    "The active Deadlock profile changed before that pack was installed. Try again.",
+                ));
+            }
             Some((id.to_string(), staged))
         }
-        Some(id) => {
-            let staged = take_staged_archive(pending.inner(), id);
-            staged.map(|item| (id.to_string(), item))
-        }
+        Some(id) => take_staged_archive(pending.inner(), id).map(|item| (id.to_string(), item)),
         None => None,
     };
 
     let (result, restore_if_failed) = blocking(move || {
-        let mut staged_entry = staged_entry;
-        let install_vpks = !selected_vpks.is_empty();
-        if let Err(err) = execs_core::refuse_if_deadlock_running() {
-            return Ok((Err(err.into()), staged_entry));
-        }
-        let root = match confirmed_deadlock_root() {
-            Ok(root) => root,
-            Err(err) => return Ok((Err(err), staged_entry)),
-        };
-        let profile_id = match active_deadlock_profile_id(&root) {
-            Ok(id) => id,
-            Err(err) => return Ok((Err(err), staged_entry)),
-        };
-        if install_vpks {
-            if let Some((id, staged)) = staged_entry.take() {
-                if root != staged.root || profile_id != staged.profile_id {
-                    return Ok((
-                        Err(CommandError::new(
-                            "ProfileChanged",
-                            "The active Deadlock profile changed before that pack was installed. Try again.",
-                        )),
-                        None,
-                    ));
-                }
-                if let Err(err) = execs_core::install_deadlock_staged_vpks(
-                    &root,
-                    &profile_id,
-                    &staged.entries,
-                    &selected_vpks,
+        let staged_vpks = staged_entry.as_ref().and_then(|(_, staged)| {
+            if selected_vpks.is_empty() {
+                None
+            } else {
+                Some((
+                    staged.entries.as_slice(),
+                    selected_vpks.as_slice(),
                     staged.source.clone(),
-                )
-                .map_err(map_deadlock_err)
-                {
-                    return Ok((Err(err), Some((id, staged))));
-                }
+                ))
             }
-        }
-        let res = execs_core::apply_deadlock_config_import(
+        });
+        let res = execs_core::apply_deadlock_config_import_with_staged_vpks(
             &root,
             &profile_id,
             overrides,
             extra_convars,
+            staged_vpks,
         )
         .map_err(map_deadlock_err);
-        let leftover = if !install_vpks && res.is_err() {
-            staged_entry.take()
-        } else {
-            None
-        };
+        let leftover = if res.is_err() { staged_entry } else { None };
         Ok((res, leftover))
     })
     .await?;
@@ -997,6 +984,7 @@ pub async fn apply_deadlock_config_import(
 #[tauri::command]
 pub async fn pick_deadlock_hitsound_dialog(
     app: AppHandle,
+    gate: tauri::State<'_, WriteGate>,
 ) -> Result<Option<DeadlockHitsoundAssetInfo>, CommandError> {
     let picked = tauri::async_runtime::spawn_blocking(move || {
         app.dialog()
@@ -1015,6 +1003,7 @@ pub async fn pick_deadlock_hitsound_dialog(
         .into_path()
         .map_err(|err| CommandError::unknown(err.to_string()))?;
 
+    let _guard = gate.lock_for_deadlock_write().await?;
     blocking(move || {
         let file_name = path
             .file_name()
@@ -1032,9 +1021,11 @@ pub async fn pick_deadlock_hitsound_dialog(
 
 #[tauri::command]
 pub async fn import_deadlock_hitsound_bytes(
+    gate: tauri::State<'_, WriteGate>,
     file_name: String,
     bytes: Vec<u8>,
 ) -> Result<DeadlockHitsoundAssetInfo, CommandError> {
+    let _guard = gate.lock_for_deadlock_write().await?;
     blocking(move || {
         execs_core::import_deadlock_hitsound_audio(&file_name, &bytes).map_err(map_deadlock_err)
     })
@@ -1074,11 +1065,13 @@ pub async fn preview_comfig_sound(hash: String) -> Result<tauri::ipc::Response, 
 
 #[tauri::command]
 pub async fn import_deadlock_comfig_sound(
+    gate: tauri::State<'_, WriteGate>,
     hash: String,
     name: String,
 ) -> Result<DeadlockHitsoundAssetInfo, CommandError> {
+    let wav = blocking(move || Ok(crate::hitsound_fetch::fetch_comfig_wav(&hash)?)).await?;
+    let _guard = gate.lock_for_deadlock_write().await?;
     blocking(move || {
-        let wav = crate::hitsound_fetch::fetch_comfig_wav(&hash)?;
         let label = if name.trim().is_empty() {
             "comfig-sound.wav"
         } else {

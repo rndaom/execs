@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useFilesExitGuard } from "../hooks/useFilesExitGuard";
+import { createFilesDraftStore } from "../lib/files-drafts";
 import { createPreviewApi } from "../lib/preview-bridge";
 import { createSettingsDraftStore } from "../lib/settings-drafts";
 import { DeadlockWorkspace } from "./DeadlockWorkspace";
@@ -900,5 +902,124 @@ describe("DeadlockWorkspace", () => {
     expect(onBusyChange).toHaveBeenLastCalledWith(false);
     // Re-create root so afterEach unmount succeeds cleanly.
     root = createRoot(box);
+  });
+
+  it("flushes a pending Launch draft through useFilesExitGuard and lets staged VPK modal cancel while Deadlock runs", async () => {
+    const api = createPreviewApi("deadlock-launch");
+    const cancelSpy = vi.spyOn(api, "cancelDeadlockStagedMod").mockResolvedValue(undefined);
+    const setLaunchSpy = vi.spyOn(api, "setDeadlockLaunchOptions");
+    const onExited = vi.fn();
+
+    function Harness({ running }: { running: boolean }) {
+      const [filesStore] = useState(createFilesDraftStore);
+      const [settingsStore] = useState(createSettingsDraftStore);
+      const exit = useFilesExitGuard(
+        filesStore,
+        running,
+        false,
+        settingsStore,
+        () => {},
+        "deadlock",
+      );
+      return (
+        <>
+          {exit.modal}
+          <button type="button" data-testid="trigger-exit" onClick={() => exit.request(onExited)}>
+            Trigger exit
+          </button>
+          <DeadlockWorkspace
+            api={api}
+            install={SAMPLE_INSTALL}
+            running={running}
+            busy={false}
+            error={null}
+            onDismissError={() => {}}
+            gameSwitcher={<div />}
+            appSettingsOpen={false}
+            initialTab="launch"
+            settingsDraftStore={settingsStore}
+            requestExit={exit.request}
+            onLaunch={() => {}}
+            onChangeInstall={() => {}}
+            onOpenAppSettings={() => {}}
+            onCloseAppSettings={() => {}}
+          />
+        </>
+      );
+    }
+
+    await act(async () => root.render(<Harness running={false} />));
+    await flushUi();
+
+    // Edit Launch options so autosave draft is pending, then trigger exit before debounce settles.
+    const textarea = box.querySelector<HTMLTextAreaElement>(
+      '[data-testid="deadlock-launch-input"]',
+    );
+    expect(textarea).not.toBeNull();
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+      setter?.call(textarea, "-novid -high");
+      textarea?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await flushUi();
+
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="trigger-exit"]')?.click();
+    });
+    await flushUi();
+
+    const guard = document.querySelector('[data-testid="files-exit-guard"]');
+    expect(guard).not.toBeNull();
+    expect(guard?.textContent).toContain("Launch");
+
+    const saveAndContinue = Array.from(guard?.querySelectorAll("button") ?? []).find((b) =>
+      b.textContent?.includes("Save and continue"),
+    );
+    expect(saveAndContinue).toBeDefined();
+    await act(async () => {
+      saveAndContinue?.click();
+    });
+    await flushUi();
+
+    expect(setLaunchSpy).toHaveBeenCalledWith("-novid -high", false);
+    expect(onExited).toHaveBeenCalledOnce();
+    expect(document.querySelector('[data-testid="files-exit-guard"]')).toBeNull();
+
+    // Open staged VPK modal while Deadlock becomes running: Install is disabled, Cancel still works.
+    vi.spyOn(api, "importDeadlockModDialog").mockResolvedValue({
+      kind: "chooseVpks",
+      stagingId: "stage-running-cancel",
+      archiveName: "pack.zip",
+      displayName: "Pack",
+      entries: [{ archivePath: "a.vpk", title: "Mod A", filesCount: 3, bytes: 1024 }],
+    });
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-tab-mods"]')?.click();
+    });
+    await flushUi();
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-mods-import"]')?.click();
+    });
+    await flushUi();
+    await act(async () => root.render(<Harness running={true} />));
+    await flushUi();
+
+    const modal = document.querySelector('[data-testid="deadlock-vpk-choice"]');
+    expect(modal).not.toBeNull();
+    expect(
+      modal?.querySelector<HTMLButtonElement>('[data-testid="deadlock-vpk-install-selected"]')
+        ?.disabled,
+    ).toBe(true);
+    const cancelBtn = Array.from(modal?.querySelectorAll("button") ?? []).find(
+      (b) => b.textContent?.trim() === "Cancel",
+    );
+    expect(cancelBtn?.disabled).toBe(false);
+    await act(async () => {
+      cancelBtn?.click();
+    });
+    await flushUi();
+
+    expect(cancelSpy).toHaveBeenCalledWith("stage-running-cancel");
+    expect(document.querySelector('[data-testid="deadlock-vpk-choice"]')).toBeNull();
   });
 });

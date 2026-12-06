@@ -247,10 +247,8 @@ pub fn import_hitsound_audio_in(
     let sha = sha256_hex(&wav);
     let blobs_dir = deadlock_blobs_dir(data_dir);
     let dest = audio_blob_path(data_dir, &sha)?;
-    if !dest.exists() {
-        write_atomic_within(&blobs_dir, &dest, &wav)
-            .map_err(|err| ProfileError::Io(err.to_string()))?;
-    }
+    write_atomic_within(&blobs_dir, &dest, &wav)
+        .map_err(|err| ProfileError::Io(err.to_string()))?;
     let waveform = waveform_for_samples(&samples);
     Ok(DeadlockHitsoundAssetInfo {
         sha256: sha,

@@ -152,7 +152,7 @@ export function evaluateStartup(ctx: ExecutionContext): {
       if (BUILTIN_COMMANDS.has(name)) continue;
       if (ctx.game === "deadlock") {
         const entry = lookupDeadlockEntry(name);
-        if (entry) {
+        if (entry && !(entry.kind === "action" && aliases.has(name))) {
           if (entry.kind === "cvar" && args.length > 0) {
             effective.set(name, { value: args.join(" "), file: cmd.file, line: cmd.line });
           }

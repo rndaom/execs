@@ -187,4 +187,21 @@ describe("deadlock cfglint mode", () => {
       .map((f) => f.message);
     expect(unknownNames).toHaveLength(4);
   });
+
+  it("expands user aliases that reuse Deadlock +/- action names at call sites", () => {
+    const res = lint(
+      [
+        {
+          path: "autoexec.cfg",
+          text: ['alias +jump "quit"', 'bind w "+jump"', 'alias +zoom "fps_max 144"', "+zoom"].join(
+            "\n",
+          ),
+        },
+      ],
+      { game: "deadlock", trust: "self", bundleRelativeExec: true },
+    );
+
+    expect(res.findings.some((f) => f.ruleId === "disruptive-bind")).toBe(true);
+    expect(res.effective.get("fps_max")?.value).toBe("144");
+  });
 });
