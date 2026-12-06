@@ -191,8 +191,12 @@ pub fn decode_audio_to_mono_44100(bytes: &[u8], file_name: &str) -> Result<Vec<f
     } else {
         resample_linear(&mono, info.sample_rate as f64 / DEADLOCK_SAMPLE_RATE as f64)
     };
-    if resampled.is_empty() {
-        return Err(ProfileError::Io("That audio clip is too short.".into()));
+    let min_samples =
+        ((u64::from(MIN_TRIM_DURATION_MS) * u64::from(DEADLOCK_SAMPLE_RATE)) / 1000) as usize;
+    if resampled.len() < min_samples {
+        return Err(ProfileError::Io(format!(
+            "Audio clip must be at least {MIN_TRIM_DURATION_MS} ms long."
+        )));
     }
     Ok(resampled)
 }
@@ -317,10 +321,13 @@ pub fn auto_trim_bounds_ms(samples: &[f32], sample_rate: u32) -> (u32, u32) {
     let tail_pad = (sample_rate as usize * 10) / 1000;
     let start_idx = first.saturating_sub(lead_pad);
     let end_idx = (last + 1 + tail_pad).min(samples.len());
-    let start_ms = samples_duration_ms(start_idx, sample_rate);
+    let mut start_ms = samples_duration_ms(start_idx, sample_rate);
     let mut end_ms = samples_duration_ms(end_idx, sample_rate).min(total_ms);
     if end_ms.saturating_sub(start_ms) < MIN_TRIM_DURATION_MS {
         end_ms = (start_ms + MIN_TRIM_DURATION_MS).min(total_ms);
+        if end_ms.saturating_sub(start_ms) < MIN_TRIM_DURATION_MS {
+            start_ms = end_ms.saturating_sub(MIN_TRIM_DURATION_MS);
+        }
     }
     (start_ms, end_ms)
 }
@@ -1019,5 +1026,26 @@ mod tests {
         assert_eq!(decoded_adpcm.len(), samples_per_block);
         assert!((decoded_adpcm[0] - (4000.0 / 32768.0)).abs() < 0.01);
         assert!((decoded_adpcm[1] - (8000.0 / 32768.0)).abs() < 0.01);
+    }
+
+    #[test]
+    fn late_transient_auto_trim_keeps_minimum_window_and_sub_10ms_import_fails() {
+        // 100 ms clip with a brief spike in the final 2 ms.
+        let total_samples = (DEADLOCK_SAMPLE_RATE as usize * 100) / 1000;
+        let mut late = vec![0.0f32; total_samples];
+        for sample in late.iter_mut().skip(total_samples - 40) {
+            *sample = 0.85;
+        }
+        let (start_ms, end_ms) = auto_trim_bounds_ms(&late, DEADLOCK_SAMPLE_RATE);
+        assert_eq!(end_ms, 100);
+        assert_eq!(start_ms, 90);
+        let pcm = process_hitsound_samples(&late, start_ms, Some(end_ms), 0, 100).unwrap();
+        assert!(!pcm.is_empty());
+
+        // Sub-10 ms clip is rejected at decode/import time.
+        let short_samples = vec![0.5f32; 200]; // ~4.5 ms
+        let short_wav = encode_mono_44100_wav(&short_samples);
+        let err = decode_audio_to_mono_44100(&short_wav, "tiny.wav").unwrap_err();
+        assert!(err.message().contains("at least 10 ms"));
     }
 }

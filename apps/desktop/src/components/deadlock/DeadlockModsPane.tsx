@@ -151,7 +151,7 @@ export function DeadlockModsPane({
               <button
                 type="button"
                 data-testid="deadlock-adopt-gameinfo"
-                disabled={busy}
+                disabled={locked}
                 onClick={() => void onAdoptLiveGameinfo()}
                 className="btn btn-ghost"
               >
@@ -402,7 +402,7 @@ export function DeadlockModsPane({
                         {gameinfo.liveIsCustom ? (
                           <button
                             type="button"
-                            disabled={busy}
+                            disabled={locked}
                             onClick={() => void onAdoptLiveGameinfo()}
                             className="btn btn-ghost"
                           >

@@ -236,13 +236,18 @@ export function DeadlockProfileMenu({
                         type="text"
                         aria-label="New profile name"
                         value={renaming.name}
+                        disabled={running || busy}
                         onChange={(event) =>
                           setRenaming({ id: profile.id, name: event.target.value })
                         }
                         maxLength={80}
                         className="input min-w-0 flex-1 text-[13px]"
                       />
-                      <button type="submit" disabled={busy} className="btn btn-primary px-2.5 py-1">
+                      <button
+                        type="submit"
+                        disabled={running || busy}
+                        className="btn btn-primary px-2.5 py-1"
+                      >
                         Save
                       </button>
                       <button
@@ -391,7 +396,7 @@ export function DeadlockProfileMenu({
           onClose={() => setActions(null)}
         >
           <ContextMenuItem
-            disabled={busy}
+            disabled={running || busy}
             onSelect={() => {
               setConfirmDeleteId(null);
               setRenaming({ id: actionsProfile.id, name: actionsProfile.name });

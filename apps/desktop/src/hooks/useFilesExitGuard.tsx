@@ -2,6 +2,7 @@ import { useRef, useState, useSyncExternalStore } from "react";
 import { Modal } from "../components/ui/Modal";
 import type { DirtyFileDraft, FilesDraftStore } from "../lib/files-drafts";
 import { saveFileDrafts } from "../lib/files-exit";
+import type { GameId } from "../lib/game";
 import { createSettingsDraftStore, type SettingsDraftStore } from "../lib/settings-drafts";
 import { SETTINGS_TAB_LABELS, type SettingsTab } from "../lib/settings-ui";
 import { useNativeCloseGuard } from "./useNativeCloseGuard";
@@ -12,6 +13,7 @@ export function useFilesExitGuard(
   busy = false,
   suppliedSettings?: SettingsDraftStore,
   onOpenPane?: (tab: SettingsTab) => void,
+  game: GameId = "tf2",
 ) {
   const [localSettings] = useState(createSettingsDraftStore);
   const settings = suppliedSettings ?? localSettings;
@@ -123,11 +125,32 @@ export function useFilesExitGuard(
     operationBusy,
     settings,
   );
+  const gameLabel = game === "deadlock" ? "Deadlock" : "TF2";
   const drafts = store.dirty();
   const hasSettings = settingsDrafts.length > 0;
   const hasDrafts = drafts.length > 0 || hasSettings;
   const hasExplicitDrafts = settingsDrafts.some((entry) => !entry.save);
-  const panes = [...new Set(settingsDrafts.map((entry) => entry.tab))];
+  const paneGroups: {
+    key: string;
+    label: string;
+    entries: typeof settingsDrafts;
+    open?: () => void;
+  }[] = [];
+  for (const entry of settingsDrafts) {
+    const label = entry.label ?? SETTINGS_TAB_LABELS[entry.tab];
+    const key = `${entry.game ?? "tf2"}:${label}`;
+    const existing = paneGroups.find((group) => group.key === key);
+    if (existing) {
+      existing.entries = [...existing.entries, entry];
+    } else {
+      paneGroups.push({
+        key,
+        label,
+        entries: [entry],
+        open: entry.onOpen ?? (onOpenPane ? () => onOpenPane(entry.tab) : undefined),
+      });
+    }
+  }
   return {
     saver,
     request,
@@ -159,8 +182,8 @@ export function useFilesExitGuard(
           {drafts.map((draft) => (
             <li key={JSON.stringify([draft.profile, draft.path])}>{draft.path}</li>
           ))}
-          {panes.map((tab) => {
-            const entries = settingsDrafts.filter((entry) => entry.tab === tab);
+          {paneGroups.map((group) => {
+            const { entries, label, open: openGroup } = group;
             const status = entries.some((entry) => entry.save?.saving)
               ? "Saving…"
               : entries.some((entry) => entry.save?.failed)
@@ -168,24 +191,24 @@ export function useFilesExitGuard(
                 : entries.some((entry) => !entry.save)
                   ? "Apply from this pane"
                   : entries.some((entry) => entry.save?.locked)
-                    ? "Waiting for TF2 or settings to unlock"
+                    ? `Waiting for ${gameLabel} or settings to unlock`
                     : "Unsaved changes";
             return (
-              <li key={tab} className="mt-3 flex flex-wrap items-center gap-2">
+              <li key={group.key} className="mt-3 flex flex-wrap items-center gap-2">
                 <span>
-                  {SETTINGS_TAB_LABELS[tab]}: {status}
+                  {label}: {status}
                 </span>
-                {onOpenPane ? (
+                {openGroup ? (
                   <button
                     type="button"
                     className={`btn ${entries.some((entry) => !entry.save) ? "btn-primary" : "btn-ghost"}`}
                     disabled={working}
                     onClick={() => {
                       cancel();
-                      onOpenPane(tab);
+                      openGroup();
                     }}
                   >
-                    Open {SETTINGS_TAB_LABELS[tab]}
+                    Open {label}
                   </button>
                 ) : null}
               </li>
@@ -201,7 +224,7 @@ export function useFilesExitGuard(
           <p className="t-body mt-3">Wait for the current operation to finish before continuing.</p>
         ) : null}
         {running && hasDrafts ? (
-          <p className="t-body mt-3">Close TF2 to save. Your drafts are kept.</p>
+          <p className="t-body mt-3">Close {gameLabel} to save. Your drafts are kept.</p>
         ) : null}
         <div className="mt-5 flex flex-wrap justify-end gap-3">
           {!hasExplicitDrafts ? (

@@ -27,6 +27,7 @@ export function DeadlockLaunchPane({
   busy,
   onSaveLaunchOptions,
   onAdoptSteamLaunchOptions,
+  onRefreshLaunchSync,
   onDirtyChange,
 }: {
   detail: DeadlockProfileDetail;
@@ -36,12 +37,14 @@ export function DeadlockLaunchPane({
   busy: boolean;
   onSaveLaunchOptions: (options: string, writeSteam: boolean) => Promise<boolean>;
   onAdoptSteamLaunchOptions: () => Promise<boolean>;
+  onRefreshLaunchSync?: () => Promise<void>;
   onDirtyChange?: (dirty: boolean) => void;
 }) {
   const [draft, setDraft] = useState(detail.launchOptions);
   const [adding, setAdding] = useState(false);
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
   const [steamReviewOpen, setSteamReviewOpen] = useState(false);
+  const [checkingSteam, setCheckingSteam] = useState(false);
   const { feedback, copy } = useCopyFeedback();
 
   useEffect(() => {
@@ -77,8 +80,11 @@ export function DeadlockLaunchPane({
     (preset) => !hasLaunchToken(draft, preset.token),
   );
   const locked = running || busy;
+  const steamAccountMissing = launchSync !== null && launchSync.steamOptions === null;
   const steamDiffers =
     launchSync !== null && !launchSync.inSync && launchSync.steamOptions !== null;
+  const canWriteSteam =
+    !locked && !dirty && launchSync !== null && !launchSync.steamRunning && !steamAccountMissing;
 
   return (
     <div data-testid="deadlock-settings-launch" className="min-w-0 text-left">
@@ -113,7 +119,7 @@ export function DeadlockLaunchPane({
             type="button"
             data-testid="deadlock-launch-confirm-steam"
             className="btn btn-primary"
-            disabled={locked || Boolean(launchSync?.steamRunning)}
+            disabled={!canWriteSteam}
             onClick={() => {
               setSteamReviewOpen(false);
               void onSaveLaunchOptions(saved, true);
@@ -333,12 +339,26 @@ export function DeadlockLaunchPane({
               <button
                 type="button"
                 data-testid="deadlock-launch-write-steam"
-                disabled={locked || dirty || !launchSync || launchSync.steamRunning}
+                disabled={!canWriteSteam}
                 onClick={() => setSteamReviewOpen(true)}
                 className="btn btn-ghost"
               >
                 Write to Steam
               </button>
+              {onRefreshLaunchSync && (launchSync?.steamRunning || steamAccountMissing) ? (
+                <button
+                  type="button"
+                  data-testid="deadlock-launch-check-again"
+                  disabled={busy || checkingSteam}
+                  onClick={() => {
+                    setCheckingSteam(true);
+                    void onRefreshLaunchSync().finally(() => setCheckingSteam(false));
+                  }}
+                  className="btn btn-ghost"
+                >
+                  {checkingSteam ? "Checking…" : "Check again"}
+                </button>
+              ) : null}
               {steamDiffers ? (
                 <button
                   type="button"

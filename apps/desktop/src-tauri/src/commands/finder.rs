@@ -111,7 +111,7 @@ pub async fn confirm_deadlock_root(
     gate: tauri::State<'_, WriteGate>,
     path: String,
 ) -> Result<DeadlockInstall, CommandError> {
-    let _guard = gate.lock_for_interrupted_recovery().await?;
+    let _guard = gate.lock_for_deadlock_write().await?;
     blocking(move || {
         let root = execs_core::remember_deadlock_root(Path::new(&path))?;
         Ok(deadlock_install_from_root(&root))
@@ -137,7 +137,7 @@ pub async fn deadlock_write_lock() -> Result<WriteLock, CommandError> {
 
 #[tauri::command]
 pub async fn launch_deadlock(gate: tauri::State<'_, WriteGate>) -> Result<(), CommandError> {
-    let _guard = gate.lock_for_interrupted_recovery().await?;
+    let _guard = gate.lock_for_deadlock_write().await?;
     blocking(|| {
         if execs_core::remembered_deadlock_root().is_none() {
             return Err(CommandError::new(

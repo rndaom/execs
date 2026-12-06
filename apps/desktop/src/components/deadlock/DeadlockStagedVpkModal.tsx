@@ -19,16 +19,19 @@ export function DeadlockStagedVpkModal({
   open,
   prompt,
   locked,
+  running = false,
   onConfirm,
   onCancel,
 }: {
   open: boolean;
   prompt: DeadlockStagedPrompt | null;
   locked: boolean;
+  running?: boolean;
   onConfirm: (selectedPaths: string[]) => Promise<void>;
   onCancel: () => Promise<void>;
 }) {
   const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
+  const installLocked = locked || running;
 
   useEffect(() => {
     void prompt?.stagingId;
@@ -56,7 +59,7 @@ export function DeadlockStagedVpkModal({
             <button
               type="button"
               className="btn btn-quiet"
-              disabled={locked}
+              disabled={installLocked}
               onClick={() => setSelectedPaths(prompt.entries.map((entry) => entry.archivePath))}
             >
               Select all
@@ -64,7 +67,7 @@ export function DeadlockStagedVpkModal({
             <button
               type="button"
               className="btn btn-quiet"
-              disabled={locked || selectedPaths.length === 0}
+              disabled={installLocked || selectedPaths.length === 0}
               onClick={() => setSelectedPaths([])}
             >
               Clear
@@ -91,7 +94,7 @@ export function DeadlockStagedVpkModal({
                   value={entry.archivePath}
                   testId={`deadlock-vpk-entry-${index}`}
                   selected={selected}
-                  disabled={locked}
+                  disabled={installLocked}
                   title={entry.title}
                   description={<span className="font-mono break-all">{entry.archivePath}</span>}
                   meta={<span className="t-meta tnum">{metaParts.join(" · ")}</span>}
@@ -106,6 +109,11 @@ export function DeadlockStagedVpkModal({
               );
             })}
           </fieldset>
+          {running ? (
+            <p className="t-meta mb-3 text-ink-muted">
+              Close Deadlock before installing selected mods.
+            </p>
+          ) : null}
           <div className="flex flex-wrap justify-end gap-2 border-t border-edge pt-3">
             <button
               type="button"
@@ -119,7 +127,7 @@ export function DeadlockStagedVpkModal({
               type="button"
               data-testid="deadlock-vpk-install-selected"
               className="btn btn-primary"
-              disabled={locked || selectedPaths.length === 0}
+              disabled={installLocked || selectedPaths.length === 0}
               onClick={() => void onConfirm(selectedPaths)}
             >
               Install selected ({selectedPaths.length})

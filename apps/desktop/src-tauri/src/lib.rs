@@ -149,6 +149,19 @@ impl WriteGate {
         Ok(guard)
     }
 
+    /// Acquire the serializer for a Deadlock write or launch. Serializes
+    /// against concurrent writes and in-progress app updates without being
+    /// blocked by or triggering TF2 lifecycle operations or TF2 recovery.
+    pub async fn lock_for_deadlock_write(
+        &self,
+    ) -> Result<tokio::sync::MutexGuard<'_, ()>, error::CommandError> {
+        let guard = self.writes.lock().await;
+        if let Some(operation @ ExclusiveOperation::InstallingUpdate) = self.active_operation() {
+            return Err(operation.busy_error());
+        }
+        Ok(guard)
+    }
+
     /// Acquire the serializer for a command whose sole purpose is recovering
     /// an interrupted durable transaction. No lifecycle operation may be in
     /// progress, but the recovery marker itself is intentionally allowed.
@@ -1473,5 +1486,29 @@ mod startup_tests {
         assert_eq!(restored_operation(&dir).unwrap(), None);
 
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn deadlock_write_gate_ignores_tf2_operations_but_blocks_app_updates() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let launch_gate =
+                WriteGate::from_operation_value(0x100 | ExclusiveOperation::LaunchingTf2 as u64);
+            assert!(launch_gate.lock_for_deadlock_write().await.is_ok());
+
+            let verify_gate = WriteGate::from_operation_value(
+                0x200 | ExclusiveOperation::SteamVerification as u64,
+            );
+            assert!(verify_gate.lock_for_deadlock_write().await.is_ok());
+
+            let update_gate = WriteGate::from_operation_value(
+                0x300 | ExclusiveOperation::InstallingUpdate as u64,
+            );
+            let err = update_gate.lock_for_deadlock_write().await.unwrap_err();
+            assert_eq!(err.code, "OperationBusy");
+        });
     }
 }
