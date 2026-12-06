@@ -44,12 +44,13 @@ describe("deadlock-perf-ui", () => {
   it("computes FOV overlay frame width, zoom scale, horizontal gain, and horizontal FOV", () => {
     expect(stockFrameWidthPct(0)).toBeCloseTo(100, 1);
     expect(horizontalGainPct(0)).toBe(0);
-    expect(estimatedHorizontalFov(0)).toBe(90);
+    expect(estimatedHorizontalFov(0)).toBe(106);
     expect(fovZoomScale(0)).toBeCloseTo(2.6 / (16 / 9), 2);
 
     expect(stockFrameWidthPct(2.15)).toBeCloseTo(82.69, 1);
     expect(horizontalGainPct(2.15)).toBe(21);
-    expect(estimatedHorizontalFov(2.15)).toBeGreaterThan(99);
+    expect(estimatedHorizontalFov(2.15)).toBe(116);
+    expect(estimatedHorizontalFov(2.6)).toBe(126);
     expect(fovZoomScale(2.15)).toBeCloseTo(2.6 / 2.15, 2);
     expect(fovZoomScale(2.6)).toBeCloseTo(1, 3);
   });

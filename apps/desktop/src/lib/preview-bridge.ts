@@ -707,6 +707,7 @@ export function createPreviewApi(state: PreviewState): Api {
       performance: {
         preset: perf.preset,
         overrides: { ...perf.overrides },
+        ...(perf.mods ? { mods: { ...perf.mods } } : {}),
         ...(perf.extraConvars ? { extraConvars: { ...perf.extraConvars } } : {}),
       },
       performanceStatus,
@@ -1273,6 +1274,16 @@ export function createPreviewApi(state: PreviewState): Api {
       profile.mods = profile.mods.filter((m) => m.id !== modId);
       if (modId === "execs-deadlock-hitsounds") {
         profile.hitsounds = emptyHitsoundConfig();
+      } else if (profile.performance.mods) {
+        if (modId === "execs-perf-sound-cap") {
+          profile.performance.mods.soundUpdateCap = false;
+        } else if (modId === "execs-perf-particles") {
+          profile.performance.mods.particlePruning = "off";
+        } else if (modId === "execs-perf-brighter-lighting") {
+          profile.performance.mods.brighterLighting = false;
+        } else if (modId === "execs-perf-low-detail-map") {
+          profile.performance.mods.lowDetailMap = false;
+        }
       }
       profile.addonsEnabled = profile.mods.some((m) => m.enabled);
       return recomputeDeadlockProfile(profile, install.clientVersion);
@@ -1341,13 +1352,117 @@ export function createPreviewApi(state: PreviewState): Api {
     async setDeadlockPerfConfig(config: DeadlockPerfConfig) {
       refuseIfDeadlockRunningInPreview();
       const { profile } = requireActiveDeadlockProfile();
+      const mods = config.mods ?? {
+        soundUpdateCap: false,
+        particlePruning: "off" as const,
+        brighterLighting: false,
+        lowDetailMap: false,
+      };
       profile.performance = {
         preset: config.preset,
         overrides: { ...config.overrides },
+        ...(mods.soundUpdateCap ||
+        mods.particlePruning !== "off" ||
+        mods.brighterLighting ||
+        mods.lowDetailMap
+          ? { mods: { ...mods } }
+          : {}),
         ...(config.extraConvars && Object.keys(config.extraConvars).length > 0
           ? { extraConvars: { ...config.extraConvars } }
           : {}),
       };
+      const perfDefs: Array<{
+        id: string;
+        enabled: boolean;
+        packId: string;
+        name: string;
+        bytes: number;
+        filesCount: number;
+        fileName: string;
+      }> = [
+        {
+          id: "execs-perf-sound-cap",
+          enabled: mods.soundUpdateCap,
+          packId: "sound_update_cap",
+          name: "execs Sound update cap",
+          bytes: 10_240,
+          filesCount: 2,
+          fileName: "execs-sound-update-cap.vpk",
+        },
+        {
+          id: "execs-perf-particles",
+          enabled: mods.particlePruning !== "off",
+          packId:
+            mods.particlePruning === "reduced_tracers"
+              ? "particle_pruning_reduced"
+              : "particle_pruning_standard",
+          name:
+            mods.particlePruning === "reduced_tracers"
+              ? "execs Particle pruning (Reduced tracers)"
+              : "execs Particle pruning",
+          bytes: mods.particlePruning === "reduced_tracers" ? 3_200_000 : 2_400_000,
+          filesCount: mods.particlePruning === "reduced_tracers" ? 2100 : 1650,
+          fileName: "execs-particle-pruning.vpk",
+        },
+        {
+          id: "execs-perf-brighter-lighting",
+          enabled: mods.brighterLighting,
+          packId: "brighter_lighting",
+          name: "execs Brighter lighting",
+          bytes: 28_672,
+          filesCount: 18,
+          fileName: "execs-brighter-lighting.vpk",
+        },
+        {
+          id: "execs-perf-low-detail-map",
+          enabled: mods.lowDetailMap,
+          packId: "low_detail_map",
+          name: "execs Low detail map",
+          bytes: 12_800_000,
+          filesCount: 1848,
+          fileName: "execs-low-detail-map.vpk",
+        },
+      ];
+      for (const def of perfDefs) {
+        const idx = profile.mods.findIndex((m) => m.id === def.id);
+        if (!def.enabled) {
+          if (idx >= 0) profile.mods.splice(idx, 1);
+          continue;
+        }
+        const rec = {
+          id: def.id,
+          name: def.name,
+          author: "execs",
+          version: "1",
+          builtForClient: deadlockConfirmed?.clientVersion ?? "6897",
+          source: { kind: "perfMod" as const, packId: def.packId },
+          enabled: true,
+          blobSha256: def.id,
+          bytes: def.bytes,
+          filesCount: def.filesCount,
+          originalName: def.fileName,
+          installedAt: Math.floor(Date.now() / 1000),
+          slot: null,
+          pakName: null,
+          clientMismatch: false,
+          conflictCount: 0,
+        };
+        if (idx >= 0) {
+          profile.mods[idx] = rec;
+        } else {
+          profile.mods.push(rec);
+        }
+      }
+      profile.updatedAt = Date.now();
+      return recomputeDeadlockProfile(profile, deadlockConfirmed?.clientVersion);
+    },
+    async rebuildDeadlockPerfMods() {
+      refuseIfDeadlockRunningInPreview();
+      const { profile } = requireActiveDeadlockProfile();
+      const targetClient = deadlockConfirmed?.clientVersion ?? "6897";
+      profile.mods = profile.mods.map((m) =>
+        m.source.kind === "perfMod" ? { ...m, builtForClient: targetClient } : m,
+      );
       profile.updatedAt = Date.now();
       return recomputeDeadlockProfile(profile, deadlockConfirmed?.clientVersion);
     },
@@ -1403,6 +1518,8 @@ export function createPreviewApi(state: PreviewState): Api {
     async applyDeadlockConfigImport(
       overrides: DeadlockPerfOverrides,
       extraConvars: Record<string, string>,
+      _packStagingId?: string | null,
+      _selectedPackVpks?: string[],
     ) {
       refuseIfDeadlockRunningInPreview();
       const { profile } = requireActiveDeadlockProfile();
@@ -1411,7 +1528,7 @@ export function createPreviewApi(state: PreviewState): Api {
         ...extraConvars,
       };
       profile.performance = {
-        preset: profile.performance.preset,
+        ...profile.performance,
         overrides: {
           ...profile.performance.overrides,
           ...overrides,
