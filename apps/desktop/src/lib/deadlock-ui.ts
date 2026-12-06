@@ -11,16 +11,18 @@ import type {
 import type { CompletionCatalog, CompletionEntry } from "./files-completion";
 import type { LintBundleResult } from "./files-ui";
 
-export const DEADLOCK_TABS = ["performance", "sounds", "mods", "files", "launch"] as const;
+export const DEADLOCK_TABS = ["performance", "hud", "sounds", "mods", "files", "launch"] as const;
 export type DeadlockTab = (typeof DEADLOCK_TABS)[number];
+export type DeadlockHudTask = "hpbars";
 export type DeadlockModsTask = "browse" | "installed" | "setup";
 
 export const DEADLOCK_TAB_GROUPS: readonly (readonly DeadlockTab[])[] = [
-  ["performance", "sounds", "mods", "files", "launch"],
+  ["performance", "hud", "sounds", "mods", "files", "launch"],
 ];
 
 export const DEADLOCK_TAB_LABELS: Record<DeadlockTab, string> = {
   performance: "Performance",
+  hud: "HUD",
   sounds: "Sounds",
   mods: "Mods",
   files: "Files",
@@ -259,6 +261,7 @@ export function deadlockModSourceLabel(source: DeadlockModSource): string {
     case "gameBanana":
       return "GameBanana";
     case "hitsoundPack":
+    case "hpBarPack":
     case "perfMod":
       return "Built by execs";
   }

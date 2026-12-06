@@ -600,4 +600,54 @@ describe("DeadlockWorkspace", () => {
     await flushUi();
     expect(box.textContent).toContain("execs Custom Sounds");
   });
+
+  it("saves Deadlock HP bars from HUD tab and lists execs HP Bars in Installed mods", async () => {
+    const api = createPreviewApi("deadlock-hud");
+    const saveHpBarsSpy = vi.spyOn(api, "setDeadlockHpBarsConfig");
+
+    await act(async () =>
+      root.render(
+        <DeadlockWorkspace
+          api={api}
+          install={SAMPLE_INSTALL}
+          running={false}
+          busy={false}
+          error={null}
+          onDismissError={() => {}}
+          gameSwitcher={<div />}
+          appSettingsOpen={false}
+          initialTab="hud"
+          onLaunch={() => {}}
+          onChangeInstall={() => {}}
+          onOpenAppSettings={() => {}}
+          onCloseAppSettings={() => {}}
+        />,
+      ),
+    );
+    await flushUi();
+
+    expect(box.querySelector('[data-testid="deadlock-hud-pane"]')).not.toBeNull();
+    expect(box.querySelector('[data-testid="deadlock-hpbars-pane"]')).not.toBeNull();
+    await act(async () => {
+      box
+        .querySelector<HTMLInputElement>('[data-testid="deadlock-hpbar-preset-flat-clean"]')
+        ?.click();
+    });
+    await flushUi();
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-hpbars-apply"]')?.click();
+    });
+    await flushUi();
+    expect(saveHpBarsSpy).toHaveBeenCalledOnce();
+
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-tab-mods"]')?.click();
+    });
+    await flushUi();
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>("#deadlock-mods-tab-installed")?.click();
+    });
+    await flushUi();
+    expect(box.textContent).toContain("execs HP Bars");
+  });
 });

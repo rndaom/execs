@@ -2026,6 +2026,7 @@ export type DeadlockModSource =
       version?: string | null;
     }
   | { kind: "hitsoundPack" }
+  | { kind: "hpBarPack" }
   | { kind: "perfMod"; packId: string };
 
 export type DeadlockModView = {
@@ -2201,6 +2202,39 @@ export type DeadlockHitsoundAssetInfo = {
   waveform: DeadlockHitsoundWaveform;
 };
 
+export type DeadlockHpBarShape = "stock" | "flat" | "beveled" | "slanted" | "rounded";
+export type DeadlockHpBarTickStyle = "stock" | "full" | "subtle" | "hidden";
+export type DeadlockHpValueMode = "on_damage" | "always" | "hidden";
+export type DeadlockHeroNameMode = "player" | "hero" | "hidden";
+export type DeadlockDamageTrailSpeed = "stock" | "fast" | "instant";
+export type DeadlockCriticalPulse = "stock" | "steady" | "off";
+
+export type DeadlockHpBarConfig = {
+  enabled: boolean;
+  shape: DeadlockHpBarShape;
+  flatFill: boolean;
+  widthPct: number;
+  heightPct: number;
+  borderPx: number;
+  borderColor: string;
+  enemyColor: string;
+  allyColor: string;
+  neutralColor: string;
+  shieldColor: string;
+  damageDeltaColor: string;
+  healingColor: string;
+  missingBgColor: string;
+  tickAmount: number;
+  tickStyle: DeadlockHpBarTickStyle;
+  hpValueMode: DeadlockHpValueMode;
+  showAllyHpValue: boolean;
+  heroNameMode: DeadlockHeroNameMode;
+  damageWiggle: boolean;
+  damageTrailSpeed: DeadlockDamageTrailSpeed;
+  criticalPulse: DeadlockCriticalPulse;
+  showStaminaPips: boolean;
+};
+
 export type DeadlockProfileDetail = {
   id: string;
   name: string;
@@ -2215,6 +2249,7 @@ export type DeadlockProfileDetail = {
   performance: DeadlockPerfConfig;
   performanceStatus: DeadlockPerfStatus;
   hitsounds: DeadlockHitsoundConfig;
+  hpBars: DeadlockHpBarConfig;
 };
 
 export type DeadlockVideoCleanupResult = {
@@ -2430,4 +2465,10 @@ export async function setDeadlockHitsoundsConfig(
   config: DeadlockHitsoundConfig,
 ): Promise<DeadlockProfileDetail> {
   return call<DeadlockProfileDetail>("set_deadlock_hitsounds_config", { config });
+}
+
+export async function setDeadlockHpBarsConfig(
+  config: DeadlockHpBarConfig,
+): Promise<DeadlockProfileDetail> {
+  return call<DeadlockProfileDetail>("set_deadlock_hpbars_config", { config });
 }

@@ -11,9 +11,10 @@ use execs_core::mods::DEADLOCK_MAX_MOD_BYTES;
 use execs_core::{
     DeadlockArchiveVpkEntry, DeadlockCfgFile, DeadlockConfigImportReview,
     DeadlockHitsoundAssetInfo, DeadlockHitsoundConfig, DeadlockHitsoundSlot,
-    DeadlockHitsoundSource, DeadlockHitsoundWaveform, DeadlockLaunchSyncStatus, DeadlockLibrary,
-    DeadlockModSource, DeadlockPerfConfig, DeadlockPerfOverrides, DeadlockProfileDetail,
-    DeadlockSetLaunchResult, DeadlockStagedVpk, DeadlockVideoCleanupResult, ProfileError,
+    DeadlockHitsoundSource, DeadlockHitsoundWaveform, DeadlockHpBarConfig,
+    DeadlockLaunchSyncStatus, DeadlockLibrary, DeadlockModSource, DeadlockPerfConfig,
+    DeadlockPerfOverrides, DeadlockProfileDetail, DeadlockSetLaunchResult, DeadlockStagedVpk,
+    DeadlockVideoCleanupResult, ProfileError,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
@@ -1051,5 +1052,21 @@ pub async fn set_deadlock_hitsounds_config(
     })
     .await?;
     execs_core::activity_log::record("done", "Saved Deadlock custom sounds");
+    Ok(detail)
+}
+
+#[tauri::command]
+pub async fn set_deadlock_hpbars_config(
+    gate: tauri::State<'_, WriteGate>,
+    config: DeadlockHpBarConfig,
+) -> Result<DeadlockProfileDetail, CommandError> {
+    let _guard = gate.lock_for_write().await?;
+    let detail = blocking(move || {
+        let root = confirmed_deadlock_root()?;
+        let profile_id = active_deadlock_profile_id(&root)?;
+        execs_core::set_deadlock_hpbars_config(&root, &profile_id, config).map_err(map_deadlock_err)
+    })
+    .await?;
+    execs_core::activity_log::record("done", "Saved Deadlock HP bars");
     Ok(detail)
 }

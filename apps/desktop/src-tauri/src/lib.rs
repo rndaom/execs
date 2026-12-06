@@ -755,6 +755,7 @@ pub fn run() {
             commands::deadlock::inspect_deadlock_hitsound_source,
             commands::deadlock::render_deadlock_hitsound_preview,
             commands::deadlock::set_deadlock_hitsounds_config,
+            commands::deadlock::set_deadlock_hpbars_config,
             commands::finder::launch_deadlock,
             commands::app_settings::run_automatic_tidy_up,
             commands::app_settings::tidy_up_again,
