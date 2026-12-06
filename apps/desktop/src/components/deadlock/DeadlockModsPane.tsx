@@ -292,6 +292,13 @@ export function DeadlockModsPane({
                           >
                             Built for build {mod.builtForClient}
                           </span>
+                        ) : mod.packOutdated ? (
+                          <span
+                            data-testid={`deadlock-mod-outdated-${mod.id}`}
+                            className="t-meta mt-1 block text-warn"
+                          >
+                            Update available — rebuild in Performance
+                          </span>
                         ) : null}
                         {mod.conflictCount > 0 ? (
                           <span className="t-meta mt-1 block text-warn">

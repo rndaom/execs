@@ -2045,6 +2045,7 @@ export type DeadlockModView = {
   slot?: number | null;
   pakName?: string | null;
   clientMismatch: boolean;
+  packOutdated?: boolean;
   conflictCount: number;
 };
 

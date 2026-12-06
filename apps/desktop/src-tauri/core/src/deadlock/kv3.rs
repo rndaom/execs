@@ -43,13 +43,15 @@ const KV3_TYPE_INT64_ZERO: u8 = 15;
 const KV3_TYPE_INT64_ONE: u8 = 16;
 const KV3_TYPE_DOUBLE_ZERO: u8 = 17;
 const KV3_TYPE_DOUBLE_ONE: u8 = 18;
-const KV3_TYPE_INT32_ZERO: u8 = 19;
-const KV3_TYPE_INT32_ONE: u8 = 20;
-const KV3_TYPE_FLOAT: u8 = 21;
-const KV3_TYPE_ARRAY_TYPED_BYTE_LEN_V4: u8 = 22;
-const KV3_TYPE_ARRAY_TYPED_SHORT_LEN: u8 = 23;
+const KV3_TYPE_FLOAT: u8 = 19;
+const KV3_TYPE_INT16: u8 = 20;
+const KV3_TYPE_UINT16: u8 = 21;
+const KV3_TYPE_INT8: u8 = 22;
+const KV3_TYPE_UINT8: u8 = 23;
 const KV3_TYPE_ARRAY_TYPED_BYTE_LEN_V5: u8 = 24;
 const KV3_TYPE_ARRAY_AUX_BUFFER_V5: u8 = 25;
+const KV3_TYPE_UINT32_ZERO: u8 = 26;
+const KV3_TYPE_UINT32_ONE: u8 = 27;
 
 #[derive(Debug, Clone)]
 pub struct Source2Block {
@@ -712,10 +714,12 @@ impl<'a> Kv3Reader<'a> {
             KV3_TYPE_INT64_ONE => Kv3Value::Int64(1),
             KV3_TYPE_DOUBLE_ZERO => Kv3Value::Double(0.0),
             KV3_TYPE_DOUBLE_ONE => Kv3Value::Double(1.0),
-            KV3_TYPE_INT32_ZERO => Kv3Value::Int32(0),
-            KV3_TYPE_INT32_ONE => Kv3Value::Int32(1),
             KV3_TYPE_FLOAT => Kv3Value::Float(f32::from_bits(self.r4(aux)?)),
-            KV3_TYPE_ARRAY_TYPED_BYTE_LEN_V4 => {
+            KV3_TYPE_INT16 => Kv3Value::Int32(i32::from(self.r2(aux)? as i16)),
+            KV3_TYPE_UINT16 => Kv3Value::UInt32(u32::from(self.r2(aux)?)),
+            KV3_TYPE_INT8 => Kv3Value::Int32(i32::from(self.r1(aux)? as i8)),
+            KV3_TYPE_UINT8 => Kv3Value::UInt32(u32::from(self.r1(aux)?)),
+            KV3_TYPE_ARRAY_TYPED_BYTE_LEN_V5 => {
                 let len = usize::from(self.r1(aux)?);
                 let elem = self.rt()?;
                 let mut items = Vec::with_capacity(len);
@@ -724,26 +728,8 @@ impl<'a> Kv3Reader<'a> {
                 }
                 Kv3Value::Array(items)
             }
-            KV3_TYPE_ARRAY_TYPED_SHORT_LEN => {
-                let len = usize::from(self.r2(aux)?);
-                let elem = self.rt()?;
-                let mut items = Vec::with_capacity(len);
-                for _ in 0..len {
-                    items.push(self.read_node(Some(elem), aux, depth + 1)?);
-                }
-                Kv3Value::Array(items)
-            }
-            KV3_TYPE_ARRAY_TYPED_BYTE_LEN_V5 => {
-                let len = usize::from(self.r1(false)?);
-                let elem = self.rt()?;
-                let mut items = Vec::with_capacity(len);
-                for _ in 0..len {
-                    items.push(self.read_node(Some(elem), aux, depth + 1)?);
-                }
-                Kv3Value::Array(items)
-            }
             KV3_TYPE_ARRAY_AUX_BUFFER_V5 => {
-                let len = usize::from(self.r1(false)?);
+                let len = usize::from(self.r1(aux)?);
                 let elem = self.rt()?;
                 let mut items = Vec::with_capacity(len);
                 for _ in 0..len {
@@ -751,6 +737,8 @@ impl<'a> Kv3Reader<'a> {
                 }
                 Kv3Value::Array(items)
             }
+            KV3_TYPE_UINT32_ZERO => Kv3Value::UInt32(0),
+            KV3_TYPE_UINT32_ONE => Kv3Value::UInt32(1),
             other => {
                 return Err(ProfileError::Io(format!(
                     "Unsupported Binary KV3 node type {other}."
@@ -1168,12 +1156,12 @@ impl Kv3Encoder {
                 self.push_type(KV3_TYPE_UINT64, node.flags);
                 self.bytes8.push(*v);
             }
-            Kv3Value::Int32(0) => self.push_type(KV3_TYPE_INT32_ZERO, node.flags),
-            Kv3Value::Int32(1) => self.push_type(KV3_TYPE_INT32_ONE, node.flags),
             Kv3Value::Int32(v) => {
                 self.push_type(KV3_TYPE_INT32, node.flags);
                 self.bytes4.push(*v as u32);
             }
+            Kv3Value::UInt32(0) => self.push_type(KV3_TYPE_UINT32_ZERO, node.flags),
+            Kv3Value::UInt32(1) => self.push_type(KV3_TYPE_UINT32_ONE, node.flags),
             Kv3Value::UInt32(v) => {
                 self.push_type(KV3_TYPE_UINT32, node.flags);
                 self.bytes4.push(*v);
@@ -1549,6 +1537,40 @@ mod tests {
         // Buffer 2 ends with 0xFFEEDD00 and the blob section appends a second 0xFFEEDD00.
         assert_eq!(&encoded[encoded.len() - 8..encoded.len() - 4], &marker);
         assert_eq!(&encoded[encoded.len() - 4..], &marker);
+        let decoded = decode_kv3(&encoded).unwrap();
+        assert_eq!(decoded.root, doc.root);
+    }
+
+    #[test]
+    fn encode_kv3_v5_uses_source2_type_tags_for_int32_zero_one_float_and_uint32() {
+        let doc = Kv3Document {
+            format_guid: KV3_FORMAT_GENERIC_GUID,
+            root: Kv3Node::object(vec![
+                ("i0".into(), Kv3Node::int32(0)),
+                ("i1".into(), Kv3Node::int32(1)),
+                ("f".into(), Kv3Node::plain(Kv3Value::Float(0.5))),
+                ("u0".into(), Kv3Node::plain(Kv3Value::UInt32(0))),
+                ("u1".into(), Kv3Node::plain(Kv3Value::UInt32(1))),
+            ]),
+        };
+        let encoded = encode_kv3_v5(&doc);
+        // Inspect the type table in Buffer 2: [OBJECT(9), INT32(11), INT32(11), FLOAT(19), UINT32_ZERO(26), UINT32_ONE(27)].
+        let uncomp_b1 = read_u32(&encoded, 72).unwrap() as usize;
+        let uncomp_b2 = read_u32(&encoded, 80).unwrap() as usize;
+        let cnt_types = read_u32(&encoded, 40).unwrap() as usize;
+        let b2 = &encoded[120 + uncomp_b1..120 + uncomp_b1 + uncomp_b2];
+        let types_start = b2.len() - 4 - cnt_types;
+        assert_eq!(
+            &b2[types_start..types_start + cnt_types],
+            &[
+                KV3_TYPE_OBJECT,
+                KV3_TYPE_INT32,
+                KV3_TYPE_INT32,
+                KV3_TYPE_FLOAT,
+                KV3_TYPE_UINT32_ZERO,
+                KV3_TYPE_UINT32_ONE,
+            ]
+        );
         let decoded = decode_kv3(&encoded).unwrap();
         assert_eq!(decoded.root, doc.root);
     }

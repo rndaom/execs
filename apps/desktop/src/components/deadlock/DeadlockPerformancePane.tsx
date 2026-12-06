@@ -260,8 +260,9 @@ export function DeadlockPerformancePane({
   const perfMods = resolveDeadlockPerfMods(draft);
   const modsCount = enabledPerfModsCount(draft);
   const stalePerfMods = detail.mods.filter(
-    (mod) => mod.source.kind === "perfMod" && mod.clientMismatch,
+    (mod) => mod.source.kind === "perfMod" && (mod.clientMismatch || mod.packOutdated),
   );
+  const hasClientMismatchPerfMods = stalePerfMods.some((mod) => mod.clientMismatch);
 
   function updateSetting<K extends OverrideKey>(
     key: K,
@@ -513,8 +514,9 @@ export function DeadlockPerformancePane({
               <Alert tone="warn" testId="deadlock-perf-mods-stale" className="mb-4">
                 <span className="flex flex-wrap items-center justify-between gap-3">
                   <span className="min-w-52 flex-1">
-                    Deadlock updated — rebuild your {stalePerfMods.length} performance{" "}
-                    {stalePerfMods.length === 1 ? "pack" : "packs"} to match the installed build.
+                    {hasClientMismatchPerfMods
+                      ? `Deadlock updated — rebuild your ${stalePerfMods.length} performance ${stalePerfMods.length === 1 ? "pack" : "packs"} to match the installed build.`
+                      : `An updated builder is available for ${stalePerfMods.length} performance ${stalePerfMods.length === 1 ? "pack" : "packs"} — rebuild to apply the fix.`}
                   </span>
                   <button
                     type="button"

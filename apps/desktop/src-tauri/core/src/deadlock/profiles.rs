@@ -156,7 +156,13 @@ pub struct DeadlockModView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pak_name: Option<String>,
     pub client_mismatch: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub pack_outdated: bool,
     pub conflict_count: usize,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1154,7 +1160,8 @@ pub fn load_deadlock_profile_detail_with_steam_in(
             ) {
                 (Some(built), Some(live)) => built != live,
                 _ => false,
-            } || matches!(record.source, DeadlockModSource::PerfMod { .. })
+            };
+            let pack_outdated = matches!(record.source, DeadlockModSource::PerfMod { .. })
                 && desired_perf_mod_pack(&manifest.performance.mods, &record.id)
                     .is_some_and(|pack| record.version.as_deref() != Some(pack.version()));
             let conflict_count = conflict_counts.get(&record.id).copied().unwrap_or(0);
@@ -1174,6 +1181,7 @@ pub fn load_deadlock_profile_detail_with_steam_in(
                 slot,
                 pak_name,
                 client_mismatch,
+                pack_outdated,
                 conflict_count,
             }
         })
@@ -4951,6 +4959,7 @@ mod tests {
             .unwrap();
         assert_eq!(bright_mod.version.as_deref(), Some("2"));
         assert!(!bright_mod.client_mismatch);
+        assert!(!bright_mod.pack_outdated);
 
         let mut downgraded = load_manifest(&data_dir, &main_id).unwrap();
         downgraded
@@ -4961,14 +4970,13 @@ mod tests {
             .version = Some("1".to_string());
         save_manifest(&data_dir, &downgraded).unwrap();
         let flagged = load_deadlock_profile_detail_in(&data_dir, &root, &main_id).unwrap();
-        assert!(
-            flagged
-                .mods
-                .iter()
-                .find(|m| m.id == EXECS_PERF_BRIGHTER_LIGHTING_MOD_ID)
-                .unwrap()
-                .client_mismatch
-        );
+        let flagged_bright = flagged
+            .mods
+            .iter()
+            .find(|m| m.id == EXECS_PERF_BRIGHTER_LIGHTING_MOD_ID)
+            .unwrap();
+        assert!(!flagged_bright.client_mismatch);
+        assert!(flagged_bright.pack_outdated);
         let upgraded = set_deadlock_perf_config_in(
             &data_dir,
             &root,
@@ -4985,6 +4993,7 @@ mod tests {
             .unwrap();
         assert_eq!(bright_after.version.as_deref(), Some("2"));
         assert!(!bright_after.client_mismatch);
+        assert!(!bright_after.pack_outdated);
 
         fs::remove_dir_all(dir).unwrap();
     }
