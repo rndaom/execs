@@ -211,3 +211,11 @@ pub async fn gamebanana_download_variants(
     })
     .await
 }
+
+/// Download a GameBanana sound preview clip (`files.gamebanana.com/preview/sounds/...`)
+/// so sound cards play directly inside the app without opening a browser tab.
+#[tauri::command]
+pub async fn gamebanana_preview_audio(url: String) -> Result<tauri::ipc::Response, CommandError> {
+    let bytes = blocking(move || Ok(gamebanana::fetch_preview_audio(&url)?)).await?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
