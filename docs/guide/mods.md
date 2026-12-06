@@ -6,7 +6,7 @@ Mods has three parts: **Browse** (GameBanana), **Custom packs** (what this profi
 
 Listings and files come from [GameBanana](https://gamebanana.com/games/297); every mod belongs to its author.
 
-- **Mods** and **Sounds** are GameBanana's two TF2 sections; each has its own categories.
+- **Mods** and **Sounds** are GameBanana's two TF2 sections; each has its own categories. Sound cards with an audio sample play inline inside execs, with a shared preview volume slider above the results.
 - **Popular**, **Likes** and **Views** use GameBanana's all-time counts. **Updated** and **New** use the dates GameBanana shows. With no category picked, totals are estimates, because execs hides categories it can't install (decal tools, prefabs, server weapons).
 - **Maps** install into the pack's `maps` folder, with their bot navigation and MvM missions. Play one with `map` and the map's name in the console, offline or on a server you host.
 - **HUDs** install as your profile's HUD, not as a custom pack. **Install HUD** lets you pick the author's file and tells you which HUD it replaces; afterwards the card shows Installed and **Open HUD** takes you to the HUD pane. Other GUI mods (menus, icons, fonts, loading screens) install like any mod. If a file you import or download from another category turns out to be a HUD, the file review offers **Install as HUD** for it; a HUD packed in a VPK has to be extracted and imported in the HUD pane.

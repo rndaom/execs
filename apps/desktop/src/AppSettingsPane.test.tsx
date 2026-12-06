@@ -214,7 +214,7 @@ it("separates Deadlock and TF2 copy inside App settings", async () => {
   });
   await renderSettings({ api, game: "deadlock", onUninstall: vi.fn() });
   expect(container.textContent).toContain(
-    "Built with the Deadlock modding community and GameBanana.",
+    "Built with the Deadlock modding community, GameBanana, and comfig.app.",
   );
   expect(container.textContent).toContain("Your Deadlock setup stays as it is.");
   expect(container.textContent).toContain("Deadlock and Steam");

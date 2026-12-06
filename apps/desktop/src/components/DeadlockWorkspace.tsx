@@ -2,6 +2,7 @@ import {
   BookOpen,
   FolderOpen,
   GearSix,
+  Monitor,
   Package,
   Play,
   Plus,
@@ -14,6 +15,7 @@ import type { Api } from "../lib/api";
 import {
   type DeadlockConfigImportReview,
   type DeadlockHitsoundConfig,
+  type DeadlockHpBarConfig,
   type DeadlockInstall,
   type DeadlockLaunchSyncStatus,
   type DeadlockLibrary,
@@ -36,11 +38,16 @@ import { guideUrl } from "../lib/guide";
 import type { ModInstallResult } from "../lib/mods-ui";
 import { WorkspaceShell } from "../SettingsLayout";
 import { DeadlockFilesPane } from "./deadlock/DeadlockFilesPane";
+import { DeadlockHpBarsPane } from "./deadlock/DeadlockHpBarsPane";
 import { DeadlockLaunchPane } from "./deadlock/DeadlockLaunchPane";
-import { DeadlockModsPane, type DeadlockStagedPrompt } from "./deadlock/DeadlockModsPane";
+import { DeadlockModsPane } from "./deadlock/DeadlockModsPane";
 import { DeadlockPerformancePane } from "./deadlock/DeadlockPerformancePane";
 import { DeadlockProfileMenu } from "./deadlock/DeadlockProfileMenu";
 import { DeadlockSoundsPane } from "./deadlock/DeadlockSoundsPane";
+import {
+  type DeadlockStagedPrompt,
+  DeadlockStagedVpkModal,
+} from "./deadlock/DeadlockStagedVpkModal";
 import { ReadyHeader } from "./ReadyPanel/ReadyHeader";
 import { Alert } from "./ui/Alert";
 import { OperationError } from "./ui/OperationError";
@@ -50,6 +57,7 @@ import type { TabIcon } from "./ui/tabIcons";
 
 const DEADLOCK_TAB_ICONS: Record<DeadlockTab, TabIcon> = {
   performance: SlidersHorizontal,
+  hud: Monitor,
   sounds: SpeakerHigh,
   mods: Package,
   files: FolderOpen,
@@ -107,6 +115,7 @@ export function DeadlockWorkspace({
   const [profileMenuRequest, setProfileMenuRequest] = useState(0);
   const [setupName, setSetupName] = useState("Main");
   const [perfDirty, setPerfDirty] = useState(false);
+  const [hpBarsDirty, setHpBarsDirty] = useState(false);
   const [soundsDirty, setSoundsDirty] = useState(false);
   const [filesDirty, setFilesDirty] = useState(false);
   const [launchDirty, setLaunchDirty] = useState(false);
@@ -114,6 +123,7 @@ export function DeadlockWorkspace({
   const stagedResolverRef = useRef<
     ((outcome: "installed" | "cancelled" | { failed: string }) => void) | null
   >(null);
+  const stagedInFlightRef = useRef(false);
 
   useEffect(() => {
     setTab(initialTab);
@@ -169,11 +179,12 @@ export function DeadlockWorkspace({
   const changedTabs = useMemo(() => {
     const next = new Set<DeadlockTab>();
     if (perfDirty) next.add("performance");
+    if (hpBarsDirty) next.add("hud");
     if (soundsDirty) next.add("sounds");
     if (filesDirty) next.add("files");
     if (launchDirty) next.add("launch");
     return next;
-  }, [perfDirty, soundsDirty, filesDirty, launchDirty]);
+  }, [perfDirty, hpBarsDirty, soundsDirty, filesDirty, launchDirty]);
 
   const combinedBusy = busy || localBusy;
   const combinedError = error ?? localError;
@@ -305,7 +316,8 @@ export function DeadlockWorkspace({
 
   async function handleConfirmStaged(selectedPaths: string[]) {
     const prompt = stagedPrompt;
-    if (!prompt) return;
+    if (!prompt || stagedInFlightRef.current) return;
+    stagedInFlightRef.current = true;
     setLocalError(null);
     setLocalBusy(true);
     toast.startSave("deadlock:mod-install", "Installing selected mods…");
@@ -323,17 +335,20 @@ export function DeadlockWorkspace({
       stagedResolverRef.current?.({ failed: message });
       stagedResolverRef.current = null;
     } finally {
+      stagedInFlightRef.current = false;
       setLocalBusy(false);
     }
   }
 
   async function handleCancelStaged() {
     const prompt = stagedPrompt;
-    if (!prompt) return;
+    if (!prompt || stagedInFlightRef.current) return;
+    stagedInFlightRef.current = true;
     setStagedPrompt(null);
     try {
       await api.cancelDeadlockStagedMod(prompt.stagingId);
     } catch {}
+    stagedInFlightRef.current = false;
     stagedResolverRef.current?.("cancelled");
     stagedResolverRef.current = null;
   }
@@ -467,6 +482,17 @@ export function DeadlockWorkspace({
     return true;
   }
 
+  async function handleRebuildPerfMods(): Promise<boolean> {
+    const next = await runAction(() => api.rebuildDeadlockPerfMods(), {
+      source: "deadlock:perf-rebuild-mods",
+      success: "Rebuilt performance packs",
+    });
+    if (!next) return false;
+    setDetail(next);
+    await refreshState();
+    return true;
+  }
+
   async function handleCleanDeadVideoKeys(): Promise<string[] | null> {
     const res = await runAction(() => api.cleanDeadlockVideoDeadKeys(), {
       source: "deadlock:video-clean",
@@ -488,15 +514,31 @@ export function DeadlockWorkspace({
   async function handleApplyConfigImport(
     overrides: DeadlockPerfOverrides,
     extraConvars: Record<string, string>,
+    packStagingId?: string | null,
+    selectedPackVpks?: string[],
   ): Promise<boolean> {
-    const next = await runAction(() => api.applyDeadlockConfigImport(overrides, extraConvars), {
-      source: "deadlock:config-import-apply",
-      success: "Applied imported overrides",
-    });
+    const next = await runAction(
+      () => api.applyDeadlockConfigImport(overrides, extraConvars, packStagingId, selectedPackVpks),
+      {
+        source: "deadlock:config-import-apply",
+        success:
+          selectedPackVpks && selectedPackVpks.length > 0
+            ? "Imported pack mods and overrides"
+            : "Applied imported overrides",
+      },
+    );
     if (!next) return false;
     setDetail(next);
     await refreshState();
     return true;
+  }
+
+  async function handleCancelConfigImport(stagingId: string): Promise<void> {
+    try {
+      await api.cancelDeadlockStagedMod(stagingId);
+    } catch {
+      // Staged archive may already have expired or been cleared.
+    }
   }
 
   async function handleSaveLaunchOptions(options: string, writeSteam: boolean): Promise<boolean> {
@@ -545,7 +587,18 @@ export function DeadlockWorkspace({
   async function handleSaveHitsounds(config: DeadlockHitsoundConfig): Promise<void> {
     const nextDetail = await runAction(() => api.setDeadlockHitsoundsConfig(config), {
       source: "deadlock:hitsounds-save",
-      success: "Hitsounds saved",
+      success: "Custom sounds saved",
+    });
+    if (nextDetail) {
+      setDetail(nextDetail);
+      await refreshState();
+    }
+  }
+
+  async function handleSaveHpBars(config: DeadlockHpBarConfig): Promise<void> {
+    const nextDetail = await runAction(() => api.setDeadlockHpBarsConfig(config), {
+      source: "deadlock:hpbars-save",
+      success: config.enabled ? "Applied HP bars" : "Restored stock HP bars",
     });
     if (nextDetail) {
       setDetail(nextDetail);
@@ -650,10 +703,32 @@ export function DeadlockWorkspace({
                 running={running}
                 busy={combinedBusy}
                 onSavePerfConfig={handleSavePerfConfig}
+                onRebuildPerfMods={handleRebuildPerfMods}
                 onCleanDeadVideoKeys={handleCleanDeadVideoKeys}
                 onImportConfigDialog={handleImportConfigDialog}
                 onApplyConfigImport={handleApplyConfigImport}
+                onCancelConfigImport={handleCancelConfigImport}
+                onOpenInstalledMods={() => {
+                  setModsTask("installed");
+                  openTab("mods");
+                }}
                 onDirtyChange={setPerfDirty}
+              />
+            </div>
+
+            <div hidden={tab !== "hud"}>
+              <DeadlockHpBarsPane
+                detail={detail}
+                active={!appSettingsOpen && tab === "hud"}
+                running={running}
+                busy={combinedBusy}
+                onSaveHpBars={handleSaveHpBars}
+                onReorderMods={handleReorderMods}
+                onOpenInstalledMods={() => {
+                  setModsTask("installed");
+                  openTab("mods");
+                }}
+                onDirtyChange={setHpBarsDirty}
               />
             </div>
 
@@ -665,6 +740,8 @@ export function DeadlockWorkspace({
                 running={running}
                 busy={combinedBusy}
                 onSaveHitsounds={handleSaveHitsounds}
+                onInstallGameBanana={handleInstallGameBanana}
+                onInstallGameBananaMany={handleInstallGameBananaMany}
                 onOpenInstalledMods={() => {
                   setModsTask("installed");
                   openTab("mods");
@@ -683,9 +760,6 @@ export function DeadlockWorkspace({
                 running={running}
                 busy={combinedBusy}
                 initialTask={modsTask}
-                stagedPrompt={stagedPrompt}
-                onConfirmStaged={handleConfirmStaged}
-                onCancelStaged={handleCancelStaged}
                 onImportMod={handleImportMod}
                 onToggleMod={handleToggleMod}
                 onReorderMods={handleReorderMods}
@@ -727,6 +801,14 @@ export function DeadlockWorkspace({
           </div>
 
           {appSettingsOpen ? appSettingsContent : null}
+
+          <DeadlockStagedVpkModal
+            open={!appSettingsOpen}
+            prompt={stagedPrompt}
+            locked={running || combinedBusy}
+            onConfirm={handleConfirmStaged}
+            onCancel={handleCancelStaged}
+          />
         </WorkspaceShell>
       ) : appSettingsOpen && appSettingsContent ? (
         <div className="settings-scroll">

@@ -1,5 +1,17 @@
-import { ArrowClockwise, ArrowSquareOut, Check, Image } from "@phosphor-icons/react";
+import {
+  ArrowClockwise,
+  ArrowSquareOut,
+  Check,
+  Image,
+  Pause,
+  Play,
+  SpeakerHigh,
+} from "@phosphor-icons/react";
 import { useState } from "react";
+import {
+  formatPreviewAudioReadout,
+  type GameBananaCardAudioState,
+} from "../hooks/useGameBananaAudioPreview";
 import type { GameBananaInstallProgress, GameBananaMod } from "../lib/bridge";
 import type { GameId } from "../lib/game";
 import { gameBananaSoundSlot } from "../lib/gamebanana-browser-ui";
@@ -29,6 +41,9 @@ export function GameBananaCard({
   installState,
   installProgress,
   failureReason,
+  audioPreview = null,
+  onToggleAudio,
+  onSeekAudio,
   onView,
   onInstall,
   onOpenHud,
@@ -44,6 +59,10 @@ export function GameBananaCard({
   installProgress?: GameBananaInstallProgress;
   /** Why the last install failed, kept on the card after the notice fades. */
   failureReason?: string;
+  /** Inline audio preview playback state when this listing has a direct sound sample. */
+  audioPreview?: GameBananaCardAudioState | null;
+  onToggleAudio?: () => void;
+  onSeekAudio?: (seconds: number) => void;
   onView: () => void;
   /** Starts the install: a pack, a HUD, or a sound handed to Sounds. */
   onInstall: () => void;
@@ -96,6 +115,7 @@ export function GameBananaCard({
               ? "Install HUD"
               : "Install";
   const category = mod.subCategory ? `${mod.category} · ${mod.subCategory}` : mod.category;
+  const hasInlineAudio = Boolean(mod.audioPreviewUrl);
 
   return (
     <article
@@ -108,29 +128,63 @@ export function GameBananaCard({
       }`}
     >
       <div className="relative">
-        <button
-          type="button"
-          className="block w-full cursor-pointer text-left"
-          aria-label={`View preview and details for ${mod.name} on GameBanana`}
-          onClick={onView}
-        >
-          <GameBananaThumbnail mod={mod} />
-        </button>
-        {installed && !working ? (
-          <span
-            data-testid={`mods-gb-installed-${mod.id}`}
-            className="pointer-events-none absolute top-2.5 left-2.5 inline-flex items-center gap-1.5 rounded-md bg-brand px-2.5 py-1.5 font-semibold text-[13px] text-on-brand leading-none"
+        {hasInlineAudio ? (
+          <GameBananaAudioPreview
+            mod={mod}
+            audio={audioPreview}
+            disabled={working}
+            onToggle={() => onToggleAudio?.()}
+            onSeek={(seconds) => onSeekAudio?.(seconds)}
+          />
+        ) : (
+          <button
+            type="button"
+            disabled={working}
+            tabIndex={working ? -1 : undefined}
+            className="block w-full cursor-pointer text-left"
+            aria-label={`View preview and details for ${mod.name} on GameBanana`}
+            onClick={onView}
           >
-            <Check size={14} weight="bold" aria-hidden="true" />
-            Installed
-          </span>
-        ) : null}
-        {mod.mature ? (
-          <span className="badge pointer-events-none absolute top-2 right-2 bg-panel">Mature</span>
-        ) : null}
-        <span className="badge pointer-events-none absolute bottom-2 left-2 bg-panel">
-          {category}
-        </span>
+            <GameBananaThumbnail mod={mod} />
+          </button>
+        )}
+        {hasInlineAudio ? (
+          <div className="pointer-events-none absolute top-2 right-2 left-2 flex flex-nowrap items-center justify-between gap-1.5 overflow-hidden">
+            <div className="flex min-w-0 flex-nowrap items-center gap-1.5 overflow-hidden">
+              {installed && !working ? (
+                <span
+                  data-testid={`mods-gb-installed-${mod.id}`}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-brand px-2 py-1 font-semibold text-[12px] text-on-brand leading-none"
+                >
+                  <Check size={13} weight="bold" aria-hidden="true" />
+                  Installed
+                </span>
+              ) : null}
+              <span className="badge min-w-0 truncate bg-panel">{category}</span>
+            </div>
+            {mod.mature ? <span className="badge shrink-0 bg-panel">Mature</span> : null}
+          </div>
+        ) : (
+          <>
+            {installed && !working ? (
+              <span
+                data-testid={`mods-gb-installed-${mod.id}`}
+                className="pointer-events-none absolute top-2.5 left-2.5 inline-flex items-center gap-1.5 rounded-md bg-brand px-2.5 py-1.5 font-semibold text-[13px] text-on-brand leading-none"
+              >
+                <Check size={14} weight="bold" aria-hidden="true" />
+                Installed
+              </span>
+            ) : null}
+            {mod.mature ? (
+              <span className="badge pointer-events-none absolute top-2 right-2 bg-panel">
+                Mature
+              </span>
+            ) : null}
+            <span className="badge pointer-events-none absolute bottom-2 left-2 bg-panel">
+              {category}
+            </span>
+          </>
+        )}
         {working ? (
           <div
             data-testid={`mods-gb-working-${mod.id}`}
@@ -266,6 +320,149 @@ export function GameBananaCard({
         )}
       </div>
     </article>
+  );
+}
+
+function GameBananaAudioPreview({
+  mod,
+  audio,
+  disabled,
+  onToggle,
+  onSeek,
+}: {
+  mod: GameBananaMod;
+  audio: GameBananaCardAudioState | null;
+  disabled: boolean;
+  onToggle: () => void;
+  onSeek: (seconds: number) => void;
+}) {
+  const [brokenThumbUrl, setBrokenThumbUrl] = useState<string | null>(null);
+  const status = audio?.status ?? "idle";
+  const isPlaying = status === "playing";
+  const isLoading = status === "loading";
+  const isError = status === "error";
+  const duration = audio?.duration ?? 0;
+  const currentTime = audio?.currentTime ?? 0;
+  const progressPct = duration > 0 ? Math.max(0, Math.min(100, (currentTime / duration) * 100)) : 0;
+  const showThumb = Boolean(mod.thumb && brokenThumbUrl !== mod.thumb);
+
+  // Deterministic acoustic bar silhouette so cards look structured without network pre-fetching.
+  const { activeBarsPath, idleBarsPath } = (() => {
+    const count = 32;
+    const step = 100 / count;
+    const barW = step * 0.52;
+    let activeD = "";
+    let idleD = "";
+    let hash = (mod.id * 2654435761) >>> 0;
+    for (let i = 0; i < count; i += 1) {
+      hash = Math.imul(hash ^ (i + 17), 16777619) >>> 0 || 1;
+      const arch = Math.sin(((i + 0.5) / count) * Math.PI);
+      const jitter = 0.45 + ((hash % 100) / 100) * 0.55;
+      const h = Math.max(14, Math.min(82, Math.round(arch * jitter * 86)));
+      const y = (100 - h) / 2;
+      const x = i * step + (step - barW) / 2;
+      const seg = `M${x.toFixed(2)},${y.toFixed(2)}h${barW.toFixed(2)}v${h.toFixed(2)}h-${barW.toFixed(2)}Z`;
+      const pct = ((i + 0.5) / count) * 100;
+      if (duration > 0 && pct <= progressPct) activeD += seg;
+      else idleD += seg;
+    }
+    return { activeBarsPath: activeD, idleBarsPath: idleD };
+  })();
+
+  return (
+    <div
+      data-testid={`mods-gb-audio-${mod.id}`}
+      className="relative flex aspect-[2/1] w-full flex-col justify-between overflow-hidden border-b border-edge bg-bg px-3 pt-9 pb-2.5"
+    >
+      {showThumb && mod.thumb ? (
+        <>
+          <img
+            src={mod.thumb}
+            alt=""
+            loading="lazy"
+            className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-35"
+            onError={() => setBrokenThumbUrl(mod.thumb)}
+          />
+          <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-bg/55" />
+        </>
+      ) : (
+        <svg
+          viewBox="0 0 100 100"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-3 top-9 bottom-8 h-[calc(100%-4.25rem)] w-[calc(100%-1.5rem)] opacity-35"
+        >
+          {idleBarsPath ? <path d={idleBarsPath} className="fill-edge-strong" /> : null}
+          {activeBarsPath ? <path d={activeBarsPath} className="fill-brand" /> : null}
+        </svg>
+      )}
+
+      <div className="relative z-10 flex flex-1 items-center justify-center">
+        <button
+          type="button"
+          disabled={disabled}
+          tabIndex={disabled ? -1 : undefined}
+          data-testid={`mods-gb-audio-toggle-${mod.id}`}
+          aria-label={
+            isPlaying
+              ? `Pause audio preview for ${mod.name}`
+              : isLoading
+                ? `Cancel loading audio preview for ${mod.name}`
+                : `Play audio preview for ${mod.name}`
+          }
+          onClick={onToggle}
+          className={`inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-full border transition-colors duration-150 ${
+            isPlaying
+              ? "border-brand bg-brand text-on-brand hover:bg-brand-hover"
+              : "border-edge-strong bg-panel-raised/95 text-ink hover:border-brand hover:text-brand"
+          }`}
+        >
+          {isLoading ? (
+            <Spinner size={18} />
+          ) : isPlaying ? (
+            <Pause size={18} weight="fill" aria-hidden="true" />
+          ) : (
+            <Play size={18} weight="fill" aria-hidden="true" className="translate-x-0.5" />
+          )}
+        </button>
+      </div>
+
+      <div className="relative z-10 flex items-center gap-2">
+        {isError ? (
+          <p className="t-meta truncate text-error" role="status">
+            {audio?.error || "Preview unavailable"}
+          </p>
+        ) : duration > 0 ? (
+          <>
+            <input
+              type="range"
+              disabled={disabled}
+              tabIndex={disabled ? -1 : undefined}
+              min={0}
+              max={duration}
+              step={duration < 1 ? 0.01 : 0.05}
+              value={Math.min(currentTime, duration)}
+              aria-label={`Seek audio preview for ${mod.name}`}
+              data-testid={`mods-gb-audio-seek-${mod.id}`}
+              onChange={(event) => onSeek(Number(event.target.value))}
+              className="h-1 flex-1 cursor-pointer accent-[var(--color-brand)]"
+            />
+            <span className="t-meta tnum shrink-0 font-mono text-[11px]">
+              {formatPreviewAudioReadout(currentTime, duration)}
+            </span>
+          </>
+        ) : (
+          <span className="t-meta inline-flex items-center gap-1.5 text-[11.5px]">
+            <SpeakerHigh size={13} aria-hidden="true" />
+            {isLoading
+              ? "Loading audio preview…"
+              : isPlaying
+                ? "Playing preview…"
+                : "Audio preview"}
+          </span>
+        )}
+      </div>
+    </div>
   );
 }
 

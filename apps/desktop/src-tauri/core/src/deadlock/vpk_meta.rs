@@ -223,7 +223,7 @@ pub fn parse_mods_txt_titles(text: &str) -> BTreeMap<String, String> {
         if !(pak_lower.starts_with("pak") && pak_lower.ends_with("_dir.vpk")) {
             continue;
         }
-        let rest = rest.trim();
+        let rest = rest.trim().trim_start_matches(['-', ':', '=']).trim();
         if rest.is_empty() {
             continue;
         }

@@ -2,7 +2,6 @@ import { ArrowDown, ArrowSquareOut, ArrowUp, FolderPlus, Package } from "@phosph
 import { useEffect, useState } from "react";
 import type { Api } from "../../lib/api";
 import {
-  type DeadlockArchiveVpkEntry,
   type DeadlockInstall,
   type DeadlockLibrary,
   type DeadlockProfileDetail,
@@ -14,7 +13,6 @@ import {
   deadlockInstalledFileIds,
   deadlockModAsBrowseRecord,
   deadlockModSourceLabel,
-  formatDeadlockBytes,
   formatDeadlockModMeta,
   gameInfoModeLabel,
   moveModId,
@@ -25,17 +23,11 @@ import { Alert } from "../ui/Alert";
 import { ClassTabs } from "../ui/ClassTabs";
 import { Disclosure } from "../ui/Disclosure";
 import { Modal } from "../ui/Modal";
-import { OptionTile } from "../ui/OptionTile";
 import { PaneHeader } from "../ui/PaneHeader";
 import { PaneSection } from "../ui/PaneSection";
 import { Switch } from "../ui/Switch";
 
-export type DeadlockStagedPrompt = {
-  stagingId: string;
-  archiveName: string;
-  displayName: string;
-  entries: DeadlockArchiveVpkEntry[];
-};
+export type { DeadlockStagedPrompt } from "./DeadlockStagedVpkModal";
 
 /**
  * Deadlock Mods pane matching TF2's Mods workspace: compact header with Import mod…,
@@ -51,9 +43,6 @@ export function DeadlockModsPane({
   running,
   busy,
   initialTask = "browse",
-  stagedPrompt = null,
-  onConfirmStaged,
-  onCancelStaged,
   onImportMod,
   onToggleMod,
   onReorderMods,
@@ -72,9 +61,6 @@ export function DeadlockModsPane({
   running: boolean;
   busy: boolean;
   initialTask?: DeadlockModsTask;
-  stagedPrompt?: DeadlockStagedPrompt | null;
-  onConfirmStaged?: (selectedPaths: string[]) => Promise<void>;
-  onCancelStaged?: () => Promise<void>;
   onImportMod: () => Promise<void>;
   onToggleMod: (modId: string, enabled: boolean) => Promise<void>;
   onReorderMods: (modIds: string[]) => Promise<void>;
@@ -95,19 +81,10 @@ export function DeadlockModsPane({
 }) {
   const [task, setTask] = useState<DeadlockModsTask>(initialTask);
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
-  const [selectedStagedPaths, setSelectedStagedPaths] = useState<string[]>([]);
 
   useEffect(() => {
     setTask(initialTask);
   }, [initialTask]);
-
-  useEffect(() => {
-    if (!stagedPrompt) {
-      setSelectedStagedPaths([]);
-      return;
-    }
-    setSelectedStagedPaths([]);
-  }, [stagedPrompt]);
 
   useEffect(() => {
     if (!active) setConfirmRemoveId(null);
@@ -510,101 +487,6 @@ export function DeadlockModsPane({
             Remove
           </button>
         </div>
-      </Modal>
-
-      <Modal
-        open={stagedPrompt !== null && active}
-        title={stagedPrompt ? `Choose files from ${stagedPrompt.displayName}` : ""}
-        description={
-          stagedPrompt
-            ? `${stagedPrompt.archiveName} contains ${stagedPrompt.entries.length} .vpk mods. Select which ones to install.`
-            : undefined
-        }
-        testId="deadlock-vpk-choice"
-        className="fixed top-1/2 left-1/2 max-h-[calc(100dvh-2rem)] w-[min(40rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto sm:p-6"
-        onClose={() => {
-          if (!locked) void onCancelStaged?.();
-        }}
-      >
-        {stagedPrompt ? (
-          <>
-            <div className="mt-3 flex items-center justify-end gap-2">
-              <button
-                type="button"
-                className="btn btn-quiet"
-                disabled={locked}
-                onClick={() =>
-                  setSelectedStagedPaths(stagedPrompt.entries.map((entry) => entry.archivePath))
-                }
-              >
-                Select all
-              </button>
-              <button
-                type="button"
-                className="btn btn-quiet"
-                disabled={locked || selectedStagedPaths.length === 0}
-                onClick={() => setSelectedStagedPaths([])}
-              >
-                Clear
-              </button>
-            </div>
-            <fieldset
-              aria-label="Mods in archive"
-              className="m-0 mt-2 grid max-h-[55vh] gap-2 overflow-y-auto border-0 p-0 pb-4"
-            >
-              {stagedPrompt.entries.map((entry, index) => {
-                const selected = selectedStagedPaths.includes(entry.archivePath);
-                const metaParts = [
-                  `${entry.filesCount} ${entry.filesCount === 1 ? "file" : "files"}`,
-                  formatDeadlockBytes(entry.bytes),
-                ];
-                if (entry.builtForClient) {
-                  metaParts.push(`Build ${entry.builtForClient}`);
-                }
-                return (
-                  <OptionTile
-                    key={entry.archivePath}
-                    id={`deadlock-vpk-choice-${index}`}
-                    type="checkbox"
-                    value={entry.archivePath}
-                    testId={`deadlock-vpk-entry-${index}`}
-                    selected={selected}
-                    disabled={locked}
-                    title={entry.title}
-                    description={<span className="font-mono break-all">{entry.archivePath}</span>}
-                    meta={<span className="t-meta tnum">{metaParts.join(" · ")}</span>}
-                    onSelect={() =>
-                      setSelectedStagedPaths((current) =>
-                        current.includes(entry.archivePath)
-                          ? current.filter((path) => path !== entry.archivePath)
-                          : [...current, entry.archivePath],
-                      )
-                    }
-                  />
-                );
-              })}
-            </fieldset>
-            <div className="flex flex-wrap justify-end gap-2 border-t border-edge pt-3">
-              <button
-                type="button"
-                className="btn btn-quiet"
-                disabled={locked}
-                onClick={() => void onCancelStaged?.()}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                data-testid="deadlock-vpk-install-selected"
-                className="btn btn-primary"
-                disabled={locked || selectedStagedPaths.length === 0}
-                onClick={() => void onConfirmStaged?.(selectedStagedPaths)}
-              >
-                Install selected ({selectedStagedPaths.length})
-              </button>
-            </div>
-          </>
-        ) : null}
       </Modal>
     </div>
   );
