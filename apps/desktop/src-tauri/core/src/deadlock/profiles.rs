@@ -1154,7 +1154,9 @@ pub fn load_deadlock_profile_detail_with_steam_in(
             ) {
                 (Some(built), Some(live)) => built != live,
                 _ => false,
-            };
+            } || matches!(record.source, DeadlockModSource::PerfMod { .. })
+                && desired_perf_mod_pack(&manifest.performance.mods, &record.id)
+                    .is_some_and(|pack| record.version.as_deref() != Some(pack.version()));
             let conflict_count = conflict_counts.get(&record.id).copied().unwrap_or(0);
             DeadlockModView {
                 id: record.id.clone(),
@@ -2901,6 +2903,7 @@ fn reconcile_perf_mod_vpks(
                 let rec = &manifest.mods[idx];
                 force_rebuild
                     || rec.source != expected_source
+                    || rec.version.as_deref() != Some(pack.version())
                     || (current_client.is_some() && rec.built_for_client != current_client)
             }
             None => true,
@@ -2929,7 +2932,7 @@ fn reconcile_perf_mod_vpks(
             id: pack.mod_id().to_string(),
             name: pack.title().to_string(),
             author: Some("execs".to_string()),
-            version: Some("1".to_string()),
+            version: Some(pack.version().to_string()),
             built_for_client: info.built_for_client.or_else(|| current_client.clone()),
             source: expected_source,
             enabled: next_enabled,
@@ -4932,6 +4935,56 @@ mod tests {
             .mods
             .iter()
             .all(|m| m.built_for_client.as_deref() == Some("6900")));
+
+        // An outdated builder version on an existing Brighter lighting pack marks it stale
+        // and rebuilds cleanly to v2 with the valid 32×32×32 identity LUT.
+        let mut stale_manifest = load_manifest(&data_dir, &main_id).unwrap();
+        stale_manifest.performance.mods.brighter_lighting = true;
+        save_manifest(&data_dir, &stale_manifest).unwrap();
+        let with_bright =
+            rebuild_deadlock_perf_mods_in(&data_dir, &root, &main_id, &[], Vec::<String>::new())
+                .unwrap();
+        let bright_mod = with_bright
+            .mods
+            .iter()
+            .find(|m| m.id == EXECS_PERF_BRIGHTER_LIGHTING_MOD_ID)
+            .unwrap();
+        assert_eq!(bright_mod.version.as_deref(), Some("2"));
+        assert!(!bright_mod.client_mismatch);
+
+        let mut downgraded = load_manifest(&data_dir, &main_id).unwrap();
+        downgraded
+            .mods
+            .iter_mut()
+            .find(|m| m.id == EXECS_PERF_BRIGHTER_LIGHTING_MOD_ID)
+            .unwrap()
+            .version = Some("1".to_string());
+        save_manifest(&data_dir, &downgraded).unwrap();
+        let flagged = load_deadlock_profile_detail_in(&data_dir, &root, &main_id).unwrap();
+        assert!(
+            flagged
+                .mods
+                .iter()
+                .find(|m| m.id == EXECS_PERF_BRIGHTER_LIGHTING_MOD_ID)
+                .unwrap()
+                .client_mismatch
+        );
+        let upgraded = set_deadlock_perf_config_in(
+            &data_dir,
+            &root,
+            &main_id,
+            flagged.performance,
+            &[],
+            Vec::<String>::new(),
+        )
+        .unwrap();
+        let bright_after = upgraded
+            .mods
+            .iter()
+            .find(|m| m.id == EXECS_PERF_BRIGHTER_LIGHTING_MOD_ID)
+            .unwrap();
+        assert_eq!(bright_after.version.as_deref(), Some("2"));
+        assert!(!bright_after.client_mismatch);
 
         fs::remove_dir_all(dir).unwrap();
     }

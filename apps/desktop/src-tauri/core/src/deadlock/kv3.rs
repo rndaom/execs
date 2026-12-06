@@ -1269,7 +1269,8 @@ pub fn encode_kv3_v5(doc: &Kv3Document) -> Vec<u8> {
     let uncomp_total = (b1.len() + b2.len()) as u32;
     let count_objects = enc.obj_lens.len() as u32;
     let blobs_bytes = enc.blob_data.len() as u32;
-    let blob_trailer = if blobs_bytes > 0 { 4 } else { 0 };
+    let has_blobs = !enc.blob_lens.is_empty();
+    let blob_trailer = if has_blobs { 4 } else { 0 };
     let mut out =
         Vec::with_capacity(120 + b1.len() + b2.len() + enc.blob_data.len() + blob_trailer);
 
@@ -1306,7 +1307,7 @@ pub fn encode_kv3_v5(doc: &Kv3Document) -> Vec<u8> {
 
     out.extend_from_slice(&b1);
     out.extend_from_slice(&b2);
-    if blobs_bytes > 0 {
+    if has_blobs {
         out.extend_from_slice(&enc.blob_data);
         out.extend_from_slice(&KV3_END_MARKER.to_le_bytes());
     }
@@ -1535,5 +1536,20 @@ mod tests {
 
         let err = decode_kv3(&hdr).unwrap_err();
         assert!(err.message().contains("node limit"), "got: {err:?}");
+    }
+
+    #[test]
+    fn encode_kv3_v5_writes_blob_end_marker_even_for_zero_byte_blobs() {
+        let doc = Kv3Document {
+            format_guid: KV3_FORMAT_GENERIC_GUID,
+            root: Kv3Node::object(vec![("m_emptyBlob".into(), Kv3Node::blob(Vec::new()))]),
+        };
+        let encoded = encode_kv3_v5(&doc);
+        let marker = KV3_END_MARKER.to_le_bytes();
+        // Buffer 2 ends with 0xFFEEDD00 and the blob section appends a second 0xFFEEDD00.
+        assert_eq!(&encoded[encoded.len() - 8..encoded.len() - 4], &marker);
+        assert_eq!(&encoded[encoded.len() - 4..], &marker);
+        let decoded = decode_kv3(&encoded).unwrap();
+        assert_eq!(decoded.root, doc.root);
     }
 }

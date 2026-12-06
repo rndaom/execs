@@ -96,28 +96,41 @@ impl DeadlockPerfModPack {
             Self::LowDetailMap => "execs-low-detail-map.vpk",
         }
     }
+
+    pub fn version(self) -> &'static str {
+        match self {
+            Self::BrighterLighting => "2",
+            Self::SoundUpdateCap | Self::ParticlePruning(_) | Self::LowDetailMap => "1",
+        }
+    }
 }
 
 pub fn stock_pak01_path(deadlock_root: &Path) -> std::path::PathBuf {
     citadel_dir(deadlock_root).join("pak01_dir.vpk")
 }
 
-fn modinfo_json(title: &str) -> Vec<u8> {
+fn modinfo_json(title: &str, version: &str) -> Vec<u8> {
     let mut obj = serde_json::Map::new();
     obj.insert("title".into(), serde_json::Value::String(title.to_string()));
     obj.insert("author".into(), serde_json::Value::String("execs".into()));
-    obj.insert("version".into(), serde_json::Value::String("1".into()));
+    obj.insert(
+        "version".into(),
+        serde_json::Value::String(version.to_string()),
+    );
     serde_json::to_vec_pretty(&serde_json::Value::Object(obj)).unwrap_or_default()
 }
 
-fn addoninfo_txt(title: &str, client_version: Option<&str>) -> Vec<u8> {
+fn addoninfo_txt(title: &str, version: &str, client_version: Option<&str>) -> Vec<u8> {
     let mut out = String::from("\"AddonInfo\"\n{\n");
     out.push_str(&format!(
         "\t\"addontitle\"\t\t\"{}\"\n",
         title.replace('"', "")
     ));
     out.push_str("\t\"addonauthor\"\t\t\"execs\"\n");
-    out.push_str("\t\"addonversion\"\t\t\"1\"\n");
+    out.push_str(&format!(
+        "\t\"addonversion\"\t\t\"{}\"\n",
+        version.replace('"', "")
+    ));
     if let Some(ver) = client_version.filter(|v| !v.trim().is_empty()) {
         out.push_str(&format!("\t\"builtforclient\"\t\t\"{}\"\n", ver.trim()));
     }
@@ -148,10 +161,13 @@ pub fn build_perf_mod_vpk(
         DeadlockPerfModPack::BrighterLighting => build_brighter_lighting_files(&pak_path)?,
         DeadlockPerfModPack::LowDetailMap => build_low_detail_map_files(&pak_path)?,
     };
-    files.insert("modinfo.json".to_string(), modinfo_json(pack.title()));
+    files.insert(
+        "modinfo.json".to_string(),
+        modinfo_json(pack.title(), pack.version()),
+    );
     files.insert(
         "addoninfo.txt".to_string(),
-        addoninfo_txt(pack.title(), client_version.as_deref()),
+        addoninfo_txt(pack.title(), pack.version(), client_version.as_deref()),
     );
     Ok(write_vpk_v2(&files))
 }
@@ -332,6 +348,29 @@ fn build_brighter_lighting_files(
     Ok(out)
 }
 
+const COLOR_CORRECTION_LUT_DIM: usize = 32;
+const COLOR_CORRECTION_LUT_BYTES: usize =
+    COLOR_CORRECTION_LUT_DIM * COLOR_CORRECTION_LUT_DIM * COLOR_CORRECTION_LUT_DIM * 4;
+
+/// Build a canonical 32×32×32 RGBA identity 3D color-correction LUT matching
+/// Valve's stock `postprocessing/*.vpost_c` layout. Source 2 expects a valid
+/// 3D LUT blob even when `m_bHasColorCorrection` is false; an empty blob causes
+/// the post-process pass to bind the black-and-magenta error texture.
+pub fn identity_color_correction_lut_32() -> Vec<u8> {
+    let mut out = Vec::with_capacity(COLOR_CORRECTION_LUT_BYTES);
+    for z in 0..COLOR_CORRECTION_LUT_DIM {
+        let b = ((z * 255) / (COLOR_CORRECTION_LUT_DIM - 1)) as u8;
+        for y in 0..COLOR_CORRECTION_LUT_DIM {
+            let g = ((y * 255) / (COLOR_CORRECTION_LUT_DIM - 1)) as u8;
+            for x in 0..COLOR_CORRECTION_LUT_DIM {
+                let r = ((x * 255) / (COLOR_CORRECTION_LUT_DIM - 1)) as u8;
+                out.extend_from_slice(&[r, g, b, 255]);
+            }
+        }
+    }
+    out
+}
+
 pub fn patch_brighter_vpost_bytes(raw: &[u8]) -> Result<Vec<u8>, ProfileError> {
     let mut res = Source2Resource::parse(raw)?;
     let data_bytes = res
@@ -345,16 +384,24 @@ pub fn patch_brighter_vpost_bytes(raw: &[u8]) -> Result<Vec<u8>, ProfileError> {
         .set_field("m_bHasBloomParams", Kv3Node::bool(false));
     doc.root
         .set_field("m_bHasLocalContrastParams", Kv3Node::bool(false));
-    doc.root
-        .set_field("m_bHasLocalExposureParams", Kv3Node::bool(false));
-    doc.root
-        .set_field("m_bHasFogScatteringParams", Kv3Node::bool(false));
+    if doc.root.get("m_bHasLocalExposureParams").is_some() {
+        doc.root
+            .set_field("m_bHasLocalExposureParams", Kv3Node::bool(false));
+    }
+    if doc.root.get("m_bHasFogScatteringParams").is_some() {
+        doc.root
+            .set_field("m_bHasFogScatteringParams", Kv3Node::bool(false));
+    }
     doc.root
         .set_field("m_bHasColorCorrection", Kv3Node::bool(false));
-    doc.root
-        .set_field("m_nColorCorrectionVolumeDim", Kv3Node::int32(0));
-    doc.root
-        .set_field("m_colorCorrectionVolumeData", Kv3Node::blob(Vec::new()));
+    doc.root.set_field(
+        "m_nColorCorrectionVolumeDim",
+        Kv3Node::int32(COLOR_CORRECTION_LUT_DIM as i32),
+    );
+    doc.root.set_field(
+        "m_colorCorrectionVolumeData",
+        Kv3Node::blob(identity_color_correction_lut_32()),
+    );
 
     doc.root
         .set_field("m_bHasTonemapParams", Kv3Node::bool(true));
@@ -967,8 +1014,16 @@ mod tests {
             Some(&Kv3Node::bool(false))
         );
         assert_eq!(
+            doc.root.get("m_nColorCorrectionVolumeDim"),
+            Some(&Kv3Node::int32(COLOR_CORRECTION_LUT_DIM as i32))
+        );
+        let lut = identity_color_correction_lut_32();
+        assert_eq!(lut.len(), COLOR_CORRECTION_LUT_BYTES);
+        assert_eq!(&lut[0..4], &[0, 0, 0, 255]);
+        assert_eq!(&lut[lut.len() - 4..], &[255, 255, 255, 255]);
+        assert_eq!(
             doc.root.get("m_colorCorrectionVolumeData"),
-            Some(&Kv3Node::blob(vec![]))
+            Some(&Kv3Node::blob(lut))
         );
         let tm = doc.root.get("m_toneMapParams").unwrap();
         assert_eq!(
@@ -1175,6 +1230,14 @@ mod tests {
                             assert_eq!(
                                 doc.root.get("m_bHasVignetteParams"),
                                 Some(&Kv3Node::bool(false))
+                            );
+                            assert_eq!(
+                                doc.root.get("m_nColorCorrectionVolumeDim"),
+                                Some(&Kv3Node::int32(COLOR_CORRECTION_LUT_DIM as i32))
+                            );
+                            assert_eq!(
+                                doc.root.get("m_colorCorrectionVolumeData"),
+                                Some(&Kv3Node::blob(identity_color_correction_lut_32()))
                             );
                         }
                     }
