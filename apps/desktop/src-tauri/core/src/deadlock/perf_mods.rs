@@ -647,8 +647,8 @@ fn vtex_block_bytes(format: u8) -> Option<u64> {
 fn mip_chain_bytes(width: u16, height: u16, mips: u8, block_bytes: u64) -> u64 {
     let mut total = 0u64;
     for m in 0..u32::from(mips) {
-        let mw = u64::from((width >> m).max(1));
-        let mh = u64::from((height >> m).max(1));
+        let mw = u64::from(width.checked_shr(m).unwrap_or(0).max(1));
+        let mh = u64::from(height.checked_shr(m).unwrap_or(0).max(1));
         let bw = mw.div_ceil(4);
         let bh = mh.div_ceil(4);
         total = total.saturating_add(bw.saturating_mul(bh).saturating_mul(block_bytes));
@@ -690,7 +690,7 @@ pub fn downscale_vtex_prefix(
             let rel = u32::from_le_bytes(prefix[e + 4..e + 8].try_into().unwrap()) as usize;
             let sz = u32::from_le_bytes(prefix[e + 8..e + 12].try_into().unwrap()) as usize;
             let abs = (e + 4).saturating_add(rel);
-            if abs + sz <= file_size && sz >= 40 {
+            if abs.checked_add(sz).is_some_and(|end| end <= file_size) && sz >= 40 {
                 data_abs = Some((abs, sz));
             }
             break;
@@ -717,7 +717,7 @@ pub fn downscale_vtex_prefix(
         || !width.is_power_of_two()
         || !height.is_power_of_two()
         || width.max(height) < LOW_DETAIL_MIN_SOURCE_DIM
-        || num_mips < 4
+        || !(4..=16).contains(&num_mips)
     {
         return Ok(None);
     }
@@ -1110,11 +1110,42 @@ mod tests {
     }
 
     #[test]
+    fn rejects_malformed_vtex_with_out_of_range_mip_count() {
+        let mut raw = sample_vtex_resource(512, 512, 8, 20);
+        // Corrupt num_mips in DATA block (header 16 + 12 = 28 -> aligned 32, num_mips at +27).
+        raw[32 + 27] = 24;
+        assert_eq!(downscale_vtex_prefix(&raw, raw.len() as u64).unwrap(), None);
+        assert!(mip_chain_bytes(512, 512, 24, 16) > 0);
+    }
+
+    #[test]
     #[ignore = "Set EXECS_REAL_DEADLOCK_ROOT to verify all four builders against a real Deadlock install"]
     fn verifies_all_perf_vpks_against_live_deadlock_install_readonly() {
         let root = std::path::PathBuf::from(
             std::env::var("EXECS_REAL_DEADLOCK_ROOT")
                 .expect("EXECS_REAL_DEADLOCK_ROOT env var must point to a Deadlock install"),
+        );
+        // Verify decode_kv3 handles every stock .vpost_c including LZ4-compressed v4/v5 blobs.
+        let pak01 = root.join("game").join("citadel").join("pak01_dir.vpk");
+        let all_vpost = read_vpk_dir_file_filtered_bounded(
+            &pak01,
+            &|path| path.to_ascii_lowercase().ends_with(".vpost_c"),
+            16 * 1024 * 1024,
+            64 * 1024 * 1024,
+        )
+        .unwrap();
+        assert!(!all_vpost.files.is_empty());
+        for (path, raw) in &all_vpost.files {
+            let parsed = Source2Resource::parse(raw)
+                .unwrap_or_else(|e| panic!("Source2Resource::parse failed on {path}: {e:?}"));
+            let data = parsed
+                .block(b"DATA")
+                .unwrap_or_else(|| panic!("missing DATA block in {path}"));
+            decode_kv3(data).unwrap_or_else(|e| panic!("decode_kv3 failed on {path}: {e:?}"));
+        }
+        println!(
+            "Decoded all {} stock .vpost_c files cleanly.",
+            all_vpost.files.len()
         );
         for pack in [
             DeadlockPerfModPack::SoundUpdateCap,

@@ -69,6 +69,21 @@ fn push_staged_archive(
     staging_id
 }
 
+fn restore_staged_archive(
+    pending: &PendingDeadlockModInstall,
+    staging_id: String,
+    staged: StagedDeadlockArchive,
+) {
+    let mut queue = pending
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    while queue.len() >= MAX_STAGED_ARCHIVES {
+        queue.pop_front();
+    }
+    queue.push_back((staging_id, staged));
+}
+
 fn take_staged_archive(
     pending: &PendingDeadlockModInstall,
     staging_id: &str,
@@ -848,7 +863,7 @@ pub async fn apply_deadlock_config_import(
 ) -> Result<DeadlockProfileDetail, CommandError> {
     let _guard = gate.lock_for_write().await?;
     let selected_vpks = selected_pack_vpks.unwrap_or_default();
-    let staged_pack = match pack_staging_id.as_deref() {
+    let staged_entry = match pack_staging_id.as_deref() {
         Some(id) if !selected_vpks.is_empty() => {
             let Some(staged) = take_staged_archive(pending.inner(), id) else {
                 return Err(CommandError::new(
@@ -856,39 +871,73 @@ pub async fn apply_deadlock_config_import(
                     "That pack selection expired. Import the archive again.",
                 ));
             };
-            Some(staged)
+            Some((id.to_string(), staged))
         }
         Some(id) => {
-            let _ = take_staged_archive(pending.inner(), id);
-            None
+            let staged = take_staged_archive(pending.inner(), id);
+            staged.map(|item| (id.to_string(), item))
         }
         None => None,
     };
 
-    let detail = blocking(move || {
-        execs_core::refuse_if_deadlock_running()?;
-        let root = confirmed_deadlock_root()?;
-        let profile_id = active_deadlock_profile_id(&root)?;
-        if let Some(staged) = staged_pack {
-            if root != staged.root || profile_id != staged.profile_id {
-                return Err(CommandError::new(
-                    "ProfileChanged",
-                    "The active Deadlock profile changed before that pack was installed. Try again.",
-                ));
-            }
-            execs_core::install_deadlock_staged_vpks(
-                &root,
-                &profile_id,
-                &staged.entries,
-                &selected_vpks,
-                staged.source,
-            )
-            .map_err(map_deadlock_err)?;
+    let (result, restore_if_failed) = blocking(move || {
+        let mut staged_entry = staged_entry;
+        let install_vpks = !selected_vpks.is_empty();
+        if let Err(err) = execs_core::refuse_if_deadlock_running() {
+            return Ok((Err(err.into()), staged_entry));
         }
-        execs_core::apply_deadlock_config_import(&root, &profile_id, overrides, extra_convars)
-            .map_err(map_deadlock_err)
+        let root = match confirmed_deadlock_root() {
+            Ok(root) => root,
+            Err(err) => return Ok((Err(err), staged_entry)),
+        };
+        let profile_id = match active_deadlock_profile_id(&root) {
+            Ok(id) => id,
+            Err(err) => return Ok((Err(err), staged_entry)),
+        };
+        if install_vpks {
+            if let Some((id, staged)) = staged_entry.take() {
+                if root != staged.root || profile_id != staged.profile_id {
+                    return Ok((
+                        Err(CommandError::new(
+                            "ProfileChanged",
+                            "The active Deadlock profile changed before that pack was installed. Try again.",
+                        )),
+                        None,
+                    ));
+                }
+                if let Err(err) = execs_core::install_deadlock_staged_vpks(
+                    &root,
+                    &profile_id,
+                    &staged.entries,
+                    &selected_vpks,
+                    staged.source.clone(),
+                )
+                .map_err(map_deadlock_err)
+                {
+                    return Ok((Err(err), Some((id, staged))));
+                }
+            }
+        }
+        let res = execs_core::apply_deadlock_config_import(
+            &root,
+            &profile_id,
+            overrides,
+            extra_convars,
+        )
+        .map_err(map_deadlock_err);
+        let leftover = if !install_vpks && res.is_err() {
+            staged_entry.take()
+        } else {
+            None
+        };
+        Ok((res, leftover))
     })
     .await?;
+
+    if let Some((id, staged)) = restore_if_failed {
+        restore_staged_archive(pending.inner(), id, staged);
+    }
+    let detail = result?;
     execs_core::activity_log::record("done", "Applied imported Deadlock config/pack");
     Ok(detail)
 }

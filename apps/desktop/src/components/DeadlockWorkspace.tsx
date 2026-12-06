@@ -527,6 +527,14 @@ export function DeadlockWorkspace({
     return true;
   }
 
+  async function handleCancelConfigImport(stagingId: string): Promise<void> {
+    try {
+      await api.cancelDeadlockStagedMod(stagingId);
+    } catch {
+      // Staged archive may already have expired or been cleared.
+    }
+  }
+
   async function handleSaveLaunchOptions(options: string, writeSteam: boolean): Promise<boolean> {
     const res = await runAction(() => api.setDeadlockLaunchOptions(options, writeSteam), {
       source: "deadlock:launch-save",
@@ -682,6 +690,7 @@ export function DeadlockWorkspace({
                 onCleanDeadVideoKeys={handleCleanDeadVideoKeys}
                 onImportConfigDialog={handleImportConfigDialog}
                 onApplyConfigImport={handleApplyConfigImport}
+                onCancelConfigImport={handleCancelConfigImport}
                 onOpenInstalledMods={() => {
                   setModsTask("installed");
                   openTab("mods");

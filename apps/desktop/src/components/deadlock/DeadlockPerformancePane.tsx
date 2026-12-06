@@ -1,5 +1,5 @@
 import { ArrowsClockwise, Eye, EyeSlash, FolderPlus, Package, Trash } from "@phosphor-icons/react";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   DeadlockConfigImportReview,
   DeadlockParticlePruning,
@@ -132,6 +132,7 @@ export function DeadlockPerformancePane({
   onCleanDeadVideoKeys,
   onImportConfigDialog,
   onApplyConfigImport,
+  onCancelConfigImport,
   onOpenInstalledMods,
   onDirtyChange,
 }: {
@@ -149,27 +150,62 @@ export function DeadlockPerformancePane({
     packStagingId?: string | null,
     selectedPackVpks?: string[],
   ) => Promise<boolean>;
+  onCancelConfigImport?: (stagingId: string) => Promise<void>;
   onOpenInstalledMods?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
 }) {
   const [view, setView] = useState<DeadlockPerfTab>("overview");
   const [draft, setDraft] = useState<DeadlockPerfConfig>(() => detail.performance);
+  const lastSavedRef = useRef<{ id: string; perf: DeadlockPerfConfig }>({
+    id: detail.id,
+    perf: detail.performance,
+  });
   const [openPreviewId, setOpenPreviewId] = useState<string | null>(null);
   const [importReview, setImportReview] = useState<DeadlockConfigImportReview | null>(null);
   const [includeExtraConvars, setIncludeExtraConvars] = useState(false);
   const [selectedPackVpks, setSelectedPackVpks] = useState<string[]>([]);
+  const stagingIdRef = useRef<string | null>(null);
+  const onCancelConfigImportRef = useRef(onCancelConfigImport);
+  onCancelConfigImportRef.current = onCancelConfigImport;
 
   useEffect(() => {
-    void detail.id;
-    setDraft(detail.performance);
+    stagingIdRef.current = importReview?.packStagingId ?? null;
+  }, [importReview]);
+
+  const dismissImportReview = useCallback(() => {
+    const stagingId = stagingIdRef.current;
+    stagingIdRef.current = null;
+    setImportReview(null);
+    setSelectedPackVpks([]);
+    if (stagingId) {
+      void onCancelConfigImportRef.current?.(stagingId);
+    }
+  }, []);
+
+  useEffect(() => {
+    const prev = lastSavedRef.current;
+    if (prev.id !== detail.id || !perfConfigsEqual(prev.perf, detail.performance)) {
+      lastSavedRef.current = { id: detail.id, perf: detail.performance };
+      setDraft(detail.performance);
+    }
   }, [detail.id, detail.performance]);
 
   useEffect(() => {
     if (!active) {
-      setImportReview(null);
+      dismissImportReview();
       setOpenPreviewId(null);
     }
-  }, [active]);
+  }, [active, dismissImportReview]);
+
+  useEffect(() => {
+    return () => {
+      const stagingId = stagingIdRef.current;
+      stagingIdRef.current = null;
+      if (stagingId) {
+        void onCancelConfigImportRef.current?.(stagingId);
+      }
+    };
+  }, []);
 
   const dirty = !perfConfigsEqual(draft, detail.performance);
   useEffect(() => {
@@ -290,6 +326,7 @@ export function DeadlockPerformancePane({
       packVpks.length > 0 ? selectedPackVpks : undefined,
     );
     if (ok) {
+      stagingIdRef.current = null;
       setImportReview(null);
       setSelectedPackVpks([]);
     }
@@ -1404,7 +1441,7 @@ export function DeadlockPerformancePane({
         }
         testId="deadlock-import-review-modal"
         className="fixed top-1/2 left-1/2 max-h-[calc(100dvh-2rem)] w-[min(42rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto sm:p-6"
-        onClose={() => setImportReview(null)}
+        onClose={dismissImportReview}
       >
         {importReview ? (
           <div className="mt-4 space-y-4">
@@ -1557,7 +1594,7 @@ export function DeadlockPerformancePane({
             ) : null}
 
             <div className="flex justify-end gap-2 border-t border-edge pt-3">
-              <button type="button" className="btn btn-ghost" onClick={() => setImportReview(null)}>
+              <button type="button" className="btn btn-ghost" onClick={dismissImportReview}>
                 Cancel
               </button>
               <button

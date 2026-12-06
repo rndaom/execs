@@ -2792,13 +2792,13 @@ pub fn set_deadlock_perf_config(
     config: DeadlockPerfConfig,
 ) -> Result<DeadlockProfileDetail, ProfileError> {
     let data_dir = try_default_deadlock_data_dir()?;
-    set_deadlock_perf_config_in(
+    set_deadlock_perf_config_with(
         &data_dir,
         root,
         profile_id,
         config,
         &discover_steam_roots(),
-        live_process_names(),
+        live_process_names,
     )
 }
 
@@ -2867,8 +2867,14 @@ fn reconcile_perf_mod_vpks(
             continue;
         }
 
+        let was_enabled = existing_idx.map(|i| manifest.mods[i].enabled);
+        let next_enabled = match (was_enabled, force_rebuild) {
+            (Some(prev), true) => prev,
+            (Some(prev), false) => prev,
+            (None, _) => true,
+        };
         let enabled_count = manifest.mods.iter().filter(|m| m.enabled).count();
-        if existing_idx.is_none() && enabled_count >= MAX_ADDON_SLOTS {
+        if next_enabled && !was_enabled.unwrap_or(false) && enabled_count >= MAX_ADDON_SLOTS {
             return Err(ProfileError::Io(format!(
                 "Deadlock supports at most {MAX_ADDON_SLOTS} enabled addon slots per profile."
             )));
@@ -2884,7 +2890,7 @@ fn reconcile_perf_mod_vpks(
             version: Some("1".to_string()),
             built_for_client: info.built_for_client.or_else(|| current_client.clone()),
             source: expected_source,
-            enabled: true,
+            enabled: next_enabled,
             blob_sha256: sha,
             bytes: vpk_bytes.len() as u64,
             files_count: info.entry_count,
@@ -2900,6 +2906,48 @@ fn reconcile_perf_mod_vpks(
     Ok(())
 }
 
+fn set_deadlock_perf_config_with<F>(
+    data_dir: &Path,
+    root: &Path,
+    profile_id: &str,
+    config: DeadlockPerfConfig,
+    steam_roots: &[PathBuf],
+    sample_processes: F,
+) -> Result<DeadlockProfileDetail, ProfileError>
+where
+    F: Fn() -> Vec<String>,
+{
+    let root = normalize_root(root)?;
+    refuse_if_game_running_among(GameId::Deadlock, sample_processes())
+        .map_err(|err| ProfileError::Io(err.message().to_string()))?;
+    validate_perf_config(&config)?;
+
+    let previous_manifest = load_manifest(data_dir, profile_id)?;
+    let mut manifest = previous_manifest.clone();
+    reconcile_perf_mod_vpks(data_dir, &root, &mut manifest, &config.mods, false)?;
+    manifest.performance = config;
+
+    let index = load_index(data_dir)?;
+    if index.active_profile_id.as_deref() == Some(profile_id) {
+        project_live_deadlock_with(
+            data_dir,
+            &root,
+            Some(&previous_manifest),
+            &manifest,
+            steam_roots,
+            sample_processes(),
+        )?;
+    } else {
+        refuse_if_game_running_among(GameId::Deadlock, sample_processes())
+            .map_err(|err| ProfileError::Io(err.message().to_string()))?;
+    }
+    save_manifest(data_dir, &manifest)?;
+    touch_profile_updated(data_dir, profile_id)?;
+    prune_unused_blobs(data_dir, &index);
+
+    load_deadlock_profile_detail_with_steam_in(data_dir, &root, profile_id, steam_roots)
+}
+
 pub fn set_deadlock_perf_config_in<I, S>(
     data_dir: &Path,
     root: &Path,
@@ -2912,31 +2960,13 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
 {
-    let root = normalize_root(root)?;
-    refuse_if_game_running_among(GameId::Deadlock, process_names)
-        .map_err(|err| ProfileError::Io(err.message().to_string()))?;
-    validate_perf_config(&config)?;
-
-    let mut manifest = load_manifest(data_dir, profile_id)?;
-    reconcile_perf_mod_vpks(data_dir, &root, &mut manifest, &config.mods, false)?;
-    manifest.performance = config;
-    save_manifest(data_dir, &manifest)?;
-    touch_profile_updated(data_dir, profile_id)?;
-
-    let index = load_index(data_dir)?;
-    if index.active_profile_id.as_deref() == Some(profile_id) {
-        project_live_deadlock_with(
-            data_dir,
-            &root,
-            Some(&manifest),
-            &manifest,
-            steam_roots,
-            Vec::<String>::new(),
-        )?;
-    }
-    prune_unused_blobs(data_dir, &index);
-
-    load_deadlock_profile_detail_with_steam_in(data_dir, &root, profile_id, steam_roots)
+    let procs: Vec<String> = process_names
+        .into_iter()
+        .map(|s| s.as_ref().to_string())
+        .collect();
+    set_deadlock_perf_config_with(data_dir, root, profile_id, config, steam_roots, || {
+        procs.clone()
+    })
 }
 
 pub fn rebuild_deadlock_perf_mods(
@@ -2944,13 +2974,53 @@ pub fn rebuild_deadlock_perf_mods(
     profile_id: &str,
 ) -> Result<DeadlockProfileDetail, ProfileError> {
     let data_dir = try_default_deadlock_data_dir()?;
-    rebuild_deadlock_perf_mods_in(
+    rebuild_deadlock_perf_mods_with(
         &data_dir,
         root,
         profile_id,
         &discover_steam_roots(),
-        live_process_names(),
+        live_process_names,
     )
+}
+
+fn rebuild_deadlock_perf_mods_with<F>(
+    data_dir: &Path,
+    root: &Path,
+    profile_id: &str,
+    steam_roots: &[PathBuf],
+    sample_processes: F,
+) -> Result<DeadlockProfileDetail, ProfileError>
+where
+    F: Fn() -> Vec<String>,
+{
+    let root = normalize_root(root)?;
+    refuse_if_game_running_among(GameId::Deadlock, sample_processes())
+        .map_err(|err| ProfileError::Io(err.message().to_string()))?;
+
+    let previous_manifest = load_manifest(data_dir, profile_id)?;
+    let mut manifest = previous_manifest.clone();
+    let mods_cfg = manifest.performance.mods.clone();
+    reconcile_perf_mod_vpks(data_dir, &root, &mut manifest, &mods_cfg, true)?;
+
+    let index = load_index(data_dir)?;
+    if index.active_profile_id.as_deref() == Some(profile_id) {
+        project_live_deadlock_with(
+            data_dir,
+            &root,
+            Some(&previous_manifest),
+            &manifest,
+            steam_roots,
+            sample_processes(),
+        )?;
+    } else {
+        refuse_if_game_running_among(GameId::Deadlock, sample_processes())
+            .map_err(|err| ProfileError::Io(err.message().to_string()))?;
+    }
+    save_manifest(data_dir, &manifest)?;
+    touch_profile_updated(data_dir, profile_id)?;
+    prune_unused_blobs(data_dir, &index);
+
+    load_deadlock_profile_detail_with_steam_in(data_dir, &root, profile_id, steam_roots)
 }
 
 pub fn rebuild_deadlock_perf_mods_in<I, S>(
@@ -2964,30 +3034,11 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
 {
-    let root = normalize_root(root)?;
-    refuse_if_game_running_among(GameId::Deadlock, process_names)
-        .map_err(|err| ProfileError::Io(err.message().to_string()))?;
-
-    let mut manifest = load_manifest(data_dir, profile_id)?;
-    let mods_cfg = manifest.performance.mods.clone();
-    reconcile_perf_mod_vpks(data_dir, &root, &mut manifest, &mods_cfg, true)?;
-    save_manifest(data_dir, &manifest)?;
-    touch_profile_updated(data_dir, profile_id)?;
-
-    let index = load_index(data_dir)?;
-    if index.active_profile_id.as_deref() == Some(profile_id) {
-        project_live_deadlock_with(
-            data_dir,
-            &root,
-            Some(&manifest),
-            &manifest,
-            steam_roots,
-            Vec::<String>::new(),
-        )?;
-    }
-    prune_unused_blobs(data_dir, &index);
-
-    load_deadlock_profile_detail_with_steam_in(data_dir, &root, profile_id, steam_roots)
+    let procs: Vec<String> = process_names
+        .into_iter()
+        .map(|s| s.as_ref().to_string())
+        .collect();
+    rebuild_deadlock_perf_mods_with(data_dir, root, profile_id, steam_roots, || procs.clone())
 }
 
 pub fn clean_deadlock_video_dead_keys(
@@ -3368,7 +3419,12 @@ pub fn inspect_deadlock_pack_archive_in(
             .unwrap_or(&archive_path_str)
             .to_ascii_lowercase();
         let mods_txt_title = mods_txt_titles.get(&leaf_lower).map(String::as_str);
-        let title = if let Some(explicit) = info.title.as_deref().or(mods_txt_title) {
+        let non_generic_info_title = info
+            .title
+            .as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty() && !is_generic_pak_stem(strip_vpk_suffix(t)));
+        let title = if let Some(explicit) = non_generic_info_title.or(mods_txt_title) {
             explicit.to_string()
         } else {
             derive_deadlock_mod_title(None, &archive_path_str, file_name, None, None, total_vpks)

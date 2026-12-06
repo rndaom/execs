@@ -237,4 +237,86 @@ describe("DeadlockPerformancePane", () => {
       }),
     );
   });
+
+  it("cancels staged zip pack temp dirs on dismiss and preserves unsaved draft across unrelated detail updates", async () => {
+    const api = createPreviewApi("deadlock-performance");
+    const detail = await api.getDeadlockProfileDetail();
+    expect(detail).not.toBeNull();
+    if (!detail) return;
+
+    const cancelSpy = vi.fn(async () => {});
+    const importSpy = vi.fn(async () => ({
+      fileName: "complock.zip",
+      fileKind: "pack_zip",
+      matchedSettings: [],
+      overridesPatch: {},
+      extraConvars: {},
+      pgiSectionWarnings: [],
+      blockedConvars: [],
+      ignoredKeys: [],
+      skippedHardwareKeys: [],
+      skippedLineCount: 0,
+      packStagingId: "stage-abc123",
+      packVpks: [
+        {
+          archivePath: "addons/hud.vpk",
+          title: "HUD++",
+          bytes: 800_000,
+          filesCount: 24,
+          builtForClient: "6897",
+        },
+      ],
+    }));
+
+    const renderPane = (nextDetail: typeof detail) => (
+      <DeadlockPerformancePane
+        detail={nextDetail}
+        active
+        running={false}
+        busy={false}
+        onSavePerfConfig={vi.fn(async () => true)}
+        onCleanDeadVideoKeys={vi.fn(async () => [])}
+        onImportConfigDialog={importSpy}
+        onApplyConfigImport={vi.fn(async () => true)}
+        onCancelConfigImport={cancelSpy}
+      />
+    );
+
+    await act(async () => root.render(renderPane(detail)));
+    await flushUi();
+
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>("#deadlock-perf-view-mods")?.click();
+    });
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-perf-mod-sound-cap"]')?.click();
+    });
+    expect(box.querySelector('[data-testid="deadlock-perf-apply"]')).not.toBeNull();
+
+    // Unrelated detail refresh (equal saved performance object, new reference) must keep unsaved draft.
+    const refreshed = {
+      ...detail,
+      performance: {
+        preset: detail.performance.preset,
+        overrides: { ...detail.performance.overrides },
+      },
+    };
+    await act(async () => root.render(renderPane(refreshed)));
+    await flushUi();
+    expect(box.querySelector('[data-testid="deadlock-perf-apply"]')).not.toBeNull();
+
+    // Opening and cancelling a zip pack import review modal must clean up the staged archive.
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-perf-import-pack"]')?.click();
+    });
+    await flushUi();
+    const cancelBtn = Array.from(document.body.querySelectorAll("button")).find(
+      (btn) => btn.textContent?.trim() === "Cancel",
+    );
+    expect(cancelBtn).toBeDefined();
+    await act(async () => {
+      cancelBtn?.click();
+    });
+    expect(cancelSpy).toHaveBeenCalledWith("stage-abc123");
+  });
 });
