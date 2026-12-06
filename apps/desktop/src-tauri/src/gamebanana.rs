@@ -7,6 +7,7 @@
 //! back and forth does not hammer the site.
 
 use std::collections::{BTreeSet, HashMap};
+use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -30,8 +31,17 @@ const CACHE_MAX_ENTRIES: usize = 128;
 const CACHE_MAX_BYTES: usize = 16 * MIB as usize;
 const MAX_DOWNLOAD_VARIANTS: usize = 128;
 
-/// A mod archive ceiling matching the one core enforces on a pack.
-pub const MOD_MAX_BYTES: u64 = 512 * MIB;
+/// Mod archive ceilings matching what core enforces per game.
+pub const MOD_MAX_BYTES: u64 = execs_core::mods::MAX_MOD_BYTES;
+pub const DEADLOCK_MOD_MAX_BYTES: u64 = execs_core::mods::DEADLOCK_MAX_MOD_BYTES;
+
+fn mod_max_bytes_for_game(game_id: u64) -> u64 {
+    if game_id == DEADLOCK_GAME_ID {
+        DEADLOCK_MOD_MAX_BYTES
+    } else {
+        MOD_MAX_BYTES
+    }
+}
 
 /// The GameBanana sections Browse reads. Each numbers its submissions on its
 /// own, so Sound 21865 and Mod 21865 are unrelated: every id travels with the
@@ -938,6 +948,7 @@ pub struct DownloadPick {
     pub url: String,
     pub file_name: String,
     pub description: String,
+    pub size_bytes: Option<u64>,
 }
 
 /// The first four bytes of every VPK, v1 or v2: `0x55AA1234` little-endian.
@@ -994,10 +1005,28 @@ pub fn download_variants_in(
     id: u64,
     file_use: FileUse,
 ) -> Result<Vec<GameBananaDownloadVariant>, String> {
-    variants_from_files(download_files(section, id)?, file_use)
+    download_variants_for_game(TF2_GAME_ID, section, id, file_use)
 }
 
+pub fn download_variants_for_game(
+    game_id: u64,
+    section: GameBananaSection,
+    id: u64,
+    file_use: FileUse,
+) -> Result<Vec<GameBananaDownloadVariant>, String> {
+    variants_from_files_for_game(game_id, download_files(section, id)?, file_use)
+}
+
+#[cfg(test)]
 fn variants_from_files(
+    files: Vec<DownloadFile>,
+    file_use: FileUse,
+) -> Result<Vec<GameBananaDownloadVariant>, String> {
+    variants_from_files_for_game(TF2_GAME_ID, files, file_use)
+}
+
+fn variants_from_files_for_game(
+    game_id: u64,
     mut files: Vec<DownloadFile>,
     file_use: FileUse,
 ) -> Result<Vec<GameBananaDownloadVariant>, String> {
@@ -1020,6 +1049,7 @@ fn variants_from_files(
     if files.is_empty() {
         return Err("That GameBanana page lists no trusted files.".into());
     }
+    let max_bytes = mod_max_bytes_for_game(game_id);
     Ok(files
         .into_iter()
         .map(|file| GameBananaDownloadVariant {
@@ -1028,10 +1058,21 @@ fn variants_from_files(
             description: file.description.trim().chars().take(1000).collect(),
             size_bytes: file.size_bytes,
             added_at: (file.added > 0).then_some(file.added),
-            supported: file_is_supported(&file, file_use) && !is_split_part(&file),
+            supported: file_is_supported_with_limit(&file, file_use, max_bytes)
+                && !is_split_part(&file),
             split_part: is_split_part(&file),
         })
         .collect())
+}
+
+pub fn download_file_for_game(
+    game_id: u64,
+    section: GameBananaSection,
+    id: u64,
+    file_id: u64,
+    file_use: FileUse,
+) -> Result<DownloadPick, String> {
+    pick_file_by_id_for_game(game_id, download_files(section, id)?, file_id, file_use)
 }
 
 pub fn download_file_in(
@@ -1040,7 +1081,7 @@ pub fn download_file_in(
     file_id: u64,
     file_use: FileUse,
 ) -> Result<DownloadPick, String> {
-    pick_file_by_id(download_files(section, id)?, file_id, file_use)
+    download_file_for_game(TF2_GAME_ID, section, id, file_id, file_use)
 }
 
 /// hud-db's GameBanana entries have no file-choice UI. Only a single listed
@@ -1051,13 +1092,23 @@ pub fn download_url_for_page(page_url: &str) -> Result<String, String> {
     pick_hud_archive(download_files(GameBananaSection::Mod, id)?)
 }
 
+#[cfg(test)]
 fn pick_file_by_id(
     files: Vec<DownloadFile>,
     file_id: u64,
     file_use: FileUse,
 ) -> Result<DownloadPick, String> {
+    pick_file_by_id_for_game(TF2_GAME_ID, files, file_id, file_use)
+}
+
+fn pick_file_by_id_for_game(
+    game_id: u64,
+    files: Vec<DownloadFile>,
+    file_id: u64,
+    file_use: FileUse,
+) -> Result<DownloadPick, String> {
     // Recheck the page rather than accepting a stale or caller-supplied URL.
-    variants_from_files(files.clone(), file_use)?;
+    variants_from_files_for_game(game_id, files.clone(), file_use)?;
     let chosen = files
         .iter()
         .find(|file| file.id == file_id && validated_download_url(file).is_some())
@@ -1065,10 +1116,19 @@ fn pick_file_by_id(
     if is_split_part(chosen) {
         return Err(SPLIT_PART_REFUSAL.into());
     }
-    if chosen.size_bytes.is_some_and(|size| size > MOD_MAX_BYTES) {
-        return Err(execs_core::mods::oversized_mod_message(chosen.size_bytes));
+    let max_bytes = mod_max_bytes_for_game(game_id);
+    if chosen.size_bytes.is_some_and(|size| size > max_bytes) {
+        let game = if game_id == DEADLOCK_GAME_ID {
+            execs_core::GameId::Deadlock
+        } else {
+            execs_core::GameId::Tf2
+        };
+        return Err(execs_core::mods::oversized_mod_message_for(
+            game,
+            chosen.size_bytes,
+        ));
     }
-    if !file_is_supported(chosen, file_use) {
+    if !file_is_supported_with_limit(chosen, file_use, max_bytes) {
         return Err(match file_use {
             FileUse::Pack => "That GameBanana file is not a VPK, ZIP, 7z or RAR.",
             FileUse::Sound => "That GameBanana file is not a ZIP, 7z, RAR, WAV, MP3 or Ogg file.",
@@ -1080,11 +1140,12 @@ fn pick_file_by_id(
         url: validated_download_url(chosen).expect("validated above"),
         file_name: chosen.file.clone(),
         description: chosen.description.trim().chars().take(1000).collect(),
+        size_bytes: chosen.size_bytes,
     })
 }
 
 fn pick_hud_archive(files: Vec<DownloadFile>) -> Result<String, String> {
-    variants_from_files(files.clone(), FileUse::Pack)?;
+    variants_from_files_for_game(TF2_GAME_ID, files.clone(), FileUse::Pack)?;
     if files.len() > 1 {
         return Err(
             "That HUD offers multiple files. Choose one on the author's page, then import it in HUD."
@@ -1153,10 +1214,62 @@ fn is_split_part(file: &DownloadFile) -> bool {
     names_a_part(stem) || names_a_part(&file.description)
 }
 
+/// The Tauri event name emitted during GameBanana mod downloads and installs.
+pub const INSTALL_PROGRESS_EVENT: &str = "gamebanana-install-progress";
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GameBananaInstallProgress {
+    pub section: &'static str,
+    pub id: u64,
+    pub file_id: u64,
+    pub stage: &'static str,
+    pub downloaded_bytes: u64,
+    pub total_bytes: Option<u64>,
+}
+
+pub fn section_key(section: GameBananaSection) -> &'static str {
+    match section {
+        GameBananaSection::Mod => "mod",
+        GameBananaSection::Sound => "sound",
+    }
+}
+
 /// Downloads the chosen file. GameBanana can keep listing a file whose storage
 /// is gone, so a missing file gets its own message instead of a bare status.
 pub fn download_pick(pick: &DownloadPick) -> Result<Vec<u8>, String> {
     net::download_bytes_or_status(&pick.url, MOD_MAX_BYTES)?
+        .map_err(|status| download_failure(&pick.file_name, status))
+}
+
+/// Downloads the chosen file while reporting byte progress.
+pub fn download_pick_with_progress(
+    pick: &DownloadPick,
+    mut on_progress: impl FnMut(net::DownloadProgress),
+) -> Result<Vec<u8>, String> {
+    net::download_bytes_or_status_with_progress(&pick.url, MOD_MAX_BYTES, &mut on_progress)?
+        .map_err(|status| download_failure(&pick.file_name, status))
+}
+
+/// Streams the chosen file directly to `dest` under `max_bytes`.
+#[allow(dead_code)]
+pub fn download_pick_to_file(
+    pick: &DownloadPick,
+    dest: &Path,
+    max_bytes: u64,
+) -> Result<(), String> {
+    net::download_to_file_or_status(&pick.url, dest, max_bytes)?
+        .map_err(|status| download_failure(&pick.file_name, status))
+}
+
+/// Streams the chosen file directly to `dest` under `max_bytes` while reporting byte progress.
+pub fn download_pick_to_file_with_progress(
+    pick: &DownloadPick,
+    dest: &Path,
+    max_bytes: u64,
+    mut on_progress: impl FnMut(net::DownloadProgress),
+) -> Result<(), String> {
+    net::download_to_file_or_status_with_progress(&pick.url, dest, max_bytes, &mut on_progress)?
         .map_err(|status| download_failure(&pick.file_name, status))
 }
 
@@ -1173,14 +1286,14 @@ fn download_failure(file_name: &str, status: reqwest::StatusCode) -> String {
     }
 }
 
-fn file_is_supported(file: &DownloadFile, file_use: FileUse) -> bool {
+fn file_is_supported_with_limit(file: &DownloadFile, file_use: FileUse, max_bytes: u64) -> bool {
     let lower = file.file.to_ascii_lowercase();
     let kind = match file_use {
         FileUse::Pack => is_archive_file(&lower) || lower.ends_with(".vpk"),
         FileUse::Sound => is_archive_file(&lower) || is_audio_file(&lower),
         FileUse::Hud => is_archive_file(&lower),
     };
-    kind && file.size_bytes.is_none_or(|size| size <= MOD_MAX_BYTES)
+    kind && file.size_bytes.is_none_or(|size| size <= max_bytes)
 }
 
 /// A sound file the Sounds pane can prepare: WAV, MP3 or Ogg Vorbis.
@@ -1801,6 +1914,7 @@ mod tests {
                 url: "https://gamebanana.com/dl/2".into(),
                 file_name: "middle.vpk".into(),
                 description: String::new(),
+                size_bytes: None,
             }
         );
         assert_eq!(
@@ -2437,5 +2551,41 @@ mod tests {
         assert_eq!(quake.route, GameBananaModRoute::HitSound);
         let files = download_variants_in(GameBananaSection::Sound, 21865, FileUse::Sound).unwrap();
         assert!(files.iter().any(|file| file.supported));
+    }
+
+    #[test]
+    fn deadlock_allows_larger_variants_up_to_four_gib_while_tf2_stays_at_512_mib() {
+        let size_710m = (710.8_f64 * 1024.0 * 1024.0) as u64;
+        let size_3_9g = 3_900u64 * 1024 * 1024;
+        let size_4_5g = (4.5_f64 * 1024.0 * 1024.0 * 1024.0) as u64;
+        let files: Vec<DownloadFile> = serde_json::from_value(serde_json::json!([
+            { "_idRow": 1, "_sFile": "respawn_dances_dir_92ee0.rar", "_sDownloadUrl": "https://gamebanana.com/dl/1", "_tsDateAdded": 30, "_nFilesize": size_710m },
+            { "_idRow": 2, "_sFile": "huge_pack.7z", "_sDownloadUrl": "https://gamebanana.com/dl/2", "_tsDateAdded": 20, "_nFilesize": size_3_9g },
+            { "_idRow": 3, "_sFile": "too_big.rar", "_sDownloadUrl": "https://gamebanana.com/dl/3", "_tsDateAdded": 10, "_nFilesize": size_4_5g }
+        ]))
+        .unwrap();
+
+        let tf2_variants =
+            variants_from_files_for_game(TF2_GAME_ID, files.clone(), FileUse::Pack).unwrap();
+        assert!(!tf2_variants[0].supported);
+        assert!(!tf2_variants[1].supported);
+        assert!(!tf2_variants[2].supported);
+        assert!(pick_file_by_id_for_game(TF2_GAME_ID, files.clone(), 1, FileUse::Pack).is_err());
+
+        let dl_variants =
+            variants_from_files_for_game(DEADLOCK_GAME_ID, files.clone(), FileUse::Pack).unwrap();
+        assert!(dl_variants[0].supported);
+        assert!(dl_variants[1].supported);
+        assert!(!dl_variants[2].supported);
+
+        let pick1 =
+            pick_file_by_id_for_game(DEADLOCK_GAME_ID, files.clone(), 1, FileUse::Pack).unwrap();
+        assert_eq!(pick1.size_bytes, Some(size_710m));
+        assert!(
+            pick_file_by_id_for_game(DEADLOCK_GAME_ID, files.clone(), 2, FileUse::Pack).is_ok()
+        );
+        let err = pick_file_by_id_for_game(DEADLOCK_GAME_ID, files, 3, FileUse::Pack).unwrap_err();
+        assert!(err.contains("up to 4 GB"), "{err}");
+        assert!(err.contains("Deadlock"), "{err}");
     }
 }

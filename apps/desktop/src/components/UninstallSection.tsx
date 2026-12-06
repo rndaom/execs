@@ -4,6 +4,7 @@ import { useCopyFeedback } from "../hooks/useCopyFeedback";
 import type { Api } from "../lib/api";
 import { invokeErrorMessage } from "../lib/bridge";
 import { copyButtonLabel } from "../lib/copy-ui";
+import type { GameId } from "../lib/game";
 import {
   casualChangesCopy,
   casualChangesInstalled,
@@ -21,11 +22,13 @@ import { Switch } from "./ui/Switch";
  */
 export function UninstallSection({
   api,
+  game = "tf2",
   blockedReason,
   onUninstall,
 }: {
   api: Pick<Api, "getUninstallInfo" | "revertPreloader">;
-  /** Why uninstalling is unavailable right now (TF2 running, busy, drafts). */
+  game?: GameId;
+  /** Why uninstalling is unavailable right now (the active game running, busy, drafts). */
   blockedReason: string | null;
   /**
    * Resolves pending drafts first, then asks native code to uninstall; execs
@@ -99,9 +102,11 @@ export function UninstallSection({
     });
   }
 
+  const gameLabel = game === "deadlock" ? "Deadlock" : "TF2";
+
   return (
     <div data-testid="uninstall">
-      <p className="t-body text-ink-muted">Your TF2 setup stays as it is.</p>
+      <p className="t-body text-ink-muted">Your {gameLabel} setup stays as it is.</p>
 
       {casualCopy ? (
         <div className="mt-3" data-testid="uninstall-casual">
@@ -187,7 +192,7 @@ export function UninstallSection({
         onClose={() => setConfirming(false)}
       >
         <ul className="t-body mt-2 list-disc space-y-1 pl-5 text-ink-muted">
-          <li>Your TF2 setup stays as it is now.</li>
+          <li>Your {gameLabel} setup stays as it is now.</li>
           <li>
             {effectiveDelete
               ? "Profiles, restore points, downloads and settings are deleted. This cannot be undone."

@@ -30,22 +30,51 @@ use crate::vpk::{
     validate_vpk_dir_bytes_with_paths, VpkError,
 };
 
-/// One pack's ceiling, and the ceiling on a whole archive: a mod is held in
-/// memory while it is read and copied, and nothing legitimate on GameBanana
-/// comes close.
+/// One pack's ceiling, and the ceiling on a whole archive: TF2 mods are held in
+/// memory while read and copied.
 pub const MAX_MOD_BYTES: u64 = 512 * 1024 * 1024;
+/// Deadlock addons stream through disk and hit VPK v1/v2's 4 GiB offset ceiling
+/// for a single archive. Multi-VPK archives may unpack up to 8 GiB combined.
+pub const DEADLOCK_MAX_MOD_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+pub const DEADLOCK_MAX_ARCHIVE_UNPACKED_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 
-/// What to tell a player whose mod is over [`MAX_MOD_BYTES`]: its size, the
-/// limit, and the manual route that still works.
-pub fn oversized_mod_message(size: Option<u64>) -> String {
-    let limit = MAX_MOD_BYTES / (1024 * 1024);
+pub fn max_mod_bytes_for(game: crate::GameId) -> u64 {
+    match game {
+        crate::GameId::Tf2 => MAX_MOD_BYTES,
+        crate::GameId::Deadlock => DEADLOCK_MAX_MOD_BYTES,
+    }
+}
+
+fn format_limit_size(bytes: u64) -> String {
+    const GIB: u64 = 1024 * 1024 * 1024;
+    if bytes >= GIB && bytes.is_multiple_of(GIB) {
+        format!("{} GB", bytes / GIB)
+    } else {
+        format!("{} MB", bytes / (1024 * 1024))
+    }
+}
+
+/// What to tell a player whose mod is over the game's mod ceiling: its size,
+/// the limit, and the manual route that still works.
+pub fn oversized_mod_message_for(game: crate::GameId, size: Option<u64>) -> String {
+    let limit = format_limit_size(max_mod_bytes_for(game));
     let what = match size {
         Some(size) => format!("This file is {}", crate::disk_space::readable_size(size)),
         None => "This file is larger than that".to_string(),
     };
-    format!(
-        "{what}; execs installs mods up to {limit} MB. To use it anyway, close TF2, extract the mod into tf/custom yourself, then choose Update profile when execs asks."
-    )
+    match game {
+        crate::GameId::Tf2 => format!(
+            "{what}; execs installs mods up to {limit}. To use it anyway, close TF2, extract the mod into tf/custom yourself, then choose Update profile when execs asks."
+        ),
+        crate::GameId::Deadlock => format!(
+            "{what}; execs installs mods up to {limit}. To use it anyway, close Deadlock and place the extracted .vpk in game/citadel/addons yourself."
+        ),
+    }
+}
+
+/// TF2 wording wrapper for [`oversized_mod_message_for`].
+pub fn oversized_mod_message(size: Option<u64>) -> String {
+    oversized_mod_message_for(crate::GameId::Tf2, size)
 }
 
 const MAX_MOD_ENTRIES: usize = 20_000;
@@ -1292,6 +1321,19 @@ mod tests {
         assert!(message.contains("extract the mod into tf/custom"));
         assert!(oversized_mod_message(Some(600 * 1024 * 1024)).contains("600 MB"));
         assert!(oversized_mod_message(None).contains("larger than that"));
+
+        let deadlock =
+            oversized_mod_message_for(crate::GameId::Deadlock, Some(5 * 1024 * 1024 * 1024));
+        assert!(deadlock.contains("5.0 GB; execs installs mods up to 4 GB."));
+        assert!(deadlock.contains("Deadlock"));
+        assert!(deadlock.contains("game/citadel/addons"));
+        assert!(!deadlock.contains("TF2"));
+        assert!(!deadlock.contains("tf/custom"));
+        assert_eq!(max_mod_bytes_for(crate::GameId::Tf2), MAX_MOD_BYTES);
+        assert_eq!(
+            max_mod_bytes_for(crate::GameId::Deadlock),
+            DEADLOCK_MAX_MOD_BYTES
+        );
     }
 
     use super::*;

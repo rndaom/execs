@@ -3,26 +3,32 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::archive::{extract_archive, ArchiveLimits, MAX_IMPORTED_CFG_BYTES};
+use crate::archive::{
+    extract_archive, extract_archive_file_filtered, ArchiveLimits, MAX_IMPORTED_CFG_BYTES,
+};
 use crate::finder::{discover_steam_roots, normalize_deadlock_root, read_deadlock_client_version};
 use crate::game::GameId;
 use crate::hash::{
-    create_dir_all_within, metadata_is_link, read_small_file_bounded, read_small_text_bounded,
-    remove_file_force_within, remove_tree_within, sha256_file, sha256_hex, validate_dir_within,
-    validate_file_within, write_atomic_within,
+    copy_verified_atomic_within, create_dir_all_within, metadata_is_link, read_small_file_bounded,
+    read_small_text_bounded, remove_file_force_within, remove_tree_within, sha256_file, sha256_hex,
+    validate_dir_within, validate_file_within, write_atomic_within,
 };
 use crate::launch::{
     pick_steam_account_for_app_from, read_steam_launch_options_for_app_from,
     sanitize_deadlock_launch_options, write_steam_launch_options_for_app_from, LaunchWriteReason,
     DEADLOCK_APP,
 };
-use crate::mods::MAX_MOD_BYTES;
+use crate::mods::{
+    oversized_mod_message_for, DEADLOCK_MAX_ARCHIVE_UNPACKED_BYTES, DEADLOCK_MAX_MOD_BYTES,
+};
 use crate::process_lock::{live_process_names, refuse_if_game_running_among, steam_running_among};
 use crate::profile::ProfileError;
 
@@ -30,16 +36,22 @@ const PROFILE_NAME_MAX: usize = 80;
 
 use super::gameinfo::{
     has_addons_search_path, is_custom_gameinfo_against, load_stock_snapshot, parse_pgi_version,
-    patch_addons_search_path, snapshot_stock_gameinfo, verify_custom_gameinfo_pgi, GameInfoCheck,
-    GameInfoMode, MAX_GAMEINFO_BYTES, PGI_MISMATCH_PREFIX,
+    patch_addons_search_path, patch_gameinfo_convars, snapshot_stock_gameinfo,
+    strip_execs_perf_markers, verify_custom_gameinfo_pgi, GameInfoCheck, GameInfoMode,
+    MAX_GAMEINFO_BYTES, PGI_MISMATCH_PREFIX,
+};
+use super::perf::{
+    apply_perf_user_files, clean_video_dead_keys_in, inspect_deadlock_config_import,
+    inspect_perf_status, merge_perf_import, resolve_perf_targets, validate_perf_config,
+    DeadlockConfigImportReview, DeadlockPerfConfig, DeadlockPerfOverrides, DeadlockPerfStatus,
 };
 use super::vpk_meta::{
-    compute_mod_conflicts, inspect_vpk_bytes, parse_mods_txt_titles, DeadlockModConflict,
-    DeadlockVpkInfo,
+    compute_mod_conflicts, inspect_vpk_bytes, inspect_vpk_file, parse_mods_txt_titles,
+    DeadlockModConflict, DeadlockVpkInfo,
 };
 use super::{
-    deadlock_blobs_dir, deadlock_gameinfo_stock_dir, deadlock_profiles_dir, live_addons_dir,
-    live_cfg_dir, live_gameinfo_path, try_default_deadlock_data_dir,
+    deadlock_blobs_dir, deadlock_gameinfo_stock_dir, deadlock_profiles_dir, deadlock_staging_dir,
+    live_addons_dir, live_cfg_dir, live_gameinfo_path, try_default_deadlock_data_dir,
 };
 
 const SCHEMA_VERSION: u32 = 1;
@@ -136,10 +148,85 @@ pub struct DeadlockArchiveVpkEntry {
 }
 
 #[derive(Debug, Clone)]
+pub enum DeadlockStagedSource {
+    Bytes(Vec<u8>),
+    File {
+        path: PathBuf,
+        _keep_alive: Option<Arc<tempfile::TempDir>>,
+    },
+}
+
+#[derive(Debug, Clone)]
 pub struct DeadlockStagedVpk {
     pub entry: DeadlockArchiveVpkEntry,
-    pub vpk_bytes: Vec<u8>,
+    pub payload: DeadlockStagedSource,
     pub info: DeadlockVpkInfo,
+}
+
+#[derive(Debug)]
+pub struct DeadlockDownloadScratch {
+    dir: Arc<tempfile::TempDir>,
+    file_path: PathBuf,
+}
+
+impl DeadlockDownloadScratch {
+    pub fn path(&self) -> &Path {
+        &self.file_path
+    }
+}
+
+pub fn create_deadlock_download_scratch() -> Result<DeadlockDownloadScratch, ProfileError> {
+    let data_dir = try_default_deadlock_data_dir()?;
+    create_deadlock_download_scratch_in(&data_dir)
+}
+
+pub fn create_deadlock_download_scratch_in(
+    data_dir: &Path,
+) -> Result<DeadlockDownloadScratch, ProfileError> {
+    let staging = deadlock_staging_dir(data_dir);
+    fs::create_dir_all(&staging).map_err(|err| ProfileError::Io(err.to_string()))?;
+    let dir = Arc::new(
+        tempfile::Builder::new()
+            .prefix("dl-")
+            .tempdir_in(&staging)
+            .map_err(|err| ProfileError::Io(err.to_string()))?,
+    );
+    let file_path = dir.path().join("download.bin");
+    Ok(DeadlockDownloadScratch { dir, file_path })
+}
+
+pub fn cleanup_stale_deadlock_staging() {
+    if let Ok(data_dir) = try_default_deadlock_data_dir() {
+        cleanup_stale_deadlock_staging_in(&data_dir);
+    }
+}
+
+pub fn cleanup_stale_deadlock_staging_in(data_dir: &Path) {
+    let staging = deadlock_staging_dir(data_dir);
+    let Ok(meta) = fs::symlink_metadata(&staging) else {
+        return;
+    };
+    if metadata_is_link(&meta) || !meta.is_dir() {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(&staging) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !(name.starts_with("dl-") || name.starts_with("stage-")) {
+            continue;
+        }
+        if let Ok(entry_meta) = fs::symlink_metadata(&path) {
+            if metadata_is_link(&entry_meta) {
+                continue;
+            }
+            if entry_meta.is_dir() {
+                let _ = remove_tree_within(&staging, &path);
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -173,7 +260,7 @@ pub struct DeadlockLibrary {
     pub live_addon_count: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeadlockProfileDetail {
     pub id: String,
@@ -186,6 +273,15 @@ pub struct DeadlockProfileDetail {
     pub conflicts: Vec<DeadlockModConflict>,
     pub cfg_files: Vec<DeadlockCfgFile>,
     pub client_version: Option<String>,
+    pub performance: DeadlockPerfConfig,
+    pub performance_status: DeadlockPerfStatus,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeadlockVideoCleanupResult {
+    pub removed_keys: Vec<String>,
+    pub detail: DeadlockProfileDetail,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -238,6 +334,8 @@ struct DeadlockManifest {
     mods: Vec<DeadlockModRecord>,
     #[serde(default)]
     cfg_files: Vec<String>,
+    #[serde(default)]
+    performance: DeadlockPerfConfig,
 }
 
 fn now_millis() -> i64 {
@@ -429,6 +527,29 @@ fn store_blob_and_index(
     Ok(sha)
 }
 
+fn store_blob_file_and_index(
+    data_dir: &Path,
+    vpk_path: &Path,
+    entry_paths: &[String],
+) -> Result<String, ProfileError> {
+    let blobs_dir = deadlock_blobs_dir(data_dir);
+    fs::create_dir_all(&blobs_dir).map_err(|err| ProfileError::Io(err.to_string()))?;
+    let sha = sha256_file(vpk_path).map_err(|err| ProfileError::Io(err.to_string()))?;
+    let blob_path = blobs_dir.join(format!("{sha}.vpk"));
+    if !blob_path.exists() {
+        copy_verified_atomic_within(&blobs_dir, vpk_path, &blob_path, &sha)
+            .map_err(|err| ProfileError::Io(err.to_string()))?;
+    }
+    let idx_path = blobs_dir.join(format!("{sha}.index.json"));
+    if !idx_path.exists() {
+        let json =
+            serde_json::to_vec(entry_paths).map_err(|err| ProfileError::Io(err.to_string()))?;
+        write_atomic_within(&blobs_dir, &idx_path, &json)
+            .map_err(|err| ProfileError::Io(err.to_string()))?;
+    }
+    Ok(sha)
+}
+
 fn load_blob_entry_paths(data_dir: &Path, sha: &str) -> Result<Vec<String>, ProfileError> {
     if !is_valid_token(sha) {
         return Err(ProfileError::Io("Invalid blob digest.".into()));
@@ -447,8 +568,7 @@ fn load_blob_entry_paths(data_dir: &Path, sha: &str) -> Result<Vec<String>, Prof
     let blob_path = blobs_dir.join(format!("{sha}.vpk"));
     validate_file_within(&blobs_dir, &blob_path)
         .map_err(|err| ProfileError::Io(err.to_string()))?;
-    let bytes = fs::read(&blob_path).map_err(|err| ProfileError::Io(err.to_string()))?;
-    let info = inspect_vpk_bytes(&bytes)?;
+    let info = inspect_vpk_file(&blob_path)?;
     let _ = serde_json::to_vec(&info.entry_paths).map(|json| {
         let _ = write_atomic_within(&blobs_dir, &idx_path, &json);
     });
@@ -649,7 +769,8 @@ fn resolve_target_gameinfo_text(
 ) -> Result<String, ProfileError> {
     let live_text = read_live_gameinfo(root)?;
     let enable_addons = manifest.mods.iter().any(|m| m.enabled);
-    match manifest.gameinfo_mode {
+    let perf_targets = resolve_perf_targets(&manifest.performance)?;
+    let with_addons = match manifest.gameinfo_mode {
         GameInfoMode::StockManaged => {
             let _ = snapshot_stock_gameinfo(&deadlock_gameinfo_stock_dir(data_dir), &live_text)?;
             let stock_dir = deadlock_gameinfo_stock_dir(data_dir);
@@ -657,12 +778,12 @@ fn resolve_target_gameinfo_text(
                 if let Some(stock) = load_stock_snapshot(&stock_dir, &pgi) {
                     stock
                 } else {
-                    live_text
+                    strip_execs_perf_markers(&live_text)
                 }
             } else {
-                live_text
+                strip_execs_perf_markers(&live_text)
             };
-            patch_addons_search_path(&baseline, enable_addons)
+            patch_addons_search_path(&baseline, enable_addons)?
         }
         GameInfoMode::Custom => {
             let profile_text = read_profile_gameinfo(data_dir, &manifest.id)?.ok_or_else(|| {
@@ -672,9 +793,10 @@ fn resolve_target_gameinfo_text(
                 )
             })?;
             verify_custom_gameinfo_pgi(&live_text, &profile_text)?;
-            patch_addons_search_path(&profile_text, enable_addons)
+            patch_addons_search_path(&profile_text, enable_addons)?
         }
-    }
+    };
+    patch_gameinfo_convars(&with_addons, &perf_targets.gameinfo_convars)
 }
 
 fn project_live_deadlock_with<I, S>(
@@ -682,6 +804,7 @@ fn project_live_deadlock_with<I, S>(
     root: &Path,
     previous_manifest: Option<&DeadlockManifest>,
     target: &DeadlockManifest,
+    steam_roots: &[PathBuf],
     process_names: I,
 ) -> Result<(), ProfileError>
 where
@@ -691,6 +814,8 @@ where
     let root = normalize_root(root)?;
     refuse_if_game_running_among(GameId::Deadlock, process_names)
         .map_err(|err| ProfileError::Io(err.message().to_string()))?;
+
+    let perf_targets = resolve_perf_targets(&target.performance)?;
 
     let enabled_mods: Vec<&DeadlockModRecord> = target.mods.iter().filter(|m| m.enabled).collect();
     if enabled_mods.len() > MAX_ADDON_SLOTS {
@@ -750,16 +875,27 @@ where
         .map(|(slot, _, _)| format_pak_slot_name(*slot))
         .collect();
 
-    for (slot, sha, blob_path) in staged_blobs {
-        let dest = addons.join(format_pak_slot_name(slot));
+    let mut pending_copies: Vec<(&PathBuf, PathBuf, &str)> = Vec::new();
+    let mut needed_bytes: u64 = 0;
+    for (slot, sha, blob_path) in &staged_blobs {
+        let dest = addons.join(format_pak_slot_name(*slot));
         let unchanged = dest.exists()
             && validate_file_within(&root, &dest).is_ok()
             && sha256_file(&dest).ok().as_deref() == Some(sha.as_str());
         if !unchanged {
-            let bytes = fs::read(&blob_path).map_err(|err| ProfileError::Io(err.to_string()))?;
-            write_atomic_within(&root, &dest, &bytes)
-                .map_err(|err| ProfileError::Io(err.to_string()))?;
+            let len = fs::metadata(blob_path)
+                .map_err(|err| ProfileError::Io(err.to_string()))?
+                .len();
+            needed_bytes = needed_bytes.saturating_add(len);
+            pending_copies.push((blob_path, dest, sha.as_str()));
         }
+    }
+    if needed_bytes > 0 {
+        crate::disk_space::ensure_space(&addons, needed_bytes)?;
+    }
+    for (blob_path, dest, sha) in pending_copies {
+        copy_verified_atomic_within(&root, blob_path, &dest, sha)
+            .map_err(|err| ProfileError::Io(err.to_string()))?;
     }
 
     // Remove only stale pakNN_dir.vpk files beyond our enabled slots.
@@ -807,6 +943,9 @@ where
         write_atomic_within(&root, &dest, &bytes)
             .map_err(|err| ProfileError::Io(err.to_string()))?;
     }
+
+    // Project video.txt and machine_convars.vcfg in-place.
+    apply_perf_user_files(data_dir, &root, steam_roots, &perf_targets)?;
 
     Ok(())
 }
@@ -883,6 +1022,15 @@ pub fn load_deadlock_profile_detail_in(
     root: &Path,
     profile_id: &str,
 ) -> Result<DeadlockProfileDetail, ProfileError> {
+    load_deadlock_profile_detail_with_steam_in(data_dir, root, profile_id, &discover_steam_roots())
+}
+
+pub fn load_deadlock_profile_detail_with_steam_in(
+    data_dir: &Path,
+    root: &Path,
+    profile_id: &str,
+    steam_roots: &[PathBuf],
+) -> Result<DeadlockProfileDetail, ProfileError> {
     let root = normalize_root(root)?;
     ensure_store_dirs(data_dir)?;
     let manifest = load_manifest(data_dir, profile_id)?;
@@ -943,8 +1091,9 @@ pub fn load_deadlock_profile_detail_in(
         })
         .collect();
 
-    let cfg_files =
-        read_deadlock_cfg_files_in(data_dir, &root, profile_id, &discover_steam_roots())?;
+    let cfg_files = read_deadlock_cfg_files_in(data_dir, &root, profile_id, steam_roots)?;
+    let performance_status =
+        inspect_perf_status(data_dir, &root, steam_roots, &manifest.performance);
 
     Ok(DeadlockProfileDetail {
         id: manifest.id,
@@ -957,6 +1106,8 @@ pub fn load_deadlock_profile_detail_in(
         conflicts,
         cfg_files,
         client_version,
+        performance: manifest.performance,
+        performance_status,
     })
 }
 
@@ -1003,15 +1154,14 @@ pub fn capture_deadlock_profile_in(
     let mut mods = Vec::with_capacity(slots.len());
     for (_, file_name, path) in slots {
         let meta = fs::metadata(&path).map_err(|err| ProfileError::Io(err.to_string()))?;
-        if meta.len() > MAX_MOD_BYTES {
-            return Err(ProfileError::Io(format!(
-                "{file_name} exceeds the {} MiB mod size limit.",
-                MAX_MOD_BYTES / (1024 * 1024)
+        if meta.len() > DEADLOCK_MAX_MOD_BYTES {
+            return Err(ProfileError::Io(oversized_mod_message_for(
+                GameId::Deadlock,
+                Some(meta.len()),
             )));
         }
-        let bytes = fs::read(&path).map_err(|err| ProfileError::Io(err.to_string()))?;
-        let info = inspect_vpk_bytes(&bytes)?;
-        let sha = store_blob_and_index(data_dir, &bytes, &info.entry_paths)?;
+        let info = inspect_vpk_file(&path)?;
+        let sha = store_blob_file_and_index(data_dir, &path, &info.entry_paths)?;
         let title = info
             .title
             .or_else(|| {
@@ -1034,7 +1184,7 @@ pub fn capture_deadlock_profile_in(
             source: DeadlockModSource::External,
             enabled: true,
             blob_sha256: sha,
-            bytes: bytes.len() as u64,
+            bytes: meta.len(),
             files_count: info.entry_count,
             original_name: file_name,
             installed_at,
@@ -1080,6 +1230,7 @@ pub fn capture_deadlock_profile_in(
         launch_options,
         mods,
         cfg_files: cfg_paths,
+        performance: DeadlockPerfConfig::default(),
     };
     save_manifest(data_dir, &manifest)?;
 
@@ -1138,6 +1289,7 @@ where
         launch_options: String::new(),
         mods: Vec::new(),
         cfg_files: Vec::new(),
+        performance: DeadlockPerfConfig::default(),
     };
     save_manifest(data_dir, &manifest)?;
 
@@ -1157,7 +1309,14 @@ where
             .active_profile_id
             .as_deref()
             .and_then(|id| load_manifest(data_dir, id).ok());
-        project_live_deadlock_with(data_dir, &root, prev.as_ref(), &manifest, process_names)?;
+        project_live_deadlock_with(
+            data_dir,
+            &root,
+            prev.as_ref(),
+            &manifest,
+            &discover_steam_roots(),
+            process_names,
+        )?;
         index.active_profile_id = Some(profile_id);
     }
     save_index(data_dir, &index)?;
@@ -1169,13 +1328,39 @@ pub fn switch_deadlock_profile(
     profile_id: &str,
 ) -> Result<DeadlockLibrary, ProfileError> {
     let data_dir = try_default_deadlock_data_dir()?;
-    switch_deadlock_profile_in(&data_dir, root, profile_id, live_process_names())
+    switch_deadlock_profile_with_steam_in(
+        &data_dir,
+        root,
+        profile_id,
+        &discover_steam_roots(),
+        live_process_names(),
+    )
 }
 
 pub fn switch_deadlock_profile_in<I, S>(
     data_dir: &Path,
     root: &Path,
     profile_id: &str,
+    process_names: I,
+) -> Result<DeadlockLibrary, ProfileError>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    switch_deadlock_profile_with_steam_in(
+        data_dir,
+        root,
+        profile_id,
+        &discover_steam_roots(),
+        process_names,
+    )
+}
+
+pub fn switch_deadlock_profile_with_steam_in<I, S>(
+    data_dir: &Path,
+    root: &Path,
+    profile_id: &str,
+    steam_roots: &[PathBuf],
     process_names: I,
 ) -> Result<DeadlockLibrary, ProfileError>
 where
@@ -1195,7 +1380,14 @@ where
         .filter(|id| *id != profile_id)
         .and_then(|id| load_manifest(data_dir, id).ok());
 
-    project_live_deadlock_with(data_dir, &root, prev.as_ref(), &target, process_names)?;
+    project_live_deadlock_with(
+        data_dir,
+        &root,
+        prev.as_ref(),
+        &target,
+        steam_roots,
+        process_names,
+    )?;
 
     index.deadlock_root = root.to_string_lossy().to_string();
     index.active_profile_id = Some(profile_id.to_string());
@@ -1316,7 +1508,7 @@ where
 
     let index = load_index(data_dir)?;
     if index.active_profile_id.as_deref() == Some(profile_id) {
-        let patched = patch_addons_search_path(&live_gi, manifest.mods.iter().any(|m| m.enabled))?;
+        let patched = resolve_target_gameinfo_text(data_dir, &root, &manifest)?;
         if patched != live_gi {
             write_atomic_within(&root, &live_gameinfo_path(&root), patched.as_bytes())
                 .map_err(|err| ProfileError::Io(err.to_string()))?;
@@ -1363,12 +1555,7 @@ where
 
     let index = load_index(data_dir)?;
     if index.active_profile_id.as_deref() == Some(profile_id) {
-        let enable = manifest.mods.iter().any(|m| m.enabled);
-        let base = live_pgi
-            .as_deref()
-            .and_then(|pgi| load_stock_snapshot(&deadlock_gameinfo_stock_dir(data_dir), pgi))
-            .unwrap_or(live_gi);
-        let target = patch_addons_search_path(&base, enable)?;
+        let target = resolve_target_gameinfo_text(data_dir, &root, &manifest)?;
         write_atomic_within(&root, &live_gameinfo_path(&root), target.as_bytes())
             .map_err(|err| ProfileError::Io(err.to_string()))?;
     }
@@ -1529,14 +1716,19 @@ pub fn derive_deadlock_mod_title(
     }
 }
 
+fn is_deadlock_vpk_member(rel: &str) -> bool {
+    let lower = rel.to_ascii_lowercase();
+    lower.ends_with(".vpk") && !is_split_vpk_chunk_name(rel)
+}
+
 fn extract_vpks_from_payload(
     file_name: &str,
     bytes: &[u8],
 ) -> Result<Vec<(String, Vec<u8>)>, ProfileError> {
-    if bytes.len() as u64 > MAX_MOD_BYTES {
-        return Err(ProfileError::Io(format!(
-            "{file_name} is larger than {} MiB.",
-            MAX_MOD_BYTES / (1024 * 1024)
+    if bytes.len() as u64 > DEADLOCK_MAX_MOD_BYTES {
+        return Err(ProfileError::Io(oversized_mod_message_for(
+            GameId::Deadlock,
+            Some(bytes.len() as u64),
         )));
     }
     if bytes.starts_with(&VPK_MAGIC) {
@@ -1548,12 +1740,15 @@ fn extract_vpks_from_payload(
         return Ok(vec![(leaf, bytes.to_vec())]);
     }
 
-    let limits = ArchiveLimits::new(20_000, MAX_MOD_BYTES, 2 * MAX_MOD_BYTES);
+    let limits = ArchiveLimits::new(
+        20_000,
+        DEADLOCK_MAX_MOD_BYTES,
+        DEADLOCK_MAX_ARCHIVE_UNPACKED_BYTES,
+    );
     let members = extract_archive(bytes, limits)?;
     let mut vpks = Vec::new();
     for (rel, body) in members {
-        let lower = rel.to_ascii_lowercase();
-        if lower.ends_with(".vpk") && !is_split_vpk_chunk_name(&rel) {
+        if is_deadlock_vpk_member(&rel) {
             let norm = normalize_archive_vpk_path(&rel).ok_or_else(|| {
                 ProfileError::Io("Archive contains an invalid .vpk member path.".into())
             })?;
@@ -1596,7 +1791,206 @@ pub fn inspect_deadlock_mod_payload(
                 files_count: info.entry_count,
                 built_for_client: info.built_for_client.clone(),
             },
-            vpk_bytes,
+            payload: DeadlockStagedSource::Bytes(vpk_bytes),
+            info,
+        });
+    }
+    Ok(staged)
+}
+
+/// Inspect a local `.vpk` or archive on disk without buffering the payload or
+/// extracted VPKs in RAM. Extracted multi-VPK entries live inside a temporary
+/// folder under `deadlock/staging/` and are deleted automatically on drop.
+pub fn inspect_deadlock_mod_file(
+    source_path: &Path,
+    file_name: &str,
+    listing_name: Option<&str>,
+    variant_label: Option<&str>,
+) -> Result<Vec<DeadlockStagedVpk>, ProfileError> {
+    let data_dir = try_default_deadlock_data_dir()?;
+    inspect_deadlock_mod_file_in(
+        &data_dir,
+        source_path,
+        file_name,
+        listing_name,
+        variant_label,
+    )
+}
+
+pub fn inspect_deadlock_mod_file_in(
+    data_dir: &Path,
+    source_path: &Path,
+    file_name: &str,
+    listing_name: Option<&str>,
+    variant_label: Option<&str>,
+) -> Result<Vec<DeadlockStagedVpk>, ProfileError> {
+    inspect_deadlock_mod_path_in(
+        data_dir,
+        source_path,
+        file_name,
+        false,
+        None,
+        listing_name,
+        variant_label,
+    )
+}
+
+/// Inspect a downloaded `.vpk` or archive from [`DeadlockDownloadScratch`]. When
+/// the download is an archive, the downloaded archive is deleted right after
+/// extraction; for a bare VPK, ownership transfers into the staged entry.
+pub fn inspect_deadlock_mod_download(
+    download: DeadlockDownloadScratch,
+    file_name: &str,
+    listing_name: Option<&str>,
+    variant_label: Option<&str>,
+) -> Result<Vec<DeadlockStagedVpk>, ProfileError> {
+    let data_dir = try_default_deadlock_data_dir()?;
+    inspect_deadlock_mod_download_in(&data_dir, download, file_name, listing_name, variant_label)
+}
+
+pub fn inspect_deadlock_mod_download_in(
+    data_dir: &Path,
+    download: DeadlockDownloadScratch,
+    file_name: &str,
+    listing_name: Option<&str>,
+    variant_label: Option<&str>,
+) -> Result<Vec<DeadlockStagedVpk>, ProfileError> {
+    let path = download.file_path.clone();
+    inspect_deadlock_mod_path_in(
+        data_dir,
+        &path,
+        file_name,
+        true,
+        Some(download.dir),
+        listing_name,
+        variant_label,
+    )
+}
+
+fn inspect_deadlock_mod_path_in(
+    data_dir: &Path,
+    source_path: &Path,
+    file_name: &str,
+    source_is_private: bool,
+    download_owner: Option<Arc<tempfile::TempDir>>,
+    listing_name: Option<&str>,
+    variant_label: Option<&str>,
+) -> Result<Vec<DeadlockStagedVpk>, ProfileError> {
+    let meta =
+        fs::symlink_metadata(source_path).map_err(|err| ProfileError::Io(err.to_string()))?;
+    if metadata_is_link(&meta) || !meta.is_file() {
+        return Err(ProfileError::Io(format!(
+            "Refusing a linked or non-regular mod file: {}",
+            source_path.display()
+        )));
+    }
+    if meta.len() > DEADLOCK_MAX_MOD_BYTES {
+        return Err(ProfileError::Io(oversized_mod_message_for(
+            GameId::Deadlock,
+            Some(meta.len()),
+        )));
+    }
+    let mut magic = [0u8; 4];
+    let mut file = fs::File::open(source_path).map_err(|err| ProfileError::Io(err.to_string()))?;
+    let is_vpk = file.read_exact(&mut magic).is_ok() && magic == VPK_MAGIC;
+    drop(file);
+
+    if is_vpk {
+        let info = inspect_vpk_file(source_path)?;
+        let leaf = Path::new(file_name)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("mod.vpk")
+            .to_string();
+        let title = derive_deadlock_mod_title(
+            info.title.as_deref(),
+            &leaf,
+            file_name,
+            listing_name,
+            variant_label,
+            1,
+        );
+        return Ok(vec![DeadlockStagedVpk {
+            entry: DeadlockArchiveVpkEntry {
+                archive_path: leaf,
+                title,
+                bytes: meta.len(),
+                files_count: info.entry_count,
+                built_for_client: info.built_for_client.clone(),
+            },
+            payload: DeadlockStagedSource::File {
+                path: source_path.to_path_buf(),
+                _keep_alive: download_owner,
+            },
+            info,
+        }]);
+    }
+
+    let staging_root = deadlock_staging_dir(data_dir);
+    fs::create_dir_all(&staging_root).map_err(|err| ProfileError::Io(err.to_string()))?;
+    crate::disk_space::ensure_space(&staging_root, meta.len())?;
+    let stage_dir = Arc::new(
+        tempfile::Builder::new()
+            .prefix("stage-")
+            .tempdir_in(&staging_root)
+            .map_err(|err| ProfileError::Io(err.to_string()))?,
+    );
+    let limits = ArchiveLimits::new(
+        20_000,
+        DEADLOCK_MAX_MOD_BYTES,
+        DEADLOCK_MAX_ARCHIVE_UNPACKED_BYTES,
+    );
+    let extracted = extract_archive_file_filtered(
+        source_path,
+        limits,
+        source_is_private,
+        stage_dir.path(),
+        &is_deadlock_vpk_member,
+    )?;
+    // Once extracted, the downloaded archive file is no longer needed.
+    drop(download_owner);
+
+    let mut vpks = Vec::new();
+    for (rel, extracted_path) in extracted {
+        let norm = normalize_archive_vpk_path(&rel).ok_or_else(|| {
+            ProfileError::Io("Archive contains an invalid .vpk member path.".into())
+        })?;
+        vpks.push((norm, extracted_path));
+    }
+    if vpks.is_empty() {
+        return Err(ProfileError::Io(
+            "No .vpk mod files were found inside that archive.".into(),
+        ));
+    }
+    vpks.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let total_vpks = vpks.len();
+    let mut staged = Vec::with_capacity(total_vpks);
+    for (archive_path, extracted_path) in vpks {
+        let vpk_len = fs::metadata(&extracted_path)
+            .map_err(|err| ProfileError::Io(err.to_string()))?
+            .len();
+        let info = inspect_vpk_file(&extracted_path)?;
+        let title = derive_deadlock_mod_title(
+            info.title.as_deref(),
+            &archive_path,
+            file_name,
+            listing_name,
+            variant_label,
+            total_vpks,
+        );
+        staged.push(DeadlockStagedVpk {
+            entry: DeadlockArchiveVpkEntry {
+                archive_path,
+                title,
+                bytes: vpk_len,
+                files_count: info.entry_count,
+                built_for_client: info.built_for_client.clone(),
+            },
+            payload: DeadlockStagedSource::File {
+                path: extracted_path,
+                _keep_alive: Some(Arc::clone(&stage_dir)),
+            },
             info,
         });
     }
@@ -1667,9 +2061,23 @@ where
         )));
     }
 
+    let selected_bytes: u64 = selected
+        .iter()
+        .fold(0u64, |acc, item| acc.saturating_add(item.entry.bytes));
+    if selected_bytes > 0 {
+        crate::disk_space::ensure_space(&deadlock_blobs_dir(data_dir), selected_bytes)?;
+    }
+
     let installed_at = now_millis() / 1000;
     for item in selected {
-        let sha = store_blob_and_index(data_dir, &item.vpk_bytes, &item.info.entry_paths)?;
+        let sha = match &item.payload {
+            DeadlockStagedSource::Bytes(vpk_bytes) => {
+                store_blob_and_index(data_dir, vpk_bytes, &item.info.entry_paths)?
+            }
+            DeadlockStagedSource::File { path, .. } => {
+                store_blob_file_and_index(data_dir, path, &item.info.entry_paths)?
+            }
+        };
         let (author, version) = match &source {
             DeadlockModSource::GameBanana {
                 author: gb_author,
@@ -1707,7 +2115,14 @@ where
 
     let index = load_index(data_dir)?;
     if index.active_profile_id.as_deref() == Some(profile_id) {
-        project_live_deadlock_with(data_dir, &root, Some(&manifest), &manifest, process_names)?;
+        project_live_deadlock_with(
+            data_dir,
+            &root,
+            Some(&manifest),
+            &manifest,
+            &discover_steam_roots(),
+            process_names,
+        )?;
     }
 
     load_deadlock_profile_detail_in(data_dir, &root, profile_id)
@@ -1821,7 +2236,14 @@ where
 
     let index = load_index(data_dir)?;
     if index.active_profile_id.as_deref() == Some(profile_id) {
-        project_live_deadlock_with(data_dir, &root, Some(&manifest), &manifest, process_names)?;
+        project_live_deadlock_with(
+            data_dir,
+            &root,
+            Some(&manifest),
+            &manifest,
+            &discover_steam_roots(),
+            process_names,
+        )?;
     }
 
     load_deadlock_profile_detail_in(data_dir, &root, profile_id)
@@ -1878,7 +2300,14 @@ where
 
     let index = load_index(data_dir)?;
     if index.active_profile_id.as_deref() == Some(profile_id) {
-        project_live_deadlock_with(data_dir, &root, Some(&manifest), &manifest, process_names)?;
+        project_live_deadlock_with(
+            data_dir,
+            &root,
+            Some(&manifest),
+            &manifest,
+            &discover_steam_roots(),
+            process_names,
+        )?;
     }
 
     load_deadlock_profile_detail_in(data_dir, &root, profile_id)
@@ -1919,7 +2348,14 @@ where
 
     let index = load_index(data_dir)?;
     if index.active_profile_id.as_deref() == Some(profile_id) {
-        project_live_deadlock_with(data_dir, &root, Some(&manifest), &manifest, process_names)?;
+        project_live_deadlock_with(
+            data_dir,
+            &root,
+            Some(&manifest),
+            &manifest,
+            &discover_steam_roots(),
+            process_names,
+        )?;
     }
     prune_unused_blobs(data_dir, &index);
 
@@ -2284,6 +2720,177 @@ pub fn adopt_deadlock_steam_launch_options_in(
 
 pub fn is_pgi_mismatch_error(err: &ProfileError) -> bool {
     matches!(err, ProfileError::Io(msg) if msg.starts_with(PGI_MISMATCH_PREFIX))
+}
+
+pub fn set_deadlock_perf_config(
+    root: &Path,
+    profile_id: &str,
+    config: DeadlockPerfConfig,
+) -> Result<DeadlockProfileDetail, ProfileError> {
+    let data_dir = try_default_deadlock_data_dir()?;
+    set_deadlock_perf_config_in(
+        &data_dir,
+        root,
+        profile_id,
+        config,
+        &discover_steam_roots(),
+        live_process_names(),
+    )
+}
+
+pub fn set_deadlock_perf_config_in<I, S>(
+    data_dir: &Path,
+    root: &Path,
+    profile_id: &str,
+    config: DeadlockPerfConfig,
+    steam_roots: &[PathBuf],
+    process_names: I,
+) -> Result<DeadlockProfileDetail, ProfileError>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let root = normalize_root(root)?;
+    refuse_if_game_running_among(GameId::Deadlock, process_names)
+        .map_err(|err| ProfileError::Io(err.message().to_string()))?;
+    validate_perf_config(&config)?;
+
+    let mut manifest = load_manifest(data_dir, profile_id)?;
+    manifest.performance = config;
+    save_manifest(data_dir, &manifest)?;
+    touch_profile_updated(data_dir, profile_id)?;
+
+    let index = load_index(data_dir)?;
+    if index.active_profile_id.as_deref() == Some(profile_id) {
+        project_live_deadlock_with(
+            data_dir,
+            &root,
+            Some(&manifest),
+            &manifest,
+            steam_roots,
+            Vec::<String>::new(),
+        )?;
+    }
+
+    load_deadlock_profile_detail_with_steam_in(data_dir, &root, profile_id, steam_roots)
+}
+
+pub fn clean_deadlock_video_dead_keys(
+    root: &Path,
+    profile_id: &str,
+) -> Result<DeadlockVideoCleanupResult, ProfileError> {
+    let data_dir = try_default_deadlock_data_dir()?;
+    clean_deadlock_video_dead_keys_in(
+        &data_dir,
+        root,
+        profile_id,
+        &discover_steam_roots(),
+        live_process_names(),
+    )
+}
+
+pub fn clean_deadlock_video_dead_keys_in<I, S>(
+    data_dir: &Path,
+    root: &Path,
+    profile_id: &str,
+    steam_roots: &[PathBuf],
+    process_names: I,
+) -> Result<DeadlockVideoCleanupResult, ProfileError>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let root = normalize_root(root)?;
+    refuse_if_game_running_among(GameId::Deadlock, process_names)
+        .map_err(|err| ProfileError::Io(err.message().to_string()))?;
+
+    let removed_keys = clean_video_dead_keys_in(data_dir, &root, steam_roots)?;
+    let detail =
+        load_deadlock_profile_detail_with_steam_in(data_dir, &root, profile_id, steam_roots)?;
+    Ok(DeadlockVideoCleanupResult {
+        removed_keys,
+        detail,
+    })
+}
+
+pub fn inspect_deadlock_config_import_for_profile(
+    root: &Path,
+    profile_id: &str,
+    file_name: &str,
+    text: &str,
+) -> Result<DeadlockConfigImportReview, ProfileError> {
+    let data_dir = try_default_deadlock_data_dir()?;
+    inspect_deadlock_config_import_for_profile_in(&data_dir, root, profile_id, file_name, text)
+}
+
+pub fn inspect_deadlock_config_import_for_profile_in(
+    data_dir: &Path,
+    root: &Path,
+    profile_id: &str,
+    file_name: &str,
+    text: &str,
+) -> Result<DeadlockConfigImportReview, ProfileError> {
+    let root = normalize_root(root)?;
+    let manifest = load_manifest(data_dir, profile_id)?;
+    let live_gi = read_live_gameinfo(&root).ok();
+    let stock_gi = live_gi
+        .as_deref()
+        .and_then(parse_pgi_version)
+        .and_then(|pgi| load_stock_snapshot(&deadlock_gameinfo_stock_dir(data_dir), &pgi))
+        .or_else(|| {
+            live_gi.filter(|gi| {
+                !super::gameinfo::has_execs_perf_marker(gi)
+                    && !super::gameinfo::is_custom_gameinfo(gi)
+            })
+        });
+    inspect_deadlock_config_import(file_name, text, stock_gi.as_deref(), &manifest.performance)
+}
+
+pub fn apply_deadlock_config_import(
+    root: &Path,
+    profile_id: &str,
+    overrides_patch: DeadlockPerfOverrides,
+    extra_convars: BTreeMap<String, String>,
+) -> Result<DeadlockProfileDetail, ProfileError> {
+    let data_dir = try_default_deadlock_data_dir()?;
+    apply_deadlock_config_import_in(
+        &data_dir,
+        root,
+        profile_id,
+        overrides_patch,
+        extra_convars,
+        &discover_steam_roots(),
+        live_process_names(),
+    )
+}
+
+pub fn apply_deadlock_config_import_in<I, S>(
+    data_dir: &Path,
+    root: &Path,
+    profile_id: &str,
+    overrides_patch: DeadlockPerfOverrides,
+    extra_convars: BTreeMap<String, String>,
+    steam_roots: &[PathBuf],
+    process_names: I,
+) -> Result<DeadlockProfileDetail, ProfileError>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let root = normalize_root(root)?;
+    refuse_if_game_running_among(GameId::Deadlock, process_names)
+        .map_err(|err| ProfileError::Io(err.message().to_string()))?;
+
+    let manifest = load_manifest(data_dir, profile_id)?;
+    let merged = merge_perf_import(&manifest.performance, &overrides_patch, &extra_convars)?;
+    set_deadlock_perf_config_in(
+        data_dir,
+        &root,
+        profile_id,
+        merged,
+        steam_roots,
+        Vec::<String>::new(),
+    )
 }
 
 #[cfg(test)]
@@ -2712,6 +3319,323 @@ mod tests {
             vpk_voice
         );
         assert!(!root.join("game/citadel/addons/pak03_dir.vpk").exists());
+
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn performance_config_coexists_with_addons_reverts_cleanly_and_blocks_while_running() {
+        use super::super::kv::scan_kv;
+        use super::super::perf::DeadlockPerfPreset;
+
+        let dir = crate::test_temp_dir();
+        let data_dir = dir.join("data");
+        let root = dir.join("Deadlock");
+        let citadel = root.join("game/citadel");
+        fs::create_dir_all(citadel.join("addons")).unwrap();
+        fs::create_dir_all(citadel.join("cfg")).unwrap();
+        fs::write(
+            citadel.join("steam.inf"),
+            "appID=1422450\nProductName=citadel\nClientVersion=6895\n",
+        )
+        .unwrap();
+        let stock_gi = concat!(
+            "\"GameInfo\"\r\n",
+            "{\r\n",
+            "\tgame\t\"citadel\"\r\n",
+            "\tPGIVersion \"PGI_PERF\"\r\n",
+            "\tFileSystem\r\n",
+            "\t{\r\n",
+            "\t\tSearchPaths\r\n",
+            "\t\t{\r\n",
+            "\t\t\tGame\t\t\t\tcitadel\r\n",
+            "\t\t\tGame\t\t\t\tcore\r\n",
+            "\t\t}\r\n",
+            "\t}\r\n",
+            "\tSceneSystem\r\n",
+            "\t{\r\n",
+            "\t\tCSMCascadeResolution\t2048\r\n",
+            "\t}\r\n",
+            "\tConVars\r\n",
+            "\t{\r\n",
+            "\t\t\"fps_max\"\t\"400\"\r\n",
+            "\t}\r\n",
+            "}\r\n",
+        );
+        fs::write(citadel.join("gameinfo.gi"), stock_gi).unwrap();
+
+        let steam_root = dir.join("Steam");
+        let userdata_cfg = steam_root.join("userdata/12345/1422450/local/cfg");
+        fs::create_dir_all(steam_root.join("userdata/12345/config")).unwrap();
+        fs::create_dir_all(&userdata_cfg).unwrap();
+        fs::write(
+            steam_root.join("userdata/12345/config/localconfig.vdf"),
+            "\"UserLocalConfigStore\" { \"Software\" { \"Valve\" { \"Steam\" { \"apps\" { \"1422450\" {} } } } } }\n",
+        )
+        .unwrap();
+        let orig_video = "\"video.cfg\"\r\n{\r\n\t\"Version\"\t\t\"20\"\r\n\t\"VendorID\"\t\t\"4098\"\r\n\t\"setting.r_citadel_upscaling\"\t\t\"4\"\r\n\t\"setting.mem_level\"\t\t\"1\"\r\n}\r\n";
+        let orig_machine = "\"config\"\n{\n\t\"convars\"\n\t{\n\t\t\"fps_max\"\t\t\"400\"\n\t\t\"rate\"\t\t\"196608\"\n\t}\n}\n";
+        fs::write(userdata_cfg.join("video.txt"), orig_video).unwrap();
+        fs::write(userdata_cfg.join("machine_convars.vcfg"), orig_machine).unwrap();
+
+        let steam_roots = vec![steam_root.clone()];
+        let lib = create_deadlock_profile_in(&data_dir, &root, "Main", true, Vec::<String>::new())
+            .unwrap();
+        let id = lib.active_profile_id.unwrap();
+
+        // Install a mod so citadel/addons + Mod/Write pins are active.
+        let vpk = write_vpk_v2(&BTreeMap::from([(
+            "models/hero.vmdl_c".to_string(),
+            b"H".to_vec(),
+        )]));
+        install_deadlock_mod_bytes_in(
+            &data_dir,
+            &root,
+            &id,
+            "hero_mod.vpk",
+            &vpk,
+            DeadlockModSource::Local {
+                file_name: "hero_mod.vpk".into(),
+            },
+            Vec::<String>::new(),
+        )
+        .unwrap();
+
+        // Write lock blocks perf writes while Deadlock runs.
+        let running_err = set_deadlock_perf_config_in(
+            &data_dir,
+            &root,
+            &id,
+            DeadlockPerfConfig {
+                preset: DeadlockPerfPreset::CompetitivePlus,
+                ..Default::default()
+            },
+            &steam_roots,
+            ["project8.exe"],
+        )
+        .unwrap_err();
+        assert!(running_err.message().contains("Deadlock"));
+
+        // Apply CompetitivePlus + FOV override.
+        let detail = set_deadlock_perf_config_in(
+            &data_dir,
+            &root,
+            &id,
+            DeadlockPerfConfig {
+                preset: DeadlockPerfPreset::CompetitivePlus,
+                overrides: DeadlockPerfOverrides {
+                    aspect_ratio: Some(2.15),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            &steam_roots,
+            Vec::<String>::new(),
+        )
+        .unwrap();
+        assert!(detail.performance_status.video_file_found);
+        assert!(detail.performance_status.machine_convars_found);
+        assert_eq!(
+            detail.performance_status.dead_video_keys,
+            vec!["setting.mem_level"]
+        );
+
+        // gameinfo.gi has BOTH citadel/addons and performance ConVars while SceneSystem stays untouched.
+        let live_gi = fs::read_to_string(citadel.join("gameinfo.gi")).unwrap();
+        assert!(has_addons_search_path(&live_gi));
+        assert!(live_gi.contains("CSMCascadeResolution\t2048"));
+        let gi_vals = scan_kv(&live_gi)
+            .unwrap()
+            .values_of(&["GameInfo", "ConVars"]);
+        assert_eq!(gi_vals.get("cloth_update"), Some(&vec!["false".into()]));
+        assert_eq!(gi_vals.get("r_aspectratio"), Some(&vec!["2.15".into()]));
+
+        // Clean dead video.txt keys.
+        let cleanup = clean_deadlock_video_dead_keys_in(
+            &data_dir,
+            &root,
+            &id,
+            &steam_roots,
+            Vec::<String>::new(),
+        )
+        .unwrap();
+        assert_eq!(cleanup.removed_keys, vec!["setting.mem_level"]);
+        assert!(cleanup.detail.performance_status.dead_video_keys.is_empty());
+
+        // Safe community config import extracts overrides and skips blocked/PGI sections.
+        let imported_gi = concat!(
+            "\"GameInfo\"\n{\n",
+            "\tSceneSystem { CSMCascadeResolution 512 }\n",
+            "\tConVars {\n",
+            "\t\t\"r_shadows\" \"0\"\n",
+            "\t\t\"citadel_death_ragdoll_duration\" \"2\"\n",
+            "\t}\n",
+            "}\n",
+        );
+        let review = inspect_deadlock_config_import_for_profile_in(
+            &data_dir,
+            &root,
+            &id,
+            "community.gi",
+            imported_gi,
+        )
+        .unwrap();
+        assert!(!review.pgi_section_warnings.is_empty());
+        assert_eq!(review.blocked_convars, vec!["r_shadows"]);
+        assert_eq!(review.overrides_patch.ragdoll_duration, Some(2));
+
+        let after_import = apply_deadlock_config_import_in(
+            &data_dir,
+            &root,
+            &id,
+            review.overrides_patch,
+            review.extra_convars,
+            &steam_roots,
+            Vec::<String>::new(),
+        )
+        .unwrap();
+        assert_eq!(after_import.performance.overrides.ragdoll_duration, Some(2));
+        let gi_after_import = fs::read_to_string(citadel.join("gameinfo.gi")).unwrap();
+        assert!(has_addons_search_path(&gi_after_import));
+        assert!(gi_after_import.contains("CSMCascadeResolution\t2048"));
+
+        // Revert to Stock -> gameinfo.gi keeps addons (since mod is enabled) and drops perf ConVars.
+        set_deadlock_perf_config_in(
+            &data_dir,
+            &root,
+            &id,
+            DeadlockPerfConfig::default(),
+            &steam_roots,
+            Vec::<String>::new(),
+        )
+        .unwrap();
+        let gi_stock = fs::read_to_string(citadel.join("gameinfo.gi")).unwrap();
+        assert!(has_addons_search_path(&gi_stock));
+        assert!(!gi_stock.contains("cloth_update"));
+        assert!(!gi_stock.contains("r_aspectratio"));
+
+        // video.txt reverted upscaling back to 4 while keeping VendorID and without resurrecting dead mem_level.
+        let video_after_stock = fs::read_to_string(userdata_cfg.join("video.txt")).unwrap();
+        assert!(!video_after_stock.contains("setting.mem_level"));
+        assert!(video_after_stock.contains("\"VendorID\"\t\t\"4098\""));
+        assert!(video_after_stock.contains("\"setting.r_citadel_upscaling\"\t\t\"4\""));
+
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn file_backed_mod_staging_cleans_up_temp_files_and_projects_via_streaming_copy() {
+        let dir = crate::test_temp_dir();
+        let data_dir = dir.join("data");
+        let root = setup_deadlock_fixture(&dir, "6900", false);
+        let citadel = root.join("game/citadel");
+
+        let captured = capture_deadlock_profile_in(&data_dir, &root, &[], "Stream").unwrap();
+        let profile_id = captured.active_profile_id.unwrap();
+
+        let vpk_a = write_vpk_v2(&BTreeMap::from([(
+            "models/stream_a.vmdl_c".to_string(),
+            b"AAAA".to_vec(),
+        )]));
+        let vpk_b = write_vpk_v2(&BTreeMap::from([(
+            "models/stream_b.vmdl_c".to_string(),
+            b"BBBB".to_vec(),
+        )]));
+
+        // Bare downloaded VPK staged through DeadlockDownloadScratch.
+        let scratch = create_deadlock_download_scratch_in(&data_dir).unwrap();
+        let dl_path = scratch.path().to_path_buf();
+        fs::write(&dl_path, &vpk_a).unwrap();
+        let bare = inspect_deadlock_mod_download_in(
+            &data_dir,
+            scratch,
+            "stream_a.vpk",
+            Some("Stream Mod A"),
+            None,
+        )
+        .unwrap();
+        assert_eq!(bare.len(), 1);
+        assert!(dl_path.exists());
+        install_deadlock_staged_vpks_in(
+            &data_dir,
+            &root,
+            &profile_id,
+            &bare,
+            &[bare[0].entry.archive_path.clone()],
+            DeadlockModSource::Local {
+                file_name: "stream_a.vpk".into(),
+            },
+            Vec::<String>::new(),
+        )
+        .unwrap();
+        drop(bare);
+        assert!(
+            !dl_path.exists(),
+            "download scratch should clean up on drop"
+        );
+        assert_eq!(
+            fs::read(citadel.join("addons/pak01_dir.vpk")).unwrap(),
+            vpk_a
+        );
+
+        // Multi-VPK ZIP archive imported from a user file deletes staging files when dropped.
+        let mut zip_buf = std::io::Cursor::new(Vec::new());
+        {
+            let mut zw = zip::ZipWriter::new(&mut zip_buf);
+            zw.start_file("VariantA/mod.vpk", SimpleFileOptions::default())
+                .unwrap();
+            zw.write_all(&vpk_a).unwrap();
+            zw.start_file("VariantB/mod.vpk", SimpleFileOptions::default())
+                .unwrap();
+            zw.write_all(&vpk_b).unwrap();
+            zw.finish().unwrap();
+        }
+        let local_zip = dir.join("local_pack.zip");
+        fs::write(&local_zip, zip_buf.into_inner()).unwrap();
+        let staged =
+            inspect_deadlock_mod_file_in(&data_dir, &local_zip, "local_pack.zip", None, None)
+                .unwrap();
+        assert_eq!(staged.len(), 2);
+        let stage_file_path = match &staged[1].payload {
+            DeadlockStagedSource::File { path, .. } => path.clone(),
+            DeadlockStagedSource::Bytes(_) => panic!("expected file-backed staged mod"),
+        };
+        assert!(stage_file_path.exists());
+        install_deadlock_staged_vpks_in(
+            &data_dir,
+            &root,
+            &profile_id,
+            &staged,
+            &[staged[1].entry.archive_path.clone()],
+            DeadlockModSource::Local {
+                file_name: "local_pack.zip".into(),
+            },
+            Vec::<String>::new(),
+        )
+        .unwrap();
+        drop(staged);
+        assert!(
+            !stage_file_path.exists(),
+            "extracted staging folder should clean up on drop"
+        );
+        assert_eq!(
+            fs::read(citadel.join("addons/pak02_dir.vpk")).unwrap(),
+            vpk_b
+        );
+
+        // Stale staging folders from a prior crashed session are swept on startup.
+        let orphan = deadlock_staging_dir(&data_dir).join("stage-orphan");
+        fs::create_dir_all(&orphan).unwrap();
+        fs::write(orphan.join("0.bin"), b"stale").unwrap();
+        cleanup_stale_deadlock_staging_in(&data_dir);
+        assert!(!orphan.exists());
+
+        // Recapturing live addons copies and hashes from disk via inspect_vpk_file.
+        let recaptured = capture_deadlock_profile_in(&data_dir, &root, &[], "Recaptured").unwrap();
+        let recaptured_id = recaptured.active_profile_id.unwrap();
+        let recaptured_detail =
+            load_deadlock_profile_detail_in(&data_dir, &root, &recaptured_id).unwrap();
+        assert_eq!(recaptured_detail.mods.len(), 2);
 
         fs::remove_dir_all(dir).unwrap();
     }

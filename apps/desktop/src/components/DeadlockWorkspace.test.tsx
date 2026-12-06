@@ -53,6 +53,7 @@ describe("DeadlockWorkspace", () => {
           onDismissError={() => {}}
           gameSwitcher={<div />}
           appSettingsOpen={false}
+          initialTab="mods"
           initialModsTask="setup"
           onLaunch={() => {}}
           onChangeInstall={() => {}}
@@ -481,5 +482,70 @@ describe("DeadlockWorkspace", () => {
       box.querySelector<HTMLButtonElement>('[data-testid="deadlock-app-settings"]')?.click();
     });
     expect(openAppSettings).toHaveBeenCalledOnce();
+  });
+
+  it("handles Performance preset selection, FOV overlay, cleanup, and import flow", async () => {
+    const api = createPreviewApi("deadlock-performance");
+    const savePerfSpy = vi.spyOn(api, "setDeadlockPerfConfig");
+    const cleanSpy = vi.spyOn(api, "cleanDeadlockVideoDeadKeys");
+    const applyImportSpy = vi.spyOn(api, "applyDeadlockConfigImport");
+
+    await act(async () =>
+      root.render(
+        <DeadlockWorkspace
+          api={api}
+          install={SAMPLE_INSTALL}
+          running={false}
+          busy={false}
+          error={null}
+          onDismissError={() => {}}
+          gameSwitcher={<div />}
+          appSettingsOpen={false}
+          initialTab="performance"
+          onLaunch={() => {}}
+          onChangeInstall={() => {}}
+          onOpenAppSettings={() => {}}
+          onCloseAppSettings={() => {}}
+        />,
+      ),
+    );
+    await flushUi();
+
+    expect(box.querySelector('[data-testid="deadlock-settings-performance"]')).not.toBeNull();
+
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-fov-wide"]')?.click();
+    });
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-perf-apply"]')?.click();
+    });
+    await flushUi();
+    expect(savePerfSpy).toHaveBeenCalledOnce();
+
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>("#deadlock-perf-view-tools")?.click();
+    });
+    expect(box.querySelector('[data-testid="deadlock-dead-keys-status"]')?.textContent).toContain(
+      "3 ignored",
+    );
+
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-clean-dead-video"]')?.click();
+    });
+    await flushUi();
+    expect(cleanSpy).toHaveBeenCalledOnce();
+    expect(box.querySelector('[data-testid="deadlock-dead-keys-status"]')?.textContent).toContain(
+      "No dead",
+    );
+
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-import-config"]')?.click();
+    });
+    await flushUi();
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('[data-testid="deadlock-import-confirm"]')?.click();
+    });
+    await flushUi();
+    expect(applyImportSpy).toHaveBeenCalledOnce();
   });
 });

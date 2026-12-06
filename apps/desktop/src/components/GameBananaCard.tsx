@@ -1,9 +1,9 @@
 import { ArrowClockwise, ArrowSquareOut, Check, Image } from "@phosphor-icons/react";
 import { useState } from "react";
-import type { GameBananaMod } from "../lib/bridge";
+import type { GameBananaInstallProgress, GameBananaMod } from "../lib/bridge";
 import type { GameId } from "../lib/game";
 import { gameBananaSoundSlot } from "../lib/gamebanana-browser-ui";
-import { GAMEBANANA_MAP_NOTE, GAMEBANANA_MAPS_CATEGORY } from "../lib/mods-ui";
+import { formatModBytes, GAMEBANANA_MAP_NOTE, GAMEBANANA_MAPS_CATEGORY } from "../lib/mods-ui";
 import { Spinner } from "./ui/Spinner";
 
 export type GameBananaInstallState =
@@ -27,6 +27,7 @@ export function GameBananaCard({
   locked,
   running,
   installState,
+  installProgress,
   failureReason,
   onView,
   onInstall,
@@ -40,6 +41,7 @@ export function GameBananaCard({
   locked: boolean;
   running: boolean;
   installState: GameBananaInstallState;
+  installProgress?: GameBananaInstallProgress;
   /** Why the last install failed, kept on the card after the notice fades. */
   failureReason?: string;
   onView: () => void;
@@ -61,10 +63,25 @@ export function GameBananaCard({
   const soundSlot = game === "deadlock" ? null : gameBananaSoundSlot(mod);
   // A HUD listing installs as the profile's one HUD, not as a custom pack.
   const hud = game === "deadlock" ? false : mod.route === "hud";
+  const percent =
+    installProgress?.stage === "downloading" &&
+    installProgress.totalBytes !== null &&
+    installProgress.totalBytes > 0
+      ? Math.min(
+          100,
+          Math.round((installProgress.downloadedBytes / installProgress.totalBytes) * 100),
+        )
+      : null;
   const installLabel = installing
     ? soundSlot
       ? "Preparing…"
-      : "Installing…"
+      : installProgress?.stage === "downloading"
+        ? percent !== null && percent > 0
+          ? `Downloading ${percent}%`
+          : "Downloading…"
+        : installProgress?.stage === "extracting"
+          ? "Extracting…"
+          : "Installing…"
     : loading
       ? "Loading files…"
       : failed
@@ -121,8 +138,36 @@ export function GameBananaCard({
           >
             <Spinner size={22} />
             <span className="t-row">
-              {installing ? (soundSlot ? "Preparing sounds" : "Installing") : "Loading files"}
+              {installing
+                ? installProgress?.stage === "downloading"
+                  ? "Downloading"
+                  : installProgress?.stage === "extracting"
+                    ? "Extracting"
+                    : soundSlot
+                      ? "Preparing sounds"
+                      : "Installing"
+                : "Loading files"}
             </span>
+            {installing && installProgress?.stage === "downloading" ? (
+              installProgress.totalBytes !== null && installProgress.totalBytes > 0 ? (
+                <>
+                  <span className="t-meta tnum">
+                    {formatModBytes(installProgress.downloadedBytes)} /{" "}
+                    {formatModBytes(installProgress.totalBytes)}
+                  </span>
+                  <div className="h-1 w-32 overflow-hidden rounded-full bg-edge">
+                    <div
+                      className="h-full bg-brand transition-[width] duration-150"
+                      style={{ width: `${percent ?? 0}%` }}
+                    />
+                  </div>
+                </>
+              ) : installProgress.downloadedBytes > 0 ? (
+                <span className="t-meta tnum">
+                  {formatModBytes(installProgress.downloadedBytes)}
+                </span>
+              ) : null
+            ) : null}
           </div>
         ) : null}
       </div>

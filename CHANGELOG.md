@@ -8,10 +8,13 @@ User-facing changes only. The release workflow publishes the matching
 ### Added
 
 - Game switcher for Team Fortress 2 and Deadlock, with Deadlock install detection, write lock while Deadlock runs, Launch Deadlock, and a per-game accent colour and dot backdrop.
-- Deadlock profiles: switch setups, manage `pak01_dir.vpk`–`pak99_dir.vpk` addons with slot priority and file-overlap detection, browse and install single or multiple files from Deadlock GameBanana listings (and reopen `Files…` on installed cards or pick specific `.vpk` entries inside multi-mod archives), manage `gameinfo.gi` search paths with `PGIVersion` checks, edit Steam launch options (`1422450`), inspect live `.vcfg`/`video.txt` and `citadel_*.cfg` files read-only, and edit and lint user `.cfg` files.
+- Deadlock profiles: switch setups, manage `pak01_dir.vpk`–`pak99_dir.vpk` addons with slot priority and file-overlap detection, browse and install single or multiple files up to 4 GB from Deadlock GameBanana listings or local files (reopening `Files…` on installed cards or picking specific `.vpk` entries inside multi-mod archives), manage `gameinfo.gi` search paths with `PGIVersion` checks, edit Steam launch options (`1422450`), inspect live `.vcfg`/`video.txt` and `citadel_*.cfg` files read-only, and edit and lint user `.cfg` files.
+- Deadlock Performance pane: four-tab visual configurator (`Overview`, `Visuals`, `Engine & pacing`, `Import & cleanup`) with `Stock`, `Competitive`, and `Competitive+` presets, zooming Field of View preview, inline before/after previews (including Rem cloth simulation), safe in-place patching for `video.txt`, `machine_convars.vcfg`, and match-safe `gameinfo.gi` `ConVars` alongside installed mods, dead `video.txt` line cleanup, and community config import review.
+- Mods: GameBanana installs now display live download size, percentage, and `Downloading` / `Extracting` / `Installing` status on the mod card while an install is running.
 
 ### Fixed
 
+- Linux: downloads and GameBanana catalog requests no longer fail with libcurl error 43 when the desktop process opens more than 1024 file descriptors.
 - Linux on Hyprland no longer shows a duplicate GTK titlebar beneath the compositor's window bar.
 - Crosshair and Sounds: when another pack replaces the same files, Show in Mods now opens Custom
   packs with that pack marked, instead of only opening Mods.

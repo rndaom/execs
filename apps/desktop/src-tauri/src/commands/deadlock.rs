@@ -1,17 +1,20 @@
 //! Deadlock profile, `gameinfo.gi`, mod addon, launch-option, and cfg IPC commands.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use execs_core::mods::MAX_MOD_BYTES;
+use execs_core::deadlock::gameinfo::MAX_GAMEINFO_BYTES;
+use execs_core::hash::read_small_text_bounded;
+use execs_core::mods::DEADLOCK_MAX_MOD_BYTES;
 use execs_core::{
-    DeadlockArchiveVpkEntry, DeadlockCfgFile, DeadlockLaunchSyncStatus, DeadlockLibrary,
-    DeadlockModSource, DeadlockProfileDetail, DeadlockSetLaunchResult, DeadlockStagedVpk,
+    DeadlockArchiveVpkEntry, DeadlockCfgFile, DeadlockConfigImportReview, DeadlockLaunchSyncStatus,
+    DeadlockLibrary, DeadlockModSource, DeadlockPerfConfig, DeadlockPerfOverrides,
+    DeadlockProfileDetail, DeadlockSetLaunchResult, DeadlockStagedVpk, DeadlockVideoCleanupResult,
     ProfileError,
 };
 use serde::Serialize;
-use tauri::AppHandle;
+use tauri::{AppHandle, Emitter};
 use tauri_plugin_dialog::DialogExt;
 
 use super::shared::blocking;
@@ -35,7 +38,7 @@ struct StagedDeadlockArchive {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum DeadlockModInstallOutcome {
     Installed {
-        detail: DeadlockProfileDetail,
+        detail: Box<DeadlockProfileDetail>,
     },
     ChooseVpks {
         #[serde(rename = "stagingId")]
@@ -219,6 +222,7 @@ pub async fn reset_deadlock_profile_gameinfo_to_stock(
 
 #[tauri::command]
 pub async fn install_deadlock_gamebanana_mod(
+    app: AppHandle,
     gate: tauri::State<'_, WriteGate>,
     pending: tauri::State<'_, PendingDeadlockModInstall>,
     id: u64,
@@ -234,12 +238,53 @@ pub async fn install_deadlock_gamebanana_mod(
     })
     .await?;
 
-    let (profile, pick, bytes) = blocking(move || {
-        let profile =
-            gamebanana::submission_profile_for_game(gamebanana::DEADLOCK_GAME_ID, section, id)?;
-        let pick = gamebanana::download_file_in(section, id, file_id, FileUse::Pack)?;
-        let bytes = gamebanana::download_pick(&pick)?;
-        Ok((profile, pick, bytes))
+    let (profile, pick, scratch, downloaded_bytes, total_bytes) = blocking({
+        let app = app.clone();
+        move || {
+            let profile =
+                gamebanana::submission_profile_for_game(gamebanana::DEADLOCK_GAME_ID, section, id)?;
+            let pick = gamebanana::download_file_for_game(
+                gamebanana::DEADLOCK_GAME_ID,
+                section,
+                id,
+                file_id,
+                FileUse::Pack,
+            )?;
+            let scratch =
+                execs_core::create_deadlock_download_scratch().map_err(map_deadlock_err)?;
+            if let Some(size) = pick.size_bytes {
+                execs_core::disk_space::ensure_space(scratch.path(), size)
+                    .map_err(map_deadlock_err)?;
+            }
+            let emit = |stage, downloaded_bytes, total_bytes| {
+                let _ = app.emit(
+                    gamebanana::INSTALL_PROGRESS_EVENT,
+                    gamebanana::GameBananaInstallProgress {
+                        section: gamebanana::section_key(section),
+                        id,
+                        file_id,
+                        stage,
+                        downloaded_bytes,
+                        total_bytes,
+                    },
+                );
+            };
+            emit("downloading", 0, pick.size_bytes);
+            let mut last_downloaded = 0u64;
+            let mut last_total = pick.size_bytes;
+            gamebanana::download_pick_to_file_with_progress(
+                &pick,
+                scratch.path(),
+                DEADLOCK_MAX_MOD_BYTES,
+                |progress| {
+                    let total = progress.total.or(pick.size_bytes);
+                    last_downloaded = progress.downloaded;
+                    last_total = total;
+                    emit("downloading", progress.downloaded, total);
+                },
+            )?;
+            Ok((profile, pick, scratch, last_downloaded, last_total))
+        }
     })
     .await?;
 
@@ -247,11 +292,7 @@ pub async fn install_deadlock_gamebanana_mod(
     let pending_ref = pending.inner();
     let file_name = pick.file_name.clone();
     let display_name = profile.name.clone();
-    let section_name = match section {
-        GameBananaSection::Mod => "mod",
-        GameBananaSection::Sound => "sound",
-    }
-    .to_string();
+    let section_name = gamebanana::section_key(section).to_string();
     let source = DeadlockModSource::GameBanana {
         id,
         section: section_name,
@@ -262,24 +303,38 @@ pub async fn install_deadlock_gamebanana_mod(
         version: None,
     };
 
-    let staged = blocking(move || {
-        let root = confirmed_deadlock_root()?;
-        let profile_id = active_deadlock_profile_id(&root)?;
-        if root != started_root || profile_id != started_profile {
-            return Err(CommandError::new(
-                "ProfileChanged",
-                "The active Deadlock profile changed while that download was running. Try again.",
-            ));
+    let staged = blocking({
+        let app = app.clone();
+        move || {
+            let root = confirmed_deadlock_root()?;
+            let profile_id = active_deadlock_profile_id(&root)?;
+            if root != started_root || profile_id != started_profile {
+                return Err(CommandError::new(
+                    "ProfileChanged",
+                    "The active Deadlock profile changed while that download was running. Try again.",
+                ));
+            }
+            let _ = app.emit(
+                gamebanana::INSTALL_PROGRESS_EVENT,
+                gamebanana::GameBananaInstallProgress {
+                    section: gamebanana::section_key(section),
+                    id,
+                    file_id,
+                    stage: "extracting",
+                    downloaded_bytes: total_bytes.unwrap_or(downloaded_bytes),
+                    total_bytes,
+                },
+            );
+            let variant_label = (!pick.description.is_empty()).then_some(pick.description.as_str());
+            let entries = execs_core::inspect_deadlock_mod_download(
+                scratch,
+                &file_name,
+                Some(&profile.name),
+                variant_label,
+            )
+            .map_err(map_deadlock_err)?;
+            Ok((root, profile_id, file_name, entries))
         }
-        let variant_label = (!pick.description.is_empty()).then_some(pick.description.as_str());
-        let entries = execs_core::inspect_deadlock_mod_payload(
-            &file_name,
-            &bytes,
-            Some(&profile.name),
-            variant_label,
-        )
-        .map_err(map_deadlock_err)?;
-        Ok((root, profile_id, file_name, entries))
     })
     .await?;
 
@@ -288,6 +343,17 @@ pub async fn install_deadlock_gamebanana_mod(
         let title = entries[0].entry.title.clone();
         let selected_paths = vec![entries[0].entry.archive_path.clone()];
         let detail = blocking(move || {
+            let _ = app.emit(
+                gamebanana::INSTALL_PROGRESS_EVENT,
+                gamebanana::GameBananaInstallProgress {
+                    section: gamebanana::section_key(section),
+                    id,
+                    file_id,
+                    stage: "installing",
+                    downloaded_bytes: total_bytes.unwrap_or(downloaded_bytes),
+                    total_bytes,
+                },
+            );
             execs_core::install_deadlock_staged_vpks(
                 &root,
                 &profile_id,
@@ -299,7 +365,9 @@ pub async fn install_deadlock_gamebanana_mod(
         })
         .await?;
         execs_core::activity_log::record("done", &format!("Installed Deadlock mod {title}"));
-        return Ok(DeadlockModInstallOutcome::Installed { detail });
+        return Ok(DeadlockModInstallOutcome::Installed {
+            detail: Box::new(detail),
+        });
     }
 
     let public_entries: Vec<DeadlockArchiveVpkEntry> =
@@ -365,9 +433,12 @@ pub async fn import_deadlock_mod_dialog(
         }
         let meta =
             std::fs::metadata(&path).map_err(|err| CommandError::unknown(err.to_string()))?;
-        if meta.len() > MAX_MOD_BYTES {
+        if meta.len() > DEADLOCK_MAX_MOD_BYTES {
             return Err(CommandError::unknown(
-                execs_core::mods::oversized_mod_message(Some(meta.len())),
+                execs_core::mods::oversized_mod_message_for(
+                    execs_core::GameId::Deadlock,
+                    Some(meta.len()),
+                ),
             ));
         }
         let file_name = path
@@ -375,8 +446,7 @@ pub async fn import_deadlock_mod_dialog(
             .and_then(|n| n.to_str())
             .unwrap_or("mod.vpk")
             .to_string();
-        let bytes = std::fs::read(&path).map_err(|err| CommandError::unknown(err.to_string()))?;
-        let entries = execs_core::inspect_deadlock_mod_payload(&file_name, &bytes, None, None)
+        let entries = execs_core::inspect_deadlock_mod_file(&path, &file_name, None, None)
             .map_err(map_deadlock_err)?;
         Ok((root, profile_id, file_name, entries))
     })
@@ -400,7 +470,9 @@ pub async fn import_deadlock_mod_dialog(
         })
         .await?;
         execs_core::activity_log::record("done", &format!("Imported Deadlock mod {title}"));
-        return Ok(Some(DeadlockModInstallOutcome::Installed { detail }));
+        return Ok(Some(DeadlockModInstallOutcome::Installed {
+            detail: Box::new(detail),
+        }));
     }
 
     let public_entries: Vec<DeadlockArchiveVpkEntry> =
@@ -606,4 +678,114 @@ pub async fn delete_deadlock_cfg_file(
         execs_core::delete_deadlock_cfg_file(&root, &profile_id, &path).map_err(map_deadlock_err)
     })
     .await
+}
+
+#[tauri::command]
+pub async fn set_deadlock_perf_config(
+    gate: tauri::State<'_, WriteGate>,
+    config: DeadlockPerfConfig,
+) -> Result<DeadlockProfileDetail, CommandError> {
+    let _guard = gate.lock_for_write().await?;
+    let detail = blocking(move || {
+        let root = confirmed_deadlock_root()?;
+        let profile_id = active_deadlock_profile_id(&root)?;
+        execs_core::set_deadlock_perf_config(&root, &profile_id, config).map_err(map_deadlock_err)
+    })
+    .await?;
+    execs_core::activity_log::record("done", "Saved Deadlock performance config");
+    Ok(detail)
+}
+
+#[tauri::command]
+pub async fn clean_deadlock_video_dead_keys(
+    gate: tauri::State<'_, WriteGate>,
+) -> Result<DeadlockVideoCleanupResult, CommandError> {
+    let _guard = gate.lock_for_write().await?;
+    let result = blocking(|| {
+        let root = confirmed_deadlock_root()?;
+        let profile_id = active_deadlock_profile_id(&root)?;
+        execs_core::clean_deadlock_video_dead_keys(&root, &profile_id).map_err(map_deadlock_err)
+    })
+    .await?;
+    let count = result.removed_keys.len();
+    execs_core::activity_log::record(
+        "done",
+        &format!("Cleaned {count} dead line(s) from Deadlock video.txt"),
+    );
+    Ok(result)
+}
+
+#[tauri::command]
+pub async fn import_deadlock_config_dialog(
+    app: AppHandle,
+) -> Result<Option<DeadlockConfigImportReview>, CommandError> {
+    let (started_root, started_profile) = blocking(|| {
+        execs_core::refuse_if_deadlock_running()?;
+        let root = confirmed_deadlock_root()?;
+        let profile_id = active_deadlock_profile_id(&root)?;
+        Ok((root, profile_id))
+    })
+    .await?;
+
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("Import Deadlock config")
+            .add_filter("Deadlock configs", &["gi", "txt", "cfg", "vcfg"])
+            .blocking_pick_file()
+    })
+    .await
+    .map_err(|err| CommandError::unknown(err.to_string()))?;
+
+    let Some(picked) = picked else {
+        return Ok(None);
+    };
+    let path = picked
+        .into_path()
+        .map_err(|err| CommandError::unknown(err.to_string()))?;
+
+    blocking(move || {
+        let root = confirmed_deadlock_root()?;
+        let profile_id = active_deadlock_profile_id(&root)?;
+        if root != started_root || profile_id != started_profile {
+            return Err(CommandError::new(
+                "ProfileChanged",
+                "The active Deadlock profile changed while choosing that file. Try again.",
+            ));
+        }
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("config")
+            .to_string();
+        let text = read_small_text_bounded(&path, MAX_GAMEINFO_BYTES)
+            .map_err(|err| CommandError::unknown(err.to_string()))?;
+        execs_core::inspect_deadlock_config_import_for_profile(
+            &root,
+            &profile_id,
+            &file_name,
+            &text,
+        )
+        .map(Some)
+        .map_err(map_deadlock_err)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn apply_deadlock_config_import(
+    gate: tauri::State<'_, WriteGate>,
+    overrides: DeadlockPerfOverrides,
+    extra_convars: BTreeMap<String, String>,
+) -> Result<DeadlockProfileDetail, CommandError> {
+    let _guard = gate.lock_for_write().await?;
+    let detail = blocking(move || {
+        let root = confirmed_deadlock_root()?;
+        let profile_id = active_deadlock_profile_id(&root)?;
+        execs_core::apply_deadlock_config_import(&root, &profile_id, overrides, extra_convars)
+            .map_err(map_deadlock_err)
+    })
+    .await?;
+    execs_core::activity_log::record("done", "Applied imported Deadlock config overrides");
+    Ok(detail)
 }

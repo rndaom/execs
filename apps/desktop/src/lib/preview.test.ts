@@ -143,6 +143,7 @@ describe("preview query", () => {
       "deadlock-empty",
       "deadlock-one",
       "deadlock-ready",
+      "deadlock-performance",
       "deadlock-mods",
       "deadlock-browse",
       "deadlock-launch",
@@ -169,10 +170,13 @@ describe("preview query", () => {
     expect(previewDeadlockConfirmed("deadlock-one")).toBeNull();
     expect(previewDeadlockConfirmed("deadlock-missing")).toBeNull();
     expect(previewDeadlockConfirmed("deadlock-ready")?.clientVersion).toBe("6895");
+    expect(previewDeadlockConfirmed("deadlock-performance")?.clientVersion).toBe("6895");
     expect(previewDeadlockConfirmed("deadlock-mods")?.clientVersion).toBe("6895");
     expect(previewDeadlockConfirmed("deadlock-locked")?.path).toContain("Deadlock");
     expect(previewDeadlockLocked("deadlock-ready")).toBe(false);
     expect(previewDeadlockLocked("deadlock-locked")).toBe(true);
+    expect(previewDeadlockTab("deadlock-ready")).toBe("performance");
+    expect(previewDeadlockTab("deadlock-performance")).toBe("performance");
     expect(previewDeadlockTab("deadlock-browse")).toBe("mods");
     expect(previewDeadlockTab("deadlock-mods")).toBe("mods");
     expect(previewDeadlockTab("deadlock-files")).toBe("files");

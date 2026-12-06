@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 use std::ffi::OsString;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
@@ -33,6 +33,9 @@ const USER_AGENT: &str = concat!(
 /// pinning the UI's busy state forever.
 const DOWNLOAD_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
+/// Large file-streamed downloads (multi-gigabyte Deadlock mod archives) get a
+/// wider overall window while still timing out stalled transfers.
+const LARGE_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(1800);
 
 /// JSON APIs and small text documents. The HUD catalog fans ~200 of these out
 /// across 12 workers, so a slow one must give up quickly.
@@ -48,8 +51,57 @@ const DNS_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_REDIRECTS: usize = 10;
 
 const CHUNK: usize = 64 * 1024;
+/// Larger libcurl receive buffer cuts TLS/write callback overhead on multi-hundred-MB downloads.
+const DOWNLOAD_BUFFER_SIZE: usize = 256 * 1024;
+/// Throttle download progress callbacks so high-throughput transfers do not flood UI IPC.
+const PROGRESS_EMIT_INTERVAL: Duration = Duration::from_millis(120);
 
 pub const MIB: u64 = 1024 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DownloadProgress {
+    pub downloaded: u64,
+    pub total: Option<u64>,
+}
+
+struct ProgressReporter<'a> {
+    callback: &'a mut dyn FnMut(DownloadProgress),
+    last_emit: Option<Instant>,
+    last_bytes: u64,
+}
+
+impl<'a> ProgressReporter<'a> {
+    fn new(callback: &'a mut dyn FnMut(DownloadProgress)) -> Self {
+        Self {
+            callback,
+            last_emit: None,
+            last_bytes: 0,
+        }
+    }
+
+    fn report(&mut self, downloaded: u64, total: Option<u64>, force: bool) {
+        self.report_at(Instant::now(), downloaded, total, force);
+    }
+
+    fn report_at(&mut self, now: Instant, downloaded: u64, total: Option<u64>, force: bool) {
+        if !force
+            && self.last_emit.is_some()
+            && downloaded == self.last_bytes
+            && total.is_none_or(|t| downloaded < t)
+        {
+            return;
+        }
+        let finished = total.is_some_and(|t| downloaded >= t);
+        let elapsed = self
+            .last_emit
+            .is_none_or(|last| now.duration_since(last) >= PROGRESS_EMIT_INTERVAL);
+        if force || finished || elapsed {
+            self.last_emit = Some(now);
+            self.last_bytes = downloaded;
+            (self.callback)(DownloadProgress { downloaded, total });
+        }
+    }
+}
 
 /// Ceiling on a text or JSON document. The largest one the app reads is
 /// GitHub's recursive hud-db tree (a few hundred KB); a listing page or an
@@ -612,13 +664,22 @@ struct Response {
     body: Vec<u8>,
 }
 
+#[derive(Clone, Copy)]
+enum BodySink<'a> {
+    Memory,
+    File(&'a Path),
+}
+
 #[derive(Default)]
 struct TransferState {
     status: Option<u16>,
     location: Option<String>,
     content_length: Option<u64>,
     header_bytes: usize,
+    written: u64,
     body: Vec<u8>,
+    file_path: Option<PathBuf>,
+    file: Option<std::io::BufWriter<std::fs::File>>,
     abort_reason: Option<String>,
     redirect_abort: bool,
 }
@@ -727,12 +788,119 @@ fn parse_header(state: &mut TransferState, bytes: &[u8], max_bytes: u64) -> bool
     true
 }
 
+#[cfg(test)]
 fn transfer_one(
     client: &Client,
     url: &reqwest::Url,
     address: SocketAddr,
     deadline: Instant,
     max_bytes: u64,
+) -> Result<Response, TransferFailure> {
+    transfer_one_to(
+        client,
+        url,
+        address,
+        deadline,
+        max_bytes,
+        BodySink::Memory,
+        None,
+    )
+}
+
+fn write_transfer_chunk(state: &mut TransferState, chunk: &[u8], max_bytes: u64) -> bool {
+    if state
+        .status
+        .is_some_and(|status| (300..400).contains(&status))
+    {
+        state.redirect_abort = true;
+        return false;
+    }
+    if state.written.saturating_add(chunk.len() as u64) > max_bytes {
+        state.abort_reason = Some(too_large(max_bytes));
+        return false;
+    }
+    if let Some(path) = state.file_path.clone() {
+        if state.file.is_none() {
+            let file = match std::fs::File::create(&path) {
+                Ok(file) => file,
+                Err(err) => {
+                    let msg = err.to_string();
+                    state.abort_reason =
+                        Some(if execs_core::disk_space::is_disk_full_error(&msg) {
+                            execs_core::disk_space::disk_full_message(&msg)
+                        } else {
+                            format!("Could not write the downloaded file ({msg}).")
+                        });
+                    return false;
+                }
+            };
+            state.file = Some(std::io::BufWriter::with_capacity(CHUNK, file));
+        }
+        if let Some(writer) = state.file.as_mut() {
+            if let Err(err) = writer.write_all(chunk) {
+                let msg = err.to_string();
+                state.abort_reason = Some(if execs_core::disk_space::is_disk_full_error(&msg) {
+                    execs_core::disk_space::disk_full_message(&msg)
+                } else {
+                    format!("Could not write the downloaded file ({msg}).")
+                });
+                return false;
+            }
+        }
+    } else {
+        state.body.extend_from_slice(chunk);
+    }
+    state.written = state.written.saturating_add(chunk.len() as u64);
+    true
+}
+
+fn cleanup_transfer_file(state: &mut TransferState) {
+    state.file.take();
+    if let Some(path) = state.file_path.as_ref() {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+fn finish_transfer_file(
+    state: &mut TransferState,
+    status: reqwest::StatusCode,
+) -> Result<(), TransferFailure> {
+    let Some(path) = state.file_path.clone() else {
+        return Ok(());
+    };
+    if status.is_success() {
+        if let Some(mut writer) = state.file.take() {
+            if let Err(err) = writer.flush() {
+                let _ = std::fs::remove_file(&path);
+                let msg = err.to_string();
+                return Err(TransferFailure::fatal(
+                    if execs_core::disk_space::is_disk_full_error(&msg) {
+                        execs_core::disk_space::disk_full_message(&msg)
+                    } else {
+                        format!("Could not finish writing the downloaded file ({msg}).")
+                    },
+                ));
+            }
+        } else if let Err(err) = std::fs::File::create(&path) {
+            let _ = std::fs::remove_file(&path);
+            return Err(TransferFailure::fatal(format!(
+                "Could not create the downloaded file ({err})."
+            )));
+        }
+    } else {
+        cleanup_transfer_file(state);
+    }
+    Ok(())
+}
+
+fn transfer_one_to(
+    client: &Client,
+    url: &reqwest::Url,
+    address: SocketAddr,
+    deadline: Instant,
+    max_bytes: u64,
+    sink: BodySink<'_>,
+    mut progress: Option<&mut ProgressReporter<'_>>,
 ) -> Result<Response, TransferFailure> {
     let remaining = deadline.saturating_duration_since(Instant::now());
     if remaining.is_zero() {
@@ -750,6 +918,8 @@ fn transfer_one(
     easy.url(url.as_str()).map_err(curl_setup_error)?;
     easy.useragent(USER_AGENT).map_err(curl_setup_error)?;
     easy.follow_location(false).map_err(curl_setup_error)?;
+    easy.buffer_size(DOWNLOAD_BUFFER_SIZE)
+        .map_err(curl_setup_error)?;
     easy.connect_timeout(client.connect_timeout.min(remaining))
         .map_err(curl_setup_error)?;
     easy.timeout(remaining).map_err(curl_setup_error)?;
@@ -794,7 +964,17 @@ fn transfer_one(
         }
     }
 
-    let state = std::cell::RefCell::new(TransferState::default());
+    let file_path = match sink {
+        BodySink::Memory => None,
+        BodySink::File(path) => {
+            let _ = std::fs::remove_file(path);
+            Some(path.to_path_buf())
+        }
+    };
+    let state = std::cell::RefCell::new(TransferState {
+        file_path,
+        ..Default::default()
+    });
     let performed = {
         let mut transfer = easy.transfer();
         transfer
@@ -802,30 +982,33 @@ fn transfer_one(
             .map_err(curl_setup_error)?;
         transfer
             .write_function(|chunk| {
-                let mut state = state.borrow_mut();
-                if state
-                    .status
-                    .is_some_and(|status| (300..400).contains(&status))
-                {
-                    state.redirect_abort = true;
-                    return Ok(0);
+                let mut guard = state.borrow_mut();
+                if write_transfer_chunk(&mut guard, chunk, max_bytes) {
+                    let written = guard.written;
+                    let total = guard.content_length;
+                    drop(guard);
+                    if let Some(reporter) = progress.as_deref_mut() {
+                        reporter.report(written, total, false);
+                    }
+                    Ok(chunk.len())
+                } else {
+                    Ok(0)
                 }
-                if state.body.len() as u64 + chunk.len() as u64 > max_bytes {
-                    state.abort_reason = Some(too_large(max_bytes));
-                    return Ok(0);
-                }
-                state.body.extend_from_slice(chunk);
-                Ok(chunk.len())
             })
             .map_err(curl_setup_error)?;
         transfer.perform()
     };
-    let state = state.into_inner();
-    if let Some(reason) = state.abort_reason {
+    let mut state = state.into_inner();
+    if let Some(reason) = state.abort_reason.take() {
+        cleanup_transfer_file(&mut state);
         return Err(TransferFailure::fatal(reason));
     }
-    let proxy_code = easy.http_connectcode().map_err(curl_setup_error)?;
+    let proxy_code = easy.http_connectcode().map_err(|err| {
+        cleanup_transfer_file(&mut state);
+        curl_setup_error(err)
+    })?;
     if proxy_code != 0 && proxy_code != 200 {
+        cleanup_transfer_file(&mut state);
         let message = if proxy_code == 407 {
             "The configured proxy rejected its credentials (407).".to_string()
         } else {
@@ -835,14 +1018,32 @@ fn transfer_one(
     }
     if let Err(err) = performed {
         if !state.redirect_abort {
+            cleanup_transfer_file(&mut state);
             return Err(TransferFailure::from_perform(err));
         }
     }
-    let status_code = easy.response_code().map_err(curl_setup_error)?;
-    let status_code = u16::try_from(status_code)
-        .map_err(|_| TransferFailure::fatal("The download returned an invalid HTTP status."))?;
-    let status = reqwest::StatusCode::from_u16(status_code)
-        .map_err(|_| TransferFailure::fatal("The download returned an invalid HTTP status."))?;
+    let status_code = easy.response_code().map_err(|err| {
+        cleanup_transfer_file(&mut state);
+        curl_setup_error(err)
+    })?;
+    let status_code = u16::try_from(status_code).map_err(|_| {
+        cleanup_transfer_file(&mut state);
+        TransferFailure::fatal("The download returned an invalid HTTP status.")
+    })?;
+    let status = reqwest::StatusCode::from_u16(status_code).map_err(|_| {
+        cleanup_transfer_file(&mut state);
+        TransferFailure::fatal("The download returned an invalid HTTP status.")
+    })?;
+    finish_transfer_file(&mut state, status)?;
+    if status.is_success() {
+        if let Some(reporter) = progress {
+            reporter.report(
+                state.written,
+                state.content_length.or(Some(state.written)),
+                true,
+            );
+        }
+    }
     let response = Response {
         status,
         location: state.location,
@@ -897,16 +1098,38 @@ fn send_get(
     timeout: Option<Duration>,
     max_bytes: u64,
 ) -> Result<Response, String> {
-    send_get_unmapped(client, url, source, timeout, max_bytes)
-        .map_err(|message| transport_failure(url, source, message))
+    send_get_to(
+        client,
+        url,
+        source,
+        timeout,
+        max_bytes,
+        BodySink::Memory,
+        None,
+    )
 }
 
-fn send_get_unmapped(
+fn send_get_to(
     client: &Client,
     url: &str,
     source: RemoteSource,
     timeout: Option<Duration>,
     max_bytes: u64,
+    sink: BodySink<'_>,
+    progress: Option<&mut ProgressReporter<'_>>,
+) -> Result<Response, String> {
+    send_get_unmapped_to(client, url, source, timeout, max_bytes, sink, progress)
+        .map_err(|message| transport_failure(url, source, message))
+}
+
+fn send_get_unmapped_to(
+    client: &Client,
+    url: &str,
+    source: RemoteSource,
+    timeout: Option<Duration>,
+    max_bytes: u64,
+    sink: BodySink<'_>,
+    mut progress: Option<&mut ProgressReporter<'_>>,
 ) -> Result<Response, String> {
     let mut current = validate_url_for(url, source)?;
     let deadline = Instant::now() + timeout.unwrap_or(client.total_timeout);
@@ -928,7 +1151,15 @@ fn send_get_unmapped(
         let mut last_retryable = false;
         let mut response = None;
         for address in addresses {
-            match transfer_one(client, &current, address, deadline, max_bytes) {
+            match transfer_one_to(
+                client,
+                &current,
+                address,
+                deadline,
+                max_bytes,
+                sink,
+                progress.as_deref_mut(),
+            ) {
                 Ok(received) => {
                     response = Some(received);
                     break;
@@ -1051,10 +1282,18 @@ fn text_from_bytes(bytes: Vec<u8>) -> String {
 }
 
 fn too_large(max_bytes: u64) -> String {
-    format!(
-        "The download is larger than the {} MB this app will accept.",
-        max_bytes / MIB
-    )
+    const GIB: u64 = 1024 * MIB;
+    if max_bytes >= GIB && max_bytes.is_multiple_of(GIB) {
+        format!(
+            "The download is larger than the {} GB this app will accept.",
+            max_bytes / GIB
+        )
+    } else {
+        format!(
+            "The download is larger than the {} MB this app will accept.",
+            max_bytes / MIB
+        )
+    }
 }
 
 /// Copy a response body with a hard ceiling. Split out from `download_bytes`
@@ -1114,13 +1353,90 @@ pub fn download_bytes_or_status(
     url: &str,
     max_bytes: u64,
 ) -> Result<Result<Vec<u8>, reqwest::StatusCode>, String> {
+    download_bytes_or_status_inner(url, max_bytes, None)
+}
+
+pub fn download_bytes_or_status_with_progress(
+    url: &str,
+    max_bytes: u64,
+    on_progress: &mut dyn FnMut(DownloadProgress),
+) -> Result<Result<Vec<u8>, reqwest::StatusCode>, String> {
+    let mut reporter = ProgressReporter::new(on_progress);
+    download_bytes_or_status_inner(url, max_bytes, Some(&mut reporter))
+}
+
+fn download_bytes_or_status_inner(
+    url: &str,
+    max_bytes: u64,
+    progress: Option<&mut ProgressReporter<'_>>,
+) -> Result<Result<Vec<u8>, reqwest::StatusCode>, String> {
     let parsed = reqwest::Url::parse(url.trim())
         .map_err(|_| "The download URL is not valid.".to_string())?;
     let source = source_for_url(&parsed)
         .ok_or_else(|| "The download host is not on the app's allowlist.".to_string())?;
-    let response = send_get(&client()?, url, source, Some(DOWNLOAD_TIMEOUT), max_bytes)?;
+    let response = send_get_to(
+        &client()?,
+        url,
+        source,
+        Some(DOWNLOAD_TIMEOUT),
+        max_bytes,
+        BodySink::Memory,
+        progress,
+    )?;
     Ok(if response.status.is_success() {
         Ok(response.body)
+    } else {
+        Err(response.status)
+    })
+}
+
+/// Stream a download straight to `dest_path`, keeping the `Content-Length`
+/// and running-byte caps without buffering the body in RAM.
+#[allow(dead_code)]
+pub fn download_to_file_or_status(
+    url: &str,
+    dest_path: &Path,
+    max_bytes: u64,
+) -> Result<Result<(), reqwest::StatusCode>, String> {
+    download_to_file_or_status_inner(url, dest_path, max_bytes, None)
+}
+
+pub fn download_to_file_or_status_with_progress(
+    url: &str,
+    dest_path: &Path,
+    max_bytes: u64,
+    on_progress: &mut dyn FnMut(DownloadProgress),
+) -> Result<Result<(), reqwest::StatusCode>, String> {
+    let mut reporter = ProgressReporter::new(on_progress);
+    download_to_file_or_status_inner(url, dest_path, max_bytes, Some(&mut reporter))
+}
+
+fn download_to_file_or_status_inner(
+    url: &str,
+    dest_path: &Path,
+    max_bytes: u64,
+    progress: Option<&mut ProgressReporter<'_>>,
+) -> Result<Result<(), reqwest::StatusCode>, String> {
+    let parsed = reqwest::Url::parse(url.trim())
+        .map_err(|_| "The download URL is not valid.".to_string())?;
+    let source = source_for_url(&parsed)
+        .ok_or_else(|| "The download host is not on the app's allowlist.".to_string())?;
+    let timeout = if max_bytes > 512 * MIB {
+        LARGE_DOWNLOAD_TIMEOUT
+    } else {
+        DOWNLOAD_TIMEOUT
+    };
+    let response = send_get_to(
+        &client()?,
+        url,
+        source,
+        Some(timeout),
+        max_bytes,
+        BodySink::File(dest_path),
+        progress,
+    )?;
+    Ok(if response.status.is_success() {
+        Ok(())
     } else {
         Err(response.status)
     })
@@ -2128,5 +2444,196 @@ mod tests {
         unlink_dir(&linked_cache);
         std::fs::remove_dir_all(root).unwrap();
         std::fs::remove_dir_all(victim).unwrap();
+    }
+
+    #[test]
+    fn streaming_file_sink_writes_flushes_and_enforces_byte_caps() {
+        let dir = temp_dir("file-sink");
+        let dest = dir.join("payload.bin");
+
+        // 200 OK writes chunks cleanly to disk without filling state.body.
+        let mut ok_state = TransferState {
+            file_path: Some(dest.clone()),
+            ..Default::default()
+        };
+        assert!(parse_header(&mut ok_state, b"HTTP/1.1 200 OK\r\n", 1024));
+        assert!(parse_header(&mut ok_state, b"Content-Length: 10\r\n", 1024));
+        assert!(write_transfer_chunk(&mut ok_state, b"hello ", 1024));
+        assert!(write_transfer_chunk(&mut ok_state, b"disk", 1024));
+        assert!(ok_state.body.is_empty());
+        finish_transfer_file(&mut ok_state, reqwest::StatusCode::OK).unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"hello disk");
+
+        // Redirects abort without opening or creating the file.
+        let redir_dest = dir.join("redirect.bin");
+        let mut redir_state = TransferState {
+            file_path: Some(redir_dest.clone()),
+            ..Default::default()
+        };
+        assert!(parse_header(
+            &mut redir_state,
+            b"HTTP/1.1 302 Found\r\n",
+            1024
+        ));
+        assert!(parse_header(
+            &mut redir_state,
+            b"Location: https://filecache31.gamebanana.com/mods/x.rar\r\n",
+            1024
+        ));
+        assert!(!write_transfer_chunk(&mut redir_state, b"ignored", 1024));
+        assert!(redir_state.redirect_abort);
+        assert!(!redir_dest.exists());
+
+        // Streamed overrun past max_bytes deletes any partial file and formats GB limits.
+        let big_limit = 4 * 1024 * MIB;
+        let over_dest = dir.join("oversize.bin");
+        let mut over_state = TransferState {
+            file_path: Some(over_dest.clone()),
+            ..Default::default()
+        };
+        assert!(parse_header(&mut over_state, b"HTTP/1.1 200 OK\r\n", 10));
+        assert!(write_transfer_chunk(&mut over_state, b"123456", 10));
+        assert!(!write_transfer_chunk(&mut over_state, b"78901", 10));
+        assert!(over_state
+            .abort_reason
+            .as_deref()
+            .unwrap()
+            .contains("larger than"));
+        cleanup_transfer_file(&mut over_state);
+        assert!(!over_dest.exists());
+
+        assert!(too_large(512 * MIB).contains("512 MB"));
+        assert!(too_large(big_limit).contains("4 GB"));
+        let mut header_check = TransferState::default();
+        assert!(!parse_header(
+            &mut header_check,
+            format!("Content-Length: {}\r\n", big_limit + 1).as_bytes(),
+            big_limit
+        ));
+        assert!(header_check.abort_reason.unwrap().contains("4 GB"));
+
+        // Non-2xx status removes any partial file instead of leaving error HTML.
+        let err_dest = dir.join("not-found.bin");
+        let mut err_state = TransferState {
+            file_path: Some(err_dest.clone()),
+            status: Some(404),
+            ..Default::default()
+        };
+        assert!(write_transfer_chunk(
+            &mut err_state,
+            b"<html>404</html>",
+            1024
+        ));
+        finish_transfer_file(&mut err_state, reqwest::StatusCode::NOT_FOUND).unwrap();
+        assert!(!err_dest.exists());
+
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn curl_transfer_succeeds_with_socket_fd_above_fd_setsize() {
+        // Occupy >= 1024 file descriptors so every libcurl socket and wakeup
+        // pipe sits above FD_SETSIZE. Without HAVE_POLL, libcurl fails in
+        // curl_multi_poll with error 43 (CURLE_BAD_FUNCTION_ARGUMENT).
+        let mut filler_fds = Vec::with_capacity(1050);
+        for _ in 0..1050 {
+            match std::fs::File::open("/dev/null") {
+                Ok(file) => filler_fds.push(file),
+                Err(err) if err.raw_os_error() == Some(24) => {
+                    // EMFILE: container/runner soft RLIMIT_NOFILE is capped at <= 1024.
+                    return;
+                }
+                Err(err) => {
+                    panic!("open /dev/null above FD_SETSIZE for curl poll regression test: {err}");
+                }
+            }
+        }
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let proxy = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                let mut chunk = [0u8; 256];
+                let count = stream.read(&mut chunk).unwrap();
+                assert!(count > 0 && request.len() < 4096);
+                request.extend_from_slice(&chunk[..count]);
+            }
+            stream
+                .write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
+                .unwrap();
+            String::from_utf8(request).unwrap()
+        });
+
+        let client = Client {
+            connect_timeout: Duration::from_secs(2),
+            total_timeout: Duration::from_secs(3),
+            idle: Arc::new(Mutex::new(Vec::new())),
+            fixture: Some(FixtureTransport {
+                addresses: vec!["1.1.1.1:443".parse().unwrap()],
+                addresses_by_host: HashMap::new(),
+                proxy: Some(format!("http://tester:pass@127.0.0.1:{port}")),
+                no_proxy: Some(String::new()),
+                ca_path: None,
+            }),
+        };
+        let err = send_get(
+            &client,
+            "https://api.github.com/repos/o/r",
+            RemoteSource::GitHubApi,
+            None,
+            1024,
+        )
+        .unwrap_err();
+        let request = proxy.join().unwrap();
+        drop(filler_fds);
+
+        assert!(
+            request.starts_with("CONNECT 1.1.1.1:443 HTTP/1.1\r\n"),
+            "{request}"
+        );
+        assert_eq!(err, "The configured proxy refused the connection (502).");
+    }
+
+    #[test]
+    fn progress_reporter_throttles_intermediate_chunks_and_flushes_completion() {
+        let mut events = Vec::new();
+        let mut callback = |progress: DownloadProgress| events.push(progress);
+        let mut reporter = ProgressReporter::new(&mut callback);
+        let start = Instant::now();
+
+        reporter.report_at(start, 64, Some(500), false);
+        reporter.report_at(start + Duration::from_millis(20), 128, Some(500), false);
+        reporter.report_at(start + Duration::from_millis(80), 256, Some(500), false);
+        reporter.report_at(start + Duration::from_millis(130), 320, Some(500), false);
+        reporter.report_at(start + Duration::from_millis(140), 500, Some(500), false);
+        reporter.report_at(start + Duration::from_millis(145), 500, Some(500), true);
+
+        assert_eq!(
+            events,
+            vec![
+                DownloadProgress {
+                    downloaded: 64,
+                    total: Some(500),
+                },
+                DownloadProgress {
+                    downloaded: 320,
+                    total: Some(500),
+                },
+                DownloadProgress {
+                    downloaded: 500,
+                    total: Some(500),
+                },
+                DownloadProgress {
+                    downloaded: 500,
+                    total: Some(500),
+                },
+            ]
+        );
     }
 }

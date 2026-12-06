@@ -334,9 +334,9 @@ export function AppSettingsPane({
         <SettingsSection id="app-credits" title="Credits">
           <div className="space-y-3">
             <p className="t-meta">
-              Built with the TF2 community: mastercomfig, hud-db, TF2HUD.Editor, casual-pre-loader
-              and GameBanana. Previously built viewmodel packs used CompVMInstaller; previously
-              installed Venom Crosshairs, TF2Hitsounds and comfig.app sounds remain credited.
+              {game === "deadlock"
+                ? "Built with the Deadlock modding community and GameBanana."
+                : "Built with the TF2 community: mastercomfig, hud-db, TF2HUD.Editor, casual-pre-loader and GameBanana. Previously built viewmodel packs used CompVMInstaller; previously installed Venom Crosshairs, TF2Hitsounds and comfig.app sounds remain credited."}
             </p>
             <p className="t-meta">
               Inter by Rasmus Andersson. Icons by Phosphor. execs is a fan project and is not
@@ -356,6 +356,7 @@ export function AppSettingsPane({
           <SettingsSection id="app-uninstall" title="Uninstall">
             <UninstallSection
               api={api}
+              game={game}
               blockedReason={!ready ? "Wait for execs to finish starting." : uninstallBlockedReason}
               onUninstall={onUninstall}
             />
@@ -363,7 +364,8 @@ export function AppSettingsPane({
         ) : null}
       </div>
       <p className="t-meta mt-6">
-        Not affiliated with Valve. Team Fortress and Steam are trademarks of Valve Corporation.
+        Not affiliated with Valve. {game === "deadlock" ? "Deadlock" : "Team Fortress"} and Steam
+        are trademarks of Valve Corporation.
       </p>
     </div>
   );

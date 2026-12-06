@@ -14,7 +14,9 @@
 //! or in documentation if license is not available, and in source code comments
 //! of resulting package.
 
-use std::io::Write;
+use std::fs::{self, File, OpenOptions};
+use std::io::{Cursor, Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use unrar_ng_sys as ffi;
@@ -119,11 +121,24 @@ fn dictionary(bytes: u64) -> Result<(), ProfileError> {
     Ok(())
 }
 
-fn preflight(bytes: &[u8], limits: ArchiveLimits) -> Result<Vec<Member>, ProfileError> {
-    let members = if bytes.starts_with(MAGIC5) {
-        headers5(bytes, limits)?
-    } else if bytes.starts_with(MAGIC4) {
-        headers4(bytes, limits)?
+fn preflight_reader<R: Read + Seek>(
+    reader: &mut R,
+    file_len: u64,
+    limits: ArchiveLimits,
+) -> Result<Vec<Member>, ProfileError> {
+    reader.seek(SeekFrom::Start(0)).map_err(|_| invalid())?;
+    let magic_len = usize::try_from(file_len.min(MAGIC5.len() as u64)).unwrap_or(MAGIC5.len());
+    if magic_len < MAGIC4.len() {
+        return Err(invalid());
+    }
+    let mut magic = [0u8; 8];
+    reader
+        .read_exact(&mut magic[..magic_len])
+        .map_err(|_| invalid())?;
+    let members = if magic[..magic_len].starts_with(MAGIC5) {
+        headers5_reader(reader, file_len, limits)?
+    } else if magic[..magic_len].starts_with(MAGIC4) {
+        headers4_reader(reader, file_len, limits)?
     } else {
         return Err(invalid());
     };
@@ -151,14 +166,32 @@ fn preflight(bytes: &[u8], limits: ArchiveLimits) -> Result<Vec<Member>, Profile
     Ok(members)
 }
 
-fn headers4(bytes: &[u8], limits: ArchiveLimits) -> Result<Vec<Member>, ProfileError> {
-    let mut at = MAGIC4.len();
+#[cfg(test)]
+fn preflight(bytes: &[u8], limits: ArchiveLimits) -> Result<Vec<Member>, ProfileError> {
+    let mut cursor = Cursor::new(bytes);
+    preflight_reader(&mut cursor, bytes.len() as u64, limits)
+}
+
+fn headers4_reader<R: Read + Seek>(
+    reader: &mut R,
+    file_len: u64,
+    limits: ArchiveLimits,
+) -> Result<Vec<Member>, ProfileError> {
+    let mut at = MAGIC4.len() as u64;
     let mut metadata = 0usize;
     let mut members = Vec::new();
     let mut main = false;
-    while at < bytes.len() {
+    while at < file_len {
+        reader.seek(SeekFrom::Start(at)).map_err(|_| invalid())?;
+        if file_len - at < 7 {
+            return Err(invalid());
+        }
+        let mut prefix_bytes = [0u8; 7];
+        reader
+            .read_exact(&mut prefix_bytes)
+            .map_err(|_| invalid())?;
         let mut prefix = Parser {
-            bytes: &bytes[at..],
+            bytes: &prefix_bytes,
             at: 0,
         };
         let crc = prefix.u16()?;
@@ -168,17 +201,24 @@ fn headers4(bytes: &[u8], limits: ArchiveLimits) -> Result<Vec<Member>, ProfileE
         if size < 7 {
             return Err(invalid());
         }
-        let end = at.checked_add(size).ok_or_else(invalid)?;
-        let header = bytes.get(at..end).ok_or_else(invalid)?;
-        if crc32fast::hash(&header[2..]) as u16 != crc {
+        let end = at.checked_add(size as u64).ok_or_else(invalid)?;
+        if end > file_len {
             return Err(invalid());
         }
         metadata = metadata.checked_add(size).ok_or_else(invalid)?;
         if metadata > MAX_METADATA {
             return Err(unsupported("has too much header metadata"));
         }
+        let mut header = vec![0u8; size];
+        header[..7].copy_from_slice(&prefix_bytes);
+        if size > 7 {
+            reader.read_exact(&mut header[7..]).map_err(|_| invalid())?;
+        }
+        if crc32fast::hash(&header[2..]) as u16 != crc {
+            return Err(invalid());
+        }
         let mut p = Parser {
-            bytes: header,
+            bytes: &header,
             at: 7,
         };
         let mut packed = if flags & 0x8000 != 0 {
@@ -267,7 +307,7 @@ fn headers4(bytes: &[u8], limits: ArchiveLimits) -> Result<Vec<Member>, ProfileE
                 if flags & 1 != 0 {
                     return Err(unsupported("is split across multiple volumes"));
                 }
-                if end != bytes.len() {
+                if end != file_len {
                     return Err(invalid());
                 }
                 break;
@@ -277,10 +317,8 @@ fn headers4(bytes: &[u8], limits: ArchiveLimits) -> Result<Vec<Member>, ProfileE
         if members.len() > limits.max_entries {
             return Err(limits.too_many());
         }
-        at = end
-            .checked_add(usize::try_from(packed).map_err(|_| invalid())?)
-            .ok_or_else(invalid)?;
-        if at > bytes.len() {
+        at = end.checked_add(packed).ok_or_else(invalid)?;
+        if at > file_len {
             return Err(invalid());
         }
     }
@@ -290,15 +328,28 @@ fn headers4(bytes: &[u8], limits: ArchiveLimits) -> Result<Vec<Member>, ProfileE
     Ok(members)
 }
 
-fn headers5(bytes: &[u8], limits: ArchiveLimits) -> Result<Vec<Member>, ProfileError> {
-    let mut at = MAGIC5.len();
+fn headers5_reader<R: Read + Seek>(
+    reader: &mut R,
+    file_len: u64,
+    limits: ArchiveLimits,
+) -> Result<Vec<Member>, ProfileError> {
+    let mut at = MAGIC5.len() as u64;
     let mut metadata = 0usize;
     let mut members = Vec::new();
     let mut main = false;
     let mut ended = false;
-    while at < bytes.len() {
+    while at < file_len {
+        reader.seek(SeekFrom::Start(at)).map_err(|_| invalid())?;
+        let head_len = usize::try_from((file_len - at).min(11)).unwrap_or(11);
+        if head_len < 5 {
+            return Err(invalid());
+        }
+        let mut head_buf = [0u8; 11];
+        reader
+            .read_exact(&mut head_buf[..head_len])
+            .map_err(|_| invalid())?;
         let mut prefix = Parser {
-            bytes: &bytes[at..],
+            bytes: &head_buf[..head_len],
             at: 0,
         };
         let crc = prefix.u32()?;
@@ -306,20 +357,23 @@ fn headers5(bytes: &[u8], limits: ArchiveLimits) -> Result<Vec<Member>, ProfileE
         if size > 2 * 1024 * 1024 || prefix.at > 7 {
             return Err(invalid());
         }
-        let end = at
-            .checked_add(prefix.at)
-            .and_then(|v| v.checked_add(size))
-            .ok_or_else(invalid)?;
-        let header = bytes.get(at..end).ok_or_else(invalid)?;
-        if crc32fast::hash(&header[4..]) != crc {
+        let header_len = prefix.at.checked_add(size).ok_or_else(invalid)?;
+        let end = at.checked_add(header_len as u64).ok_or_else(invalid)?;
+        if end > file_len {
             return Err(invalid());
         }
-        metadata = metadata.checked_add(header.len()).ok_or_else(invalid)?;
+        metadata = metadata.checked_add(header_len).ok_or_else(invalid)?;
         if metadata > MAX_METADATA {
             return Err(unsupported("has too much header metadata"));
         }
+        let mut header = vec![0u8; header_len];
+        reader.seek(SeekFrom::Start(at)).map_err(|_| invalid())?;
+        reader.read_exact(&mut header).map_err(|_| invalid())?;
+        if crc32fast::hash(&header[4..]) != crc {
+            return Err(invalid());
+        }
         let mut p = Parser {
-            bytes: header,
+            bytes: &header,
             at: prefix.at,
         };
         let kind = p.vint()?;
@@ -408,7 +462,7 @@ fn headers5(bytes: &[u8], limits: ArchiveLimits) -> Result<Vec<Member>, ProfileE
                 if p.vint()? & 1 != 0 {
                     return Err(unsupported("is split across multiple volumes"));
                 }
-                if end != bytes.len() || packed != 0 {
+                if end != file_len || packed != 0 {
                     return Err(invalid());
                 }
                 ended = true;
@@ -440,10 +494,8 @@ fn headers5(bytes: &[u8], limits: ArchiveLimits) -> Result<Vec<Member>, ProfileE
         if members.len() > limits.max_entries {
             return Err(limits.too_many());
         }
-        at = end
-            .checked_add(usize::try_from(packed).map_err(|_| invalid())?)
-            .ok_or_else(invalid)?;
-        if at > bytes.len() {
+        at = end.checked_add(packed).ok_or_else(invalid)?;
+        if at > file_len {
             return Err(invalid());
         }
     }
@@ -453,12 +505,26 @@ fn headers5(bytes: &[u8], limits: ArchiveLimits) -> Result<Vec<Member>, ProfileE
     Ok(members)
 }
 
+enum OutputSink {
+    Memory(Vec<u8>),
+    File(Option<std::io::BufWriter<File>>),
+}
+
 struct Output {
-    bytes: Vec<u8>,
+    sink: OutputSink,
     remaining: u64,
     total: u64,
     failed: bool,
     keep: bool,
+    io_error: Option<String>,
+}
+
+fn map_rar_write_error(msg: &str) -> ProfileError {
+    if crate::disk_space::is_disk_full_error(msg) {
+        ProfileError::Io(crate::disk_space::disk_full_message(msg))
+    } else {
+        ProfileError::Io(format!("Could not extract archive entry ({msg})."))
+    }
 }
 
 extern "C" fn callback(
@@ -484,12 +550,27 @@ extern "C" fn callback(
             output.failed = true;
             return -1;
         };
-        if output.bytes.try_reserve(count).is_err() {
-            output.failed = true;
-            return -1;
-        }
         let bytes = unsafe { std::slice::from_raw_parts(data as *const u8, count) };
-        output.bytes.extend_from_slice(bytes);
+        match &mut output.sink {
+            OutputSink::Memory(buf) => {
+                if buf.try_reserve(count).is_err() {
+                    output.failed = true;
+                    return -1;
+                }
+                buf.extend_from_slice(bytes);
+            }
+            OutputSink::File(Some(writer)) => {
+                if let Err(err) = writer.write_all(bytes) {
+                    output.failed = true;
+                    output.io_error = Some(err.to_string());
+                    return -1;
+                }
+            }
+            OutputSink::File(None) => {
+                output.failed = true;
+                return -1;
+            }
+        }
     }
     output.remaining -= count;
     output.total -= count;
@@ -519,41 +600,152 @@ fn native_name(header: &ffi::HeaderDataEx) -> Result<String, ProfileError> {
     Ok(text.replace('\\', "/"))
 }
 
-pub(super) fn extract(
-    bytes: &[u8],
+trait RarTarget {
+    fn prepare_member(&mut self, rel: &str, output: &mut Output) -> Result<bool, ProfileError>;
+    fn finish_member(
+        &mut self,
+        rel: &str,
+        output: &mut Output,
+        succeeded: bool,
+    ) -> Result<(), ProfileError>;
+}
+
+struct MemoryTarget {
+    result: Vec<(String, Vec<u8>)>,
+}
+
+impl RarTarget for MemoryTarget {
+    fn prepare_member(&mut self, _rel: &str, output: &mut Output) -> Result<bool, ProfileError> {
+        if let OutputSink::Memory(buf) = &mut output.sink {
+            buf.clear();
+        }
+        Ok(true)
+    }
+
+    fn finish_member(
+        &mut self,
+        rel: &str,
+        output: &mut Output,
+        succeeded: bool,
+    ) -> Result<(), ProfileError> {
+        if !succeeded {
+            return Ok(());
+        }
+        if let OutputSink::Memory(buf) = &mut output.sink {
+            self.result.push((rel.to_string(), std::mem::take(buf)));
+        }
+        Ok(())
+    }
+}
+
+struct FileTarget<'a> {
+    out_dir: &'a Path,
+    keep_member: &'a dyn Fn(&str) -> bool,
+    next_idx: usize,
+    active_path: Option<PathBuf>,
+    result: Vec<(String, PathBuf)>,
+}
+
+impl<'a> FileTarget<'a> {
+    fn clear_active_file(&mut self, output: &mut Output) {
+        if let OutputSink::File(writer) = &mut output.sink {
+            writer.take();
+        }
+        if let Some(dest) = self.active_path.take() {
+            let _ = fs::remove_file(dest);
+        }
+    }
+}
+
+impl Drop for FileTarget<'_> {
+    fn drop(&mut self) {
+        if let Some(dest) = self.active_path.take() {
+            let _ = fs::remove_file(dest);
+        }
+    }
+}
+
+impl RarTarget for FileTarget<'_> {
+    fn prepare_member(&mut self, rel: &str, output: &mut Output) -> Result<bool, ProfileError> {
+        if let OutputSink::File(writer) = &mut output.sink {
+            writer.take();
+        }
+        if !(self.keep_member)(rel) {
+            return Ok(false);
+        }
+        let dest = self.out_dir.join(format!("{}.bin", self.next_idx));
+        self.next_idx += 1;
+        let file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&dest)
+            .map_err(|err| map_rar_write_error(&err.to_string()))?;
+        output.sink = OutputSink::File(Some(std::io::BufWriter::with_capacity(64 * 1024, file)));
+        self.active_path = Some(dest);
+        Ok(true)
+    }
+
+    fn finish_member(
+        &mut self,
+        rel: &str,
+        output: &mut Output,
+        succeeded: bool,
+    ) -> Result<(), ProfileError> {
+        let writer = match &mut output.sink {
+            OutputSink::File(slot) => slot.take(),
+            OutputSink::Memory(_) => None,
+        };
+        let Some(dest) = self.active_path.take() else {
+            return Ok(());
+        };
+        if !succeeded {
+            drop(writer);
+            let _ = fs::remove_file(dest);
+            return Ok(());
+        }
+        if let Some(mut writer) = writer {
+            if let Err(err) = writer.flush() {
+                drop(writer);
+                let _ = fs::remove_file(dest);
+                return Err(map_rar_write_error(&err.to_string()));
+            }
+        }
+        self.result.push((rel.to_string(), dest));
+        Ok(())
+    }
+}
+
+fn decode_rar_file(
+    archive_path: &Path,
+    members: &[Member],
     limits: ArchiveLimits,
-) -> Result<Vec<(String, Vec<u8>)>, ProfileError> {
-    let members = preflight(bytes, limits)?;
+    sink: OutputSink,
+    target: &mut impl RarTarget,
+) -> Result<(), ProfileError> {
     let _guard = DECODER
         .lock()
         .map_err(|_| unsupported("could not acquire the decoder"))?;
-    let scratch = tempfile::tempdir().map_err(|e| ProfileError::Io(e.to_string()))?;
-    let path = scratch.path().join("input.rar");
-    let mut input = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-        .map_err(|e| ProfileError::Io(e.to_string()))?;
-    input
-        .write_all(bytes)
-        .map_err(|e| ProfileError::Io(e.to_string()))?;
-    drop(input);
     #[cfg(windows)]
     let path_native: Vec<u16> = {
         use std::os::windows::ffi::OsStrExt;
-        path.as_os_str().encode_wide().chain(Some(0)).collect()
+        archive_path
+            .as_os_str()
+            .encode_wide()
+            .chain(Some(0))
+            .collect()
     };
     #[cfg(not(windows))]
     let path_native = {
         use std::os::unix::ffi::OsStrExt;
-        std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(|_| invalid())?
+        std::ffi::CString::new(archive_path.as_os_str().as_bytes()).map_err(|_| invalid())?
     };
     let mut output = Output {
-        bytes: Vec::new(),
+        sink,
         remaining: 0,
         total: limits.max_total_bytes,
         failed: false,
         keep: false,
+        io_error: None,
     };
     let mut open = ffi::OpenArchiveDataEx::new(path_native.as_ptr(), ffi::RAR_OM_EXTRACT);
     open.callback = Some(callback);
@@ -571,8 +763,7 @@ pub(super) fn extract(
     {
         return Err(unsupported("is damaged, encrypted or split across volumes"));
     }
-    let mut result = Vec::new();
-    for member in &members {
+    for member in members {
         let mut header = ffi::HeaderDataEx::default();
         if unsafe { ffi::RARReadHeaderEx(handle.0, &raw mut header) } != 0 {
             return Err(invalid());
@@ -597,29 +788,163 @@ pub(super) fn extract(
         } else {
             keep_entry(&member.name)?
         };
-        output.bytes.clear();
+        let keep_this = if let Some(rel) = kept.as_deref() {
+            target.prepare_member(rel, &mut output)?
+        } else {
+            false
+        };
         output.remaining = member.size;
-        output.keep = kept.is_some();
+        output.keep = keep_this;
+        output.io_error = None;
         // TEST sends bytes to our callback and verifies checksums; it never
         // creates member files. TEST junk too, preserving solid history while
         // accounting for every decompressed byte (SKIP suppresses callbacks).
         let code = unsafe {
             ffi::RARProcessFile(handle.0, ffi::RAR_TEST, std::ptr::null(), std::ptr::null())
         };
-        if code != 0 || output.failed || output.remaining != 0 {
+        let ok = code == 0 && !output.failed && output.remaining == 0;
+        if let Some(rel) = kept.as_deref() {
+            target.finish_member(rel, &mut output, ok)?;
+        }
+        if !ok {
+            if let Some(err) = output.io_error.take() {
+                return Err(map_rar_write_error(&err));
+            }
             return Err(unsupported(
                 "is damaged or exceeds its declared output size",
             ));
-        }
-        if let Some(rel) = kept {
-            result.push((rel, std::mem::take(&mut output.bytes)));
         }
     }
     let mut header = ffi::HeaderDataEx::default();
     if unsafe { ffi::RARReadHeaderEx(handle.0, &raw mut header) } != ffi::ERAR_END_ARCHIVE {
         return Err(invalid());
     }
-    Ok(result)
+    Ok(())
+}
+
+fn copy_exact_private(src: &mut File, dest: &Path, expected_len: u64) -> Result<(), ProfileError> {
+    src.seek(SeekFrom::Start(0))
+        .map_err(|e| ProfileError::Io(e.to_string()))?;
+    let mut output = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(dest)
+        .map_err(|e| map_rar_write_error(&e.to_string()))?;
+    let mut buf = [0u8; 64 * 1024];
+    let mut copied = 0u64;
+    while copied < expected_len {
+        let limit =
+            usize::try_from((expected_len - copied).min(buf.len() as u64)).unwrap_or(buf.len());
+        let n = src
+            .read(&mut buf[..limit])
+            .map_err(|e| ProfileError::Io(e.to_string()))?;
+        if n == 0 {
+            return Err(ProfileError::Io(
+                "Archive file changed while it was being read.".into(),
+            ));
+        }
+        output
+            .write_all(&buf[..n])
+            .map_err(|e| map_rar_write_error(&e.to_string()))?;
+        copied += n as u64;
+    }
+    let mut extra = [0u8; 1];
+    if src
+        .read(&mut extra)
+        .map_err(|e| ProfileError::Io(e.to_string()))?
+        != 0
+    {
+        return Err(ProfileError::Io(
+            "Archive file changed while it was being read.".into(),
+        ));
+    }
+    output
+        .flush()
+        .map_err(|e| map_rar_write_error(&e.to_string()))
+}
+
+pub(super) fn extract(
+    bytes: &[u8],
+    limits: ArchiveLimits,
+) -> Result<Vec<(String, Vec<u8>)>, ProfileError> {
+    let mut cursor = Cursor::new(bytes);
+    let members = preflight_reader(&mut cursor, bytes.len() as u64, limits)?;
+    let scratch = tempfile::tempdir().map_err(|e| ProfileError::Io(e.to_string()))?;
+    let path = scratch.path().join("input.rar");
+    let mut input = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .map_err(|e| ProfileError::Io(e.to_string()))?;
+    input
+        .write_all(bytes)
+        .map_err(|e| ProfileError::Io(e.to_string()))?;
+    drop(input);
+    let mut target = MemoryTarget { result: Vec::new() };
+    decode_rar_file(
+        &path,
+        &members,
+        limits,
+        OutputSink::Memory(Vec::new()),
+        &mut target,
+    )?;
+    Ok(std::mem::take(&mut target.result))
+}
+
+pub(super) fn extract_file_filtered(
+    path: &Path,
+    mut open_file: File,
+    file_len: u64,
+    limits: ArchiveLimits,
+    source_is_private: bool,
+    out_dir: &Path,
+    keep_member: &dyn Fn(&str) -> bool,
+) -> Result<Vec<(String, PathBuf)>, ProfileError> {
+    let mut _private_scratch = None;
+    let (decode_path, members) = if source_is_private {
+        let members = preflight_reader(&mut open_file, file_len, limits)?;
+        drop(open_file);
+        (path.to_path_buf(), members)
+    } else {
+        let scratch = tempfile::tempdir_in(out_dir).map_err(|e| ProfileError::Io(e.to_string()))?;
+        let private_path = scratch.path().join("input.rar");
+        copy_exact_private(&mut open_file, &private_path, file_len)?;
+        drop(open_file);
+        let mut private_file =
+            File::open(&private_path).map_err(|e| ProfileError::Io(e.to_string()))?;
+        let members = preflight_reader(&mut private_file, file_len, limits)?;
+        _private_scratch = Some(scratch);
+        (private_path, members)
+    };
+    let mut target = FileTarget {
+        out_dir,
+        keep_member,
+        next_idx: 0,
+        active_path: None,
+        result: Vec::new(),
+    };
+    if let Err(err) = decode_rar_file(
+        &decode_path,
+        &members,
+        limits,
+        OutputSink::File(None),
+        &mut target,
+    ) {
+        let mut dummy = Output {
+            sink: OutputSink::File(None),
+            remaining: 0,
+            total: 0,
+            failed: true,
+            keep: false,
+            io_error: None,
+        };
+        target.clear_active_file(&mut dummy);
+        for (_, extracted) in target.result.drain(..) {
+            let _ = fs::remove_file(extracted);
+        }
+        return Err(err);
+    }
+    Ok(std::mem::take(&mut target.result))
 }
 
 #[cfg(test)]
@@ -878,11 +1203,12 @@ mod tests {
         let data = [1u8; 4];
         for keep in [true, false] {
             let mut out = Output {
-                bytes: Vec::new(),
+                sink: OutputSink::Memory(Vec::new()),
                 remaining: 4,
                 total: 4,
                 failed: false,
                 keep,
+                io_error: None,
             };
             let user = (&mut out as *mut Output) as ffi::LPARAM;
             assert_eq!(
@@ -891,7 +1217,11 @@ mod tests {
             );
             assert_eq!(out.remaining, 0);
             assert_eq!(out.total, 0);
-            assert_eq!(out.bytes.len(), if keep { 4 } else { 0 });
+            let len = match &out.sink {
+                OutputSink::Memory(buf) => buf.len(),
+                OutputSink::File(_) => unreachable!(),
+            };
+            assert_eq!(len, if keep { 4 } else { 0 });
             assert_eq!(
                 callback(ffi::UCM_PROCESSDATA, user, data.as_ptr() as ffi::LPARAM, 1),
                 -1
@@ -899,18 +1229,22 @@ mod tests {
             assert!(out.failed);
         }
         let mut out = Output {
-            bytes: Vec::new(),
+            sink: OutputSink::Memory(Vec::new()),
             remaining: 4,
             total: 3,
             failed: false,
             keep: true,
+            io_error: None,
         };
         let user = (&mut out as *mut Output) as ffi::LPARAM;
         assert_eq!(
             callback(ffi::UCM_PROCESSDATA, user, data.as_ptr() as ffi::LPARAM, 4),
             -1
         );
-        assert!(out.bytes.is_empty());
+        match &out.sink {
+            OutputSink::Memory(buf) => assert!(buf.is_empty()),
+            OutputSink::File(_) => unreachable!(),
+        }
         for msg in [
             ffi::UCM_CHANGEVOLUME,
             ffi::UCM_NEEDPASSWORD,
@@ -919,6 +1253,52 @@ mod tests {
             5,
         ] {
             assert_eq!(callback(msg, user, 0, 0), -1);
+        }
+    }
+
+    #[test]
+    fn filtered_file_extraction_keeps_only_matching_rar_members_including_solid() {
+        for (name, bytes, source_is_private) in [
+            (
+                "RAR4 solid",
+                include_bytes!("../fixtures/rar/rar4-solid.rar").as_slice(),
+                false,
+            ),
+            (
+                "RAR5 solid",
+                include_bytes!("../fixtures/rar/rar5-solid.rar").as_slice(),
+                true,
+            ),
+        ] {
+            let expected = extract(bytes, limits()).unwrap();
+            assert!(expected.len() >= 2, "{name}");
+            let (wanted_rel, wanted_bytes) = expected.last().unwrap().clone();
+
+            let temp = tempfile::tempdir().unwrap();
+            let rar_path = temp.path().join("archive.rar");
+            std::fs::write(&rar_path, bytes).unwrap();
+            let open = File::open(&rar_path).unwrap();
+            let out_dir = temp.path().join("out");
+            std::fs::create_dir_all(&out_dir).unwrap();
+
+            let extracted = extract_file_filtered(
+                &rar_path,
+                open,
+                bytes.len() as u64,
+                limits(),
+                source_is_private,
+                &out_dir,
+                &|rel| rel == wanted_rel,
+            )
+            .unwrap_or_else(|e| panic!("{name}: {}", e.message()));
+
+            assert_eq!(extracted.len(), 1, "{name}");
+            assert_eq!(extracted[0].0, wanted_rel, "{name}");
+            assert_eq!(
+                std::fs::read(&extracted[0].1).unwrap(),
+                wanted_bytes,
+                "{name}"
+            );
         }
     }
 }

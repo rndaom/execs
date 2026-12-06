@@ -6,12 +6,21 @@ execs manages Deadlock profiles separately from Team Fortress 2, using `<data di
 
 Use the **Profile** menu next to the game switcher in the header to capture your current setup (`Save current as…`), start a blank profile (`New profile`), switch between profiles, rename them, or delete them.
 
+## Performance
+
+The **Performance** pane configures Deadlock presets and individual settings on the active profile while Deadlock is closed, alongside your installed mods, organized into four views — **Overview**, **Visuals**, **Engine & pacing**, and **Import & cleanup**:
+
+- **Overview:** Choose **Stock** (reverts execs-managed keys cleanly), **Competitive** (native clarity, Medium shadows to keep airborne hero drop-shadows, `fps_max 1000`, and Valve's `786432` network rate with zero `gameinfo.gi` edits), or **Competitive+** (adds verified match-safe `GameInfo/ConVars` tweaks). Below the presets, adjust `r_aspectratio` with **Stock**, **Wide**, **Ultra**, and **Max** quick buttons and a zooming Field of View preview.
+- **Visuals:** Tune `video.txt` sharpness, upscaling, shadows, lighting, and post-processing controls with inline expandable **Preview** comparisons.
+- **Engine & pacing:** Tune CPU ConVars (`cloth_update`, unchanged entity callbacks, Panorama HUD layer caching, ragdoll duration, health bar ticks) and `machine_convars.vcfg` frame-rate / latency / network settings.
+- **Import & cleanup:** Remove ignored dead `setting.*` lines from `video.txt` and safely extract overrides when importing a community `gameinfo.gi`, `video.txt`, or `.cfg`. execs edits existing files in place, preserves GPU/display keys and matchmaking-checked `gameinfo.gi` sections, and keeps `.orig` backups so later in-game menu changes survive.
+
 ## Mods and slot priority
 
 The **Mods** pane organizes everything under three views — **Browse**, **Installed mods**, and **Mod setup**:
 
-- **Browse:** Search and install Deadlock mods directly from GameBanana (`20948`). Select multiple uploaded files at once when a listing offers color variants, optional voice lines, or add-ons, and use **Files…** on an already-installed card to download additional files from the same page. If an archive holds multiple `.vpk` mods, execs lets you choose which ones to install.
-- **Installed mods:** Deadlock loads addon VPKs from `game/citadel/addons/pak01_dir.vpk` through `pak99_dir.vpk` and updates `mods.txt` to match enabled profile mods. Use **Import mod…** in the header for local `.vpk`, `.zip`, `.7z`, or `.rar` files. Lower slot numbers override higher slot numbers (`pak01` overrides `pak02`); when two enabled mods modify the same internal asset path, **Installed mods** reports the overlap with the winning and losing slot numbers. If an addon's `addoninfo.txt` declares a different `builtforclient` build number from your installed `steam.inf`, it is flagged as a build mismatch.
+- **Browse:** Search and install Deadlock mods up to 4 GB directly from GameBanana (`20948`). Select multiple uploaded files at once when a listing offers color variants, optional voice lines, or add-ons, and use **Files…** on an already-installed card to download additional files from the same page. If an archive holds multiple `.vpk` mods, execs lets you choose which ones to install.
+- **Installed mods:** Deadlock loads addon VPKs from `game/citadel/addons/pak01_dir.vpk` through `pak99_dir.vpk` and updates `mods.txt` to match enabled profile mods. Use **Import mod…** in the header for local `.vpk`, `.zip`, `.7z`, or `.rar` files up to 4 GB. Lower slot numbers override higher slot numbers (`pak01` overrides `pak02`); when two enabled mods modify the same internal asset path, **Installed mods** reports the overlap with the winning and losing slot numbers. If an addon's `addoninfo.txt` declares a different `builtforclient` build number from your installed `steam.inf`, it is flagged as a build mismatch.
 - **Mod setup (`gameinfo.gi`):** **Stock (managed)** tracks Deadlock's own `game/citadel/gameinfo.gi` and toggles only the `Game citadel/addons` entry under `SearchPaths` depending on whether your profile has enabled mods, snapshotting clean stock `gameinfo.gi` files per `PGIVersion`. **Custom (captured)** keeps a custom `gameinfo.gi`; if a Deadlock patch bumps `PGIVersion`, execs stops profile switches with custom `gameinfo.gi` until you either **Adopt live gameinfo.gi** or **Reset to stock + addons**. **Install** details (folder path, client build, write lock) also live here.
 
 ## User configs and game settings (Files)

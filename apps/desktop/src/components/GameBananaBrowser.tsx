@@ -5,6 +5,7 @@ import type { Api } from "../lib/api";
 import type {
   GameBananaDownloadVariant,
   GameBananaFileUse,
+  GameBananaInstallProgress,
   GameBananaMod,
   GameBananaSection,
   ModRecord,
@@ -22,7 +23,8 @@ import {
   gameBananaTotalLabel,
   gameBananaVariantFacts,
   gameBananaVariantOversized,
-  OVERSIZED_MOD_ROUTE,
+  modLimitLabelForGame,
+  oversizedModRoute,
 } from "../lib/gamebanana-browser-ui";
 import { hudIdFromName } from "../lib/hud-ui";
 import { foldCategories, isGameBananaInstalled, type ModInstallResult } from "../lib/mods-ui";
@@ -108,6 +110,7 @@ export function GameBananaBrowser({
     key: string;
     state: GameBananaInstallState;
     reason?: string;
+    progress?: GameBananaInstallProgress;
   } | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const [chooser, setChooser] = useState<{
@@ -130,11 +133,10 @@ export function GameBananaBrowser({
     setInstall({ key, state: "loading" });
     setAnnouncement(`Loading files for ${mod.name}.`);
     try {
-      const variants = await api.gameBananaDownloadVariants(
-        mod.id,
-        mod.section,
-        fileUseOf(mod, game),
-      );
+      const variants =
+        game === "tf2"
+          ? await api.gameBananaDownloadVariants(mod.id, mod.section, fileUseOf(mod, game))
+          : await api.gameBananaDownloadVariants(mod.id, mod.section, fileUseOf(mod, game), game);
       if (token !== choiceToken.current) return;
       const installedSet = installedFileIds?.get(key);
       let initialSelected: number[];
@@ -231,6 +233,34 @@ export function GameBananaBrowser({
     setChooser(null);
     setInstall(null);
   }, [active]);
+
+  useEffect(() => {
+    if (!api.onGameBananaInstallProgress) return;
+    let cancelled = false;
+    let stop: (() => void) | null = null;
+    api
+      .onGameBananaInstallProgress((progress) => {
+        if (cancelled) return;
+        const progressKey = `${progress.section}:${progress.id}`;
+        setInstall((current) =>
+          current && current.state === "installing" && current.key === progressKey
+            ? { ...current, progress }
+            : current,
+        );
+      })
+      .then((unlisten) => {
+        if (cancelled) {
+          unlisten();
+          return;
+        }
+        stop = unlisten;
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      stop?.();
+    };
+  }, [api]);
 
   // Only paging moves focus. Search, sort, category and mature filters leave the
   // user's current control alone so typing is never interrupted.
@@ -500,6 +530,7 @@ export function GameBananaBrowser({
               locked={locked || install?.state === "installing"}
               running={running}
               installState={install?.key === listingKey(mod) ? install.state : "idle"}
+              installProgress={install?.key === listingKey(mod) ? install.progress : undefined}
               failureReason={install?.key === listingKey(mod) ? install.reason : undefined}
               onView={() => void openExternal(mod.url)}
               onInstall={() => void prepareInstall(mod)}
@@ -549,14 +580,14 @@ export function GameBananaBrowser({
               instructions, then use {chooser.mod.route === "hud" ? "Import HUD" : "Import mod"}.
             </Alert>
           ) : null}
-          {chooser.mod.route === "hud" && installedHud ? (
+          {game !== "deadlock" && chooser.mod.route === "hud" && installedHud ? (
             <Alert tone="info" testId="mods-gb-hud-replace-notice" className="mt-4 py-2">
               This replaces {installedHud.name}, your current HUD.
             </Alert>
           ) : null}
-          {chooser.variants.some(gameBananaVariantOversized) ? (
+          {chooser.variants.some((variant) => gameBananaVariantOversized(variant, game)) ? (
             <Alert tone="info" testId="mods-gb-oversized-notice" className="mt-4 py-2">
-              execs installs mods up to 512 MB. {OVERSIZED_MOD_ROUTE}
+              execs installs mods up to {modLimitLabelForGame(game)}. {oversizedModRoute(game)}
             </Alert>
           ) : null}
           {game === "deadlock" ? (
@@ -586,7 +617,9 @@ export function GameBananaBrowser({
                     }
                     meta={
                       <span className="flex flex-wrap items-center gap-2">
-                        <span className="t-meta">{gameBananaVariantFacts(variant)}</span>
+                        <span className="t-meta">
+                          {gameBananaVariantFacts(variant, undefined, game)}
+                        </span>
                         {isInstalled ? <span className="badge">Installed</span> : null}
                       </span>
                     }
@@ -629,7 +662,11 @@ export function GameBananaBrowser({
                         </span>
                       ) : undefined
                     }
-                    meta={<span className="t-meta">{gameBananaVariantFacts(variant)}</span>}
+                    meta={
+                      <span className="t-meta">
+                        {gameBananaVariantFacts(variant, undefined, game)}
+                      </span>
+                    }
                     onSelect={() =>
                       setChooser((current) =>
                         current ? { ...current, selectedIds: [variant.id] } : current,
