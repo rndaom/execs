@@ -19,6 +19,7 @@ import {
   type DeadlockHitsoundConfig,
   type DeadlockHitsoundSlot,
   type DeadlockHitsoundSource,
+  type DeadlockHpBarConfig,
   type DeadlockInstall,
   type DeadlockLibrary,
   type DeadlockModConflict,
@@ -53,6 +54,7 @@ import {
 } from "./bridge";
 import { PREVIEW_COMFIG_STATE } from "./comfig-ui";
 import { previewCrosshairRecord } from "./crosshair-ui";
+import { cloneHpBarConfig, stockHpBarConfig } from "./deadlock-hpbars-ui";
 import {
   buildPreviewHitsoundWav,
   buildPreviewHitsoundWaveform,
@@ -419,6 +421,7 @@ export function createPreviewApi(state: PreviewState): Api {
     cfgFiles: DeadlockCfgFile[];
     performance: DeadlockPerfConfig;
     hitsounds: DeadlockHitsoundConfig;
+    hpBars: DeadlockHpBarConfig;
     deadVideoKeys: string[];
   }[] = [
     {
@@ -552,6 +555,7 @@ export function createPreviewApi(state: PreviewState): Api {
         overrides: {},
       },
       hitsounds: emptyHitsoundConfig(),
+      hpBars: stockHpBarConfig(),
       deadVideoKeys: [
         "setting.mem_level",
         "setting.r_citadel_motion_blur",
@@ -585,6 +589,7 @@ export function createPreviewApi(state: PreviewState): Api {
         overrides: {},
       },
       hitsounds: emptyHitsoundConfig(),
+      hpBars: stockHpBarConfig(),
       deadVideoKeys: [],
     },
   ];
@@ -712,6 +717,7 @@ export function createPreviewApi(state: PreviewState): Api {
       },
       performanceStatus,
       hitsounds: cloneHitsoundConfig(profile.hitsounds),
+      hpBars: cloneHpBarConfig(profile.hpBars),
     };
   }
 
@@ -1063,6 +1069,7 @@ export function createPreviewApi(state: PreviewState): Api {
               }
             : { preset: "stock", overrides: {} },
           hitsounds: active ? cloneHitsoundConfig(active.hitsounds) : emptyHitsoundConfig(),
+          hpBars: active ? cloneHpBarConfig(active.hpBars) : stockHpBarConfig(),
           deadVideoKeys: active ? [...active.deadVideoKeys] : [],
         },
       ];
@@ -1091,6 +1098,7 @@ export function createPreviewApi(state: PreviewState): Api {
           cfgFiles: [],
           performance: { preset: "stock", overrides: {} },
           hitsounds: emptyHitsoundConfig(),
+          hpBars: stockHpBarConfig(),
           deadVideoKeys: [],
         },
       ];
@@ -1284,6 +1292,9 @@ export function createPreviewApi(state: PreviewState): Api {
         } else if (modId === "execs-perf-low-detail-map") {
           profile.performance.mods.lowDetailMap = false;
         }
+      }
+      if (modId === "execs-deadlock-hpbars") {
+        profile.hpBars = stockHpBarConfig();
       }
       profile.addonsEnabled = profile.mods.some((m) => m.enabled);
       return recomputeDeadlockProfile(profile, install.clientVersion);
@@ -1618,6 +1629,44 @@ export function createPreviewApi(state: PreviewState): Api {
       } else if (existingIdx >= 0) {
         profile.mods = profile.mods.filter((m) => m.id !== modId);
       }
+      profile.updatedAt = Date.now();
+      return recomputeDeadlockProfile(profile, deadlockConfirmed?.clientVersion);
+    },
+    async setDeadlockHpBarsConfig(config: DeadlockHpBarConfig) {
+      refuseIfDeadlockRunningInPreview();
+      const { profile } = requireActiveDeadlockProfile();
+      profile.hpBars = cloneHpBarConfig(config);
+      const modId = "execs-deadlock-hpbars";
+      const existingIdx = profile.mods.findIndex((m) => m.id === modId);
+      if (config.enabled) {
+        const hasShapeMasks = config.shape === "beveled" || config.shape === "slanted";
+        const record: DeadlockModView = {
+          id: modId,
+          name: "execs HP Bars",
+          author: "execs",
+          version: "1.0",
+          builtForClient: null,
+          source: { kind: "hpBarPack" },
+          enabled: existingIdx >= 0 ? profile.mods[existingIdx].enabled : true,
+          blobSha256: "f".repeat(64),
+          bytes: hasShapeMasks ? 42_000 : 38_000,
+          filesCount: hasShapeMasks ? 3 : 1,
+          originalName: "execs-hpbars.vpk",
+          installedAt: Math.floor(Date.now() / 1000),
+          slot: 1,
+          pakName: "pak01_dir.vpk",
+          clientMismatch: false,
+          conflictCount: 0,
+        };
+        if (existingIdx >= 0) {
+          profile.mods[existingIdx] = record;
+        } else {
+          profile.mods = [record, ...profile.mods];
+        }
+      } else if (existingIdx >= 0) {
+        profile.mods = profile.mods.filter((m) => m.id !== modId);
+      }
+      profile.addonsEnabled = profile.mods.some((m) => m.enabled);
       profile.updatedAt = Date.now();
       return recomputeDeadlockProfile(profile, deadlockConfirmed?.clientVersion);
     },

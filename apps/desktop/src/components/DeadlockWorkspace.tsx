@@ -2,6 +2,7 @@ import {
   BookOpen,
   FolderOpen,
   GearSix,
+  Monitor,
   Package,
   Play,
   Plus,
@@ -14,6 +15,7 @@ import type { Api } from "../lib/api";
 import {
   type DeadlockConfigImportReview,
   type DeadlockHitsoundConfig,
+  type DeadlockHpBarConfig,
   type DeadlockInstall,
   type DeadlockLaunchSyncStatus,
   type DeadlockLibrary,
@@ -36,6 +38,7 @@ import { guideUrl } from "../lib/guide";
 import type { ModInstallResult } from "../lib/mods-ui";
 import { WorkspaceShell } from "../SettingsLayout";
 import { DeadlockFilesPane } from "./deadlock/DeadlockFilesPane";
+import { DeadlockHpBarsPane } from "./deadlock/DeadlockHpBarsPane";
 import { DeadlockLaunchPane } from "./deadlock/DeadlockLaunchPane";
 import { DeadlockModsPane } from "./deadlock/DeadlockModsPane";
 import { DeadlockPerformancePane } from "./deadlock/DeadlockPerformancePane";
@@ -54,6 +57,7 @@ import type { TabIcon } from "./ui/tabIcons";
 
 const DEADLOCK_TAB_ICONS: Record<DeadlockTab, TabIcon> = {
   performance: SlidersHorizontal,
+  hud: Monitor,
   sounds: SpeakerHigh,
   mods: Package,
   files: FolderOpen,
@@ -111,6 +115,7 @@ export function DeadlockWorkspace({
   const [profileMenuRequest, setProfileMenuRequest] = useState(0);
   const [setupName, setSetupName] = useState("Main");
   const [perfDirty, setPerfDirty] = useState(false);
+  const [hpBarsDirty, setHpBarsDirty] = useState(false);
   const [soundsDirty, setSoundsDirty] = useState(false);
   const [filesDirty, setFilesDirty] = useState(false);
   const [launchDirty, setLaunchDirty] = useState(false);
@@ -174,11 +179,12 @@ export function DeadlockWorkspace({
   const changedTabs = useMemo(() => {
     const next = new Set<DeadlockTab>();
     if (perfDirty) next.add("performance");
+    if (hpBarsDirty) next.add("hud");
     if (soundsDirty) next.add("sounds");
     if (filesDirty) next.add("files");
     if (launchDirty) next.add("launch");
     return next;
-  }, [perfDirty, soundsDirty, filesDirty, launchDirty]);
+  }, [perfDirty, hpBarsDirty, soundsDirty, filesDirty, launchDirty]);
 
   const combinedBusy = busy || localBusy;
   const combinedError = error ?? localError;
@@ -589,6 +595,17 @@ export function DeadlockWorkspace({
     }
   }
 
+  async function handleSaveHpBars(config: DeadlockHpBarConfig): Promise<void> {
+    const nextDetail = await runAction(() => api.setDeadlockHpBarsConfig(config), {
+      source: "deadlock:hpbars-save",
+      success: config.enabled ? "Applied HP bars" : "Restored stock HP bars",
+    });
+    if (nextDetail) {
+      setDetail(nextDetail);
+      await refreshState();
+    }
+  }
+
   const trimmedSetup = setupName.trim();
   const canCreateFirst =
     trimmedSetup.length > 0 && trimmedSetup.length <= 80 && !running && !combinedBusy;
@@ -696,6 +713,22 @@ export function DeadlockWorkspace({
                   openTab("mods");
                 }}
                 onDirtyChange={setPerfDirty}
+              />
+            </div>
+
+            <div hidden={tab !== "hud"}>
+              <DeadlockHpBarsPane
+                detail={detail}
+                active={!appSettingsOpen && tab === "hud"}
+                running={running}
+                busy={combinedBusy}
+                onSaveHpBars={handleSaveHpBars}
+                onReorderMods={handleReorderMods}
+                onOpenInstalledMods={() => {
+                  setModsTask("installed");
+                  openTab("mods");
+                }}
+                onDirtyChange={setHpBarsDirty}
               />
             </div>
 
