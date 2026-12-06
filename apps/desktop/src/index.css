@@ -502,6 +502,11 @@ a:focus-visible,
     max-width: none;
   }
 
+  /* Deadlock Sounds hosts the full-width GameBanana sound card grid; its Custom audio column keeps --pane-max. */
+  [data-game="deadlock"] .settings-content[data-pane="sounds"] {
+    max-width: none;
+  }
+
   /* The editor takes the full width; its title keeps every pane's position. */
   .settings-content[data-pane="files"] {
     max-width: none;
@@ -601,6 +606,10 @@ a:focus-visible,
     border-top: 1px solid var(--color-edge-strong);
     background: var(--color-bg);
     padding-block: 12px;
+  }
+
+  [data-game="deadlock"] .settings-content[data-pane="sounds"] .apply-bar {
+    max-width: var(--pane-max);
   }
 
   .apply-bar-status {
