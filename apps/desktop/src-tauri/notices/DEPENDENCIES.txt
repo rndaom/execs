@@ -413,7 +413,7 @@ SOFTWARE.
 
 ==============================================================================
 
-@tauri-apps/api 2.11.1
+@tauri-apps/api 2.12.5
 Source: https://github.com/tauri-apps/tauri#readme
 Declared license: Apache-2.0 OR MIT
 
@@ -645,8 +645,8 @@ Creator: Person: Daniel Thompson-Yvetot
 
 ==============================================================================
 
-@tauri-apps/plugin-updater 2.10.1
-Source: https://www.npmjs.com/package/@tauri-apps/plugin-updater/v/2.10.1
+@tauri-apps/plugin-updater 2.14.1
+Source: https://www.npmjs.com/package/@tauri-apps/plugin-updater/v/2.14.1
 Declared license: MIT OR Apache-2.0
 
 SPDXVersion: SPDX-2.1
