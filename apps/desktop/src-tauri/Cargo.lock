@@ -1155,7 +1155,7 @@ dependencies = [
  "tempfile",
  "unrar-ng-sys",
  "uuid",
- "windows 0.57.0",
+ "windows 0.62.2",
  "winreg 0.52.0",
  "zip",
 ]

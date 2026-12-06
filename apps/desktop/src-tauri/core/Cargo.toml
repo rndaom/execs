@@ -31,7 +31,7 @@ symphonia = { version = "0.6", default-features = false, features = ["mp3", "ogg
 winreg = "0.52"
 # Free space of one volume (`GetDiskFreeSpaceExW`); the same windows release
 # sysinfo already builds, so no new crate enters the graph.
-windows = { version = "0.57", features = ["Win32_Storage_FileSystem"] }
+windows = { version = "0.62", features = ["Win32_Storage_FileSystem"] }
 
 [target.'cfg(unix)'.dependencies]
 # `statvfs` for the free space of one mount; already in the graph via sysinfo.
