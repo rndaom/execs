@@ -1511,6 +1511,8 @@ export type GameBananaMod = {
   updatedAt: number | null;
   modifiedAt: number | null;
   thumb: string | null;
+  /** Direct preview audio clip on GameBanana Sound listings. */
+  audioPreviewUrl?: string | null;
   url: string;
   /** Flagged on GameBanana as mature content. */
   mature: boolean;
@@ -1717,6 +1719,10 @@ export async function gameBananaDownloadVariants(
     forHud: fileUse === "hud",
     game,
   });
+}
+
+export async function gameBananaPreviewAudio(url: string): Promise<ArrayBuffer> {
+  return call<ArrayBuffer>("gamebanana_preview_audio", { url });
 }
 
 export type GameBananaInstallStage = "downloading" | "extracting" | "installing";
