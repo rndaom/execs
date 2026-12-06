@@ -63,7 +63,10 @@ pub fn validate_bytes(bytes: &[u8]) -> Result<Vec<(usize, String)>, String> {
         if entry.is_dir() {
             continue;
         }
-        let Some(relative) = entry.name().strip_prefix(ROOT).map(str::to_owned) else {
+        let entry_name = entry
+            .name()
+            .map_err(|err| format!("Could not read the Flat Textures author archive: {err}"))?;
+        let Some(relative) = entry_name.strip_prefix(ROOT).map(str::to_owned) else {
             continue;
         };
         if relative.is_empty()

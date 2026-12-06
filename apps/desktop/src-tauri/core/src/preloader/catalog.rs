@@ -76,7 +76,10 @@ pub fn read_mods_catalog(zip_path: &Path) -> Result<ModsCatalog, String> {
         if entry.is_dir() {
             continue;
         }
-        let path = entry.name().replace('\\', "/");
+        let path = entry
+            .name()
+            .map_err(|err| format!("Could not read the mod library: {err}"))?
+            .replace('\\', "/");
         let Some((kind, mod_name, inner)) = split_mod_path(&path) else {
             continue;
         };

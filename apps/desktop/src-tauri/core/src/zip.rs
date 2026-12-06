@@ -1073,10 +1073,9 @@ fn read_zip_payload(
 
     // A native export always keeps its strict schema and validation, including
     // when malformed. Never reinterpret it as a creator archive on failure.
-    if !archive
-        .file_names()
-        .any(|name| name.replace('\\', "/").trim_start_matches("./") == ZIP_MANIFEST_NAME)
-    {
+    if !archive.file_names().any(|name| {
+        name.is_ok_and(|n| n.replace('\\', "/").trim_start_matches("./") == ZIP_MANIFEST_NAME)
+    }) {
         return creator::read_creator_zip(archive, zip_path, staging_root, staging);
     }
 
@@ -1089,7 +1088,7 @@ fn read_zip_payload(
 
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index).map_err(zip_invalid)?;
-        let raw_name = entry.name().to_string();
+        let raw_name = entry.name().map_err(zip_invalid)?.to_string();
         if entry.is_dir() {
             classify_zip_entry(&raw_name)?;
             continue;
