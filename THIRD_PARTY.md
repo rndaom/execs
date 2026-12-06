@@ -1,6 +1,6 @@
 # Third-party content and credits
 
-execs installs and displays content from the TF2 community. This file records
+execs installs and displays content from the Team Fortress 2 and Deadlock communities. This file records
 the outside projects it uses, how it uses them, and the license or permission
 evidence identified for each. It describes the current release; earlier
 releases may still offer catalogs retired here. Some
@@ -28,7 +28,7 @@ pin is not a rights grant.
 | ICE cipher by Matthew Kwan | `core/src/ice.rs` is a port of the reference implementation, used to read weapon scripts from the user's own game files. | Public domain |
 | [unrar-ng-sys](https://github.com/ttys3/unrar.rs) and [UnRAR](https://www.rarlab.com/rar_add.htm) by Alexander Roshal | Pinned `unrar-ng-sys` 0.7.7, used as a local copy with RARLAB's stable UnRAR 7.23 in place of its bundled beta (`apps/desktop/src-tauri/vendor/unrar-ng-sys/EXECS-VENDOR.md`), for RAR extraction only. It never creates RAR archives. | The Rust binding is MIT OR Apache-2.0; the native decoder uses the separate, non-OSI UnRAR license, including its restriction on recreating RAR compression. The full vendored license is hash-verified into packaged `DEPENDENCIES.txt`; this dependency is not relicensed as MIT. |
 
-The Mods pane browses and downloads from [GameBanana](https://gamebanana.com) through its public API; each mod
+The Mods and Sounds panes browse and download from [GameBanana](https://gamebanana.com) through its public API; each mod or sound
 belongs to its author. The app also talks to GameBanana, teamfortress.tv and Dropbox to resolve HUD
 downloads linked from hud-db, links out to authors' imgur albums, and reads download and view
 counts from [tf2huds.dev](https://tf2huds.dev). The app package does not
@@ -72,9 +72,9 @@ crates). Linux builds use GTK and WebKitGTK under their upstream terms; AppImage
 
 ## Valve
 
-Team Fortress 2, Steam and their file formats belong to Valve Corporation.
+Team Fortress 2, Deadlock, Steam and their file formats belong to Valve Corporation.
 The repository and installers do not package Valve's game archive files.
-execs reads sprites, sounds and weapon scripts from the player's own install to
+execs reads sprites, textures, models, styles, sounds and weapon scripts from the player's own Team Fortress 2 and Deadlock installs to
 build profile content. A user-initiated profile ZIP export copies the profile's
 packs, which may contain game-derived bytes or third-party content. The player
 controls whether to share that ZIP. Inventory shows Valve's own

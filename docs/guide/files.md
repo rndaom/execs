@@ -11,6 +11,6 @@ Files edits the profile's cfg files directly. Unlike the other panes, it never s
 
 ## Problems and Help
 
-**Problems** lists syntax and safety issues. A few, such as unsafe write commands, block saving until you fix them. Saved passwords and remote-console settings are allowed but noted, because they would travel with an exported profile.
+**Problems** lists syntax and safety issues. A few — unbinding or rebinding `escape`, disabling the console (`con_enable 0`), aliasing built-in commands, or exceeding analysis limits — block saving until you fix them; write commands such as `host_writeconfig` and `con_logfile` warn instead. Saved passwords and remote-console settings are allowed but noted, because they would travel with an exported profile.
 
 **Help** searches an offline TF2 command reference. It was reviewed on a fixed date, so your game may have commands it doesn't know; a command missing from the reference isn't necessarily wrong.

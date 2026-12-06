@@ -6,13 +6,13 @@ body:
     attributes:
       value: |
         Thanks for the report. The fields below are what it takes to reproduce a problem on another machine; without them most reports stall.
-        For a write outside the documented TF2 files, a write while TF2 runs, or a lock bypass, follow [private security reporting](https://github.com/rndaom/execs/blob/main/SECURITY.md) instead of opening a public issue.
+        For a write outside the documented TF2 or Deadlock files, a write while the game runs, or a lock bypass, follow [private security reporting](https://github.com/rndaom/execs/blob/main/SECURITY.md) instead of opening a public issue.
   - type: input
     id: version
     attributes:
       label: execs version
       description: Shown in App settings (in the app footer before 0.2.0).
-      placeholder: "0.2.0"
+      placeholder: "0.3.0"
     validations:
       required: true
   - type: dropdown

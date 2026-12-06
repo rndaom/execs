@@ -8,14 +8,15 @@
 
 execs checks for updates on startup (you can turn that off) and installs one only when you click. Updates come from execs' GitHub releases.
 
-## Storage
+## App data
 
 - **Profiles**: your saved profiles and their files.
 - **Restore points**: kept until you delete them or newer ones replace them.
-- **Downloads**: HUD catalog, comfig.app sounds and Casual setup files. **Clear downloads** removes them; they download again when needed.
-- **Retired downloads**: left over from features execs no longer has. Safe to clear.
+- **Downloads**: HUD catalog, HUD option schemas, Inventory art, comfig.app sounds, Casual setup files and Deadlock caches. **Clear downloads** removes them; they download again when needed.
+- **Retired downloads**: left over from features execs no longer has. Safe to clear (**Clear downloads** removes these too).
 - **Logs**: crash logs and recent activity, for bug reports.
 - **Recovery and sources**: recovery data, original game files execs needs to undo changes, sounds you added and HUD backups. These are never cleared.
+- **Settings and other files**: app preferences and other files in the data folder.
 
 **Tidy up again** removes leftovers from older versions of execs. Packs, your own files and hand edits are never touched.
 
