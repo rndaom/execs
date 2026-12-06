@@ -36,11 +36,13 @@ type TargetState = {
   heroName: string;
   distanceLabel: string;
   scale: number;
+  inLineup: boolean;
   hp: number;
   trailHp: number;
   shield: number;
   healAmt: number;
   wiggling: boolean;
+  wiggleEpoch: number;
   recentlyHit: boolean;
 };
 
@@ -53,11 +55,13 @@ function initialTargets(maxHp: number): TargetState[] {
       heroName: "Wraith",
       distanceLabel: "10m · Near",
       scale: 1,
+      inLineup: true,
       hp: Math.round(maxHp * 0.78),
       trailHp: Math.round(maxHp * 0.78),
       shield: Math.round(maxHp * 0.14),
       healAmt: 0,
       wiggling: false,
+      wiggleEpoch: 0,
       recentlyHit: false,
     },
     {
@@ -67,11 +71,13 @@ function initialTargets(maxHp: number): TargetState[] {
       heroName: "Kelvin",
       distanceLabel: "24m · Mid",
       scale: 0.78,
+      inLineup: true,
       hp: Math.round(maxHp * 0.84),
       trailHp: Math.round(maxHp * 0.84),
       shield: Math.round(maxHp * 0.16),
       healAmt: 0,
       wiggling: false,
+      wiggleEpoch: 0,
       recentlyHit: false,
     },
     {
@@ -81,11 +87,29 @@ function initialTargets(maxHp: number): TargetState[] {
       heroName: "Haze",
       distanceLabel: "42m · Far",
       scale: 0.58,
+      inLineup: true,
       hp: Math.round(maxHp * 0.19),
       trailHp: Math.round(maxHp * 0.19),
       shield: 0,
       healAmt: 0,
       wiggling: false,
+      wiggleEpoch: 0,
+      recentlyHit: false,
+    },
+    {
+      id: "closeup-neutral",
+      team: "neutral",
+      playerName: "Trooper",
+      heroName: "Guardian",
+      distanceLabel: "10m · Lane",
+      scale: 1,
+      inLineup: false,
+      hp: Math.round(maxHp * 0.82),
+      trailHp: Math.round(maxHp * 0.82),
+      shield: 0,
+      healAmt: 0,
+      wiggling: false,
+      wiggleEpoch: 0,
       recentlyHit: false,
     },
   ];
@@ -115,6 +139,7 @@ export function HpBarVisual({
   shield = 0,
   healAmt = 0,
   wiggling = false,
+  wiggleEpoch = 0,
   recentlyHit = false,
   playerName = "Kestrel",
   heroName = "Wraith",
@@ -128,6 +153,7 @@ export function HpBarVisual({
   shield?: number;
   healAmt?: number;
   wiggling?: boolean;
+  wiggleEpoch?: number;
   recentlyHit?: boolean;
   playerName?: string;
   heroName?: string;
@@ -175,7 +201,12 @@ export function HpBarVisual({
       : !compact && isCritical && config.criticalPulse === "steady"
         ? "hpbar-crit-steady"
         : "";
-  const wiggleClass = !compact && wiggling && config.damageWiggle ? "hpbar-wiggle" : "";
+  const wiggleClass =
+    !compact && wiggling && config.damageWiggle
+      ? wiggleEpoch % 2 === 0
+        ? "hpbar-wiggle-a"
+        : "hpbar-wiggle-b"
+      : "";
 
   const frameStyle: CSSProperties = {
     width: `${widthPx}px`,
@@ -357,21 +388,28 @@ export function HpBarCombatStage({
   const [closeupTeam, setCloseupTeam] = useState<TargetTeam>("enemy");
   const [targets, setTargets] = useState<TargetState[]>(() => initialTargets(900));
 
-  const timersRef = useRef<number[]>([]);
+  const timersRef = useRef<Map<string, number>>(new Map());
+  const lastHandledSeqRef = useRef(0);
 
-  const schedule = useCallback((fn: () => void, delayMs: number) => {
+  const scheduleKeyed = useCallback((key: string, fn: () => void, delayMs: number) => {
+    const existing = timersRef.current.get(key);
+    if (existing !== undefined) {
+      window.clearTimeout(existing);
+    }
     const id = window.setTimeout(() => {
-      timersRef.current = timersRef.current.filter((t) => t !== id);
+      if (timersRef.current.get(key) === id) {
+        timersRef.current.delete(key);
+      }
       fn();
     }, delayMs);
-    timersRef.current.push(id);
+    timersRef.current.set(key, id);
   }, []);
 
   const clearTimers = useCallback(() => {
-    for (const id of timersRef.current) {
+    for (const id of timersRef.current.values()) {
       window.clearTimeout(id);
     }
-    timersRef.current = [];
+    timersRef.current.clear();
   }, []);
 
   useEffect(() => () => clearTimers(), [clearTimers]);
@@ -409,7 +447,7 @@ export function HpBarCombatStage({
           if (nextHp <= 0) {
             nextHp = Math.round(hpPool * 0.88);
             nextTrail = hpPool;
-            nextShield = Math.round(hpPool * 0.12);
+            nextShield = t.team === "neutral" ? 0 : Math.round(hpPool * 0.12);
           }
           return {
             ...t,
@@ -418,36 +456,50 @@ export function HpBarCombatStage({
             shield: nextShield,
             healAmt: 0,
             wiggling: true,
+            wiggleEpoch: t.wiggleEpoch + 1,
             recentlyHit: true,
           };
         }),
       );
 
-      schedule(() => {
-        setTargets((prev) => prev.map((t) => (t.id === targetId ? { ...t, wiggling: false } : t)));
-      }, 220);
+      scheduleKeyed(
+        `${targetId}:wiggle`,
+        () => {
+          setTargets((prev) =>
+            prev.map((t) => (t.id === targetId ? { ...t, wiggling: false } : t)),
+          );
+        },
+        220,
+      );
 
-      schedule(
+      scheduleKeyed(
+        `${targetId}:trail`,
         () => {
           setTargets((prev) => prev.map((t) => (t.id === targetId ? { ...t, trailHp: t.hp } : t)));
         },
         Math.max(80, trailMs),
       );
 
-      schedule(() => {
-        setTargets((prev) =>
-          prev.map((t) => (t.id === targetId ? { ...t, recentlyHit: false } : t)),
-        );
-      }, 1700);
+      scheduleKeyed(
+        `${targetId}:hit`,
+        () => {
+          setTargets((prev) =>
+            prev.map((t) => (t.id === targetId ? { ...t, recentlyHit: false } : t)),
+          );
+        },
+        1700,
+      );
     },
-    [config.damageTrailSpeed, hpPool, schedule],
+    [config.damageTrailSpeed, hpPool, scheduleKeyed],
   );
 
   const triggerShield = useCallback(
     (targetId: string) => {
       setTargets((prev) =>
         prev.map((t) =>
-          t.id === targetId ? { ...t, shield: Math.round(hpPool * 0.28), healAmt: 0 } : t,
+          t.id === targetId && t.team !== "neutral"
+            ? { ...t, shield: Math.round(hpPool * 0.28), healAmt: 0 }
+            : t,
         ),
       );
     },
@@ -464,22 +516,26 @@ export function HpBarCombatStage({
           return { ...t, hp: baseHp, trailHp: baseHp, healAmt: heal };
         }),
       );
-      schedule(() => {
-        setTargets((prev) =>
-          prev.map((t) =>
-            t.id === targetId
-              ? {
-                  ...t,
-                  hp: Math.min(hpPool, t.hp + t.healAmt),
-                  trailHp: Math.min(hpPool, t.hp + t.healAmt),
-                  healAmt: 0,
-                }
-              : t,
-          ),
-        );
-      }, 650);
+      scheduleKeyed(
+        `${targetId}:heal`,
+        () => {
+          setTargets((prev) =>
+            prev.map((t) =>
+              t.id === targetId
+                ? {
+                    ...t,
+                    hp: Math.min(hpPool, t.hp + t.healAmt),
+                    trailHp: Math.min(hpPool, t.hp + t.healAmt),
+                    healAmt: 0,
+                  }
+                : t,
+            ),
+          );
+        },
+        650,
+      );
     },
-    [hpPool, schedule],
+    [hpPool, scheduleKeyed],
   );
 
   const triggerCritical = useCallback(
@@ -497,11 +553,19 @@ export function HpBarCombatStage({
   );
 
   const activeTargetId =
-    viewMode === "closeup" ? (closeupTeam === "ally" ? "mid-ally" : "near-enemy") : "near-enemy";
+    viewMode === "closeup"
+      ? closeupTeam === "ally"
+        ? "mid-ally"
+        : closeupTeam === "neutral"
+          ? "closeup-neutral"
+          : "near-enemy"
+      : "near-enemy";
 
   // React automatically when the user edits a specific control below the stage.
+  // Only handle each emitted signal sequence once so stage interactions never re-fire it.
   useEffect(() => {
-    if (!demoSignal) return;
+    if (!demoSignal || demoSignal.seq === lastHandledSeqRef.current) return;
+    lastHandledSeqRef.current = demoSignal.seq;
     switch (demoSignal.kind) {
       case "hit":
         applyDamage(activeTargetId, 0.22);
@@ -510,18 +574,26 @@ export function HpBarCombatStage({
         applyDamage(activeTargetId, 0.34);
         break;
       case "shield":
-        triggerShield(activeTargetId);
+        if (activeTargetId !== "closeup-neutral") {
+          triggerShield(activeTargetId);
+        }
         break;
       case "heal":
         triggerHeal(activeTargetId);
         break;
       case "critical":
-        triggerCritical(viewMode === "closeup" ? activeTargetId : "far-critical");
+        if (viewMode === "closeup") {
+          setCloseupTeam("enemy");
+          triggerCritical("near-enemy");
+        } else {
+          triggerCritical("far-critical");
+        }
         break;
       case "ally":
         setCloseupTeam("ally");
         break;
       case "neutral":
+        setViewMode("closeup");
         setCloseupTeam("neutral");
         break;
     }
@@ -538,9 +610,9 @@ export function HpBarCombatStage({
   const backdrop =
     COMBAT_STAGE_BACKDROPS.find((item) => item.id === backdropId) ?? COMBAT_STAGE_BACKDROPS[0];
 
-  const closeupSource =
-    targets.find((t) => t.id === (closeupTeam === "ally" ? "mid-ally" : "near-enemy")) ??
-    targets[0];
+  const lineupTargets = useMemo(() => targets.filter((t) => t.inLineup), [targets]);
+  const closeupSource = targets.find((t) => t.id === activeTargetId) ?? targets[0];
+  const shieldUnavailable = viewMode === "closeup" && closeupTeam === "neutral";
 
   const readoutText = useMemo(() => {
     if (!config.enabled) return "Stock Deadlock defaults";
@@ -635,13 +707,14 @@ export function HpBarCombatStage({
         {/* Main stage area */}
         {viewMode === "lineup" ? (
           <div className="hpbar-lineup">
-            {targets.map((target) => (
+            {lineupTargets.map((target) => (
               <button
                 key={target.id}
                 type="button"
                 data-testid={`hpbar-target-${target.id}`}
                 onClick={() => applyDamage(target.id, 0.22)}
                 title={`Click to deal damage to ${target.heroName}`}
+                aria-label={`Deal damage to ${target.team === "ally" ? "ally" : "enemy"} ${target.heroName} (${target.hp} of ${hpPool} HP)`}
                 className={`hpbar-target hpbar-target-${target.id}`}
               >
                 <div className="hpbar-target-scale" style={{ transform: `scale(${target.scale})` }}>
@@ -654,6 +727,7 @@ export function HpBarCombatStage({
                     shield={target.shield}
                     healAmt={target.healAmt}
                     wiggling={target.wiggling}
+                    wiggleEpoch={target.wiggleEpoch}
                     recentlyHit={target.recentlyHit}
                     playerName={target.playerName}
                     heroName={target.heroName}
@@ -694,6 +768,7 @@ export function HpBarCombatStage({
               data-testid="hpbar-closeup-target"
               onClick={() => applyDamage(closeupSource.id, 0.22)}
               title="Click to deal damage"
+              aria-label={`Deal damage to ${closeupTeam} ${closeupSource.heroName} (${closeupSource.hp} of ${hpPool} HP)`}
               className="hpbar-closeup-hit"
             >
               <div className="hpbar-closeup-zoom">
@@ -703,12 +778,13 @@ export function HpBarCombatStage({
                   hp={closeupSource.hp}
                   trailHp={closeupSource.trailHp}
                   maxHp={hpPool}
-                  shield={closeupTeam === "neutral" ? 0 : closeupSource.shield}
+                  shield={closeupSource.shield}
                   healAmt={closeupSource.healAmt}
                   wiggling={closeupSource.wiggling}
+                  wiggleEpoch={closeupSource.wiggleEpoch}
                   recentlyHit={closeupSource.recentlyHit}
-                  playerName={closeupTeam === "neutral" ? "Trooper" : closeupSource.playerName}
-                  heroName={closeupTeam === "neutral" ? "Guardian" : closeupSource.heroName}
+                  playerName={closeupSource.playerName}
+                  heroName={closeupSource.heroName}
                 />
               </div>
             </button>
@@ -740,6 +816,7 @@ export function HpBarCombatStage({
           <button
             type="button"
             data-testid="hpbar-action-shield"
+            disabled={shieldUnavailable}
             onClick={() => triggerShield(activeTargetId)}
             className="btn btn-quiet"
           >

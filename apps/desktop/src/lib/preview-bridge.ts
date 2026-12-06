@@ -1278,6 +1278,9 @@ export function createPreviewApi(state: PreviewState): Api {
       if (modId === "execs-deadlock-hitsounds") {
         profile.hitsounds = emptyHitsoundConfig();
       }
+      if (modId === "execs-deadlock-hpbars") {
+        profile.hpBars = stockHpBarConfig();
+      }
       profile.addonsEnabled = profile.mods.some((m) => m.enabled);
       return recomputeDeadlockProfile(profile, install.clientVersion);
     },
@@ -1542,6 +1545,7 @@ export function createPreviewApi(state: PreviewState): Api {
       } else if (existingIdx >= 0) {
         profile.mods = profile.mods.filter((m) => m.id !== modId);
       }
+      profile.addonsEnabled = profile.mods.some((m) => m.enabled);
       profile.updatedAt = Date.now();
       return recomputeDeadlockProfile(profile, deadlockConfirmed?.clientVersion);
     },

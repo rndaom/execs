@@ -423,7 +423,7 @@ export function countHpBarGameinfoConvars(config: DeadlockHpBarConfig): number {
     count += 1;
   }
   if (config.hpValueMode === "hidden") {
-    count += 1;
+    count += 2;
   }
   if (config.showAllyHpValue && config.hpValueMode !== "hidden") {
     count += 1;

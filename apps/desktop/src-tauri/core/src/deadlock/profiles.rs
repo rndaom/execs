@@ -822,6 +822,14 @@ fn resolve_target_gameinfo_text(
         .map(|m| m.enabled)
         .unwrap_or(true);
     if hpbars_mod_enabled {
+        if manifest.hp_bars.enabled {
+            // HP Bars owns health bar breakpoint ticks while active, so a 250 HP
+            // selection clears any older Performance pane tick override.
+            gameinfo_convars.retain(|(k, _)| {
+                !k.eq_ignore_ascii_case("citadel_unit_status_breakpoint_line_small_amt")
+                    && !k.eq_ignore_ascii_case("citadel_unit_status_breakpoint_line_large_amt")
+            });
+        }
         for (key, value) in resolve_hp_bars_gameinfo_convars(&manifest.hp_bars) {
             if let Some(existing) = gameinfo_convars
                 .iter_mut()
@@ -3035,13 +3043,13 @@ pub fn set_deadlock_hpbars_config(
     config: DeadlockHpBarConfig,
 ) -> Result<DeadlockProfileDetail, ProfileError> {
     let data_dir = try_default_deadlock_data_dir()?;
-    set_deadlock_hpbars_config_in(
+    set_deadlock_hpbars_config_with_checker(
         &data_dir,
         root,
         profile_id,
         config,
         &discover_steam_roots(),
-        live_process_names(),
+        live_process_names,
     )
 }
 
@@ -3054,15 +3062,43 @@ pub fn set_deadlock_hpbars_config_in<I, S>(
     process_names: I,
 ) -> Result<DeadlockProfileDetail, ProfileError>
 where
-    I: IntoIterator<Item = S>,
+    I: IntoIterator<Item = S> + Clone,
     S: AsRef<str>,
 {
+    set_deadlock_hpbars_config_with_checker(
+        data_dir,
+        root,
+        profile_id,
+        config,
+        steam_roots,
+        move || {
+            process_names
+                .clone()
+                .into_iter()
+                .map(|s| s.as_ref().to_string())
+                .collect()
+        },
+    )
+}
+
+fn set_deadlock_hpbars_config_with_checker<F>(
+    data_dir: &Path,
+    root: &Path,
+    profile_id: &str,
+    config: DeadlockHpBarConfig,
+    steam_roots: &[PathBuf],
+    mut current_processes: F,
+) -> Result<DeadlockProfileDetail, ProfileError>
+where
+    F: FnMut() -> Vec<String>,
+{
     let root = normalize_root(root)?;
-    refuse_if_game_running_among(GameId::Deadlock, process_names)
+    refuse_if_game_running_among(GameId::Deadlock, current_processes())
         .map_err(|err| ProfileError::Io(err.message().to_string()))?;
     let normalized = validate_and_normalize_hp_bars_config(&config)?;
 
-    let mut manifest = load_manifest(data_dir, profile_id)?;
+    let previous_manifest = load_manifest(data_dir, profile_id)?;
+    let mut manifest = previous_manifest.clone();
     let existing_idx = manifest
         .mods
         .iter()
@@ -3104,20 +3140,21 @@ where
     }
 
     manifest.hp_bars = normalized;
-    save_manifest(data_dir, &manifest)?;
-    touch_profile_updated(data_dir, profile_id)?;
 
     let index = load_index(data_dir)?;
     if index.active_profile_id.as_deref() == Some(profile_id) {
         project_live_deadlock_with(
             data_dir,
             &root,
-            Some(&manifest),
+            Some(&previous_manifest),
             &manifest,
             steam_roots,
-            Vec::<String>::new(),
+            current_processes(),
         )?;
     }
+
+    save_manifest(data_dir, &manifest)?;
+    touch_profile_updated(data_dir, profile_id)?;
     prune_unused_blobs(data_dir, &index);
 
     load_deadlock_profile_detail_with_steam_in(data_dir, &root, profile_id, steam_roots)
@@ -4241,6 +4278,32 @@ mod tests {
             .files
             .contains_key(super::super::hpbars::HEALTHBAR_BORDER_VSVG_PATH));
 
+        // Performance tick override (500) must be cleared when HP Bars selects 250 HP ticks.
+        let mut perf = DeadlockPerfConfig::default();
+        perf.overrides.health_bar_tick_amount = Some(500);
+        set_deadlock_perf_config_in(&data_dir, &root, &main_id, perf, &[], Vec::<String>::new())
+            .unwrap();
+        let gi_perf = fs::read_to_string(citadel.join("gameinfo.gi")).unwrap();
+        assert!(gi_perf.contains("citadel_unit_status_breakpoint_line_small_amt"));
+        assert!(gi_perf.contains("\"500\""));
+
+        let default_ticks_cfg = DeadlockHpBarConfig {
+            enabled: true,
+            tick_amount: 250,
+            ..Default::default()
+        };
+        set_deadlock_hpbars_config_in(
+            &data_dir,
+            &root,
+            &main_id,
+            default_ticks_cfg,
+            &[],
+            Vec::<String>::new(),
+        )
+        .unwrap();
+        let gi_250 = fs::read_to_string(citadel.join("gameinfo.gi")).unwrap();
+        assert!(!gi_250.contains("citadel_unit_status_breakpoint_line_small_amt"));
+
         // Reverting to Stock removes the managed pack and HP bar ConVars.
         let reverted = set_deadlock_hpbars_config_in(
             &data_dir,
@@ -4256,6 +4319,29 @@ mod tests {
         assert!(reverted.conflicts.is_empty());
         let gi_after = fs::read_to_string(citadel.join("gameinfo.gi")).unwrap();
         assert!(!gi_after.contains("citadel_unit_status_healthbar_highlight_speed"));
+
+        // Failed live projection must leave manifest.json unchanged.
+        let mut broken_manifest = load_manifest(&data_dir, &main_id).unwrap();
+        broken_manifest.gameinfo_mode = GameInfoMode::Custom;
+        save_manifest(&data_dir, &broken_manifest).unwrap();
+        let failed = set_deadlock_hpbars_config_in(
+            &data_dir,
+            &root,
+            &main_id,
+            DeadlockHpBarConfig {
+                enabled: true,
+                ..Default::default()
+            },
+            &[],
+            Vec::<String>::new(),
+        );
+        assert!(failed.is_err());
+        let untouched = load_manifest(&data_dir, &main_id).unwrap();
+        assert!(!untouched.hp_bars.enabled);
+        assert!(!untouched
+            .mods
+            .iter()
+            .any(|m| m.id == EXECS_DEADLOCK_HPBARS_MOD_ID));
 
         fs::remove_dir_all(dir).unwrap();
     }

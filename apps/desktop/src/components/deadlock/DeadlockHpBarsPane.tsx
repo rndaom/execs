@@ -125,7 +125,7 @@ function ColorSettingRow({
             <input
               type="color"
               disabled={disabled}
-              value={value}
+              value={value.toLowerCase()}
               onChange={(e) => {
                 const next = normalizeHexInput(e.target.value);
                 if (next) onChange(next);
@@ -202,6 +202,8 @@ export function DeadlockHpBarsPane({
   useEffect(() => {
     onDirtyChange?.(dirty);
   }, [dirty, onDirtyChange]);
+
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
 
   useEffect(() => {
     if (!active) {
@@ -536,7 +538,13 @@ export function DeadlockHpBarsPane({
                   HPBAR_COLOR_PALETTES.find(
                     (p) =>
                       p.colors.enemyColor.toUpperCase() === draft.enemyColor.toUpperCase() &&
-                      p.colors.allyColor.toUpperCase() === draft.allyColor.toUpperCase(),
+                      p.colors.allyColor.toUpperCase() === draft.allyColor.toUpperCase() &&
+                      p.colors.neutralColor.toUpperCase() === draft.neutralColor.toUpperCase() &&
+                      p.colors.shieldColor.toUpperCase() === draft.shieldColor.toUpperCase() &&
+                      p.colors.damageDeltaColor.toUpperCase() ===
+                        draft.damageDeltaColor.toUpperCase() &&
+                      p.colors.healingColor.toUpperCase() === draft.healingColor.toUpperCase() &&
+                      p.colors.missingBgColor.toUpperCase() === draft.missingBgColor.toUpperCase(),
                   )?.id ?? ""
                 }
                 options={HPBAR_COLOR_PALETTES.map((p) => ({ id: p.id, label: p.label }))}

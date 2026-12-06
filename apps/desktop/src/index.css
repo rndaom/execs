@@ -4461,8 +4461,12 @@ a:focus-visible,
     line-height: 1;
   }
 
-  .hpbar-wiggle {
-    animation: hpbar-hit-wiggle 190ms ease-out;
+  .hpbar-wiggle-a {
+    animation: hpbar-hit-wiggle-a 190ms ease-out;
+  }
+
+  .hpbar-wiggle-b {
+    animation: hpbar-hit-wiggle-b 190ms ease-out;
   }
 
   .hpbar-crit-pulse {
@@ -4510,6 +4514,16 @@ a:focus-visible,
     cursor: pointer;
   }
 
+  .hpbar-color-picker:has(:focus-visible) {
+    outline: 2px solid var(--color-brand);
+    outline-offset: 2px;
+  }
+
+  .hpbar-color-picker:has(:disabled) {
+    cursor: not-allowed;
+    opacity: 0.55;
+  }
+
   .hpbar-color-native {
     width: 34px;
     height: 34px;
@@ -4518,9 +4532,28 @@ a:focus-visible,
     background: transparent;
     cursor: pointer;
   }
+
+  .hpbar-color-native:disabled {
+    cursor: not-allowed;
+  }
 }
 
-@keyframes hpbar-hit-wiggle {
+@keyframes hpbar-hit-wiggle-a {
+  0% {
+    transform: rotate(0deg);
+  }
+  35% {
+    transform: rotate(-3deg);
+  }
+  70% {
+    transform: rotate(1.5deg);
+  }
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes hpbar-hit-wiggle-b {
   0% {
     transform: rotate(0deg);
   }

@@ -49,6 +49,7 @@ const KV3_FORMAT_GENERIC_GUID: [u8; 16] = [
     0x7c, 0x16, 0x12, 0x74, 0xe9, 0x06, 0x98, 0x46, 0xaf, 0xf2, 0xe6, 0x3e, 0xb5, 0x90, 0x37, 0xe7,
 ];
 const KV3_TYPE_OBJECT: u8 = 9;
+const KV3_END_MARKER: u32 = 0xFF_EE_DD_00;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -382,6 +383,10 @@ pub fn resolve_hp_bars_gameinfo_convars(config: &DeadlockHpBarConfig) -> BTreeMa
             "citadel_unit_status_show_health_value".to_string(),
             "false".to_string(),
         );
+        out.insert(
+            "citadel_unit_status_show_ally_health_value".to_string(),
+            "false".to_string(),
+        );
     }
     if config.show_ally_hp_value && config.hp_value_mode != DeadlockHpValueMode::Hidden {
         out.insert(
@@ -425,7 +430,7 @@ pub fn generate_hp_bar_override_css(config: &DeadlockHpBarConfig) -> String {
             let inner_left = ((6.0 * f64::from(config.width_pct)) / 100.0).max(2.0);
             let lines_w = ((74.0 * f64::from(config.width_pct)) / 100.0).round() as u32;
             css.push_str(&format!(
-                ".UnitHealthbarContainer {{ width: {container_w}px; height: {container_h}px; background-color: {missing}; }}\n\
+                ".UnitHealthbarContainer, .enemy .UnitHealthbarContainer, .friend .UnitHealthbarContainer, .team_neutral .UnitHealthbarContainer {{ width: {container_w}px; height: {container_h}px; background-color: {missing}; }}\n\
                  #UnitHealthbarInner {{ width: {inner_w}px; height: {inner_h}px; margin-top: {inner_top:.1}px; margin-left: {inner_left:.1}px; background-color: {missing}; }}\n\
                  #UnitHealthbarLines {{ width: {lines_w}px; height: {container_h}px; }}\n",
                 missing = config.missing_bg_color
@@ -485,6 +490,7 @@ pub fn generate_hp_bar_override_css(config: &DeadlockHpBarConfig) -> String {
         css.push_str(&format!(
             "#unit_healthbar_missing {{ background-image: none; background-color: {missing}; }}\n\
              #unit_healthbar_lagging, #unit_healthbar_delta, #unit_healthbar_healing, #unit_healthbar_deferred {{ background-image: none; }}\n\
+             #unit_healthbar_deferred {{ background-color: #E87F3D; wash-color: #FFFFFF; }}\n\
              .enemy #unit_healthbar_lagging {{ background-color: {enemy}; wash-color: #FFFFFF; }}\n\
              .friend #unit_healthbar_lagging {{ background-color: {ally}; wash-color: #FFFFFF; }}\n\
              .team_neutral #unit_healthbar_lagging, .friend.team_neutral #unit_healthbar_lagging, .enemy.team_neutral #unit_healthbar_lagging {{ background-color: {neutral}; wash-color: #FFFFFF; }}\n\
@@ -540,8 +546,8 @@ pub fn generate_hp_bar_override_css(config: &DeadlockHpBarConfig) -> String {
                 css.push_str("#UnitHealthbarLines { visibility: collapse; }\n");
             } else {
                 css.push_str(&format!(
-                    "#UnitHealthbarLines .line_small {{ width: 1.5px; height: 100%; vertical-align: top; }}\n\
-                     #UnitHealthbarLines .line_large {{ width: 2.5px; height: 100%; vertical-align: top; }}\n\
+                    "#UnitHealthbarLines .line_small.line_small, .health_total_lg #UnitHealthbarLines .line_small.line_small {{ width: 1.5px; height: 100%; vertical-align: top; }}\n\
+                     #UnitHealthbarLines .line_large.line_large, .health_total_lg #UnitHealthbarLines .line_large.line_large {{ width: 2.5px; height: 100%; vertical-align: top; }}\n\
                      .enemy #UnitHealthbarLines .line_large, .enemy #UnitHealthbarLines .line_small, .friend #UnitHealthbarLines .line_large, .friend #UnitHealthbarLines .line_small, .team_neutral #UnitHealthbarLines .line_large, .team_neutral #UnitHealthbarLines .line_small {{ wash-color: {border}; opacity: 0.82; }}\n",
                     border = config.border_color
                 ));
@@ -552,8 +558,8 @@ pub fn generate_hp_bar_override_css(config: &DeadlockHpBarConfig) -> String {
                 css.push_str("#UnitHealthbarLines { visibility: collapse; }\n");
             } else {
                 css.push_str(&format!(
-                    "#UnitHealthbarLines .line_small {{ width: 1px; height: 50%; vertical-align: bottom; }}\n\
-                     #UnitHealthbarLines .line_large {{ width: 1.5px; height: 100%; vertical-align: top; }}\n\
+                    "#UnitHealthbarLines .line_small.line_small, .health_total_lg #UnitHealthbarLines .line_small.line_small {{ width: 1px; height: 50%; vertical-align: bottom; }}\n\
+                     #UnitHealthbarLines .line_large.line_large, .health_total_lg #UnitHealthbarLines .line_large.line_large {{ width: 1.5px; height: 100%; vertical-align: top; }}\n\
                      .enemy #UnitHealthbarLines .line_large, .enemy #UnitHealthbarLines .line_small, .friend #UnitHealthbarLines .line_large, .friend #UnitHealthbarLines .line_small, .team_neutral #UnitHealthbarLines .line_large, .team_neutral #UnitHealthbarLines .line_small {{ wash-color: {border}; opacity: 0.44; }}\n",
                     border = config.border_color
                 ));
@@ -579,7 +585,9 @@ pub fn generate_hp_bar_override_css(config: &DeadlockHpBarConfig) -> String {
             }
         }
         DeadlockHpValueMode::Hidden => {
-            css.push_str("#UnitHealthbarValue { visibility: collapse; opacity: 0; }\n");
+            css.push_str(
+                ".ShowHealthValue #UnitHealthbarValue, .ShowAllyHealthValue #UnitHealthbarValue, .ShowAllyHealthValue.active_damage #UnitHealthbarValue, .active_damage_by_local_player #UnitHealthbarValue, #UnitHealthbarValue { visibility: collapse; opacity: 0; }\n",
+            );
         }
     }
 
@@ -594,23 +602,38 @@ pub fn generate_hp_bar_override_css(config: &DeadlockHpBarConfig) -> String {
     }
 
     // Critical low-HP state.
+    let uses_css_border = matches!(
+        config.shape,
+        DeadlockHpBarShape::Flat | DeadlockHpBarShape::Rounded
+    ) && border_px > 0;
     match config.critical_pulse {
-        DeadlockCriticalPulse::Stock => {}
+        DeadlockCriticalPulse::Stock => {
+            if uses_css_border {
+                css.push_str(
+                    ".enemy.health_critical .ShowCriticalState .UnitHealthbarContainer, .friend.health_critical .ShowCriticalState .UnitHealthbarContainer { border-color: #FF4D4D; }\n",
+                );
+            }
+        }
         DeadlockCriticalPulse::Steady => {
             css.push_str(
                 ".enemy.health_critical .ShowCriticalState #UnitHealthbarsContainer { animation-name: none; pre-transform-scale2d: 1; }\n\
                  .health_critical .ShowCriticalState #unit_healthbar_lagging { animation-name: none; }\n\
                  .health_critical .ShowCriticalState #unit_healthbar_bg { animation-name: none; }\n\
-                 .health_critical .ShowCriticalState .healthbar_border { animation-name: none; wash-color: #FF4D4D; }\n",
+                 .health_critical .ShowCriticalState .healthbar_border, .enemy.health_critical .ShowCriticalState .healthbar_border, .friend.health_critical .ShowCriticalState .healthbar_border { animation-name: none; wash-color: #FF4D4D; }\n",
             );
+            if uses_css_border {
+                css.push_str(
+                    ".enemy.health_critical .ShowCriticalState .UnitHealthbarContainer, .friend.health_critical .ShowCriticalState .UnitHealthbarContainer { border-color: #FF4D4D; }\n",
+                );
+            }
         }
         DeadlockCriticalPulse::Off => {
             css.push_str(
                 ".enemy.health_critical .ShowCriticalState #UnitHealthbarsContainer { animation-name: none; pre-transform-scale2d: 1; }\n\
                  .health_critical .ShowCriticalState #unit_healthbar_lagging { animation-name: none; }\n\
                  .health_critical .ShowCriticalState #unit_healthbar_bg { animation-name: none; }\n\
-                 .health_critical .ShowCriticalState .healthbar_border { animation-name: none; }\n\
-                 #CriticalIndicator { visibility: collapse; }\n",
+                 .health_critical .ShowCriticalState .healthbar_border, .enemy.health_critical .ShowCriticalState .healthbar_border, .friend.health_critical .ShowCriticalState .healthbar_border { animation-name: none; }\n\
+                 .health_critical .ShowCriticalState #CriticalIndicator, #CriticalIndicator { visibility: collapse; }\n",
             );
         }
     }
@@ -714,7 +737,7 @@ pub fn parse_resource_v12(bytes: &[u8]) -> Result<ResourceV12Parsed, ProfileErro
             "Unsupported Source 2 resource header version {hdr_ver}."
         )));
     }
-    if file_size > bytes.len() || blk_cnt > 64 {
+    if file_size < 16 || file_size > bytes.len() || blk_cnt > 64 {
         return Err(ProfileError::Io(
             "Invalid Source 2 resource block header.".into(),
         ));
@@ -725,8 +748,14 @@ pub fn parse_resource_v12(bytes: &[u8]) -> Result<ResourceV12Parsed, ProfileErro
         .ok_or_else(|| ProfileError::Io("Resource block directory overflow.".into()))?;
     let mut blocks = Vec::with_capacity(blk_cnt);
     for i in 0..blk_cnt {
-        let entry = dir_start + i * 12;
-        if entry + 12 > file_size {
+        let entry = i
+            .checked_mul(12)
+            .and_then(|off| dir_start.checked_add(off))
+            .ok_or_else(|| ProfileError::Io("Resource block entry overflow.".into()))?;
+        let entry_end = entry
+            .checked_add(12)
+            .ok_or_else(|| ProfileError::Io("Resource block entry overflow.".into()))?;
+        if entry_end > file_size {
             return Err(ProfileError::Io(
                 "Truncated Source 2 resource block entry.".into(),
             ));
@@ -795,10 +824,12 @@ pub fn assemble_resource_v12(resource_version: u16, blocks: &[([u8; 4], &[u8])])
 fn minimal_empty_red2_kv3() -> Vec<u8> {
     // Buffer 1: empty string table (4-byte count = 0).
     let b1 = 0u32.to_le_bytes();
-    // Buffer 2: 1 root object (0 members -> 4-byte count 0) + 1 type byte (OBJECT).
-    let mut b2 = Vec::with_capacity(8);
+    // Buffer 2: 1 root object (0 members -> 4-byte count 0), 1 type byte
+    // (OBJECT), and the mandatory 4-byte KV3 v5 end marker (0xFFEEDD00).
+    let mut b2 = Vec::with_capacity(9);
     b2.extend_from_slice(&0u32.to_le_bytes());
     b2.push(KV3_TYPE_OBJECT);
+    b2.extend_from_slice(&KV3_END_MARKER.to_le_bytes());
 
     let uncomp_total = (b1.len() + b2.len()) as u32;
     let mut out = Vec::with_capacity(120 + b1.len() + b2.len());
@@ -960,9 +991,22 @@ struct StockHpBarAssets {
 }
 
 fn read_stock_hpbar_assets(root: &Path) -> Result<StockHpBarAssets, ProfileError> {
+    read_stock_hpbar_assets_inner(root, cfg!(test))
+}
+
+fn read_stock_hpbar_assets_inner(
+    root: &Path,
+    allow_missing_pak: bool,
+) -> Result<StockHpBarAssets, ProfileError> {
     let pak_dir = citadel_dir(root).join("pak01_dir.vpk");
     if !pak_dir.is_file() {
-        return Ok(StockHpBarAssets::default());
+        if allow_missing_pak {
+            return Ok(StockHpBarAssets::default());
+        }
+        return Err(ProfileError::Io(
+            "Could not find Deadlock's game/citadel/pak01_dir.vpk to build custom health bars. Verify your Deadlock game files in Steam and try again."
+                .into(),
+        ));
     }
 
     let archive = read_vpk_dir_file_filtered_bounded(
@@ -1019,8 +1063,13 @@ pub fn build_hp_bars_pack_bytes_for_root(
 
     let vcss_bytes = if let Some(ref stock_vcss) = stock.unit_status_vcss {
         patch_vcss_resource(stock_vcss, &override_css)?
-    } else {
+    } else if cfg!(test) {
         compile_standalone_vcss(&override_css)
+    } else {
+        return Err(ProfileError::Io(
+            "Installed Deadlock pak01_dir.vpk did not provide panorama/styles/unit_status_v2.vcss_c."
+                .into(),
+        ));
     };
 
     let mut files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
@@ -1229,5 +1278,79 @@ mod tests {
             ..Default::default()
         };
         assert!(validate_and_normalize_hp_bars_config(&bad_tick).is_err());
+    }
+
+    #[test]
+    fn css_specificity_deferred_fill_kv3_marker_and_strict_pak_checks() {
+        // KV3 v5 fallback RED2 must terminate with 0xFFEEDD00.
+        let red2 = minimal_empty_red2_kv3();
+        assert_eq!(
+            &red2[red2.len() - 4..],
+            &KV3_END_MARKER.to_le_bytes(),
+            "KV3 v5 RED2 must end with 0xFFEEDD00"
+        );
+
+        // Production asset reader rejects a Deadlock root missing pak01_dir.vpk.
+        let empty_dir = tempfile::tempdir().unwrap();
+        assert!(read_stock_hpbar_assets_inner(empty_dir.path(), false).is_err());
+
+        // parse_resource_v12 rejects file_size < 16 and overflowing blk_off.
+        let mut tiny_header = [0u8; 16];
+        tiny_header[0..4].copy_from_slice(&8u32.to_le_bytes());
+        tiny_header[4..6].copy_from_slice(&RESOURCE_HEADER_VERSION.to_le_bytes());
+        assert!(parse_resource_v12(&tiny_header).is_err());
+
+        let mut overflow_header = [0u8; 16];
+        overflow_header[0..4].copy_from_slice(&16u32.to_le_bytes());
+        overflow_header[4..6].copy_from_slice(&RESOURCE_HEADER_VERSION.to_le_bytes());
+        overflow_header[8..12].copy_from_slice(&u32::MAX.to_le_bytes());
+        overflow_header[12..16].copy_from_slice(&1u32.to_le_bytes());
+        assert!(parse_resource_v12(&overflow_header).is_err());
+
+        // Stock shape uses team-qualified container selectors and Full ticks beat Valve's double-class rules.
+        let stock_cfg = DeadlockHpBarConfig {
+            enabled: true,
+            shape: DeadlockHpBarShape::Stock,
+            flat_fill: true,
+            tick_style: DeadlockHpBarTickStyle::Full,
+            hp_value_mode: DeadlockHpValueMode::Hidden,
+            critical_pulse: DeadlockCriticalPulse::Off,
+            ..Default::default()
+        };
+        let css = generate_hp_bar_override_css(&stock_cfg);
+        assert!(css.contains(".enemy .UnitHealthbarContainer"));
+        assert!(css.contains("#unit_healthbar_deferred { background-color: #E87F3D;"));
+        assert!(css.contains(".health_total_lg #UnitHealthbarLines .line_small.line_small"));
+        assert!(css.contains(".health_total_lg #UnitHealthbarLines .line_large.line_large"));
+        assert!(css.contains(".ShowAllyHealthValue #UnitHealthbarValue"));
+        assert!(css.contains(".health_critical .ShowCriticalState #CriticalIndicator"));
+        assert!(css.contains(".friend.health_critical .ShowCriticalState .healthbar_border"));
+
+        let convars = resolve_hp_bars_gameinfo_convars(&stock_cfg);
+        assert_eq!(
+            convars
+                .get("citadel_unit_status_show_health_value")
+                .map(String::as_str),
+            Some("false")
+        );
+        assert_eq!(
+            convars
+                .get("citadel_unit_status_show_ally_health_value")
+                .map(String::as_str),
+            Some("false")
+        );
+
+        // Flat + Steady styles border-color on UnitHealthbarContainer since .healthbar_border is collapsed.
+        let flat_steady = DeadlockHpBarConfig {
+            enabled: true,
+            shape: DeadlockHpBarShape::Flat,
+            border_px: 2,
+            critical_pulse: DeadlockCriticalPulse::Steady,
+            ..Default::default()
+        };
+        let flat_css = generate_hp_bar_override_css(&flat_steady);
+        assert!(flat_css.contains(
+            ".enemy.health_critical .ShowCriticalState .UnitHealthbarContainer, .friend.health_critical .ShowCriticalState .UnitHealthbarContainer { border-color: #FF4D4D; }"
+        ));
     }
 }

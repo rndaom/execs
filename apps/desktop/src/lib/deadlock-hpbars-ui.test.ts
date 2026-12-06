@@ -58,6 +58,7 @@ describe("deadlock-hpbars-ui", () => {
       damageTrailSpeed: "fast" as const,
     };
     expect(countHpBarGameinfoConvars(beveled)).toBe(5);
+    expect(countHpBarGameinfoConvars({ ...stock, enabled: true, hpValueMode: "hidden" })).toBe(2);
     expect(hpBarApplyStatus(beveled, stock)).toContain("styles + shape masks");
     expect(hpBarApplyStatus(beveled, stock)).toContain("5 gameinfo.gi ConVars");
     expect(hpBarApplyStatus(stock, beveled)).toContain("restores Valve defaults");

@@ -211,4 +211,102 @@ describe("DeadlockHpBarsPane", () => {
     await act(async () => moveBtn.click());
     expect(onReorder).toHaveBeenCalledWith([EXECS_DEADLOCK_HPBARS_MOD_ID, "qol-lock"]);
   });
+
+  it("does not re-fire stale demo signals in 2x Close-up and handles Neutral + unmount dirty reset", async () => {
+    const api = createPreviewApi("deadlock-hud");
+    const detail = await api.getDeadlockProfileDetail();
+    if (!detail) throw new Error("expected Deadlock profile detail");
+    const onDirty = vi.fn();
+
+    await act(async () =>
+      root.render(
+        <DeadlockHpBarsPane
+          detail={detail}
+          active={true}
+          running={false}
+          busy={false}
+          onSaveHpBars={vi.fn(async () => {})}
+          onDirtyChange={onDirty}
+        />,
+      ),
+    );
+    await flushUi();
+
+    // Switch to Colors sub-view and edit Ally color (emits demoSignal kind: "ally")
+    const colorsRadio = box.querySelector<HTMLInputElement>('input[type="radio"][value="colors"]');
+    if (!colorsRadio) throw new Error("expected Colors section radio");
+    await act(async () => {
+      colorsRadio.click();
+    });
+    await flushUi();
+
+    const allySwatch = box.querySelector<HTMLButtonElement>(
+      'button[aria-label="Set Ally to #6CD99A"]',
+    );
+    if (!allySwatch) throw new Error("expected Ally swatch");
+    await act(async () => {
+      allySwatch.click();
+    });
+    await flushUi();
+
+    // Open 2x Close-up and switch from Ally to Enemy — must stay on Enemy, not snap back!
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="hpbar-view-closeup"]')?.click();
+    });
+    const enemyBtn = box.querySelector<HTMLButtonElement>(
+      '[data-testid="hpbar-closeup-role-enemy"]',
+    );
+    if (!enemyBtn) throw new Error("expected closeup enemy button");
+    await act(async () => enemyBtn.click());
+    expect(enemyBtn.getAttribute("aria-pressed")).toBe("true");
+
+    // Switch back to Lineup, then edit Neutral color -> switches to 2x Close-up Neutral and disables Shield
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="hpbar-view-lineup"]')?.click();
+    });
+    const neutralSwatch = box.querySelector<HTMLButtonElement>(
+      'button[aria-label="Set Neutral & troopers to #C77DFF"]',
+    );
+    if (!neutralSwatch) throw new Error("expected Neutral swatch");
+    await act(async () => {
+      neutralSwatch.click();
+    });
+    await flushUi();
+
+    const stage = box.querySelector('[data-testid="deadlock-hpbar-stage"]') as HTMLElement;
+    expect(stage.dataset.view).toBe("closeup");
+    expect(
+      box
+        .querySelector<HTMLButtonElement>('[data-testid="hpbar-closeup-role-neutral"]')
+        ?.getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(
+      box.querySelector<HTMLButtonElement>('[data-testid="hpbar-action-shield"]')?.disabled,
+    ).toBe(true);
+
+    // Unmounting while dirty must clear dirty state back to false.
+    expect(onDirty).toHaveBeenLastCalledWith(true);
+    await act(async () => root.unmount());
+    expect(onDirty).toHaveBeenLastCalledWith(false);
+    // Recreate root for afterEach cleanup.
+    root = createRoot(box);
+  });
+
+  it("resets hpBars in preview-bridge when removing execs HP Bars mod", async () => {
+    const api = createPreviewApi("deadlock-hud");
+    const detail = await api.getDeadlockProfileDetail();
+    if (!detail) throw new Error("expected Deadlock profile detail");
+
+    const updated = await api.setDeadlockHpBarsConfig({
+      ...detail.hpBars,
+      enabled: true,
+      shape: "flat",
+    });
+    expect(updated.hpBars.enabled).toBe(true);
+    expect(updated.mods.some((m) => m.id === EXECS_DEADLOCK_HPBARS_MOD_ID)).toBe(true);
+    expect(updated.gameinfoCheck.addonsEnabled).toBe(true);
+
+    const afterRemove = await api.removeDeadlockMod(EXECS_DEADLOCK_HPBARS_MOD_ID);
+    expect(afterRemove.hpBars.enabled).toBe(false);
+  });
 });
