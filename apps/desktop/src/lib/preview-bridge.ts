@@ -1444,7 +1444,7 @@ export function createPreviewApi(state: PreviewState): Api {
           id: def.id,
           name: def.name,
           author: "execs",
-          version: "1",
+          version: def.id === "execs-perf-brighter-lighting" ? "2" : "1",
           builtForClient: deadlockConfirmed?.clientVersion ?? "6897",
           source: { kind: "perfMod" as const, packId: def.packId },
           enabled: true,
@@ -1472,7 +1472,14 @@ export function createPreviewApi(state: PreviewState): Api {
       const { profile } = requireActiveDeadlockProfile();
       const targetClient = deadlockConfirmed?.clientVersion ?? "6897";
       profile.mods = profile.mods.map((m) =>
-        m.source.kind === "perfMod" ? { ...m, builtForClient: targetClient } : m,
+        m.source.kind === "perfMod"
+          ? {
+              ...m,
+              version: m.id === "execs-perf-brighter-lighting" ? "2" : "1",
+              builtForClient: targetClient,
+              packOutdated: false,
+            }
+          : m,
       );
       profile.updatedAt = Date.now();
       return recomputeDeadlockProfile(profile, deadlockConfirmed?.clientVersion);
