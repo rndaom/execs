@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DeadlockHitsoundConfig } from "../../lib/bridge";
+import { emptyHitsoundConfig } from "../../lib/deadlock-sounds-ui";
 import { createPreviewApi } from "../../lib/preview-bridge";
 import { DeadlockSoundsPane } from "./DeadlockSoundsPane";
 
@@ -24,12 +25,38 @@ afterEach(async () => {
 
 async function flushUi() {
   await act(async () => {
-    await new Promise((r) => setTimeout(r, 20));
+    await new Promise((r) => setTimeout(r, 25));
   });
 }
 
 describe("DeadlockSoundsPane", () => {
-  it("selects presets, imports custom audio, switches slots, trims, and saves hitsounds", async () => {
+  it("opens on GameBanana sound mods by default with section switcher hidden", async () => {
+    const api = createPreviewApi("deadlock-sounds");
+    const detail = await api.getDeadlockProfileDetail();
+    expect(detail).not.toBeNull();
+    if (!detail) return;
+
+    await act(async () =>
+      root.render(
+        <DeadlockSoundsPane
+          api={api}
+          detail={detail}
+          active
+          running={false}
+          busy={false}
+          onSaveHitsounds={vi.fn(async () => {})}
+        />,
+      ),
+    );
+    await flushUi();
+
+    expect(box.querySelector('[data-testid="mods-gb-section-mod"]')).toBeNull();
+    expect(box.textContent).toContain("Heavy Melee Impact Overhaul");
+    expect(box.textContent).toContain("Seven Storm Cloud Thunder Ultimate");
+    expect(box.querySelector('[data-testid="deadlock-sounds-save"]')).toBeNull();
+  });
+
+  it("imports a comfig.app clip and a local file across the 7 cues and saves custom sounds", async () => {
     const api = createPreviewApi("deadlock-sounds");
     const detail = await api.getDeadlockProfileDetail();
     expect(detail).not.toBeNull();
@@ -56,25 +83,40 @@ describe("DeadlockSoundsPane", () => {
     );
     await flushUi();
 
-    // Initially Stock: save button disabled.
+    // Switch to Custom audio view.
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>("#deadlock-sounds-view-custom")?.click();
+    });
+    await flushUi();
+
+    // All 7 cue selectors exist and there are no synthetic presets.
+    for (const kind of ["body", "headshot", "kill", "death", "heavyMelee", "parry", "soulOrb"]) {
+      expect(box.querySelector(`[data-testid="deadlock-sounds-slot-${kind}"]`)).not.toBeNull();
+    }
+    expect(box.querySelector('[data-testid^="deadlock-sounds-preset-"]')).toBeNull();
+
     const saveBtn = () =>
       box.querySelector('[data-testid="deadlock-sounds-save"]') as HTMLButtonElement;
     expect(saveBtn().disabled).toBe(true);
 
-    // Choose Crisp tick preset for Body hit.
-    const crispBtn = box.querySelector(
-      '[data-testid="deadlock-sounds-preset-crisp-tick"]',
-    ) as HTMLButtonElement;
-    await act(async () => crispBtn.click());
+    // Pick the first comfig.app clip for Body hit.
+    const firstUse = box.querySelector<HTMLButtonElement>(
+      '[data-testid^="deadlock-sounds-comfig-use-"]',
+    );
+    expect(firstUse).not.toBeNull();
+    await act(async () => firstUse?.click());
     await flushUi();
 
     expect(dirtySpy).toHaveBeenLastCalledWith(true);
     expect(saveBtn().disabled).toBe(false);
     expect(box.querySelector('[data-testid="waveform-range"]')).not.toBeNull();
 
-    // Switch to Headshot tab and import a custom audio file via dialog.
-    const headTab = box.querySelector("#deadlock-sounds-tab-headshot") as HTMLButtonElement;
-    await act(async () => headTab.click());
+    // Switch to Heavy melee cue and import a local audio file via dialog.
+    await act(async () => {
+      box
+        .querySelector<HTMLButtonElement>('[data-testid="deadlock-sounds-slot-heavyMelee"]')
+        ?.click();
+    });
     await flushUi();
 
     const pickBtn = box.querySelector(
@@ -83,36 +125,33 @@ describe("DeadlockSoundsPane", () => {
     await act(async () => pickBtn.click());
     await flushUi();
 
-    expect(box.textContent).toContain("Custom clip: custom-ding.wav");
+    expect(box.textContent).toContain("Selected clip: custom-ding.wav");
 
-    // Save sounds and verify payload has Body preset + Headshot custom + Kill stock.
     await act(async () => saveBtn().click());
     await flushUi();
 
     expect(saveSpy).toHaveBeenCalledTimes(1);
-    expect(savedConfig).toEqual({
-      body: {
-        source: { kind: "preset", id: "crisp-tick" },
-        trimStartMs: 0,
-        gainDb: 0,
-        pitchPct: 100,
+    const expected = emptyHitsoundConfig();
+    expected.body = {
+      source: {
+        kind: "custom",
+        sha256: "00".repeat(32),
+        name: "Soft click",
       },
-      headshot: {
-        source: { kind: "custom", sha256: "a".repeat(64), name: "custom-ding.wav" },
-        trimStartMs: 0,
-        gainDb: 0,
-        pitchPct: 100,
-      },
-      kill: {
-        source: { kind: "stock" },
-        trimStartMs: 0,
-        gainDb: 0,
-        pitchPct: 100,
-      },
-    });
+      trimStartMs: 0,
+      gainDb: 0,
+      pitchPct: 100,
+    };
+    expected.heavyMelee = {
+      source: { kind: "custom", sha256: "a".repeat(64), name: "custom-ding.wav" },
+      trimStartMs: 0,
+      gainDb: 0,
+      pitchPct: 100,
+    };
+    expect(savedConfig).toEqual(expected);
   });
 
-  it("blocks saving while Deadlock is running but still allows selecting presets", async () => {
+  it("blocks saving while Deadlock is running while still allowing clip selection", async () => {
     const api = createPreviewApi("deadlock-sounds");
     const detail = await api.getDeadlockProfileDetail();
     expect(detail).not.toBeNull();
@@ -126,16 +165,17 @@ describe("DeadlockSoundsPane", () => {
           active
           running
           busy={false}
+          initialView="custom"
           onSaveHitsounds={vi.fn(async () => {})}
         />,
       ),
     );
     await flushUi();
 
-    const crispBtn = box.querySelector(
-      '[data-testid="deadlock-sounds-preset-crisp-tick"]',
+    const pickBtn = box.querySelector(
+      '[data-testid="deadlock-sounds-pick-file"]',
     ) as HTMLButtonElement;
-    await act(async () => crispBtn.click());
+    await act(async () => pickBtn.click());
     await flushUi();
 
     const saveBtn = box.querySelector('[data-testid="deadlock-sounds-save"]') as HTMLButtonElement;

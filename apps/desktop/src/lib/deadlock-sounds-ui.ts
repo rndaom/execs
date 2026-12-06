@@ -5,29 +5,22 @@ import type {
   DeadlockHitsoundWaveform,
 } from "./bridge";
 
-export type DeadlockHitsoundSlotKind = "body" | "headshot" | "kill";
-
-export type DeadlockHitsoundPresetSpec = {
-  id: string;
-  label: string;
-  detail: string;
-};
-
-export const DEADLOCK_HITSOUND_PRESETS: readonly DeadlockHitsoundPresetSpec[] = [
-  { id: "crisp-tick", label: "Crisp tick", detail: "Short dry tick for rapid fire." },
-  { id: "soft-pop", label: "Soft pop", detail: "Warm rounded pop with quick decay." },
-  { id: "bell-ping", label: "Bell ping", detail: "Bright metallic ping." },
-  { id: "glass-chime", label: "Glass chime", detail: "High crystalline chime for headshots." },
-  { id: "heavy-thud", label: "Heavy thud", detail: "Deep punchy low-end hit for kills." },
-  { id: "sharp-snap", label: "Sharp snap", detail: "Tight dual-transient snap." },
-];
+export type DeadlockHitsoundSlotKind =
+  | "body"
+  | "headshot"
+  | "kill"
+  | "death"
+  | "heavyMelee"
+  | "parry"
+  | "soulOrb";
 
 export type DeadlockHitsoundSlotMeta = {
   kind: DeadlockHitsoundSlotKind;
   label: string;
   description: string;
   targetPattern: string;
-  recommendedPreset: string;
+  /** Suggested comfig.app filter when browsing community clips for this cue. */
+  defaultComfigKind: "all" | "hit" | "kill";
 };
 
 export const DEADLOCK_HITSOUND_SLOTS: readonly DeadlockHitsoundSlotMeta[] = [
@@ -36,21 +29,49 @@ export const DEADLOCK_HITSOUND_SLOTS: readonly DeadlockHitsoundSlotMeta[] = [
     label: "Body hit",
     description: "Plays on normal weapon and ability hits.",
     targetPattern: "sounds/hit_indicators/damage_send_default_01..06.vsnd_c",
-    recommendedPreset: "crisp-tick",
+    defaultComfigKind: "hit",
   },
   {
     kind: "headshot",
     label: "Headshot",
     description: "Plays on critical headshots.",
     targetPattern: "sounds/hit_indicators/damage_send_crit_01..06.vsnd_c",
-    recommendedPreset: "glass-chime",
+    defaultComfigKind: "hit",
   },
   {
     kind: "kill",
     label: "Kill",
-    description: "Plays on lethal hits.",
-    targetPattern: "sounds/hit_indicators/damage_send_lethal_01..06.vsnd_c",
-    recommendedPreset: "heavy-thud",
+    description: "Plays on lethal hits and enemy eliminations.",
+    targetPattern: "sounds/hit_indicators/damage_send_lethal_01..06.vsnd_c (+ opponent death UI)",
+    defaultComfigKind: "kill",
+  },
+  {
+    kind: "death",
+    label: "Death",
+    description: "Plays when you die.",
+    targetPattern: "sounds/music/music_stinger_player_death.vsnd_c (+ team death UI)",
+    defaultComfigKind: "kill",
+  },
+  {
+    kind: "heavyMelee",
+    label: "Heavy melee",
+    description: "Plays when a charged heavy melee lands on a hero or trooper.",
+    targetPattern: "sounds/hit_indicators/melee_impact_heavy_01..06 + npc_01..04.vsnd_c",
+    defaultComfigKind: "all",
+  },
+  {
+    kind: "parry",
+    label: "Parry",
+    description: "Plays when a melee parry succeeds.",
+    targetPattern: "sounds/player/melee/shared/melee_parry_success.vsnd_c",
+    defaultComfigKind: "all",
+  },
+  {
+    kind: "soulOrb",
+    label: "Soul orb",
+    description: "Plays when securing or popping a soul orb.",
+    targetPattern: "sounds/gameplay/orbs/xp_orb_hit_01..06 + xp_orbs_acquire_01..07.vsnd_c",
+    defaultComfigKind: "hit",
   },
 ];
 
@@ -74,17 +95,20 @@ export function emptyHitsoundConfig(): DeadlockHitsoundConfig {
     body: emptyHitsoundSlot(),
     headshot: emptyHitsoundSlot(),
     kill: emptyHitsoundSlot(),
+    death: emptyHitsoundSlot(),
+    heavyMelee: emptyHitsoundSlot(),
+    parry: emptyHitsoundSlot(),
+    soulOrb: emptyHitsoundSlot(),
   };
 }
 
-export function cloneHitsoundSlot(slot: DeadlockHitsoundSlot): DeadlockHitsoundSlot {
+export function cloneHitsoundSlot(slot: DeadlockHitsoundSlot | undefined): DeadlockHitsoundSlot {
+  if (!slot) return emptyHitsoundSlot();
   return {
     source:
       slot.source.kind === "custom"
         ? { kind: "custom", sha256: slot.source.sha256, name: slot.source.name }
-        : slot.source.kind === "preset"
-          ? { kind: "preset", id: slot.source.id }
-          : { kind: "stock" },
+        : { kind: "stock" },
     trimStartMs: slot.trimStartMs,
     ...(slot.trimEndMs !== undefined && slot.trimEndMs !== null
       ? { trimEndMs: slot.trimEndMs }
@@ -94,11 +118,17 @@ export function cloneHitsoundSlot(slot: DeadlockHitsoundSlot): DeadlockHitsoundS
   };
 }
 
-export function cloneHitsoundConfig(config: DeadlockHitsoundConfig): DeadlockHitsoundConfig {
+export function cloneHitsoundConfig(
+  config: Partial<DeadlockHitsoundConfig> | undefined,
+): DeadlockHitsoundConfig {
   return {
-    body: cloneHitsoundSlot(config.body),
-    headshot: cloneHitsoundSlot(config.headshot),
-    kill: cloneHitsoundSlot(config.kill),
+    body: cloneHitsoundSlot(config?.body),
+    headshot: cloneHitsoundSlot(config?.headshot),
+    kill: cloneHitsoundSlot(config?.kill),
+    death: cloneHitsoundSlot(config?.death),
+    heavyMelee: cloneHitsoundSlot(config?.heavyMelee),
+    parry: cloneHitsoundSlot(config?.parry),
+    soulOrb: cloneHitsoundSlot(config?.soulOrb),
   };
 }
 
@@ -107,7 +137,6 @@ export function hitsoundSourcesEqual(
   b: DeadlockHitsoundSource,
 ): boolean {
   if (a.kind !== b.kind) return false;
-  if (a.kind === "preset" && b.kind === "preset") return a.id === b.id;
   if (a.kind === "custom" && b.kind === "custom") {
     return a.sha256 === b.sha256 && a.name === b.name;
   }
@@ -129,19 +158,13 @@ export function hitsoundConfigsEqual(
   a: DeadlockHitsoundConfig,
   b: DeadlockHitsoundConfig,
 ): boolean {
-  return (
-    hitsoundSlotsEqual(a.body, b.body) &&
-    hitsoundSlotsEqual(a.headshot, b.headshot) &&
-    hitsoundSlotsEqual(a.kill, b.kill)
-  );
+  return DEADLOCK_HITSOUND_SLOTS.every(({ kind }) => hitsoundSlotsEqual(a[kind], b[kind]));
 }
 
 export function hitsoundSourceKey(source: DeadlockHitsoundSource): string {
   switch (source.kind) {
     case "stock":
       return "stock";
-    case "preset":
-      return `preset:${source.id}`;
     case "custom":
       return `custom:${source.sha256}`;
   }
@@ -151,19 +174,17 @@ export function hitsoundSourceLabel(source: DeadlockHitsoundSource): string {
   switch (source.kind) {
     case "stock":
       return "Stock";
-    case "preset":
-      return DEADLOCK_HITSOUND_PRESETS.find((p) => p.id === source.id)?.label ?? source.id;
     case "custom":
       return source.name;
   }
 }
 
 export function customHitsoundCount(config: DeadlockHitsoundConfig): number {
-  return (
-    Number(config.body.source.kind !== "stock") +
-    Number(config.headshot.source.kind !== "stock") +
-    Number(config.kill.source.kind !== "stock")
-  );
+  let count = 0;
+  for (const { kind } of DEADLOCK_HITSOUND_SLOTS) {
+    if (config[kind]?.source.kind === "custom") count += 1;
+  }
+  return count;
 }
 
 export function deadlockHitsoundsSummary(
@@ -171,9 +192,9 @@ export function deadlockHitsoundsSummary(
   pakName?: string | null,
 ): string {
   const count = customHitsoundCount(config);
-  if (count === 0) return "Stock Deadlock sounds";
-  const slotsText = `${count} custom ${count === 1 ? "slot" : "slots"}`;
-  return pakName ? `${slotsText} · ${pakName}` : slotsText;
+  if (count === 0) return "Browse GameBanana sound mods or customize shared game cues.";
+  const cuesText = `${count} custom ${count === 1 ? "cue" : "cues"}`;
+  return pakName ? `${cuesText} · ${pakName}` : cuesText;
 }
 
 export function formatMs(ms: number): string {
@@ -207,7 +228,7 @@ export function clampTrimRange(
   };
 }
 
-/** Deterministic preview waveform and PCM16 WAV generator for browser preview mode. */
+/** Deterministic preview waveform and test WAV builder for browser preview mode only. */
 export function buildPreviewHitsoundWaveform(seed: string): DeadlockHitsoundWaveform {
   let hash = 2166136261;
   for (let i = 0; i < seed.length; i += 1) {
@@ -234,19 +255,7 @@ export function buildPreviewHitsoundWaveform(seed: string): DeadlockHitsoundWave
 export function buildPreviewHitsoundWav(slot: DeadlockHitsoundSlot): ArrayBuffer {
   if (slot.source.kind === "stock") return new ArrayBuffer(0);
   const sampleRate = 44100;
-  const baseFreq =
-    slot.source.kind === "preset"
-      ? slot.source.id === "glass-chime"
-        ? 2200
-        : slot.source.id === "heavy-thud"
-          ? 140
-          : slot.source.id === "bell-ping"
-            ? 1568
-            : slot.source.id === "soft-pop"
-              ? 420
-              : 1850
-      : 1200;
-  const freq = baseFreq * (slot.pitchPct / 100);
+  const freq = 1100 * (slot.pitchPct / 100);
   const gain = 10 ** (slot.gainDb / 20);
   const sampleCount = Math.max(441, Math.round(sampleRate * 0.08));
   const dataBytes = sampleCount * 2;

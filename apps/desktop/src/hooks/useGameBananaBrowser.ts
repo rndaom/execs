@@ -82,15 +82,19 @@ export function useGameBananaBrowser({
   api,
   active,
   game = "tf2",
+  initialSection = "mod",
+  lockedSection,
   now = defaultClock,
 }: {
   api: Api;
   active: boolean;
   game?: GameId;
+  initialSection?: GameBananaSection;
+  lockedSection?: GameBananaSection;
   /** Injectable monotonic-enough wall clock for deterministic cache tests. */
   now?: () => number;
 }): GameBananaBrowserModel {
-  const [section, setSectionValue] = useState<GameBananaSection>("mod");
+  const [section, setSectionValue] = useState<GameBananaSection>(lockedSection ?? initialSection);
   const [query, setQueryValue] = useState("");
   const [term, setTerm] = useState("");
   const [sort, setSortValue] = useState<GameBananaSort>(GAMEBANANA_DEFAULT_SORT);
@@ -111,6 +115,8 @@ export function useGameBananaBrowser({
   const categoriesBySection = useRef(new Map<string, GameBananaCategoriesResource>());
   const sectionRef = useRef(section);
   sectionRef.current = section;
+  const lockedSectionRef = useRef(lockedSection);
+  lockedSectionRef.current = lockedSection;
   const gameRef = useRef(game);
   gameRef.current = game;
   const mounted = useRef(true);
@@ -275,6 +281,7 @@ export function useGameBananaBrowser({
   }, [active, game, section, loadCategories]);
 
   const setSection = useCallback((next: GameBananaSection) => {
+    if (lockedSectionRef.current) return;
     if (next === sectionRef.current) return;
     // Show what this section already has; the effect above loads the rest.
     sectionRef.current = next;
@@ -290,6 +297,22 @@ export function useGameBananaBrowser({
     setCategoryValue(null);
     setPageNumber(1);
   }, []);
+
+  useEffect(() => {
+    if (!lockedSection || lockedSection === sectionRef.current) return;
+    sectionRef.current = lockedSection;
+    const known = categoriesBySection.current.get(`${gameRef.current}:${lockedSection}`) ?? {
+      status: "idle",
+      records: [],
+    };
+    categoriesRef.current = known;
+    setCategoriesValue(known);
+    categorySequence.current += 1;
+    categoryPending.current = null;
+    setSectionValue(lockedSection);
+    setCategoryValue(null);
+    setPageNumber(1);
+  }, [lockedSection]);
   const setQuery = useCallback((next: string) => {
     setQueryValue(next);
     setPageNumber(1);

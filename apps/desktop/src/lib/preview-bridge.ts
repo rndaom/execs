@@ -208,6 +208,95 @@ const PREVIEW_DEADLOCK_CATEGORIES = [
   { id: 30003, name: "Audio" },
 ];
 
+const PREVIEW_DEADLOCK_SOUND_CATEGORIES = [
+  { id: 31001, name: "Abilities" },
+  { id: 31002, name: "Weapons" },
+  { id: 31003, name: "Killsounds" },
+  { id: 31004, name: "Gameplay Events" },
+  { id: 31005, name: "Sound Packs" },
+  { id: 31006, name: "In-Game Music" },
+  { id: 31007, name: "VOs" },
+];
+
+const PREVIEW_DEADLOCK_SOUND_RECORDS: GameBananaMod[] = [
+  {
+    id: 910_001,
+    section: "sound",
+    name: "Heavy Melee Impact Overhaul",
+    author: "foundry_sfx",
+    category: "Weapons",
+    categoryId: 31002,
+    subCategory: "Melee Sounds",
+    route: "mod",
+    likes: 342,
+    views: 15_400,
+    downloads: 6_720,
+    addedAt: 1_760_600_000,
+    updatedAt: 1_761_100_000,
+    modifiedAt: 1_761_100_000,
+    thumb: null,
+    url: "https://gamebanana.com/sounds/910001",
+    mature: false,
+  },
+  {
+    id: 910_002,
+    section: "sound",
+    name: "Seven Storm Cloud Thunder Ultimate",
+    author: "volt_mix",
+    category: "Abilities",
+    categoryId: 31001,
+    subCategory: "Seven",
+    route: "mod",
+    likes: 488,
+    views: 21_900,
+    downloads: 9_850,
+    addedAt: 1_760_500_000,
+    updatedAt: 1_761_050_000,
+    modifiedAt: 1_761_050_000,
+    thumb: null,
+    url: "https://gamebanana.com/sounds/910002",
+    mature: false,
+  },
+  {
+    id: 910_003,
+    section: "sound",
+    name: "Crisp Parry Bell SFX",
+    author: "riposte_audio",
+    category: "Gameplay Events",
+    categoryId: 31004,
+    subCategory: null,
+    route: "mod",
+    likes: 271,
+    views: 10_200,
+    downloads: 4_410,
+    addedAt: 1_760_200_000,
+    updatedAt: 1_760_950_000,
+    modifiedAt: 1_760_950_000,
+    thumb: null,
+    url: "https://gamebanana.com/sounds/910003",
+    mature: false,
+  },
+  {
+    id: 910_004,
+    section: "sound",
+    name: "Arcade Killsound Pack",
+    author: "quarter_slot",
+    category: "Killsounds",
+    categoryId: 31003,
+    subCategory: null,
+    route: "mod",
+    likes: 195,
+    views: 7_900,
+    downloads: 3_180,
+    addedAt: 1_759_900_000,
+    updatedAt: 1_760_700_000,
+    modifiedAt: 1_760_700_000,
+    thumb: null,
+    url: "https://gamebanana.com/sounds/910004",
+    mature: false,
+  },
+];
+
 const PREVIEW_DEADLOCK_RECORDS: GameBananaMod[] = [
   {
     id: 900_001,
@@ -290,7 +379,10 @@ const PREVIEW_DEADLOCK_RECORDS: GameBananaMod[] = [
 /** Preview listings are found by section too: sounds and mods share ids upstream. */
 function previewGameBananaListing(id: number, section: GameBananaSection) {
   if (section === "sound") {
-    return PREVIEW_GAMEBANANA_SOUND_RECORDS.find((record) => record.id === id);
+    return (
+      PREVIEW_GAMEBANANA_SOUND_RECORDS.find((record) => record.id === id) ??
+      PREVIEW_DEADLOCK_SOUND_RECORDS.find((record) => record.id === id)
+    );
   }
   return (
     PREVIEW_GAMEBANANA_RECORDS.find((record) => record.id === id) ??
@@ -1345,6 +1437,25 @@ export function createPreviewApi(state: PreviewState): Api {
         waveform: buildPreviewHitsoundWaveform(`custom:${fileName}`),
       };
     },
+    async previewComfigSound(hash: string): Promise<ArrayBuffer> {
+      return buildPreviewHitsoundWav({
+        source: { kind: "custom", sha256: hash.slice(0, 64), name: "comfig" },
+        trimStartMs: 0,
+        gainDb: 0,
+        pitchPct: 100,
+      });
+    },
+    async importDeadlockComfigSound(
+      hash: string,
+      name: string,
+    ): Promise<DeadlockHitsoundAssetInfo> {
+      const sha256 = hash.slice(0, 64).padEnd(64, "c");
+      return {
+        sha256,
+        name,
+        waveform: buildPreviewHitsoundWaveform(`comfig:${hash}`),
+      };
+    },
     async inspectDeadlockHitsoundSource(source: DeadlockHitsoundSource) {
       if (source.kind === "stock") return null;
       return buildPreviewHitsoundWaveform(hitsoundSourceKey(source));
@@ -1362,7 +1473,7 @@ export function createPreviewApi(state: PreviewState): Api {
       if (customSlots > 0) {
         const record: DeadlockModView = {
           id: modId,
-          name: "execs Hitsounds",
+          name: "execs Custom Sounds",
           author: "execs",
           version: null,
           builtForClient: null,
@@ -1371,7 +1482,7 @@ export function createPreviewApi(state: PreviewState): Api {
           blobSha256: "e".repeat(64),
           bytes: customSlots * 28_000,
           filesCount: customSlots * 6 + 1,
-          originalName: "execs-hitsounds.vpk",
+          originalName: "execs-custom-sounds.vpk",
           installedAt: Math.floor(Date.now() / 1000),
           slot: 1,
           pakName: "pak01_dir.vpk",
@@ -2462,7 +2573,9 @@ export function createPreviewApi(state: PreviewState): Api {
       const needle = query.trim().toLowerCase();
       const records =
         game === "deadlock"
-          ? PREVIEW_DEADLOCK_RECORDS
+          ? section === "sound"
+            ? PREVIEW_DEADLOCK_SOUND_RECORDS
+            : PREVIEW_DEADLOCK_RECORDS
           : section === "sound"
             ? PREVIEW_GAMEBANANA_SOUND_RECORDS
             : PREVIEW_GAMEBANANA_RECORDS;
@@ -2500,7 +2613,11 @@ export function createPreviewApi(state: PreviewState): Api {
       section: GameBananaSection = "mod",
       game: GameId = "tf2",
     ) {
-      if (game === "deadlock") return PREVIEW_DEADLOCK_CATEGORIES;
+      if (game === "deadlock") {
+        return section === "sound"
+          ? PREVIEW_DEADLOCK_SOUND_CATEGORIES
+          : PREVIEW_DEADLOCK_CATEGORIES;
+      }
       return section === "sound"
         ? PREVIEW_GAMEBANANA_SOUND_CATEGORIES
         : PREVIEW_GAMEBANANA_CATEGORIES;

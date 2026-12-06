@@ -1,11 +1,18 @@
 //! Source 2 `.vsnd_c` v5 encoder, audio DSP (trim, pitch, gain, auto-trim,
-//! waveform peaks), original synthesized presets, and Deadlock hitsound `.vpk`
-//! pack builder.
+//! waveform peaks), and Deadlock custom sound `.vpk` pack builder.
 //!
-//! Deadlock plays six variants per combat hit indicator:
+//! Supported shared Deadlock cues (verified against `soundevents/*.vsndevts_c`):
 //! - Body hit: `sounds/hit_indicators/damage_send_default_01..06.vsnd_c`
 //! - Headshot: `sounds/hit_indicators/damage_send_crit_01..06.vsnd_c`
-//! - Kill:     `sounds/hit_indicators/damage_send_lethal_01..06.vsnd_c`
+//! - Kill: `sounds/hit_indicators/damage_send_lethal_01..06.vsnd_c` and
+//!   `sounds/ui/ui_player_death_opponent.vsnd_c`
+//! - Death: `sounds/music/music_stinger_player_death.vsnd_c` and
+//!   `sounds/ui/ui_player_death_team.vsnd_c`
+//! - Heavy melee: `sounds/hit_indicators/melee_impact_heavy_01..06.vsnd_c` and
+//!   `sounds/hit_indicators/melee_impact_heavy_npc_01..04.vsnd_c`
+//! - Parry: `sounds/player/melee/shared/melee_parry_success.vsnd_c`
+//! - Soul orb: `sounds/gameplay/orbs/xp_orb_hit_01..06.vsnd_c` and
+//!   `sounds/gameplay/orbs/xp_orbs_acquire_01..07.vsnd_c`
 //!
 //! Each `.vsnd_c` is encoded as a canonical Source 2 Resource v12 / Sound v5
 //! file with an uncompressed binary KV3 v5 `CTRL` block (`CVoiceContainerDefault`
@@ -13,12 +20,11 @@
 //! PCM samples.
 
 use std::collections::BTreeMap;
-use std::f32::consts::PI;
 
 use serde::{Deserialize, Serialize};
 
 use crate::audio_decode::decode_to_wav;
-use crate::hitsound::{encode_pcm16, inspect_wav, prepare_hitsound_wav, HITSOUND_MAX_BYTES};
+use crate::hitsound::{decode_wav_to_pcm16, encode_pcm16, inspect_wav, HITSOUND_MAX_BYTES};
 use crate::profile::ProfileError;
 use crate::vpk::write_vpk_v2;
 
@@ -50,7 +56,7 @@ const KV3_TYPE_INT32: u8 = 11;
 const KV3_TYPE_UINT32: u8 = 12;
 const KV3_TYPE_INT64_ZERO: u8 = 15;
 
-pub const BODY_HIT_PATHS: [&str; 6] = [
+pub const BODY_HIT_PATHS: &[&str] = &[
     "sounds/hit_indicators/damage_send_default_01.vsnd_c",
     "sounds/hit_indicators/damage_send_default_02.vsnd_c",
     "sounds/hit_indicators/damage_send_default_03.vsnd_c",
@@ -59,7 +65,7 @@ pub const BODY_HIT_PATHS: [&str; 6] = [
     "sounds/hit_indicators/damage_send_default_06.vsnd_c",
 ];
 
-pub const HEADSHOT_HIT_PATHS: [&str; 6] = [
+pub const HEADSHOT_HIT_PATHS: &[&str] = &[
     "sounds/hit_indicators/damage_send_crit_01.vsnd_c",
     "sounds/hit_indicators/damage_send_crit_02.vsnd_c",
     "sounds/hit_indicators/damage_send_crit_03.vsnd_c",
@@ -68,13 +74,50 @@ pub const HEADSHOT_HIT_PATHS: [&str; 6] = [
     "sounds/hit_indicators/damage_send_crit_06.vsnd_c",
 ];
 
-pub const KILL_HIT_PATHS: [&str; 6] = [
+pub const KILL_HIT_PATHS: &[&str] = &[
     "sounds/hit_indicators/damage_send_lethal_01.vsnd_c",
     "sounds/hit_indicators/damage_send_lethal_02.vsnd_c",
     "sounds/hit_indicators/damage_send_lethal_03.vsnd_c",
     "sounds/hit_indicators/damage_send_lethal_04.vsnd_c",
     "sounds/hit_indicators/damage_send_lethal_05.vsnd_c",
     "sounds/hit_indicators/damage_send_lethal_06.vsnd_c",
+    "sounds/ui/ui_player_death_opponent.vsnd_c",
+];
+
+pub const DEATH_PATHS: &[&str] = &[
+    "sounds/music/music_stinger_player_death.vsnd_c",
+    "sounds/ui/ui_player_death_team.vsnd_c",
+];
+
+pub const HEAVY_MELEE_PATHS: &[&str] = &[
+    "sounds/hit_indicators/melee_impact_heavy_01.vsnd_c",
+    "sounds/hit_indicators/melee_impact_heavy_02.vsnd_c",
+    "sounds/hit_indicators/melee_impact_heavy_03.vsnd_c",
+    "sounds/hit_indicators/melee_impact_heavy_04.vsnd_c",
+    "sounds/hit_indicators/melee_impact_heavy_05.vsnd_c",
+    "sounds/hit_indicators/melee_impact_heavy_06.vsnd_c",
+    "sounds/hit_indicators/melee_impact_heavy_npc_01.vsnd_c",
+    "sounds/hit_indicators/melee_impact_heavy_npc_02.vsnd_c",
+    "sounds/hit_indicators/melee_impact_heavy_npc_03.vsnd_c",
+    "sounds/hit_indicators/melee_impact_heavy_npc_04.vsnd_c",
+];
+
+pub const PARRY_PATHS: &[&str] = &["sounds/player/melee/shared/melee_parry_success.vsnd_c"];
+
+pub const SOUL_ORB_PATHS: &[&str] = &[
+    "sounds/gameplay/orbs/xp_orb_hit_01.vsnd_c",
+    "sounds/gameplay/orbs/xp_orb_hit_02.vsnd_c",
+    "sounds/gameplay/orbs/xp_orb_hit_03.vsnd_c",
+    "sounds/gameplay/orbs/xp_orb_hit_04.vsnd_c",
+    "sounds/gameplay/orbs/xp_orb_hit_05.vsnd_c",
+    "sounds/gameplay/orbs/xp_orb_hit_06.vsnd_c",
+    "sounds/gameplay/orbs/xp_orbs_acquire_01.vsnd_c",
+    "sounds/gameplay/orbs/xp_orbs_acquire_02.vsnd_c",
+    "sounds/gameplay/orbs/xp_orbs_acquire_03.vsnd_c",
+    "sounds/gameplay/orbs/xp_orbs_acquire_04.vsnd_c",
+    "sounds/gameplay/orbs/xp_orbs_acquire_05.vsnd_c",
+    "sounds/gameplay/orbs/xp_orbs_acquire_06.vsnd_c",
+    "sounds/gameplay/orbs/xp_orbs_acquire_07.vsnd_c",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,160 +126,23 @@ pub enum DeadlockHitsoundSlotKind {
     Body,
     Headshot,
     Kill,
+    Death,
+    HeavyMelee,
+    Parry,
+    SoulOrb,
 }
 
 impl DeadlockHitsoundSlotKind {
-    pub fn target_paths(self) -> &'static [&'static str; 6] {
+    pub fn target_paths(self) -> &'static [&'static str] {
         match self {
-            Self::Body => &BODY_HIT_PATHS,
-            Self::Headshot => &HEADSHOT_HIT_PATHS,
-            Self::Kill => &KILL_HIT_PATHS,
+            Self::Body => BODY_HIT_PATHS,
+            Self::Headshot => HEADSHOT_HIT_PATHS,
+            Self::Kill => KILL_HIT_PATHS,
+            Self::Death => DEATH_PATHS,
+            Self::HeavyMelee => HEAVY_MELEE_PATHS,
+            Self::Parry => PARRY_PATHS,
+            Self::SoulOrb => SOUL_ORB_PATHS,
         }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BuiltinHitsoundPreset {
-    pub id: &'static str,
-    pub label: &'static str,
-    pub detail: &'static str,
-}
-
-pub const BUILTIN_PRESETS: &[BuiltinHitsoundPreset] = &[
-    BuiltinHitsoundPreset {
-        id: "crisp-tick",
-        label: "Crisp tick",
-        detail: "Short dry tick for rapid fire.",
-    },
-    BuiltinHitsoundPreset {
-        id: "soft-pop",
-        label: "Soft pop",
-        detail: "Warm rounded pop with quick decay.",
-    },
-    BuiltinHitsoundPreset {
-        id: "bell-ping",
-        label: "Bell ping",
-        detail: "Bright metallic ping.",
-    },
-    BuiltinHitsoundPreset {
-        id: "glass-chime",
-        label: "Glass chime",
-        detail: "High crystalline chime for headshots.",
-    },
-    BuiltinHitsoundPreset {
-        id: "heavy-thud",
-        label: "Heavy thud",
-        detail: "Deep punchy low-end hit for kills.",
-    },
-    BuiltinHitsoundPreset {
-        id: "sharp-snap",
-        label: "Sharp snap",
-        detail: "Tight dual-transient snap.",
-    },
-];
-
-pub fn is_valid_builtin_preset(id: &str) -> bool {
-    BUILTIN_PRESETS.iter().any(|p| p.id == id)
-}
-
-/// Generate a deterministic 44.1 kHz mono floating-point waveform (`-1.0..=1.0`)
-/// for one of the built-in original presets.
-pub fn synth_builtin_preset(id: &str) -> Option<Vec<f32>> {
-    let sr = DEADLOCK_SAMPLE_RATE as f32;
-    match id {
-        "crisp-tick" => {
-            let len = (sr * 0.040) as usize;
-            let mut out = Vec::with_capacity(len);
-            for i in 0..len {
-                let t = i as f32 / sr;
-                let attack = (t / 0.0012).min(1.0);
-                let env = attack * (-t * 95.0).exp();
-                let s = 0.65 * (2.0 * PI * 1880.0 * t).sin() + 0.35 * (2.0 * PI * 3620.0 * t).sin();
-                out.push((s * env * 0.85).clamp(-1.0, 1.0));
-            }
-            Some(out)
-        }
-        "soft-pop" => {
-            let len = (sr * 0.055) as usize;
-            let mut out = Vec::with_capacity(len);
-            let mut phase = 0.0f32;
-            for i in 0..len {
-                let t = i as f32 / sr;
-                let freq = 240.0 + 380.0 * (-t * 65.0).exp();
-                phase += 2.0 * PI * freq / sr;
-                let attack = (t / 0.002).min(1.0);
-                let env = attack * (-t * 58.0).exp();
-                out.push((phase.sin() * env * 0.88).clamp(-1.0, 1.0));
-            }
-            Some(out)
-        }
-        "bell-ping" => {
-            let len = (sr * 0.145) as usize;
-            let mut out = Vec::with_capacity(len);
-            for i in 0..len {
-                let t = i as f32 / sr;
-                let attack = (t / 0.0015).min(1.0);
-                let env1 = attack * (-t * 24.0).exp();
-                let env2 = attack * (-t * 42.0).exp();
-                let s = 0.58 * (2.0 * PI * 1568.0 * t).sin() * env1
-                    + 0.28 * (2.0 * PI * 3136.0 * t).sin() * env2
-                    + 0.14 * (2.0 * PI * 4704.0 * t).sin() * env2;
-                out.push((s * 0.85).clamp(-1.0, 1.0));
-            }
-            Some(out)
-        }
-        "glass-chime" => {
-            let len = (sr * 0.165) as usize;
-            let mut out = Vec::with_capacity(len);
-            for i in 0..len {
-                let t = i as f32 / sr;
-                let attack = (t / 0.0012).min(1.0);
-                let env1 = attack * (-t * 20.0).exp();
-                let env2 = attack * (-t * 36.0).exp();
-                let s = 0.52 * (2.0 * PI * 2349.3 * t).sin() * env1
-                    + 0.30 * (2.0 * PI * 3520.0 * t).sin() * env2
-                    + 0.18 * (2.0 * PI * 5274.0 * t).sin() * env2;
-                out.push((s * 0.84).clamp(-1.0, 1.0));
-            }
-            Some(out)
-        }
-        "heavy-thud" => {
-            let len = (sr * 0.130) as usize;
-            let mut out = Vec::with_capacity(len);
-            let mut phase = 0.0f32;
-            for i in 0..len {
-                let t = i as f32 / sr;
-                let freq = 62.0 + 150.0 * (-t * 48.0).exp();
-                phase += 2.0 * PI * freq / sr;
-                let attack = (t / 0.002).min(1.0);
-                let body = phase.sin() * attack * (-t * 22.0).exp();
-                let click = (2.0 * PI * 980.0 * t).sin() * attack * (-t * 140.0).exp();
-                out.push(((0.78 * body + 0.28 * click) * 0.90).clamp(-1.0, 1.0));
-            }
-            Some(out)
-        }
-        "sharp-snap" => {
-            let len = (sr * 0.052) as usize;
-            let mut out = Vec::with_capacity(len);
-            let mut lfsr = 0x5A3Cu32;
-            for i in 0..len {
-                let t = i as f32 / sr;
-                let attack = (t / 0.0008).min(1.0);
-                let env = attack * (-t * 78.0).exp();
-                let noise_env = attack * (-t * 220.0).exp();
-                // Deterministic pseudo-noise burst for transient snap.
-                lfsr ^= lfsr << 13;
-                lfsr ^= lfsr >> 17;
-                lfsr ^= lfsr << 5;
-                let noise = ((lfsr & 0xFFFF) as f32 / 32768.0) - 1.0;
-                let tone =
-                    0.55 * (2.0 * PI * 2450.0 * t).sin() + 0.30 * (2.0 * PI * 4900.0 * t).sin();
-                out.push(((tone * env + 0.25 * noise * noise_env) * 0.85).clamp(-1.0, 1.0));
-            }
-            Some(out)
-        }
-        _ => None,
     }
 }
 
@@ -265,7 +171,9 @@ pub fn decode_audio_to_mono_44100(bytes: &[u8], file_name: &str) -> Result<Vec<f
         .map(|(_, e)| e.to_ascii_lowercase())
         .unwrap_or_default();
 
-    let wav_bytes = if ext == "mp3" || (ext != "wav" && looks_like_mp3(bytes)) {
+    let wav_bytes = if bytes.starts_with(b"RIFF") {
+        bytes.to_vec()
+    } else if ext == "mp3" || (ext != "wav" && looks_like_mp3(bytes)) {
         decode_to_wav(bytes, "mp3").map_err(ProfileError::Io)?
     } else if ext == "ogg" || ext == "oga" || (ext != "wav" && looks_like_ogg(bytes)) {
         decode_to_wav(bytes, "ogg").map_err(ProfileError::Io)?
@@ -273,7 +181,7 @@ pub fn decode_audio_to_mono_44100(bytes: &[u8], file_name: &str) -> Result<Vec<f
         bytes.to_vec()
     };
 
-    let (clean_wav, info) = prepare_hitsound_wav(&wav_bytes).map_err(ProfileError::Io)?;
+    let (clean_wav, info) = decode_wav_to_pcm16(&wav_bytes).map_err(ProfileError::Io)?;
     let mono = decode_clean_pcm16_wav_to_mono(&clean_wav, info.channels as usize)?;
     if mono.is_empty() {
         return Err(ProfileError::Io("That audio clip has no samples.".into()));
@@ -295,7 +203,7 @@ pub fn decode_cached_mono_wav(wav_bytes: &[u8]) -> Result<Vec<f32>, ProfileError
     let info = inspect_wav(wav_bytes).map_err(ProfileError::Io)?;
     if info.bits_per_sample != 16 || info.format_tag != 1 {
         return Err(ProfileError::Io(
-            "Cached hitsound blob is not 16-bit PCM WAV.".into(),
+            "Cached sound blob is not 16-bit PCM WAV.".into(),
         ));
     }
     let mono = decode_clean_pcm16_wav_to_mono(wav_bytes, info.channels as usize)?;
@@ -453,16 +361,16 @@ pub fn process_hitsound_samples(
     pitch_pct: u16,
 ) -> Result<Vec<i16>, ProfileError> {
     if samples.is_empty() {
-        return Err(ProfileError::Io("That hitsound clip has no audio.".into()));
+        return Err(ProfileError::Io("That sound clip has no audio.".into()));
     }
     if !(MIN_GAIN_DB..=MAX_GAIN_DB).contains(&gain_db) {
         return Err(ProfileError::Io(format!(
-            "Hitsound volume must be between {MIN_GAIN_DB} dB and +{MAX_GAIN_DB} dB."
+            "Sound volume must be between {MIN_GAIN_DB} dB and +{MAX_GAIN_DB} dB."
         )));
     }
     if !(MIN_PITCH_PCT..=MAX_PITCH_PCT).contains(&pitch_pct) {
         return Err(ProfileError::Io(format!(
-            "Hitsound pitch must be between {MIN_PITCH_PCT}% and {MAX_PITCH_PCT}%."
+            "Sound pitch must be between {MIN_PITCH_PCT}% and {MAX_PITCH_PCT}%."
         )));
     }
 
@@ -910,14 +818,10 @@ pub fn parse_vsnd_v5_summary(bytes: &[u8]) -> Result<VsndV5Summary, ProfileError
     })
 }
 
-/// Pack active hitsound slots into a single Deadlock addon `.vpk` (v2).
-/// Returns `None` when every slot is Stock (nothing to mount).
-pub fn build_hitsound_vpk(
-    body: Option<&[i16]>,
-    headshot: Option<&[i16]>,
-    kill: Option<&[i16]>,
-) -> Option<Vec<u8>> {
-    if body.is_none() && headshot.is_none() && kill.is_none() {
+/// Pack all active custom sound slots into a single Deadlock addon `.vpk` (v2).
+/// Returns `None` when no slots are customized.
+pub fn build_hitsound_vpk(slots: &[(DeadlockHitsoundSlotKind, Vec<i16>)]) -> Option<Vec<u8>> {
+    if slots.is_empty() {
         return None;
     }
     let mut files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
@@ -926,35 +830,36 @@ pub fn build_hitsound_vpk(
         concat!(
             "\"AddonInfo\"\n",
             "{\n",
-            "\t\"addonTitle\"\t\t\"execs Hitsounds\"\n",
+            "\t\"addonTitle\"\t\t\"execs Custom Sounds\"\n",
             "\t\"addonAuthor\"\t\t\"execs\"\n",
-            "\t\"addonDescription\"\t\t\"Custom Deadlock hit, headshot, and kill sounds built by execs.\"\n",
+            "\t\"addonDescription\"\t\t\"Custom Deadlock combat and event sounds built by execs.\"\n",
             "}\n",
         )
         .as_bytes()
         .to_vec(),
     );
 
-    if let Some(pcm) = body {
+    for (kind, pcm) in slots {
         let encoded = encode_vsnd_v5_pcm16(pcm, DEADLOCK_SAMPLE_RATE);
-        for path in BODY_HIT_PATHS {
-            files.insert(path.to_string(), encoded.clone());
-        }
-    }
-    if let Some(pcm) = headshot {
-        let encoded = encode_vsnd_v5_pcm16(pcm, DEADLOCK_SAMPLE_RATE);
-        for path in HEADSHOT_HIT_PATHS {
-            files.insert(path.to_string(), encoded.clone());
-        }
-    }
-    if let Some(pcm) = kill {
-        let encoded = encode_vsnd_v5_pcm16(pcm, DEADLOCK_SAMPLE_RATE);
-        for path in KILL_HIT_PATHS {
+        for &path in kind.target_paths() {
             files.insert(path.to_string(), encoded.clone());
         }
     }
 
     Some(write_vpk_v2(&files))
+}
+
+#[cfg(test)]
+pub(crate) fn test_sine_wave(freq_hz: f32, duration_ms: u32) -> Vec<f32> {
+    let sr = DEADLOCK_SAMPLE_RATE as f32;
+    let len = ((u64::from(duration_ms) * u64::from(DEADLOCK_SAMPLE_RATE)) / 1000) as usize;
+    (0..len)
+        .map(|i| {
+            let t = i as f32 / sr;
+            let env = (t / 0.002).min(1.0) * (-t * 25.0).exp();
+            (2.0 * std::f32::consts::PI * freq_hz * t).sin() * env * 0.8
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -964,7 +869,7 @@ mod tests {
 
     #[test]
     fn encodes_and_parses_canonical_vsnd_v5_pcm16() {
-        let samples = synth_builtin_preset("crisp-tick").unwrap();
+        let samples = test_sine_wave(1200.0, 60);
         let pcm = process_hitsound_samples(&samples, 0, None, 0, 100).unwrap();
         let bytes = encode_vsnd_v5_pcm16(&pcm, DEADLOCK_SAMPLE_RATE);
         let summary = parse_vsnd_v5_summary(&bytes).unwrap();
@@ -979,36 +884,36 @@ mod tests {
     }
 
     #[test]
-    fn built_in_presets_all_synthesize_trim_pitch_and_pack_into_vpk() {
-        for preset in BUILTIN_PRESETS {
-            let samples = synth_builtin_preset(preset.id).expect("preset samples");
-            assert!(!samples.is_empty());
-            let (trim_s, trim_e) = auto_trim_bounds_ms(&samples, DEADLOCK_SAMPLE_RATE);
-            assert!(trim_e > trim_s);
-            let peaks = compute_waveform_peaks(&samples, 64);
-            assert_eq!(peaks.len(), 64);
-            assert!(peaks.iter().any(|&p| p >= 95));
-        }
-
-        let body_samples = synth_builtin_preset("crisp-tick").unwrap();
-        let head_samples = synth_builtin_preset("glass-chime").unwrap();
+    fn packs_selected_shared_deadlock_cues_into_vpk() {
+        let body_samples = test_sine_wave(1400.0, 50);
+        let melee_samples = test_sine_wave(320.0, 120);
+        let parry_samples = test_sine_wave(2100.0, 90);
         let body_pcm = process_hitsound_samples(&body_samples, 0, None, 6, 125).unwrap();
-        let head_pcm = process_hitsound_samples(&head_samples, 0, Some(100), -3, 90).unwrap();
-        // Pitching up shortens duration; pitching down lengthens it.
-        assert!(body_pcm.len() < body_samples.len());
-        assert!(head_pcm.len() > ((DEADLOCK_SAMPLE_RATE as usize * 100) / 1000));
+        let melee_pcm = process_hitsound_samples(&melee_samples, 0, Some(100), -3, 90).unwrap();
+        let parry_pcm = process_hitsound_samples(&parry_samples, 0, None, 0, 100).unwrap();
 
-        assert!(build_hitsound_vpk(None, None, None).is_none());
-        let vpk_bytes = build_hitsound_vpk(Some(&body_pcm), Some(&head_pcm), None).unwrap();
+        assert!(body_pcm.len() < body_samples.len());
+        assert!(melee_pcm.len() > ((DEADLOCK_SAMPLE_RATE as usize * 100) / 1000));
+        assert!(build_hitsound_vpk(&[]).is_none());
+
+        let vpk_bytes = build_hitsound_vpk(&[
+            (DeadlockHitsoundSlotKind::Body, body_pcm),
+            (DeadlockHitsoundSlotKind::HeavyMelee, melee_pcm),
+            (DeadlockHitsoundSlotKind::Parry, parry_pcm),
+        ])
+        .unwrap();
         let archive = read_vpk_dir_bytes(&vpk_bytes).unwrap();
         assert!(archive.files.contains_key("addoninfo.txt"));
-        for p in BODY_HIT_PATHS {
+        for &p in BODY_HIT_PATHS {
             assert!(archive.files.contains_key(p), "missing {p}");
         }
-        for p in HEADSHOT_HIT_PATHS {
+        for &p in HEAVY_MELEE_PATHS {
             assert!(archive.files.contains_key(p), "missing {p}");
         }
-        for p in KILL_HIT_PATHS {
+        for &p in PARRY_PATHS {
+            assert!(archive.files.contains_key(p), "missing {p}");
+        }
+        for &p in DEATH_PATHS {
             assert!(!archive.files.contains_key(p), "unexpected {p}");
         }
     }
@@ -1016,7 +921,7 @@ mod tests {
     #[test]
     fn decodes_wav_round_trip_and_auto_trims_leading_trailing_silence() {
         let mut padded = vec![0.0f32; 4410]; // 100 ms silence
-        padded.extend(synth_builtin_preset("soft-pop").unwrap()); // ~55 ms tone
+        padded.extend(test_sine_wave(880.0, 55)); // 55 ms tone
         padded.extend(vec![0.0f32; 8820]); // 200 ms silence
 
         let wav = encode_mono_44100_wav(&padded);
@@ -1026,5 +931,93 @@ mod tests {
         let (start_ms, end_ms) = auto_trim_bounds_ms(&decoded, DEADLOCK_SAMPLE_RATE);
         assert!((90..=105).contains(&start_ms), "start_ms={start_ms}");
         assert!((145..=175).contains(&end_ms), "end_ms={end_ms}");
+        let peaks = compute_waveform_peaks(&decoded, 64);
+        assert_eq!(peaks.len(), 64);
+        assert!(peaks.iter().any(|&p| p >= 95));
+    }
+
+    #[test]
+    fn decodes_8bit_pcm_and_ms_adpcm_wavs_to_clean_mono_44100() {
+        // 8-bit unsigned PCM WAV at 22050 Hz (valid for TF2's prepare_hitsound_wav as-is,
+        // so Deadlock must convert it to 16-bit PCM before reading samples).
+        let frames = 2205usize; // 100 ms at 22050 Hz
+        let mut data_8bit = Vec::with_capacity(frames);
+        for i in 0..frames {
+            let phase = 2.0 * std::f32::consts::PI * 880.0 * (i as f32 / 22_050.0);
+            let u = ((phase.sin() * 0.7 * 127.0) + 128.0)
+                .round()
+                .clamp(0.0, 255.0) as u8;
+            data_8bit.push(u);
+        }
+        let mut wav_8bit = Vec::new();
+        wav_8bit.extend_from_slice(b"RIFF");
+        wav_8bit.extend_from_slice(&(36 + data_8bit.len() as u32).to_le_bytes());
+        wav_8bit.extend_from_slice(b"WAVEfmt ");
+        wav_8bit.extend_from_slice(&16u32.to_le_bytes());
+        wav_8bit.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        wav_8bit.extend_from_slice(&1u16.to_le_bytes()); // mono
+        wav_8bit.extend_from_slice(&22_050u32.to_le_bytes());
+        wav_8bit.extend_from_slice(&22_050u32.to_le_bytes());
+        wav_8bit.extend_from_slice(&1u16.to_le_bytes()); // block align
+        wav_8bit.extend_from_slice(&8u16.to_le_bytes()); // 8-bit
+        wav_8bit.extend_from_slice(b"data");
+        wav_8bit.extend_from_slice(&(data_8bit.len() as u32).to_le_bytes());
+        wav_8bit.extend_from_slice(&data_8bit);
+
+        let decoded_8 = decode_audio_to_mono_44100(&wav_8bit, "retro.wav").unwrap();
+        assert!(
+            (4390..=4430).contains(&decoded_8.len()),
+            "len={}",
+            decoded_8.len()
+        );
+        let peak_8 = decoded_8.iter().fold(0.0f32, |m, &s| m.max(s.abs()));
+        assert!((0.6..=0.8).contains(&peak_8), "peak_8={peak_8}");
+
+        // 4-bit MS-ADPCM WAV (same format comfig.app serves).
+        let block_align = 256usize;
+        let samples_per_block = 2 + (block_align - 7) * 2; // 500 samples
+        let mut fmt = Vec::new();
+        fmt.extend_from_slice(&2u16.to_le_bytes()); // WAVE_FORMAT_ADPCM
+        fmt.extend_from_slice(&1u16.to_le_bytes()); // mono
+        fmt.extend_from_slice(&44_100u32.to_le_bytes());
+        fmt.extend_from_slice(&22_050u32.to_le_bytes()); // nominal byte rate
+        fmt.extend_from_slice(&(block_align as u16).to_le_bytes());
+        fmt.extend_from_slice(&4u16.to_le_bytes()); // 4-bit
+        fmt.extend_from_slice(&32u16.to_le_bytes()); // cbSize = 4 + 7*4
+        fmt.extend_from_slice(&(samples_per_block as u16).to_le_bytes());
+        fmt.extend_from_slice(&7u16.to_le_bytes()); // standard 7 coefficient pairs
+        for &(c1, c2) in &[
+            (256i16, 0i16),
+            (512, -256),
+            (0, 0),
+            (192, 64),
+            (240, 0),
+            (460, -208),
+            (392, -232),
+        ] {
+            fmt.extend_from_slice(&c1.to_le_bytes());
+            fmt.extend_from_slice(&c2.to_le_bytes());
+        }
+        let mut block = vec![0u8; block_align];
+        block[0] = 0; // predictor 0 (c1=256, c2=0)
+        block[1..3].copy_from_slice(&16i16.to_le_bytes()); // delta
+        block[3..5].copy_from_slice(&8000i16.to_le_bytes()); // sample1
+        block[5..7].copy_from_slice(&4000i16.to_le_bytes()); // sample2
+        let mut wav_adpcm = Vec::new();
+        let riff_len = 4 + 8 + fmt.len() + 8 + block.len();
+        wav_adpcm.extend_from_slice(b"RIFF");
+        wav_adpcm.extend_from_slice(&(riff_len as u32).to_le_bytes());
+        wav_adpcm.extend_from_slice(b"WAVEfmt ");
+        wav_adpcm.extend_from_slice(&(fmt.len() as u32).to_le_bytes());
+        wav_adpcm.extend_from_slice(&fmt);
+        wav_adpcm.extend_from_slice(b"data");
+        wav_adpcm.extend_from_slice(&(block.len() as u32).to_le_bytes());
+        wav_adpcm.extend_from_slice(&block);
+
+        // Even if the community display name ends in ".mp3", RIFF magic wins.
+        let decoded_adpcm = decode_audio_to_mono_44100(&wav_adpcm, "Quake.mp3").unwrap();
+        assert_eq!(decoded_adpcm.len(), samples_per_block);
+        assert!((decoded_adpcm[0] - (4000.0 / 32768.0)).abs() < 0.01);
+        assert!((decoded_adpcm[1] - (8000.0 / 32768.0)).abs() < 0.01);
     }
 }

@@ -490,6 +490,37 @@ fn rebuild_wav(fmt: &[u8], data: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Decode any supported WAV (8/16/24/32-bit PCM, 32/64-bit IEEE float, or
+/// 4-bit MS-ADPCM) into a canonical 16-bit PCM WAV at a supported rate
+/// (11025, 22050, or 44100 Hz), mono or stereo.
+pub fn decode_wav_to_pcm16(bytes: &[u8]) -> Result<(Vec<u8>, WavInfo), String> {
+    if bytes.len() > HITSOUND_MAX_BYTES {
+        return Err(format!(
+            "That file is larger than the {} MB this app will accept for a hit sound.",
+            HITSOUND_MAX_BYTES / (1024 * 1024)
+        ));
+    }
+    let info = inspect_wav(bytes)?;
+    if info.data_bytes == 0 {
+        return Err("That WAV is empty.".into());
+    }
+    let pcm = if info.format_tag == WAVE_FORMAT_ADPCM {
+        if u64::from(info.duration_ms) > MAX_HITSOUND_SECONDS * 1000 {
+            let seconds = u64::from(info.duration_ms).div_ceil(1000);
+            return Err(format!(
+                "That WAV is about {seconds} seconds long. This app converts up to {MAX_HITSOUND_SECONDS} seconds."
+            ));
+        }
+        decode_ms_adpcm(bytes, &info)?
+    } else {
+        bytes.to_vec()
+    };
+    let pcm_info = inspect_wav(&pcm)?;
+    let converted = convert_to_pcm16(&pcm, &pcm_info, 1.0)?;
+    let converted_info = inspect_wav(&converted)?;
+    Ok((converted, converted_info))
+}
+
 /// Like [`prepare_hitsound_wav`], then louder by `boost_db` with a soft
 /// clip, re-encoded as 16-bit PCM. ADPCM input is decoded first. A boost of 0
 /// is exactly [`prepare_hitsound_wav`].

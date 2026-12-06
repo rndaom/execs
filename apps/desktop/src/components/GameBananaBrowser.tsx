@@ -58,6 +58,8 @@ export function GameBananaBrowser({
   locked,
   running,
   game = "tf2",
+  initialSection,
+  lockedSection,
   previewData = false,
   onInstall,
   onInstallMany,
@@ -76,6 +78,10 @@ export function GameBananaBrowser({
   locked: boolean;
   running: boolean;
   game?: GameId;
+  /** Starting GameBanana section when the switcher is shown. */
+  initialSection?: GameBananaSection;
+  /** Locks the browser to one GameBanana section and hides the Mods/Sounds switcher. */
+  lockedSection?: GameBananaSection;
   previewData?: boolean;
   /** Resolves after both the install and profile reload complete. */
   onInstall: (id: number, fileId: number, section: GameBananaSection) => Promise<ModInstallResult>;
@@ -102,7 +108,7 @@ export function GameBananaBrowser({
   onOpenHud?: () => void;
   onManageInstalled?: () => void;
 }) {
-  const browser = useGameBananaBrowser({ api, active, game });
+  const browser = useGameBananaBrowser({ api, active, game, initialSection, lockedSection });
   const [moreOpen, setMoreOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   // Sounds and mods number their listings separately; `key` keeps them apart.
@@ -317,7 +323,9 @@ export function GameBananaBrowser({
                 browser.submitSearch();
               }
             }}
-            placeholder="Search GameBanana…"
+            placeholder={
+              lockedSection === "sound" ? "Search sound mods on GameBanana…" : "Search GameBanana…"
+            }
             className="field w-full py-2 pr-3 pl-9 text-[13px] text-ink placeholder:text-ink-faint focus:outline-none"
           />
         </label>
@@ -349,7 +357,7 @@ export function GameBananaBrowser({
           </button>
         </div>
       </div>
-      {game === "tf2" ? (
+      {!lockedSection ? (
         <div className="mt-3 flex flex-wrap items-center gap-3">
           <Segmented
             label="GameBanana section"
@@ -489,13 +497,17 @@ export function GameBananaBrowser({
 
       {!browser.loading && shown.length === 0 && !browser.error ? (
         <div className="mt-4 border-y border-edge py-8">
-          <h3 className="t-row">No matching mods</h3>
+          <h3 className="t-row">
+            {browser.section === "sound" ? "No matching sound mods" : "No matching mods"}
+          </h3>
           <p className="t-meta mt-2">
             {browser.page && browser.page.total.kind !== "exact"
               ? "Nothing to show on this page. Try the next page or clear a filter."
               : browser.page?.total.kind === "exact" && browser.page.total.value > 0
                 ? "Nothing to show on this page."
-                : "No mods match that search."}
+                : browser.section === "sound"
+                  ? "No sound mods match that search."
+                  : "No mods match that search."}
           </p>
           {scopeNote ? <p className="t-meta mt-1">{scopeNote}</p> : null}
           <button
@@ -726,7 +738,9 @@ export function GameBananaBrowser({
           onClick={() =>
             void openExternal(
               game === "deadlock"
-                ? "https://gamebanana.com/games/20948"
+                ? browser.section === "sound"
+                  ? "https://gamebanana.com/sounds/games/20948"
+                  : "https://gamebanana.com/games/20948"
                 : "https://gamebanana.com/games/297",
             )
           }

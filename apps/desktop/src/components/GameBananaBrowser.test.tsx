@@ -689,4 +689,50 @@ describe("GameBananaBrowser presentation", () => {
       resolveInstall?.(true);
     });
   });
+
+  it("shows the Mods | Sounds switcher for Deadlock and supports lockedSection='sound'", async () => {
+    const customApi = api();
+    await act(async () => {
+      root.render(
+        <GameBananaBrowser
+          api={customApi}
+          active
+          game="deadlock"
+          installed={[]}
+          locked={false}
+          running={false}
+          onInstall={vi.fn(async () => true)}
+        />,
+      );
+    });
+    await act(async () => Promise.resolve());
+
+    const soundsBtn = box.querySelector<HTMLButtonElement>('[data-testid="mods-gb-section-sound"]');
+    expect(soundsBtn).not.toBeNull();
+    await act(async () => soundsBtn?.click());
+    await act(async () => Promise.resolve());
+
+    expect(search).toHaveBeenLastCalledWith("", "new", null, 1, false, false, "sound", "deadlock");
+
+    // When lockedSection="sound" is passed, the switcher is hidden and sound section is queried immediately.
+    search.mockClear();
+    await act(async () => {
+      root.render(
+        <GameBananaBrowser
+          api={customApi}
+          active
+          game="deadlock"
+          lockedSection="sound"
+          installed={[]}
+          locked={false}
+          running={false}
+          onInstall={vi.fn(async () => true)}
+        />,
+      );
+    });
+    await act(async () => Promise.resolve());
+
+    expect(box.querySelector('[data-testid="mods-gb-section-sound"]')).toBeNull();
+    expect(box.querySelector('[data-testid="mods-gb-section-mod"]')).toBeNull();
+  });
 });

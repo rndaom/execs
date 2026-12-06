@@ -749,6 +749,8 @@ pub fn run() {
             commands::deadlock::apply_deadlock_config_import,
             commands::deadlock::pick_deadlock_hitsound_dialog,
             commands::deadlock::import_deadlock_hitsound_bytes,
+            commands::deadlock::preview_comfig_sound,
+            commands::deadlock::import_deadlock_comfig_sound,
             commands::deadlock::inspect_deadlock_hitsound_source,
             commands::deadlock::render_deadlock_hitsound_preview,
             commands::deadlock::set_deadlock_hitsounds_config,
