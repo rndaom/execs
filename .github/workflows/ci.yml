@@ -23,7 +23,7 @@ jobs:
       - name: Default to full CI
         id: fallback
         run: echo "docs_only=false" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         id: merge-checkout
         if: github.event_name == 'pull_request'
         continue-on-error: true
@@ -58,7 +58,7 @@ jobs:
       - name: Documentation-only PR
         if: needs.classify.outputs.docs_only == 'true'
         run: echo "Only guide pages changed; full tests are unnecessary."
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.classify.outputs.docs_only != 'true'
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         if: needs.classify.outputs.docs_only != 'true'
@@ -84,7 +84,7 @@ jobs:
       - name: Documentation-only PR
         if: needs.classify.outputs.docs_only == 'true'
         run: echo "Only guide pages changed; full tests are unnecessary."
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.classify.outputs.docs_only != 'true'
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         if: needs.classify.outputs.docs_only != 'true'
@@ -116,7 +116,7 @@ jobs:
       - name: Documentation-only PR
         if: needs.classify.outputs.docs_only == 'true'
         run: echo "Only guide pages changed; full tests are unnecessary."
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.classify.outputs.docs_only != 'true'
       - name: Install Linux dependencies
         if: needs.classify.outputs.docs_only != 'true'
@@ -172,7 +172,7 @@ jobs:
       - name: Documentation-only PR
         if: needs.classify.outputs.docs_only == 'true'
         run: echo "Only guide pages changed; full tests are unnecessary."
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.classify.outputs.docs_only != 'true'
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         if: needs.classify.outputs.docs_only != 'true'
@@ -198,7 +198,7 @@ jobs:
       - name: Documentation-only PR
         if: needs.classify.outputs.docs_only == 'true'
         run: echo "Only guide pages changed; full tests are unnecessary."
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.classify.outputs.docs_only != 'true'
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         if: needs.classify.outputs.docs_only != 'true'
@@ -227,7 +227,7 @@ jobs:
       - name: Documentation-only PR
         if: needs.classify.outputs.docs_only == 'true'
         run: echo "Only guide pages changed; full tests are unnecessary."
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.classify.outputs.docs_only != 'true'
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         if: needs.classify.outputs.docs_only != 'true'
