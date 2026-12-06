@@ -975,6 +975,7 @@ pub fn clean_video_dead_keys_in(
         return Ok(Vec::new());
     }
 
+    let current_sha = sha256_hex(current.as_bytes());
     let key_refs: Vec<&str> = dead_keys.iter().map(String::as_str).collect();
     let edits = remove_block_keys(&current, &[root_key.as_str()], &key_refs)?;
     let next = apply_edits(&current, edits)?;
@@ -987,6 +988,8 @@ pub fn clean_video_dead_keys_in(
     let baselines_dir = deadlock_user_baselines_dir(data_dir);
     let mut state = load_baselines_state(&baselines_dir)?;
     if let Some(video_base) = state.video.as_mut() {
+        let was_exact_execs_write =
+            video_base.last_written_sha256.as_deref() == Some(current_sha.as_str());
         let backup_path = baselines_dir.join(&video_base.backup_file);
         if backup_path.exists() && validate_file_within(&baselines_dir, &backup_path).is_ok() {
             if let Ok(orig_text) = read_small_text_bounded(&backup_path, MAX_USER_CFG_BYTES) {
@@ -1007,7 +1010,11 @@ pub fn clean_video_dead_keys_in(
                 }
             }
         }
-        video_base.last_written_sha256 = Some(sha256_hex(next.as_bytes()));
+        video_base.last_written_sha256 = if was_exact_execs_write {
+            Some(sha256_hex(next.as_bytes()))
+        } else {
+            None
+        };
         save_baselines_state(&baselines_dir, &state)?;
     }
 
@@ -1176,6 +1183,7 @@ fn apply_known_convar_import(
             .or_else(|| current_map.get(base_key))
             .cloned()
             .unwrap_or_else(|| default.to_string());
+        matched.retain(|m| !(m.target_file == target_file && m.setting_id == id));
         matched.push(DeadlockImportedSetting {
             setting_id: id.to_string(),
             label: label.to_string(),
@@ -1327,6 +1335,7 @@ fn apply_known_video_import(
             .get(&key)
             .cloned()
             .unwrap_or_else(|| default.to_string());
+        matched.retain(|m| !(m.target_file == "video.txt" && m.setting_id == id));
         matched.push(DeadlockImportedSetting {
             setting_id: id.to_string(),
             label: label.to_string(),

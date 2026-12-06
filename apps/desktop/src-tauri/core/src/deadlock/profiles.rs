@@ -37,8 +37,8 @@ const PROFILE_NAME_MAX: usize = 80;
 use super::gameinfo::{
     has_addons_search_path, is_custom_gameinfo_against, load_stock_snapshot, parse_pgi_version,
     patch_addons_search_path, patch_gameinfo_convars, snapshot_stock_gameinfo,
-    verify_custom_gameinfo_pgi, GameInfoCheck, GameInfoMode, MAX_GAMEINFO_BYTES,
-    PGI_MISMATCH_PREFIX,
+    strip_execs_perf_markers, verify_custom_gameinfo_pgi, GameInfoCheck, GameInfoMode,
+    MAX_GAMEINFO_BYTES, PGI_MISMATCH_PREFIX,
 };
 use super::perf::{
     apply_perf_user_files, clean_video_dead_keys_in, inspect_deadlock_config_import,
@@ -778,10 +778,10 @@ fn resolve_target_gameinfo_text(
                 if let Some(stock) = load_stock_snapshot(&stock_dir, &pgi) {
                     stock
                 } else {
-                    live_text
+                    strip_execs_perf_markers(&live_text)
                 }
             } else {
-                live_text
+                strip_execs_perf_markers(&live_text)
             };
             patch_addons_search_path(&baseline, enable_addons)?
         }
@@ -1508,7 +1508,7 @@ where
 
     let index = load_index(data_dir)?;
     if index.active_profile_id.as_deref() == Some(profile_id) {
-        let patched = patch_addons_search_path(&live_gi, manifest.mods.iter().any(|m| m.enabled))?;
+        let patched = resolve_target_gameinfo_text(data_dir, &root, &manifest)?;
         if patched != live_gi {
             write_atomic_within(&root, &live_gameinfo_path(&root), patched.as_bytes())
                 .map_err(|err| ProfileError::Io(err.to_string()))?;

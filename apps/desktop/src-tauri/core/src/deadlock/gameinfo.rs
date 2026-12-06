@@ -216,10 +216,47 @@ pub fn has_execs_perf_marker(text: &str) -> bool {
         .starts_with(EXECS_PERF_MARKER)
 }
 
-pub fn is_custom_gameinfo_against(text: &str, stock_baseline: Option<&str>) -> bool {
-    if has_execs_perf_marker(text) {
-        return false;
+/// Remove the leading `// execs:perf` banner and any fenced
+/// `// >>> execs-convars ... // <<< execs-convars` block added by execs.
+pub fn strip_execs_perf_markers(text: &str) -> String {
+    let (bom, body) = if let Some(rest) = text.strip_prefix('\u{feff}') {
+        ("\u{feff}", rest)
+    } else {
+        ("", text)
+    };
+    let mut out = String::with_capacity(text.len());
+    out.push_str(bom);
+    let mut lines = body.split_inclusive('\n').peekable();
+    if let Some(first) = lines.peek() {
+        if first.starts_with(EXECS_PERF_MARKER) {
+            lines.next();
+        }
     }
+    let mut in_fenced_convars = false;
+    for raw_line in lines {
+        let trimmed = raw_line.trim();
+        if !in_fenced_convars && trimmed == EXECS_CONVARS_BEGIN {
+            in_fenced_convars = true;
+            continue;
+        }
+        if in_fenced_convars {
+            if trimmed == EXECS_CONVARS_END {
+                in_fenced_convars = false;
+            }
+            continue;
+        }
+        out.push_str(raw_line);
+    }
+    out
+}
+
+pub fn is_custom_gameinfo_against(text: &str, stock_baseline: Option<&str>) -> bool {
+    let cleaned = if has_execs_perf_marker(text) {
+        std::borrow::Cow::Owned(strip_execs_perf_markers(text))
+    } else {
+        std::borrow::Cow::Borrowed(text)
+    };
+    let text = cleaned.as_ref();
     if let Some(stock) = stock_baseline {
         if let (Ok(norm_live), Ok(norm_stock)) = (
             patch_addons_search_path(text, false),
@@ -589,5 +626,23 @@ mod tests {
         assert!(!has_addons_search_path(&loaded));
         assert!(!is_custom_gameinfo_against(&enabled, Some(&loaded)));
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn custom_gameinfo_stays_custom_after_execs_perf_patch_and_strips_cleanly() {
+        let stock = sample_stock_gi("\n", "HASH3");
+        let custom = stock.replace(
+            "\t\tGame\t\t\t\tcitadel",
+            "\t\tGame\t\t\t\tcitadel/custom_pack\n\t\tGame\t\t\t\tcitadel",
+        );
+        let patched_stock =
+            patch_gameinfo_convars(&stock, &[("cloth_update".into(), "false".into())]).unwrap();
+        let patched_custom =
+            patch_gameinfo_convars(&custom, &[("cloth_update".into(), "false".into())]).unwrap();
+
+        assert!(!is_custom_gameinfo_against(&patched_stock, Some(&stock)));
+        assert!(is_custom_gameinfo_against(&patched_custom, Some(&stock)));
+        assert!(is_custom_gameinfo(&patched_custom));
+        assert_eq!(strip_execs_perf_markers(&patched_stock), stock);
     }
 }

@@ -248,7 +248,12 @@ fn next_token(
         let start = pos;
         while pos < bytes.len() {
             let c = bytes[pos];
-            if c.is_ascii_whitespace() || c == b'{' || c == b'}' || c == b'"' {
+            if c.is_ascii_whitespace()
+                || c == b'{'
+                || c == b'}'
+                || c == b'"'
+                || (c == b'/' && pos + 1 < bytes.len() && bytes[pos + 1] == b'/')
+            {
                 break;
             }
             pos += 1;
@@ -465,22 +470,36 @@ pub fn set_block_values(
     }
 
     if !appended.is_empty() {
-        let mut at = closing_insert_point(text, block);
-        let mut lead = "";
-        if at <= block.value_start {
-            at = block.value_end.saturating_sub(1);
-            lead = nl;
-        }
         let body = format!("{}{}", appended.join(nl), nl);
-        let replacement = match marker_block {
-            Some((begin, end)) => format!("{lead}{indent}{begin}{nl}{body}{indent}{end}{nl}"),
-            None => format!("{lead}{body}"),
-        };
-        edits.push(TextEdit {
-            start: at,
-            end: at,
-            replacement,
+        let existing_end_offset = marker_block.and_then(|(_, end)| {
+            let slice = &text[block.value_start..block.value_end];
+            slice
+                .find(end)
+                .map(|rel| line_start_of(text, block.value_start + rel))
         });
+        if let Some(at) = existing_end_offset {
+            edits.push(TextEdit {
+                start: at,
+                end: at,
+                replacement: body,
+            });
+        } else {
+            let mut at = closing_insert_point(text, block);
+            let mut lead = "";
+            if at <= block.value_start {
+                at = block.value_end.saturating_sub(1);
+                lead = nl;
+            }
+            let replacement = match marker_block {
+                Some((begin, end)) => format!("{lead}{indent}{begin}{nl}{body}{indent}{end}{nl}"),
+                None => format!("{lead}{body}"),
+            };
+            edits.push(TextEdit {
+                start: at,
+                end: at,
+                replacement,
+            });
+        }
     }
 
     Ok(edits)
@@ -722,5 +741,39 @@ mod tests {
         assert_eq!(canonical_kv_value("1.000000"), "1");
         assert_eq!(canonical_kv_value("0.500000"), "0.5");
         assert_eq!(canonical_kv_value("0.25"), "0.25");
+    }
+
+    #[test]
+    fn bare_token_stops_before_line_comment_and_reuses_existing_marker_block() {
+        let src = "\"GameInfo\"\n{\n\t\"ConVars\"\n\t{\n\t\tfps_max 400//cap\n\t}\n}\n";
+        let root = scan_kv(src).unwrap();
+        let vals = root.values_of(&["GameInfo", "ConVars"]);
+        assert_eq!(vals.get("fps_max"), Some(&vec!["400".into()]));
+
+        let first_edits = set_block_values(
+            src,
+            &["GameInfo", "ConVars"],
+            &[("cloth_update", "false")],
+            Some("default"),
+            Some(("// >>> execs-convars", "// <<< execs-convars")),
+        )
+        .unwrap();
+        let after_first = apply_edits(src, first_edits).unwrap();
+        let second_edits = set_block_values(
+            &after_first,
+            &["GameInfo", "ConVars"],
+            &[("r_aspectratio", "2.15")],
+            Some("default"),
+            Some(("// >>> execs-convars", "// <<< execs-convars")),
+        )
+        .unwrap();
+        let after_second = apply_edits(&after_first, second_edits).unwrap();
+        assert_eq!(after_second.matches("// >>> execs-convars").count(), 1);
+        assert_eq!(after_second.matches("// <<< execs-convars").count(), 1);
+        let vals2 = scan_kv(&after_second)
+            .unwrap()
+            .values_of(&["GameInfo", "ConVars"]);
+        assert_eq!(vals2.get("cloth_update"), Some(&vec!["false".into()]));
+        assert_eq!(vals2.get("r_aspectratio"), Some(&vec!["2.15".into()]));
     }
 }
