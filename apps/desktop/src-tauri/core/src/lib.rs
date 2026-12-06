@@ -136,9 +136,10 @@ pub use finder::{
 pub use first_run::{classify_first_run, FirstRunClass, FirstRunKind};
 pub use game::GameId;
 pub use hitsound::{
-    apply_hitsounds, clamp_boost_db, extract_stock_hitsounds, inspect_wav, prepare_hitsound_wav,
-    prepare_hitsound_wav_boosted, preview_wav, remove_hitsounds, stored_hitsound, HitsoundChange,
-    HitsoundEntry, HitsoundKind, HitsoundRecord, HitsoundSource, WavInfo, EXECS_HITSOUNDS_PACK,
+    apply_hitsounds, clamp_boost_db, extract_stock_hitsounds, inspect_hitsound_waveform,
+    inspect_wav, prepare_hitsound_wav, prepare_hitsound_wav_boosted, prepare_hitsound_wav_shaped,
+    preview_wav, remove_hitsounds, stored_hitsound, HitsoundChange, HitsoundEntry, HitsoundKind,
+    HitsoundRecord, HitsoundSource, Tf2HitsoundWaveform, WavInfo, EXECS_HITSOUNDS_PACK,
     STOCK_HITSOUND_EFFECTS,
 };
 pub use hud::{

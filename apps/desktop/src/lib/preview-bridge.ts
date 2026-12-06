@@ -2506,6 +2506,23 @@ export function createPreviewApi(state: PreviewState): Api {
     async hitsoundBytes() {
       throw notInPreview("Auditioning sounds");
     },
+    async inspectTf2HitsoundWaveform() {
+      // Realistic preview waveform: ~65 ms leading silence, sharp ding attack + decay, ~75 ms tail.
+      const peaks = Array.from({ length: 64 }, (_, i) => {
+        if (i < 10) return 3 + (i % 2);
+        if (i > 52) return 2 + (i % 2);
+        const rel = (i - 10) / 42;
+        const env = Math.exp(-rel * 3.1);
+        const ripple = 0.85 + 0.15 * Math.sin(i * 1.9);
+        return Math.max(4, Math.min(100, Math.round(98 * env * ripple)));
+      });
+      return {
+        durationMs: 420,
+        peaks,
+        suggestedTrimStartMs: 63,
+        suggestedTrimEndMs: 342,
+      };
+    },
     async comfigHitsoundIndex() {
       // Preview data: invented names and ids in comfig.app's shape.
       const names = [
