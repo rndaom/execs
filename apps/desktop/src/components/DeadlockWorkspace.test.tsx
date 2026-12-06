@@ -549,7 +549,7 @@ describe("DeadlockWorkspace", () => {
     expect(applyImportSpy).toHaveBeenCalledOnce();
   });
 
-  it("saves Deadlock hitsounds from Sounds tab and jumps to Installed mods", async () => {
+  it("browses Deadlock sound mods, saves custom sounds, and jumps to Installed mods", async () => {
     const api = createPreviewApi("deadlock-sounds");
     const saveHitsoundsSpy = vi.spyOn(api, "setDeadlockHitsoundsConfig");
 
@@ -575,10 +575,15 @@ describe("DeadlockWorkspace", () => {
     await flushUi();
 
     expect(box.querySelector('[data-testid="deadlock-sounds-pane"]')).not.toBeNull();
+    expect(box.textContent).toContain("Heavy Melee Impact Overhaul");
+
     await act(async () => {
-      box
-        .querySelector<HTMLButtonElement>('[data-testid="deadlock-sounds-preset-crisp-tick"]')
-        ?.click();
+      box.querySelector<HTMLButtonElement>("#deadlock-sounds-view-custom")?.click();
+    });
+    await flushUi();
+
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-sounds-pick-file"]')?.click();
     });
     await flushUi();
     await act(async () => {
@@ -593,6 +598,6 @@ describe("DeadlockWorkspace", () => {
     expect(showModsBtn).not.toBeNull();
     await act(async () => showModsBtn?.click());
     await flushUi();
-    expect(box.textContent).toContain("execs Hitsounds");
+    expect(box.textContent).toContain("execs Custom Sounds");
   });
 });

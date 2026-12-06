@@ -744,11 +744,14 @@ pub fn run() {
             commands::deadlock::save_deadlock_cfg_file,
             commands::deadlock::delete_deadlock_cfg_file,
             commands::deadlock::set_deadlock_perf_config,
+            commands::deadlock::rebuild_deadlock_perf_mods,
             commands::deadlock::clean_deadlock_video_dead_keys,
             commands::deadlock::import_deadlock_config_dialog,
             commands::deadlock::apply_deadlock_config_import,
             commands::deadlock::pick_deadlock_hitsound_dialog,
             commands::deadlock::import_deadlock_hitsound_bytes,
+            commands::deadlock::preview_comfig_sound,
+            commands::deadlock::import_deadlock_comfig_sound,
             commands::deadlock::inspect_deadlock_hitsound_source,
             commands::deadlock::render_deadlock_hitsound_preview,
             commands::deadlock::set_deadlock_hitsounds_config,
@@ -887,6 +890,7 @@ pub fn run() {
             commands::mods::search_gamebanana_mods,
             commands::mods::gamebanana_mod_categories,
             commands::mods::gamebanana_download_variants,
+            commands::mods::gamebanana_preview_audio,
         ])
         .on_window_event(|window, event| {
             // Save before the close guard decides; a cancelled close only

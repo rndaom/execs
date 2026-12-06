@@ -208,6 +208,99 @@ const PREVIEW_DEADLOCK_CATEGORIES = [
   { id: 30003, name: "Audio" },
 ];
 
+const PREVIEW_DEADLOCK_SOUND_CATEGORIES = [
+  { id: 31001, name: "Abilities" },
+  { id: 31002, name: "Weapons" },
+  { id: 31003, name: "Killsounds" },
+  { id: 31004, name: "Gameplay Events" },
+  { id: 31005, name: "Sound Packs" },
+  { id: 31006, name: "In-Game Music" },
+  { id: 31007, name: "VOs" },
+];
+
+const PREVIEW_DEADLOCK_SOUND_RECORDS: GameBananaMod[] = [
+  {
+    id: 910_001,
+    section: "sound",
+    name: "Heavy Melee Impact Overhaul",
+    author: "foundry_sfx",
+    category: "Weapons",
+    categoryId: 31002,
+    subCategory: "Melee Sounds",
+    route: "mod",
+    likes: 342,
+    views: 15_400,
+    downloads: 6_720,
+    addedAt: 1_760_600_000,
+    updatedAt: 1_761_100_000,
+    modifiedAt: 1_761_100_000,
+    thumb: null,
+    audioPreviewUrl: "https://files.gamebanana.com/preview/sounds/heavy_melee_overhaul.mp3",
+    url: "https://gamebanana.com/sounds/910001",
+    mature: false,
+  },
+  {
+    id: 910_002,
+    section: "sound",
+    name: "Seven Storm Cloud Thunder Ultimate",
+    author: "volt_mix",
+    category: "Abilities",
+    categoryId: 31001,
+    subCategory: "Seven",
+    route: "mod",
+    likes: 488,
+    views: 21_900,
+    downloads: 9_850,
+    addedAt: 1_760_500_000,
+    updatedAt: 1_761_050_000,
+    modifiedAt: 1_761_050_000,
+    thumb: null,
+    audioPreviewUrl: "https://files.gamebanana.com/preview/sounds/seven_storm_cloud_ult.mp3",
+    url: "https://gamebanana.com/sounds/910002",
+    mature: false,
+  },
+  {
+    id: 910_003,
+    section: "sound",
+    name: "Crisp Parry Bell SFX",
+    author: "riposte_audio",
+    category: "Gameplay Events",
+    categoryId: 31004,
+    subCategory: null,
+    route: "mod",
+    likes: 271,
+    views: 10_200,
+    downloads: 4_410,
+    addedAt: 1_760_200_000,
+    updatedAt: 1_760_950_000,
+    modifiedAt: 1_760_950_000,
+    thumb: null,
+    audioPreviewUrl: "https://files.gamebanana.com/preview/sounds/crisp_parry_bell.ogg",
+    url: "https://gamebanana.com/sounds/910003",
+    mature: false,
+  },
+  {
+    id: 910_004,
+    section: "sound",
+    name: "Arcade Killsound Pack",
+    author: "quarter_slot",
+    category: "Killsounds",
+    categoryId: 31003,
+    subCategory: null,
+    route: "mod",
+    likes: 195,
+    views: 7_900,
+    downloads: 3_180,
+    addedAt: 1_759_900_000,
+    updatedAt: 1_760_700_000,
+    modifiedAt: 1_760_700_000,
+    thumb: null,
+    audioPreviewUrl: "https://files.gamebanana.com/preview/sounds/arcade_killsound_pack.mp3",
+    url: "https://gamebanana.com/sounds/910004",
+    mature: false,
+  },
+];
+
 const PREVIEW_DEADLOCK_RECORDS: GameBananaMod[] = [
   {
     id: 900_001,
@@ -290,7 +383,10 @@ const PREVIEW_DEADLOCK_RECORDS: GameBananaMod[] = [
 /** Preview listings are found by section too: sounds and mods share ids upstream. */
 function previewGameBananaListing(id: number, section: GameBananaSection) {
   if (section === "sound") {
-    return PREVIEW_GAMEBANANA_SOUND_RECORDS.find((record) => record.id === id);
+    return (
+      PREVIEW_GAMEBANANA_SOUND_RECORDS.find((record) => record.id === id) ??
+      PREVIEW_DEADLOCK_SOUND_RECORDS.find((record) => record.id === id)
+    );
   }
   return (
     PREVIEW_GAMEBANANA_RECORDS.find((record) => record.id === id) ??
@@ -611,6 +707,7 @@ export function createPreviewApi(state: PreviewState): Api {
       performance: {
         preset: perf.preset,
         overrides: { ...perf.overrides },
+        ...(perf.mods ? { mods: { ...perf.mods } } : {}),
         ...(perf.extraConvars ? { extraConvars: { ...perf.extraConvars } } : {}),
       },
       performanceStatus,
@@ -1177,6 +1274,16 @@ export function createPreviewApi(state: PreviewState): Api {
       profile.mods = profile.mods.filter((m) => m.id !== modId);
       if (modId === "execs-deadlock-hitsounds") {
         profile.hitsounds = emptyHitsoundConfig();
+      } else if (profile.performance.mods) {
+        if (modId === "execs-perf-sound-cap") {
+          profile.performance.mods.soundUpdateCap = false;
+        } else if (modId === "execs-perf-particles") {
+          profile.performance.mods.particlePruning = "off";
+        } else if (modId === "execs-perf-brighter-lighting") {
+          profile.performance.mods.brighterLighting = false;
+        } else if (modId === "execs-perf-low-detail-map") {
+          profile.performance.mods.lowDetailMap = false;
+        }
       }
       profile.addonsEnabled = profile.mods.some((m) => m.enabled);
       return recomputeDeadlockProfile(profile, install.clientVersion);
@@ -1245,13 +1352,117 @@ export function createPreviewApi(state: PreviewState): Api {
     async setDeadlockPerfConfig(config: DeadlockPerfConfig) {
       refuseIfDeadlockRunningInPreview();
       const { profile } = requireActiveDeadlockProfile();
+      const mods = config.mods ?? {
+        soundUpdateCap: false,
+        particlePruning: "off" as const,
+        brighterLighting: false,
+        lowDetailMap: false,
+      };
       profile.performance = {
         preset: config.preset,
         overrides: { ...config.overrides },
+        ...(mods.soundUpdateCap ||
+        mods.particlePruning !== "off" ||
+        mods.brighterLighting ||
+        mods.lowDetailMap
+          ? { mods: { ...mods } }
+          : {}),
         ...(config.extraConvars && Object.keys(config.extraConvars).length > 0
           ? { extraConvars: { ...config.extraConvars } }
           : {}),
       };
+      const perfDefs: Array<{
+        id: string;
+        enabled: boolean;
+        packId: string;
+        name: string;
+        bytes: number;
+        filesCount: number;
+        fileName: string;
+      }> = [
+        {
+          id: "execs-perf-sound-cap",
+          enabled: mods.soundUpdateCap,
+          packId: "sound_update_cap",
+          name: "execs Sound update cap",
+          bytes: 10_240,
+          filesCount: 2,
+          fileName: "execs-sound-update-cap.vpk",
+        },
+        {
+          id: "execs-perf-particles",
+          enabled: mods.particlePruning !== "off",
+          packId:
+            mods.particlePruning === "reduced_tracers"
+              ? "particle_pruning_reduced"
+              : "particle_pruning_standard",
+          name:
+            mods.particlePruning === "reduced_tracers"
+              ? "execs Particle pruning (Reduced tracers)"
+              : "execs Particle pruning",
+          bytes: mods.particlePruning === "reduced_tracers" ? 3_200_000 : 2_400_000,
+          filesCount: mods.particlePruning === "reduced_tracers" ? 2100 : 1650,
+          fileName: "execs-particle-pruning.vpk",
+        },
+        {
+          id: "execs-perf-brighter-lighting",
+          enabled: mods.brighterLighting,
+          packId: "brighter_lighting",
+          name: "execs Brighter lighting",
+          bytes: 28_672,
+          filesCount: 18,
+          fileName: "execs-brighter-lighting.vpk",
+        },
+        {
+          id: "execs-perf-low-detail-map",
+          enabled: mods.lowDetailMap,
+          packId: "low_detail_map",
+          name: "execs Low detail map",
+          bytes: 12_800_000,
+          filesCount: 1848,
+          fileName: "execs-low-detail-map.vpk",
+        },
+      ];
+      for (const def of perfDefs) {
+        const idx = profile.mods.findIndex((m) => m.id === def.id);
+        if (!def.enabled) {
+          if (idx >= 0) profile.mods.splice(idx, 1);
+          continue;
+        }
+        const rec = {
+          id: def.id,
+          name: def.name,
+          author: "execs",
+          version: "1",
+          builtForClient: deadlockConfirmed?.clientVersion ?? "6897",
+          source: { kind: "perfMod" as const, packId: def.packId },
+          enabled: true,
+          blobSha256: def.id,
+          bytes: def.bytes,
+          filesCount: def.filesCount,
+          originalName: def.fileName,
+          installedAt: Math.floor(Date.now() / 1000),
+          slot: null,
+          pakName: null,
+          clientMismatch: false,
+          conflictCount: 0,
+        };
+        if (idx >= 0) {
+          profile.mods[idx] = rec;
+        } else {
+          profile.mods.push(rec);
+        }
+      }
+      profile.updatedAt = Date.now();
+      return recomputeDeadlockProfile(profile, deadlockConfirmed?.clientVersion);
+    },
+    async rebuildDeadlockPerfMods() {
+      refuseIfDeadlockRunningInPreview();
+      const { profile } = requireActiveDeadlockProfile();
+      const targetClient = deadlockConfirmed?.clientVersion ?? "6897";
+      profile.mods = profile.mods.map((m) =>
+        m.source.kind === "perfMod" ? { ...m, builtForClient: targetClient } : m,
+      );
       profile.updatedAt = Date.now();
       return recomputeDeadlockProfile(profile, deadlockConfirmed?.clientVersion);
     },
@@ -1307,6 +1518,8 @@ export function createPreviewApi(state: PreviewState): Api {
     async applyDeadlockConfigImport(
       overrides: DeadlockPerfOverrides,
       extraConvars: Record<string, string>,
+      _packStagingId?: string | null,
+      _selectedPackVpks?: string[],
     ) {
       refuseIfDeadlockRunningInPreview();
       const { profile } = requireActiveDeadlockProfile();
@@ -1315,7 +1528,7 @@ export function createPreviewApi(state: PreviewState): Api {
         ...extraConvars,
       };
       profile.performance = {
-        preset: profile.performance.preset,
+        ...profile.performance,
         overrides: {
           ...profile.performance.overrides,
           ...overrides,
@@ -1345,6 +1558,25 @@ export function createPreviewApi(state: PreviewState): Api {
         waveform: buildPreviewHitsoundWaveform(`custom:${fileName}`),
       };
     },
+    async previewComfigSound(hash: string): Promise<ArrayBuffer> {
+      return buildPreviewHitsoundWav({
+        source: { kind: "custom", sha256: hash.slice(0, 64), name: "comfig" },
+        trimStartMs: 0,
+        gainDb: 0,
+        pitchPct: 100,
+      });
+    },
+    async importDeadlockComfigSound(
+      hash: string,
+      name: string,
+    ): Promise<DeadlockHitsoundAssetInfo> {
+      const sha256 = hash.slice(0, 64).padEnd(64, "c");
+      return {
+        sha256,
+        name,
+        waveform: buildPreviewHitsoundWaveform(`comfig:${hash}`),
+      };
+    },
     async inspectDeadlockHitsoundSource(source: DeadlockHitsoundSource) {
       if (source.kind === "stock") return null;
       return buildPreviewHitsoundWaveform(hitsoundSourceKey(source));
@@ -1362,7 +1594,7 @@ export function createPreviewApi(state: PreviewState): Api {
       if (customSlots > 0) {
         const record: DeadlockModView = {
           id: modId,
-          name: "execs Hitsounds",
+          name: "execs Custom Sounds",
           author: "execs",
           version: null,
           builtForClient: null,
@@ -1371,7 +1603,7 @@ export function createPreviewApi(state: PreviewState): Api {
           blobSha256: "e".repeat(64),
           bytes: customSlots * 28_000,
           filesCount: customSlots * 6 + 1,
-          originalName: "execs-hitsounds.vpk",
+          originalName: "execs-custom-sounds.vpk",
           installedAt: Math.floor(Date.now() / 1000),
           slot: 1,
           pakName: "pak01_dir.vpk",
@@ -2462,7 +2694,9 @@ export function createPreviewApi(state: PreviewState): Api {
       const needle = query.trim().toLowerCase();
       const records =
         game === "deadlock"
-          ? PREVIEW_DEADLOCK_RECORDS
+          ? section === "sound"
+            ? PREVIEW_DEADLOCK_SOUND_RECORDS
+            : PREVIEW_DEADLOCK_RECORDS
           : section === "sound"
             ? PREVIEW_GAMEBANANA_SOUND_RECORDS
             : PREVIEW_GAMEBANANA_RECORDS;
@@ -2500,10 +2734,22 @@ export function createPreviewApi(state: PreviewState): Api {
       section: GameBananaSection = "mod",
       game: GameId = "tf2",
     ) {
-      if (game === "deadlock") return PREVIEW_DEADLOCK_CATEGORIES;
+      if (game === "deadlock") {
+        return section === "sound"
+          ? PREVIEW_DEADLOCK_SOUND_CATEGORIES
+          : PREVIEW_DEADLOCK_CATEGORIES;
+      }
       return section === "sound"
         ? PREVIEW_GAMEBANANA_SOUND_CATEGORIES
         : PREVIEW_GAMEBANANA_CATEGORIES;
+    },
+    async gameBananaPreviewAudio(url: string): Promise<ArrayBuffer> {
+      return buildPreviewHitsoundWav({
+        source: { kind: "custom", sha256: url.slice(-64).padStart(64, "a"), name: "preview" },
+        trimStartMs: 0,
+        gainDb: 0,
+        pitchPct: 100,
+      });
     },
     async gameBananaDownloadVariants(
       id: number,

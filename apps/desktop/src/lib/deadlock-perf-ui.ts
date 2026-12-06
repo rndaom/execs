@@ -16,7 +16,58 @@ import shadowBefore from "../assets/deadlock-previews/shadow-before.webp";
 import ssaoAfter from "../assets/deadlock-previews/ssao-after.webp";
 import ssaoBefore from "../assets/deadlock-previews/ssao-before.webp";
 import type { BeforeAfterMedia } from "../components/ui/BeforeAfterPreview";
-import type { DeadlockPerfConfig, DeadlockPerfOverrides, DeadlockPerfPreset } from "./bridge";
+import type {
+  DeadlockParticlePruning,
+  DeadlockPerfConfig,
+  DeadlockPerfModsConfig,
+  DeadlockPerfOverrides,
+  DeadlockPerfPreset,
+} from "./bridge";
+
+export const HEALTH_BAR_TICKS_OFF = 1_000_000;
+
+export const EXECS_PERF_MOD_IDS = [
+  "execs-perf-sound-cap",
+  "execs-perf-particles",
+  "execs-perf-brighter-lighting",
+  "execs-perf-low-detail-map",
+] as const;
+
+export const DEFAULT_PERF_MODS: DeadlockPerfModsConfig = {
+  soundUpdateCap: false,
+  particlePruning: "off",
+  brighterLighting: false,
+  lowDetailMap: false,
+};
+
+export function resolveDeadlockPerfMods(config: DeadlockPerfConfig): DeadlockPerfModsConfig {
+  const m = config.mods;
+  return {
+    soundUpdateCap: m?.soundUpdateCap ?? false,
+    particlePruning: (m?.particlePruning ?? "off") as DeadlockParticlePruning,
+    brighterLighting: m?.brighterLighting ?? false,
+    lowDetailMap: m?.lowDetailMap ?? false,
+  };
+}
+
+export function enabledPerfModsCount(config: DeadlockPerfConfig): number {
+  const m = resolveDeadlockPerfMods(config);
+  return (
+    Number(m.soundUpdateCap) +
+    Number(m.particlePruning !== "off") +
+    Number(m.brighterLighting) +
+    Number(m.lowDetailMap)
+  );
+}
+
+export function perfModsEqual(a: DeadlockPerfModsConfig, b: DeadlockPerfModsConfig): boolean {
+  return (
+    a.soundUpdateCap === b.soundUpdateCap &&
+    a.particlePruning === b.particlePruning &&
+    a.brighterLighting === b.brighterLighting &&
+    a.lowDetailMap === b.lowDetailMap
+  );
+}
 
 export type { BeforeAfterMedia };
 
@@ -55,10 +106,15 @@ export type ResolvedDeadlockPerf = {
   skipUnchangedEntityCallbacks: boolean;
   clothSimulation: boolean;
   cacheHudLayers: boolean;
+  colorCorrection: boolean;
   ragdollDuration: number;
   healthBarTickAmount: number;
   shadowQuality: number;
   upscaling: number;
+  dlssSettingsMode: number;
+  dlssPreset: number;
+  fsrRcasSharpness: number;
+  fsr2Sharpness: number;
   antialiasing: number;
   renderScale: number;
   textureMipBias: number;
@@ -68,6 +124,8 @@ export type ResolvedDeadlockPerf = {
   effectsBloom: boolean;
   areaLights: boolean;
   depthOfField: boolean;
+  lightSensitivityMode: boolean;
+  fullscreenGamma: number;
   fpsMax: number;
   lowLatency: number;
   vsync: boolean;
@@ -79,10 +137,15 @@ const STOCK_DEFAULTS: ResolvedDeadlockPerf = {
   skipUnchangedEntityCallbacks: false,
   clothSimulation: true,
   cacheHudLayers: false,
+  colorCorrection: true,
   ragdollDuration: 5,
   healthBarTickAmount: 250,
   shadowQuality: 1,
   upscaling: 4,
+  dlssSettingsMode: 0,
+  dlssPreset: 6,
+  fsrRcasSharpness: 25,
+  fsr2Sharpness: 50,
   antialiasing: 1,
   renderScale: 100,
   textureMipBias: 0,
@@ -92,6 +155,8 @@ const STOCK_DEFAULTS: ResolvedDeadlockPerf = {
   effectsBloom: true,
   areaLights: true,
   depthOfField: true,
+  lightSensitivityMode: false,
+  fullscreenGamma: 2.2,
   fpsMax: 400,
   lowLatency: 1,
   vsync: false,
@@ -144,10 +209,15 @@ export function resolveDeadlockPerf(config: DeadlockPerfConfig): ResolvedDeadloc
       o.skipUnchangedEntityCallbacks ?? base.skipUnchangedEntityCallbacks,
     clothSimulation: o.clothSimulation ?? base.clothSimulation,
     cacheHudLayers: o.cacheHudLayers ?? base.cacheHudLayers,
+    colorCorrection: o.colorCorrection ?? base.colorCorrection,
     ragdollDuration: o.ragdollDuration ?? base.ragdollDuration,
     healthBarTickAmount: o.healthBarTickAmount ?? base.healthBarTickAmount,
     shadowQuality: o.shadowQuality ?? base.shadowQuality,
     upscaling: o.upscaling ?? base.upscaling,
+    dlssSettingsMode: o.dlssSettingsMode ?? base.dlssSettingsMode,
+    dlssPreset: o.dlssPreset ?? base.dlssPreset,
+    fsrRcasSharpness: o.fsrRcasSharpness ?? base.fsrRcasSharpness,
+    fsr2Sharpness: o.fsr2Sharpness ?? base.fsr2Sharpness,
     antialiasing: o.antialiasing ?? base.antialiasing,
     renderScale: o.renderScale ?? base.renderScale,
     textureMipBias: o.textureMipBias ?? base.textureMipBias,
@@ -157,6 +227,8 @@ export function resolveDeadlockPerf(config: DeadlockPerfConfig): ResolvedDeadloc
     effectsBloom: o.effectsBloom ?? base.effectsBloom,
     areaLights: o.areaLights ?? base.areaLights,
     depthOfField: o.depthOfField ?? base.depthOfField,
+    lightSensitivityMode: o.lightSensitivityMode ?? base.lightSensitivityMode,
+    fullscreenGamma: o.fullscreenGamma ?? base.fullscreenGamma,
     fpsMax: o.fpsMax ?? base.fpsMax,
     lowLatency: o.lowLatency ?? base.lowLatency,
     vsync: o.vsync ?? base.vsync,
@@ -171,10 +243,15 @@ const OVERRIDE_KEYS: readonly OverrideKey[] = [
   "skipUnchangedEntityCallbacks",
   "clothSimulation",
   "cacheHudLayers",
+  "colorCorrection",
   "ragdollDuration",
   "healthBarTickAmount",
   "shadowQuality",
   "upscaling",
+  "dlssSettingsMode",
+  "dlssPreset",
+  "fsrRcasSharpness",
+  "fsr2Sharpness",
   "antialiasing",
   "renderScale",
   "textureMipBias",
@@ -184,6 +261,8 @@ const OVERRIDE_KEYS: readonly OverrideKey[] = [
   "effectsBloom",
   "areaLights",
   "depthOfField",
+  "lightSensitivityMode",
+  "fullscreenGamma",
   "fpsMax",
   "lowLatency",
   "vsync",
@@ -193,6 +272,10 @@ const OVERRIDE_KEYS: readonly OverrideKey[] = [
 export const VISUALS_OVERRIDE_KEYS: readonly OverrideKey[] = [
   "shadowQuality",
   "upscaling",
+  "dlssSettingsMode",
+  "dlssPreset",
+  "fsrRcasSharpness",
+  "fsr2Sharpness",
   "antialiasing",
   "renderScale",
   "textureMipBias",
@@ -202,6 +285,9 @@ export const VISUALS_OVERRIDE_KEYS: readonly OverrideKey[] = [
   "effectsBloom",
   "areaLights",
   "depthOfField",
+  "colorCorrection",
+  "lightSensitivityMode",
+  "fullscreenGamma",
 ];
 
 export const ENGINE_OVERRIDE_KEYS: readonly OverrideKey[] = [
@@ -216,7 +302,7 @@ export const ENGINE_OVERRIDE_KEYS: readonly OverrideKey[] = [
   "networkRate",
 ];
 
-export type DeadlockPerfTab = "overview" | "visuals" | "engine" | "tools";
+export type DeadlockPerfTab = "overview" | "mods" | "visuals" | "engine" | "tools";
 
 export function tabOverrideCount(
   config: DeadlockPerfConfig,
@@ -234,8 +320,8 @@ export function tabOverrideCount(
 export function isSettingOverridden(config: DeadlockPerfConfig, key: OverrideKey): boolean {
   const resolved = resolveDeadlockPerf(config);
   const base = presetBaseValues(config.preset);
-  if (key === "aspectRatio") {
-    return Math.abs(resolved.aspectRatio - base.aspectRatio) > 0.005;
+  if (key === "aspectRatio" || key === "fullscreenGamma") {
+    return Math.abs(resolved[key] - base[key]) > 0.005;
   }
   return resolved[key] !== base[key];
 }
@@ -252,8 +338,8 @@ export function setPerfOverride<K extends OverrideKey>(
   const base = presetBaseValues(config.preset);
   const nextOverrides: DeadlockPerfOverrides = { ...config.overrides };
   const matchesPreset =
-    key === "aspectRatio"
-      ? Math.abs(Number(value) - base.aspectRatio) < 0.005
+    key === "aspectRatio" || key === "fullscreenGamma"
+      ? Math.abs(Number(value) - Number(base[key])) < 0.005
       : value === base[key];
   if (matchesPreset) {
     delete nextOverrides[key];
@@ -268,11 +354,12 @@ export function setPerfOverride<K extends OverrideKey>(
 
 export function perfConfigsEqual(a: DeadlockPerfConfig, b: DeadlockPerfConfig): boolean {
   if (a.preset !== b.preset) return false;
+  if (!perfModsEqual(resolveDeadlockPerfMods(a), resolveDeadlockPerfMods(b))) return false;
   const ra = resolveDeadlockPerf(a);
   const rb = resolveDeadlockPerf(b);
   for (const key of OVERRIDE_KEYS) {
-    if (key === "aspectRatio") {
-      if (Math.abs(ra.aspectRatio - rb.aspectRatio) > 0.005) return false;
+    if (key === "aspectRatio" || key === "fullscreenGamma") {
+      if (Math.abs(ra[key] - rb[key]) > 0.005) return false;
     } else if (ra[key] !== rb[key]) {
       return false;
     }
@@ -289,8 +376,12 @@ export function deadlockPerfSummary(config: DeadlockPerfConfig): string {
   const presetLabel =
     DEADLOCK_PERF_PRESETS.find((preset) => preset.id === config.preset)?.label ?? "Stock";
   const count = diffFromPresetCount(config);
+  const modsCount = enabledPerfModsCount(config);
   const extraCount = Object.keys(config.extraConvars ?? {}).length;
   const parts = [presetLabel];
+  if (modsCount > 0) {
+    parts.push(`${modsCount} ${modsCount === 1 ? "pack" : "packs"}`);
+  }
   if (count > 0) {
     parts.push(`${count} ${count === 1 ? "override" : "overrides"}`);
   }
@@ -326,9 +417,9 @@ export function horizontalGainPct(aspectRatio: number): number {
 
 export function estimatedHorizontalFov(aspectRatio: number): number {
   const eff = effectiveAspectRatio(aspectRatio);
-  // Deadlock stock 16:9 uses 90° horizontal FOV.
-  const stockHalfRad = (45 * Math.PI) / 180;
-  const tanHalfVertical = Math.tan(stockHalfRad) / STOCK_ASPECT_RATIO;
+  // Source / Deadlock uses a 90° 4:3 base camera (~73.74° vertical -> ~106° horizontal on 16:9).
+  const sourceBaseAspect = 4 / 3;
+  const tanHalfVertical = Math.tan((45 * Math.PI) / 180) / sourceBaseAspect;
   const horizRad = 2 * Math.atan(tanHalfVertical * eff);
   return Math.round((horizRad * 180) / Math.PI);
 }
