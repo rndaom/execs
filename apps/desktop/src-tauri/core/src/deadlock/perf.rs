@@ -562,8 +562,15 @@ pub fn validate_perf_config(config: &DeadlockPerfConfig) -> Result<(), ProfileEr
             "A profile supports at most {MAX_EXTRA_CONVARS} extra gameinfo ConVars."
         )));
     }
+    let mut seen_extra = BTreeSet::new();
     for (k, v) in &config.extra_convars {
         validate_gameinfo_convar_entry(k, v)?;
+        let lower = k.to_ascii_lowercase();
+        if !seen_extra.insert(lower) {
+            return Err(ProfileError::Io(format!(
+                "Duplicate extra gameinfo ConVar '{k}' (names are case-insensitive)."
+            )));
+        }
     }
     Ok(())
 }
@@ -616,9 +623,10 @@ pub fn resolve_perf_targets(
     }
 
     // Apply validated extra imported convars before named overrides so explicit
-    // UI controls always stay authoritative.
+    // UI controls always stay authoritative, normalizing names to lowercase so
+    // named controls and KeyValues edits match case-insensitively.
     for (k, v) in &config.extra_convars {
-        gi.insert(k.clone(), v.clone());
+        gi.insert(k.to_ascii_lowercase(), v.clone());
     }
 
     let o = &config.overrides;
@@ -1839,8 +1847,8 @@ pub fn inspect_deadlock_config_import(
                 ) {
                     continue;
                 }
-                if extra_convars.len() < MAX_EXTRA_CONVARS {
-                    extra_convars.insert(k, v);
+                if extra_convars.len() < MAX_EXTRA_CONVARS || extra_convars.contains_key(&lk) {
+                    extra_convars.insert(lk, v);
                 } else {
                     skipped_line_count += 1;
                 }
@@ -1991,8 +1999,10 @@ pub fn merge_import_review_into(
     merge_opt!(network_rate);
 
     for (k, v) in part.extra_convars {
-        if target.extra_convars.len() < MAX_EXTRA_CONVARS || target.extra_convars.contains_key(&k) {
-            target.extra_convars.insert(k, v);
+        let lk = k.to_ascii_lowercase();
+        if target.extra_convars.len() < MAX_EXTRA_CONVARS || target.extra_convars.contains_key(&lk)
+        {
+            target.extra_convars.insert(lk, v);
         }
     }
     for w in part.pgi_section_warnings {
@@ -2064,14 +2074,21 @@ pub fn merge_perf_import(
     merge_opt!(vsync);
     merge_opt!(network_rate);
 
+    let mut normalized_existing = BTreeMap::new();
+    for (k, v) in std::mem::take(&mut next.extra_convars) {
+        normalized_existing.insert(k.to_ascii_lowercase(), v);
+    }
+    next.extra_convars = normalized_existing;
+
     for (k, v) in extra_convars {
         validate_gameinfo_convar_entry(k, v)?;
-        if next.extra_convars.len() >= MAX_EXTRA_CONVARS && !next.extra_convars.contains_key(k) {
+        let lk = k.to_ascii_lowercase();
+        if next.extra_convars.len() >= MAX_EXTRA_CONVARS && !next.extra_convars.contains_key(&lk) {
             return Err(ProfileError::Io(format!(
                 "A profile supports at most {MAX_EXTRA_CONVARS} extra gameinfo ConVars."
             )));
         }
-        next.extra_convars.insert(k.clone(), v.clone());
+        next.extra_convars.insert(lk, v.clone());
     }
 
     validate_perf_config(&next)?;
@@ -2412,5 +2429,60 @@ mod tests {
         assert_eq!(review_video.overrides_patch.dlss_preset, Some(10));
         assert_eq!(review_video.overrides_patch.fsr_rcas_sharpness, Some(35));
         assert_eq!(review_video.overrides_patch.fsr2_sharpness, Some(75));
+    }
+
+    #[test]
+    fn normalizes_mixed_case_extra_convars_and_rejects_case_duplicates() {
+        // Mixed-case extra ConVars normalize to lowercase on import and merge,
+        // and named UI overrides win regardless of original casing.
+        let gi = concat!(
+            "\"GameInfo\"\n{\n",
+            "\tConVars {\n",
+            "\t\t\"Custom_Foo\" \"1\"\n",
+            "\t\t\"custom_foo\" \"2\"\n",
+            "\t}\n}\n",
+        );
+        let review =
+            inspect_deadlock_config_import("gameinfo.gi", gi, None, &DeadlockPerfConfig::default())
+                .unwrap();
+        assert_eq!(review.extra_convars.len(), 1);
+        assert_eq!(
+            review.extra_convars.get("custom_foo").map(String::as_str),
+            Some("2")
+        );
+
+        let mut legacy = DeadlockPerfConfig::default();
+        legacy
+            .extra_convars
+            .insert("Cloth_Update".into(), "false".into());
+        legacy.overrides.cloth_simulation = Some(true);
+        let resolved = resolve_perf_targets(&legacy).unwrap();
+        assert!(
+            !resolved
+                .gameinfo_convars
+                .iter()
+                .any(|(k, _)| k.eq_ignore_ascii_case("cloth_update")),
+            "named cloth_simulation=true must clear mixed-case Cloth_Update"
+        );
+
+        let merged = merge_perf_import(
+            &legacy,
+            &DeadlockPerfOverrides::default(),
+            &BTreeMap::from([("Custom_Bar".into(), "7".into())]),
+        )
+        .unwrap();
+        assert!(merged.extra_convars.contains_key("cloth_update"));
+        assert!(!merged.extra_convars.contains_key("Cloth_Update"));
+        assert_eq!(
+            merged.extra_convars.get("custom_bar").map(String::as_str),
+            Some("7")
+        );
+
+        // Explicit case-colliding duplicates in a config are rejected by validation.
+        let mut dup = DeadlockPerfConfig::default();
+        dup.extra_convars.insert("Foo".into(), "1".into());
+        dup.extra_convars.insert("foo".into(), "2".into());
+        let err = validate_perf_config(&dup).unwrap_err();
+        assert!(err.message().contains("Duplicate extra gameinfo ConVar"));
     }
 }

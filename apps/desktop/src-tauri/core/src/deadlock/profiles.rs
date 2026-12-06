@@ -624,14 +624,17 @@ fn prune_unused_blobs(data_dir: &Path, index: &DeadlockIndex) {
     let mut keep_vpk = BTreeSet::new();
     let mut keep_audio = BTreeSet::new();
     for meta in &index.profiles {
-        if let Ok(manifest) = load_manifest(data_dir, &meta.id) {
-            for m in manifest.mods {
-                keep_vpk.insert(m.blob_sha256);
-            }
-            for (_, slot) in manifest.hitsounds.all_slots() {
-                if let DeadlockHitsoundSource::Custom { sha256, .. } = &slot.source {
-                    keep_audio.insert(sha256.clone());
-                }
+        // Never prune if any listed profile's manifest cannot be read; missing
+        // a single manifest would delete that profile's VPKs and audio blobs.
+        let Ok(manifest) = load_manifest(data_dir, &meta.id) else {
+            return;
+        };
+        for m in manifest.mods {
+            keep_vpk.insert(m.blob_sha256);
+        }
+        for (_, slot) in manifest.hitsounds.all_slots() {
+            if let DeadlockHitsoundSource::Custom { sha256, .. } = &slot.source {
+                keep_audio.insert(sha256.clone());
             }
         }
     }
@@ -692,6 +695,44 @@ fn read_profile_gameinfo(
         .map_err(|err| ProfileError::Io(err.to_string()))
 }
 
+fn expected_stock_gameinfo_for_manifest(
+    stock_baseline: &str,
+    manifest: &DeadlockManifest,
+) -> Option<String> {
+    if manifest.gameinfo_mode != GameInfoMode::StockManaged {
+        return None;
+    }
+    let gameinfo_convars = resolve_manifest_gameinfo_convars(manifest).ok()?;
+    let enable_addons = manifest.mods.iter().any(|m| m.enabled);
+    let with_addons = patch_addons_search_path(stock_baseline, enable_addons).ok()?;
+    patch_gameinfo_convars(&with_addons, &gameinfo_convars).ok()
+}
+
+fn live_gameinfo_is_custom(
+    live_text: &str,
+    stock_baseline: Option<&str>,
+    manifest: Option<&DeadlockManifest>,
+) -> bool {
+    if super::gameinfo::has_execs_perf_marker(live_text) {
+        if let (Some(stock), Some(m)) = (stock_baseline, manifest) {
+            if let Some(expected) = expected_stock_gameinfo_for_manifest(stock, m) {
+                if live_text == expected {
+                    return false;
+                }
+                if let (Ok(norm_live), Ok(norm_expected)) = (
+                    patch_addons_search_path(live_text, false),
+                    patch_addons_search_path(&expected, false),
+                ) {
+                    if norm_live == norm_expected {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+    is_custom_gameinfo_against(live_text, stock_baseline)
+}
+
 fn check_gameinfo_status(
     data_dir: &Path,
     root: &Path,
@@ -705,7 +746,7 @@ fn check_gameinfo_status(
         .and_then(|pgi| load_stock_snapshot(&deadlock_gameinfo_stock_dir(data_dir), pgi));
     let live_is_custom = live_text
         .as_deref()
-        .is_some_and(|text| is_custom_gameinfo_against(text, stock_baseline.as_deref()));
+        .is_some_and(|text| live_gameinfo_is_custom(text, stock_baseline.as_deref(), manifest));
 
     match manifest {
         Some(m) => {
@@ -807,11 +848,16 @@ fn collect_user_cfgs_recursive(
                 continue;
             }
             if let Ok(rel_norm) = normalize_deadlock_cfg_path(&rel) {
-                let text = read_small_text_bounded(&path, MAX_IMPORTED_CFG_BYTES)
-                    .map_err(|err| ProfileError::Io(err.to_string()))?;
-                out.push((rel_norm, text));
-                if out.len() >= MAX_CFG_FILES_PER_PROFILE {
-                    break;
+                if !out
+                    .iter()
+                    .any(|(existing, _)| existing.eq_ignore_ascii_case(&rel_norm))
+                {
+                    let text = read_small_text_bounded(&path, MAX_IMPORTED_CFG_BYTES)
+                        .map_err(|err| ProfileError::Io(err.to_string()))?;
+                    out.push((rel_norm, text));
+                    if out.len() >= MAX_CFG_FILES_PER_PROFILE {
+                        break;
+                    }
                 }
             }
         }
@@ -827,13 +873,9 @@ fn touch_profile_updated(data_dir: &Path, profile_id: &str) -> Result<(), Profil
     save_index(data_dir, &index)
 }
 
-fn resolve_target_gameinfo_text(
-    data_dir: &Path,
-    root: &Path,
+fn resolve_manifest_gameinfo_convars(
     manifest: &DeadlockManifest,
-) -> Result<String, ProfileError> {
-    let live_text = read_live_gameinfo(root)?;
-    let enable_addons = manifest.mods.iter().any(|m| m.enabled);
+) -> Result<Vec<(String, String)>, ProfileError> {
     let perf_targets = resolve_perf_targets(&manifest.performance)?;
     let mut gameinfo_convars = perf_targets.gameinfo_convars;
     let hpbars_mod_enabled = manifest
@@ -862,6 +904,26 @@ fn resolve_target_gameinfo_text(
             }
         }
     }
+    Ok(gameinfo_convars)
+}
+
+fn resolve_target_gameinfo_text(
+    data_dir: &Path,
+    root: &Path,
+    manifest: &DeadlockManifest,
+) -> Result<String, ProfileError> {
+    resolve_target_gameinfo_text_with(data_dir, root, manifest, None)
+}
+
+fn resolve_target_gameinfo_text_with(
+    data_dir: &Path,
+    root: &Path,
+    manifest: &DeadlockManifest,
+    custom_override: Option<&str>,
+) -> Result<String, ProfileError> {
+    let live_text = read_live_gameinfo(root)?;
+    let enable_addons = manifest.mods.iter().any(|m| m.enabled);
+    let gameinfo_convars = resolve_manifest_gameinfo_convars(manifest)?;
     let with_addons = match manifest.gameinfo_mode {
         GameInfoMode::StockManaged => {
             let _ = snapshot_stock_gameinfo(&deadlock_gameinfo_stock_dir(data_dir), &live_text)?;
@@ -878,17 +940,35 @@ fn resolve_target_gameinfo_text(
             patch_addons_search_path(&baseline, enable_addons)?
         }
         GameInfoMode::Custom => {
-            let profile_text = read_profile_gameinfo(data_dir, &manifest.id)?.ok_or_else(|| {
-                ProfileError::Io(
-                    "This profile's custom gameinfo.gi file is missing. Reset it to stock or recapture from live."
-                        .into(),
-                )
-            })?;
+            let profile_text = if let Some(override_text) = custom_override {
+                override_text.to_string()
+            } else {
+                read_profile_gameinfo(data_dir, &manifest.id)?.ok_or_else(|| {
+                    ProfileError::Io(
+                        "This profile's custom gameinfo.gi file is missing. Reset it to stock or recapture from live."
+                            .into(),
+                    )
+                })?
+            };
             verify_custom_gameinfo_pgi(&live_text, &profile_text)?;
             patch_addons_search_path(&profile_text, enable_addons)?
         }
     };
     patch_gameinfo_convars(&with_addons, &gameinfo_convars)
+}
+
+#[cfg(unix)]
+fn is_same_file_entry(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let (Ok(ma), Ok(mb)) = (fs::symlink_metadata(a), fs::symlink_metadata(b)) else {
+        return false;
+    };
+    ma.dev() == mb.dev() && ma.ino() == mb.ino()
+}
+
+#[cfg(not(unix))]
+fn is_same_file_entry(_a: &Path, _b: &Path) -> bool {
+    true
 }
 
 fn project_live_deadlock_with<I, S>(
@@ -990,14 +1070,23 @@ where
             .map_err(|err| ProfileError::Io(err.to_string()))?;
     }
 
-    // Remove only stale pakNN_dir.vpk files beyond our enabled slots.
+    // Remove stale pakNN_dir.vpk files beyond our enabled slots, as well as
+    // differently-cased duplicates (e.g. PAK01_DIR.VPK beside pak01_dir.vpk on Linux).
     if let Ok(entries) = fs::read_dir(&addons) {
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().to_string();
-            if is_pak_slot_name(&name).is_some()
-                && !expected_slots.contains(&name.to_ascii_lowercase())
-            {
-                let _ = remove_file_force_within(&root, &entry.path());
+            if is_pak_slot_name(&name).is_some() {
+                let lower = name.to_ascii_lowercase();
+                let should_remove = if !expected_slots.contains(&lower) {
+                    true
+                } else if !expected_slots.contains(&name) {
+                    !is_same_file_entry(&entry.path(), &addons.join(&lower))
+                } else {
+                    false
+                };
+                if should_remove {
+                    let _ = remove_file_force_within(&root, &entry.path());
+                }
             }
         }
     }
@@ -1211,16 +1300,29 @@ pub fn load_deadlock_profile_detail_with_steam_in(
 
 pub fn capture_deadlock_profile(root: &Path, name: &str) -> Result<DeadlockLibrary, ProfileError> {
     let data_dir = try_default_deadlock_data_dir()?;
-    capture_deadlock_profile_in(&data_dir, root, &discover_steam_roots(), name)
+    capture_deadlock_profile_in(
+        &data_dir,
+        root,
+        &discover_steam_roots(),
+        name,
+        live_process_names(),
+    )
 }
 
-pub fn capture_deadlock_profile_in(
+pub fn capture_deadlock_profile_in<I, S>(
     data_dir: &Path,
     root: &Path,
     steam_roots: &[PathBuf],
     name: &str,
-) -> Result<DeadlockLibrary, ProfileError> {
+    process_names: I,
+) -> Result<DeadlockLibrary, ProfileError>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
     let root = normalize_root(root)?;
+    refuse_if_game_running_among(GameId::Deadlock, process_names)
+        .map_err(|err| ProfileError::Io(err.message().to_string()))?;
     ensure_store_dirs(data_dir)?;
     let profile_name = validate_profile_name(name)?;
 
@@ -1230,12 +1332,22 @@ pub fn capture_deadlock_profile_in(
     let stock_baseline = pgi
         .as_deref()
         .and_then(|hash| load_stock_snapshot(&deadlock_gameinfo_stock_dir(data_dir), hash));
-    let is_custom = is_custom_gameinfo_against(&live_gi, stock_baseline.as_deref());
+    let existing_index = load_index(data_dir)?;
+    let active_manifest = existing_index
+        .active_profile_id
+        .as_deref()
+        .and_then(|id| load_manifest(data_dir, id).ok());
+    let is_custom = live_gameinfo_is_custom(
+        &live_gi,
+        stock_baseline.as_deref(),
+        active_manifest.as_ref(),
+    );
     let gameinfo_mode = if is_custom {
         GameInfoMode::Custom
     } else {
         GameInfoMode::StockManaged
     };
+    let clean_custom_gi = is_custom.then(|| strip_execs_perf_markers(&live_gi));
 
     let mods_txt_path = live_addons_dir(&root).join("mods.txt");
     let mods_txt_titles =
@@ -1289,63 +1401,76 @@ pub fn capture_deadlock_profile_in(
         });
     }
 
-    let profile_id = Uuid::new_v4().to_string();
-    let prof_dir = profile_dir(data_dir, &profile_id)?;
-    create_dir_all_within(&deadlock_profiles_dir(data_dir), &prof_dir)
-        .map_err(|err| ProfileError::Io(err.to_string()))?;
-
-    if gameinfo_mode == GameInfoMode::Custom {
-        write_atomic_within(&prof_dir, &prof_dir.join("gameinfo.gi"), live_gi.as_bytes())
-            .map_err(|err| ProfileError::Io(err.to_string()))?;
-    }
-
     let user_cfgs = scan_user_cfg_files(&root)?;
-    let prof_cfg_dir = prof_dir.join("cfg");
-    create_dir_all_within(&prof_dir, &prof_cfg_dir)
-        .map_err(|err| ProfileError::Io(err.to_string()))?;
-    let mut cfg_paths = Vec::with_capacity(user_cfgs.len());
-    for (rel, text) in user_cfgs {
-        let dest = prof_cfg_dir.join(&rel);
-        if let Some(parent) = dest.parent() {
-            create_dir_all_within(&prof_cfg_dir, parent)
-                .map_err(|err| ProfileError::Io(err.to_string()))?;
-        }
-        write_atomic_within(&prof_cfg_dir, &dest, text.as_bytes())
-            .map_err(|err| ProfileError::Io(err.to_string()))?;
-        cfg_paths.push(rel);
-    }
-
     let launch_options =
         read_steam_launch_options_for_app_from(DEADLOCK_APP, steam_roots).unwrap_or_default();
 
-    let manifest = DeadlockManifest {
-        version: SCHEMA_VERSION,
-        id: profile_id.clone(),
-        name: profile_name.clone(),
-        gameinfo_mode,
-        gameinfo_pgi: pgi,
-        has_custom_gameinfo: gameinfo_mode == GameInfoMode::Custom,
-        launch_options,
-        mods,
-        cfg_files: cfg_paths,
-        performance: DeadlockPerfConfig::default(),
-        hitsounds: DeadlockHitsoundConfig::default(),
-        hp_bars: DeadlockHpBarConfig::default(),
-    };
-    save_manifest(data_dir, &manifest)?;
+    let profile_id = Uuid::new_v4().to_string();
+    let prof_dir = profile_dir(data_dir, &profile_id)?;
+    let write_res: Result<(), ProfileError> = (|| {
+        create_dir_all_within(&deadlock_profiles_dir(data_dir), &prof_dir)
+            .map_err(|err| ProfileError::Io(err.to_string()))?;
 
-    let mut index = load_index(data_dir)?;
-    index.version = SCHEMA_VERSION;
-    index.deadlock_root = root.to_string_lossy().to_string();
-    let ts = now_millis();
-    index.profiles.push(DeadlockProfileMeta {
-        id: profile_id.clone(),
-        name: profile_name,
-        created_at: ts,
-        updated_at: ts,
-    });
-    index.active_profile_id = Some(profile_id);
-    save_index(data_dir, &index)?;
+        if let Some(clean_gi) = clean_custom_gi.as_deref() {
+            write_atomic_within(
+                &prof_dir,
+                &prof_dir.join("gameinfo.gi"),
+                clean_gi.as_bytes(),
+            )
+            .map_err(|err| ProfileError::Io(err.to_string()))?;
+        }
+
+        let prof_cfg_dir = prof_dir.join("cfg");
+        create_dir_all_within(&prof_dir, &prof_cfg_dir)
+            .map_err(|err| ProfileError::Io(err.to_string()))?;
+        let mut cfg_paths = Vec::with_capacity(user_cfgs.len());
+        for (rel, text) in user_cfgs {
+            let dest = prof_cfg_dir.join(&rel);
+            if let Some(parent) = dest.parent() {
+                create_dir_all_within(&prof_cfg_dir, parent)
+                    .map_err(|err| ProfileError::Io(err.to_string()))?;
+            }
+            write_atomic_within(&prof_cfg_dir, &dest, text.as_bytes())
+                .map_err(|err| ProfileError::Io(err.to_string()))?;
+            cfg_paths.push(rel);
+        }
+
+        let manifest = DeadlockManifest {
+            version: SCHEMA_VERSION,
+            id: profile_id.clone(),
+            name: profile_name.clone(),
+            gameinfo_mode,
+            gameinfo_pgi: pgi,
+            has_custom_gameinfo: gameinfo_mode == GameInfoMode::Custom,
+            launch_options,
+            mods,
+            cfg_files: cfg_paths,
+            performance: DeadlockPerfConfig::default(),
+            hitsounds: DeadlockHitsoundConfig::default(),
+            hp_bars: DeadlockHpBarConfig::default(),
+        };
+        save_manifest(data_dir, &manifest)?;
+
+        let mut index = load_index(data_dir)?;
+        index.version = SCHEMA_VERSION;
+        index.deadlock_root = root.to_string_lossy().to_string();
+        let ts = now_millis();
+        index.profiles.push(DeadlockProfileMeta {
+            id: profile_id.clone(),
+            name: profile_name,
+            created_at: ts,
+            updated_at: ts,
+        });
+        index.active_profile_id = Some(profile_id);
+        save_index(data_dir, &index)?;
+        Ok(())
+    })();
+    if let Err(err) = write_res {
+        if prof_dir.exists() {
+            let _ = remove_tree_within(&deadlock_profiles_dir(data_dir), &prof_dir);
+        }
+        return Err(err);
+    }
 
     load_deadlock_library_in(data_dir, &root)
 }
@@ -1367,10 +1492,12 @@ pub fn create_deadlock_profile_in<I, S>(
     process_names: I,
 ) -> Result<DeadlockLibrary, ProfileError>
 where
-    I: IntoIterator<Item = S>,
+    I: IntoIterator<Item = S> + Clone,
     S: AsRef<str>,
 {
     let root = normalize_root(root)?;
+    refuse_if_game_running_among(GameId::Deadlock, process_names.clone())
+        .map_err(|err| ProfileError::Io(err.message().to_string()))?;
     ensure_store_dirs(data_dir)?;
     let profile_name = validate_profile_name(name)?;
 
@@ -1393,7 +1520,6 @@ where
         hitsounds: DeadlockHitsoundConfig::default(),
         hp_bars: DeadlockHpBarConfig::default(),
     };
-    save_manifest(data_dir, &manifest)?;
 
     let mut index = load_index(data_dir)?;
     index.version = SCHEMA_VERSION;
@@ -1419,9 +1545,21 @@ where
             &discover_steam_roots(),
             process_names,
         )?;
-        index.active_profile_id = Some(profile_id);
+        index.active_profile_id = Some(profile_id.clone());
     }
-    save_index(data_dir, &index)?;
+
+    let prof_dir = profile_dir(data_dir, &profile_id)?;
+    let commit_res: Result<(), ProfileError> = (|| {
+        save_manifest(data_dir, &manifest)?;
+        save_index(data_dir, &index)?;
+        Ok(())
+    })();
+    if let Err(err) = commit_res {
+        if prof_dir.exists() {
+            let _ = remove_tree_within(&deadlock_profiles_dir(data_dir), &prof_dir);
+        }
+        return Err(err);
+    }
     load_deadlock_library_in(data_dir, &root)
 }
 
@@ -1503,16 +1641,23 @@ pub fn rename_deadlock_profile(
     new_name: &str,
 ) -> Result<DeadlockLibrary, ProfileError> {
     let data_dir = try_default_deadlock_data_dir()?;
-    rename_deadlock_profile_in(&data_dir, root, profile_id, new_name)
+    rename_deadlock_profile_in(&data_dir, root, profile_id, new_name, live_process_names())
 }
 
-pub fn rename_deadlock_profile_in(
+pub fn rename_deadlock_profile_in<I, S>(
     data_dir: &Path,
     root: &Path,
     profile_id: &str,
     new_name: &str,
-) -> Result<DeadlockLibrary, ProfileError> {
+    process_names: I,
+) -> Result<DeadlockLibrary, ProfileError>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
     let root = normalize_root(root)?;
+    refuse_if_game_running_among(GameId::Deadlock, process_names)
+        .map_err(|err| ProfileError::Io(err.message().to_string()))?;
     ensure_store_dirs(data_dir)?;
     let trimmed = validate_profile_name(new_name)?;
     let mut index = load_index(data_dir)?;
@@ -1534,15 +1679,22 @@ pub fn delete_deadlock_profile(
     profile_id: &str,
 ) -> Result<DeadlockLibrary, ProfileError> {
     let data_dir = try_default_deadlock_data_dir()?;
-    delete_deadlock_profile_in(&data_dir, root, profile_id)
+    delete_deadlock_profile_in(&data_dir, root, profile_id, live_process_names())
 }
 
-pub fn delete_deadlock_profile_in(
+pub fn delete_deadlock_profile_in<I, S>(
     data_dir: &Path,
     root: &Path,
     profile_id: &str,
-) -> Result<DeadlockLibrary, ProfileError> {
+    process_names: I,
+) -> Result<DeadlockLibrary, ProfileError>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
     let root = normalize_root(root)?;
+    refuse_if_game_running_among(GameId::Deadlock, process_names)
+        .map_err(|err| ProfileError::Io(err.message().to_string()))?;
     ensure_store_dirs(data_dir)?;
     let mut index = load_index(data_dir)?;
     let before = index.profiles.len();
@@ -1591,31 +1743,39 @@ where
     let stock_baseline = pgi
         .as_deref()
         .and_then(|hash| load_stock_snapshot(&deadlock_gameinfo_stock_dir(data_dir), hash));
-    let is_custom = is_custom_gameinfo_against(&live_gi, stock_baseline.as_deref());
 
     let mut manifest = load_manifest(data_dir, profile_id)?;
+    let is_custom = live_gameinfo_is_custom(&live_gi, stock_baseline.as_deref(), Some(&manifest));
+    let clean_gi = is_custom.then(|| strip_execs_perf_markers(&live_gi));
     manifest.gameinfo_pgi = pgi;
     if is_custom {
         manifest.gameinfo_mode = GameInfoMode::Custom;
         manifest.has_custom_gameinfo = true;
-        let dir = profile_dir(data_dir, profile_id)?;
-        write_atomic_within(&dir, &dir.join("gameinfo.gi"), live_gi.as_bytes())
-            .map_err(|err| ProfileError::Io(err.to_string()))?;
     } else {
         manifest.gameinfo_mode = GameInfoMode::StockManaged;
         manifest.has_custom_gameinfo = false;
     }
-    save_manifest(data_dir, &manifest)?;
-    touch_profile_updated(data_dir, profile_id)?;
 
     let index = load_index(data_dir)?;
     if index.active_profile_id.as_deref() == Some(profile_id) {
-        let patched = resolve_target_gameinfo_text(data_dir, &root, &manifest)?;
+        let patched =
+            resolve_target_gameinfo_text_with(data_dir, &root, &manifest, clean_gi.as_deref())?;
         if patched != live_gi {
             write_atomic_within(&root, &live_gameinfo_path(&root), patched.as_bytes())
                 .map_err(|err| ProfileError::Io(err.to_string()))?;
         }
     }
+
+    let dir = profile_dir(data_dir, profile_id)?;
+    let gi_copy = dir.join("gameinfo.gi");
+    if let Some(clean_text) = clean_gi.as_deref() {
+        write_atomic_within(&dir, &gi_copy, clean_text.as_bytes())
+            .map_err(|err| ProfileError::Io(err.to_string()))?;
+    } else if gi_copy.exists() {
+        let _ = remove_file_force_within(&deadlock_profiles_dir(data_dir), &gi_copy);
+    }
+    save_manifest(data_dir, &manifest)?;
+    touch_profile_updated(data_dir, profile_id)?;
 
     load_deadlock_profile_detail_in(data_dir, &root, profile_id)
 }
@@ -1644,23 +1804,37 @@ where
 
     let live_gi = read_live_gameinfo(&root)?;
     let live_pgi = parse_pgi_version(&live_gi);
+    let _ = snapshot_stock_gameinfo(&deadlock_gameinfo_stock_dir(data_dir), &live_gi)?;
+    let stock_baseline = live_pgi
+        .as_deref()
+        .and_then(|pgi| load_stock_snapshot(&deadlock_gameinfo_stock_dir(data_dir), pgi));
     let mut manifest = load_manifest(data_dir, profile_id)?;
+    if stock_baseline.is_none() && live_gameinfo_is_custom(&live_gi, None, Some(&manifest)) {
+        return Err(ProfileError::Io(
+            "No clean stock gameinfo.gi backup exists for this Deadlock version, and the live file is customized. Verify Deadlock's game files in Steam first, then reset to stock."
+                .into(),
+        ));
+    }
+
     manifest.gameinfo_mode = GameInfoMode::StockManaged;
     manifest.has_custom_gameinfo = false;
-    manifest.gameinfo_pgi = live_pgi.clone();
+    manifest.gameinfo_pgi = live_pgi;
+
+    let index = load_index(data_dir)?;
+    if index.active_profile_id.as_deref() == Some(profile_id) {
+        let target = resolve_target_gameinfo_text(data_dir, &root, &manifest)?;
+        if target != live_gi {
+            write_atomic_within(&root, &live_gameinfo_path(&root), target.as_bytes())
+                .map_err(|err| ProfileError::Io(err.to_string()))?;
+        }
+    }
+
     save_manifest(data_dir, &manifest)?;
     let gi_copy = profile_dir(data_dir, profile_id)?.join("gameinfo.gi");
     if gi_copy.exists() {
         let _ = remove_file_force_within(&deadlock_profiles_dir(data_dir), &gi_copy);
     }
     touch_profile_updated(data_dir, profile_id)?;
-
-    let index = load_index(data_dir)?;
-    if index.active_profile_id.as_deref() == Some(profile_id) {
-        let target = resolve_target_gameinfo_text(data_dir, &root, &manifest)?;
-        write_atomic_within(&root, &live_gameinfo_path(&root), target.as_bytes())
-            .map_err(|err| ProfileError::Io(err.to_string()))?;
-    }
     load_deadlock_profile_detail_in(data_dir, &root, profile_id)
 }
 
@@ -2154,7 +2328,8 @@ where
         .filter(|s| chosen.contains(s.entry.archive_path.as_str()))
         .collect();
 
-    let mut manifest = load_manifest(data_dir, profile_id)?;
+    let previous_manifest = load_manifest(data_dir, profile_id)?;
+    let mut manifest = previous_manifest.clone();
     let current_enabled = manifest.mods.iter().filter(|m| m.enabled).count();
     if current_enabled + selected.len() > MAX_ADDON_SLOTS {
         return Err(ProfileError::Io(format!(
@@ -2212,20 +2387,20 @@ where
         });
     }
 
-    save_manifest(data_dir, &manifest)?;
-    touch_profile_updated(data_dir, profile_id)?;
-
     let index = load_index(data_dir)?;
     if index.active_profile_id.as_deref() == Some(profile_id) {
         project_live_deadlock_with(
             data_dir,
             &root,
-            Some(&manifest),
+            Some(&previous_manifest),
             &manifest,
             &discover_steam_roots(),
             process_names,
         )?;
     }
+
+    save_manifest(data_dir, &manifest)?;
+    touch_profile_updated(data_dir, profile_id)?;
 
     load_deadlock_profile_detail_in(data_dir, &root, profile_id)
 }
@@ -2311,7 +2486,8 @@ where
     refuse_if_game_running_among(GameId::Deadlock, process_names.clone())
         .map_err(|err| ProfileError::Io(err.message().to_string()))?;
 
-    let mut manifest = load_manifest(data_dir, profile_id)?;
+    let previous_manifest = load_manifest(data_dir, profile_id)?;
+    let mut manifest = previous_manifest.clone();
     let target_exists = manifest.mods.iter().any(|m| m.id == mod_id);
     if !target_exists {
         return Err(ProfileError::Io("Deadlock mod not found.".into()));
@@ -2333,20 +2509,21 @@ where
             m.enabled = enabled;
         }
     }
-    save_manifest(data_dir, &manifest)?;
-    touch_profile_updated(data_dir, profile_id)?;
 
     let index = load_index(data_dir)?;
     if index.active_profile_id.as_deref() == Some(profile_id) {
         project_live_deadlock_with(
             data_dir,
             &root,
-            Some(&manifest),
+            Some(&previous_manifest),
             &manifest,
             &discover_steam_roots(),
             process_names,
         )?;
     }
+
+    save_manifest(data_dir, &manifest)?;
+    touch_profile_updated(data_dir, profile_id)?;
 
     load_deadlock_profile_detail_in(data_dir, &root, profile_id)
 }
@@ -2381,7 +2558,8 @@ where
     refuse_if_game_running_among(GameId::Deadlock, process_names.clone())
         .map_err(|err| ProfileError::Io(err.message().to_string()))?;
 
-    let mut manifest = load_manifest(data_dir, profile_id)?;
+    let previous_manifest = load_manifest(data_dir, profile_id)?;
+    let mut manifest = previous_manifest.clone();
     let current_set: BTreeSet<&str> = manifest.mods.iter().map(|m| m.id.as_str()).collect();
     let given_set: BTreeSet<&str> = ordered_ids.iter().map(String::as_str).collect();
     if ordered_ids.len() != manifest.mods.len() || current_set != given_set {
@@ -2397,20 +2575,21 @@ where
             manifest.mods.push(m);
         }
     }
-    save_manifest(data_dir, &manifest)?;
-    touch_profile_updated(data_dir, profile_id)?;
 
     let index = load_index(data_dir)?;
     if index.active_profile_id.as_deref() == Some(profile_id) {
         project_live_deadlock_with(
             data_dir,
             &root,
-            Some(&manifest),
+            Some(&previous_manifest),
             &manifest,
             &discover_steam_roots(),
             process_names,
         )?;
     }
+
+    save_manifest(data_dir, &manifest)?;
+    touch_profile_updated(data_dir, profile_id)?;
 
     load_deadlock_profile_detail_in(data_dir, &root, profile_id)
 }
@@ -2439,7 +2618,8 @@ where
     refuse_if_game_running_among(GameId::Deadlock, process_names.clone())
         .map_err(|err| ProfileError::Io(err.message().to_string()))?;
 
-    let mut manifest = load_manifest(data_dir, profile_id)?;
+    let previous_manifest = load_manifest(data_dir, profile_id)?;
+    let mut manifest = previous_manifest.clone();
     let before = manifest.mods.len();
     manifest.mods.retain(|m| m.id != mod_id);
     if manifest.mods.len() == before {
@@ -2459,20 +2639,21 @@ where
     if mod_id == EXECS_DEADLOCK_HPBARS_MOD_ID {
         manifest.hp_bars = DeadlockHpBarConfig::default();
     }
-    save_manifest(data_dir, &manifest)?;
-    touch_profile_updated(data_dir, profile_id)?;
 
     let index = load_index(data_dir)?;
     if index.active_profile_id.as_deref() == Some(profile_id) {
         project_live_deadlock_with(
             data_dir,
             &root,
-            Some(&manifest),
+            Some(&previous_manifest),
             &manifest,
             &discover_steam_roots(),
             process_names,
         )?;
     }
+
+    save_manifest(data_dir, &manifest)?;
+    touch_profile_updated(data_dir, profile_id)?;
     prune_unused_blobs(data_dir, &index);
 
     load_deadlock_profile_detail_in(data_dir, &root, profile_id)
@@ -2626,36 +2807,25 @@ where
     }
 
     let mut manifest = load_manifest(data_dir, profile_id)?;
-    if !manifest.cfg_files.contains(&norm) && manifest.cfg_files.len() >= MAX_CFG_FILES_PER_PROFILE
-    {
+    let existing_idx = manifest
+        .cfg_files
+        .iter()
+        .position(|p| p.eq_ignore_ascii_case(&norm));
+    if existing_idx.is_none() && manifest.cfg_files.len() >= MAX_CFG_FILES_PER_PROFILE {
         return Err(ProfileError::Io(format!(
             "A Deadlock profile supports up to {MAX_CFG_FILES_PER_PROFILE} user .cfg files."
         )));
     }
-
-    let prof_dir = profile_dir(data_dir, profile_id)?;
-    let cfg_root = prof_dir.join("cfg");
-    create_dir_all_within(&prof_dir, &cfg_root).map_err(|err| ProfileError::Io(err.to_string()))?;
-    let lib_dest = cfg_root.join(&norm);
-    if let Some(parent) = lib_dest.parent() {
-        create_dir_all_within(&cfg_root, parent)
-            .map_err(|err| ProfileError::Io(err.to_string()))?;
-    }
-    write_atomic_within(&cfg_root, &lib_dest, text.as_bytes())
-        .map_err(|err| ProfileError::Io(err.to_string()))?;
-
-    if !manifest.cfg_files.contains(&norm) {
-        manifest.cfg_files.push(norm.clone());
-        manifest.cfg_files.sort();
-        save_manifest(data_dir, &manifest)?;
-    }
-    touch_profile_updated(data_dir, profile_id)?;
+    let target_path = match existing_idx {
+        Some(idx) => manifest.cfg_files[idx].clone(),
+        None => norm,
+    };
 
     let index = load_index(data_dir)?;
     if index.active_profile_id.as_deref() == Some(profile_id) {
         let live_cfg = citadel_dir_validated(&root)?.join("cfg");
         create_dir_all_within(&root, &live_cfg).map_err(|err| ProfileError::Io(err.to_string()))?;
-        let live_dest = live_cfg.join(&norm);
+        let live_dest = live_cfg.join(&target_path);
         if let Some(parent) = live_dest.parent() {
             create_dir_all_within(&root, parent)
                 .map_err(|err| ProfileError::Io(err.to_string()))?;
@@ -2663,6 +2833,24 @@ where
         write_atomic_within(&root, &live_dest, text.as_bytes())
             .map_err(|err| ProfileError::Io(err.to_string()))?;
     }
+
+    let prof_dir = profile_dir(data_dir, profile_id)?;
+    let cfg_root = prof_dir.join("cfg");
+    create_dir_all_within(&prof_dir, &cfg_root).map_err(|err| ProfileError::Io(err.to_string()))?;
+    let lib_dest = cfg_root.join(&target_path);
+    if let Some(parent) = lib_dest.parent() {
+        create_dir_all_within(&cfg_root, parent)
+            .map_err(|err| ProfileError::Io(err.to_string()))?;
+    }
+    write_atomic_within(&cfg_root, &lib_dest, text.as_bytes())
+        .map_err(|err| ProfileError::Io(err.to_string()))?;
+
+    if existing_idx.is_none() {
+        manifest.cfg_files.push(target_path);
+        manifest.cfg_files.sort();
+        save_manifest(data_dir, &manifest)?;
+    }
+    touch_profile_updated(data_dir, profile_id)?;
 
     read_deadlock_cfg_files_in(data_dir, &root, profile_id, &discover_steam_roots())
 }
@@ -2693,26 +2881,31 @@ where
 
     let norm = normalize_deadlock_cfg_path(rel_path)?;
     let mut manifest = load_manifest(data_dir, profile_id)?;
-    let before = manifest.cfg_files.len();
-    manifest.cfg_files.retain(|p| p != &norm);
-    if manifest.cfg_files.len() == before {
+    let Some(existing_idx) = manifest
+        .cfg_files
+        .iter()
+        .position(|p| p.eq_ignore_ascii_case(&norm))
+    else {
         return Err(ProfileError::Io("Cfg file not found in profile.".into()));
+    };
+    let stored_path = manifest.cfg_files.remove(existing_idx);
+
+    let index = load_index(data_dir)?;
+    if index.active_profile_id.as_deref() == Some(profile_id) {
+        let live_file = live_cfg_dir(&root).join(&stored_path);
+        if live_file.exists() {
+            remove_file_force_within(&root, &live_file)
+                .map_err(|err| ProfileError::Io(err.to_string()))?;
+        }
     }
+
     save_manifest(data_dir, &manifest)?;
     touch_profile_updated(data_dir, profile_id)?;
 
     let cfg_root = profile_dir(data_dir, profile_id)?.join("cfg");
-    let lib_file = cfg_root.join(&norm);
+    let lib_file = cfg_root.join(&stored_path);
     if lib_file.exists() {
         let _ = remove_file_force_within(&cfg_root, &lib_file);
-    }
-
-    let index = load_index(data_dir)?;
-    if index.active_profile_id.as_deref() == Some(profile_id) {
-        let live_file = live_cfg_dir(&root).join(&norm);
-        if live_file.exists() {
-            let _ = remove_file_force_within(&root, &live_file);
-        }
     }
 
     read_deadlock_cfg_files_in(data_dir, &root, profile_id, &discover_steam_roots())
@@ -2814,14 +3007,26 @@ pub fn adopt_deadlock_steam_launch_options(
     profile_id: &str,
 ) -> Result<DeadlockSetLaunchResult, ProfileError> {
     let data_dir = try_default_deadlock_data_dir()?;
-    adopt_deadlock_steam_launch_options_in(&data_dir, profile_id, &discover_steam_roots())
+    adopt_deadlock_steam_launch_options_in(
+        &data_dir,
+        profile_id,
+        &discover_steam_roots(),
+        live_process_names(),
+    )
 }
 
-pub fn adopt_deadlock_steam_launch_options_in(
+pub fn adopt_deadlock_steam_launch_options_in<I, S>(
     data_dir: &Path,
     profile_id: &str,
     steam_roots: &[PathBuf],
-) -> Result<DeadlockSetLaunchResult, ProfileError> {
+    process_names: I,
+) -> Result<DeadlockSetLaunchResult, ProfileError>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    refuse_if_game_running_among(GameId::Deadlock, process_names)
+        .map_err(|err| ProfileError::Io(err.message().to_string()))?;
     let steam_options =
         read_steam_launch_options_for_app_from(DEADLOCK_APP, steam_roots).unwrap_or_default();
     let mut manifest = load_manifest(data_dir, profile_id)?;
@@ -2974,6 +3179,12 @@ where
     refuse_if_game_running_among(GameId::Deadlock, sample_processes())
         .map_err(|err| ProfileError::Io(err.message().to_string()))?;
     validate_perf_config(&config)?;
+    let mut config = config;
+    config.extra_convars = config
+        .extra_convars
+        .into_iter()
+        .map(|(k, v)| (k.to_ascii_lowercase(), v))
+        .collect();
 
     let previous_manifest = load_manifest(data_dir, profile_id)?;
     let mut manifest = previous_manifest.clone();
@@ -3185,13 +3396,13 @@ pub fn set_deadlock_hitsounds_config(
     config: DeadlockHitsoundConfig,
 ) -> Result<DeadlockProfileDetail, ProfileError> {
     let data_dir = try_default_deadlock_data_dir()?;
-    set_deadlock_hitsounds_config_in(
+    set_deadlock_hitsounds_config_with(
         &data_dir,
         root,
         profile_id,
         config,
         &discover_steam_roots(),
-        live_process_names(),
+        live_process_names,
     )
 }
 
@@ -3207,12 +3418,33 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
 {
+    let procs: Vec<String> = process_names
+        .into_iter()
+        .map(|s| s.as_ref().to_string())
+        .collect();
+    set_deadlock_hitsounds_config_with(data_dir, root, profile_id, config, steam_roots, || {
+        procs.clone()
+    })
+}
+
+fn set_deadlock_hitsounds_config_with<F>(
+    data_dir: &Path,
+    root: &Path,
+    profile_id: &str,
+    config: DeadlockHitsoundConfig,
+    steam_roots: &[PathBuf],
+    sample_processes: F,
+) -> Result<DeadlockProfileDetail, ProfileError>
+where
+    F: Fn() -> Vec<String>,
+{
     let root = normalize_root(root)?;
-    refuse_if_game_running_among(GameId::Deadlock, process_names)
+    refuse_if_game_running_among(GameId::Deadlock, sample_processes())
         .map_err(|err| ProfileError::Io(err.message().to_string()))?;
     validate_hitsound_config(&config)?;
 
-    let mut manifest = load_manifest(data_dir, profile_id)?;
+    let previous_manifest = load_manifest(data_dir, profile_id)?;
+    let mut manifest = previous_manifest.clone();
     let existing_idx = manifest
         .mods
         .iter()
@@ -3254,20 +3486,23 @@ where
     }
 
     manifest.hitsounds = config;
-    save_manifest(data_dir, &manifest)?;
-    touch_profile_updated(data_dir, profile_id)?;
 
     let index = load_index(data_dir)?;
     if index.active_profile_id.as_deref() == Some(profile_id) {
         project_live_deadlock_with(
             data_dir,
             &root,
-            Some(&manifest),
+            Some(&previous_manifest),
             &manifest,
             steam_roots,
-            Vec::<String>::new(),
+            sample_processes(),
         )?;
+    } else {
+        refuse_if_game_running_among(GameId::Deadlock, sample_processes())
+            .map_err(|err| ProfileError::Io(err.message().to_string()))?;
     }
+    save_manifest(data_dir, &manifest)?;
+    touch_profile_updated(data_dir, profile_id)?;
     prune_unused_blobs(data_dir, &index);
 
     load_deadlock_profile_detail_with_steam_in(data_dir, &root, profile_id, steam_roots)
@@ -3657,11 +3892,11 @@ pub fn apply_deadlock_config_import_in<I, S>(
     process_names: I,
 ) -> Result<DeadlockProfileDetail, ProfileError>
 where
-    I: IntoIterator<Item = S>,
+    I: IntoIterator<Item = S> + Clone,
     S: AsRef<str>,
 {
     let root = normalize_root(root)?;
-    refuse_if_game_running_among(GameId::Deadlock, process_names)
+    refuse_if_game_running_among(GameId::Deadlock, process_names.clone())
         .map_err(|err| ProfileError::Io(err.message().to_string()))?;
 
     let manifest = load_manifest(data_dir, profile_id)?;
@@ -3672,7 +3907,7 @@ where
         profile_id,
         merged,
         steam_roots,
-        Vec::<String>::new(),
+        process_names,
     )
 }
 
@@ -3733,7 +3968,9 @@ mod tests {
         fs::write(root.join("game/citadel/addons/mods.txt"), "note").unwrap();
         fs::write(root.join("game/citadel/cfg/autoexec.cfg"), "fps_max 240\n").unwrap();
 
-        let lib = capture_deadlock_profile_in(&data_dir, &root, &[], "CompLock").unwrap();
+        let lib =
+            capture_deadlock_profile_in(&data_dir, &root, &[], "CompLock", Vec::<String>::new())
+                .unwrap();
         assert_eq!(lib.profiles.len(), 1);
         let complock_id = lib.active_profile_id.clone().unwrap();
         assert_eq!(lib.gameinfo.mode, GameInfoMode::Custom);
@@ -3776,7 +4013,9 @@ mod tests {
         let dir = crate::test_temp_dir();
         let data_dir = dir.join("data");
         let root = setup_deadlock_fixture(&dir, "PGI_1", true);
-        let lib = capture_deadlock_profile_in(&data_dir, &root, &[], "Custom").unwrap();
+        let lib =
+            capture_deadlock_profile_in(&data_dir, &root, &[], "Custom", Vec::<String>::new())
+                .unwrap();
         let custom_id = lib.active_profile_id.unwrap();
         create_deadlock_profile_in(&data_dir, &root, "Stock", true, Vec::<String>::new()).unwrap();
 
@@ -4313,7 +4552,9 @@ mod tests {
         let root = setup_deadlock_fixture(&dir, "6900", false);
         let citadel = root.join("game/citadel");
 
-        let captured = capture_deadlock_profile_in(&data_dir, &root, &[], "Stream").unwrap();
+        let captured =
+            capture_deadlock_profile_in(&data_dir, &root, &[], "Stream", Vec::<String>::new())
+                .unwrap();
         let profile_id = captured.active_profile_id.unwrap();
 
         let vpk_a = write_vpk_v2(&BTreeMap::from([(
@@ -4414,7 +4655,9 @@ mod tests {
         assert!(!orphan.exists());
 
         // Recapturing live addons copies and hashes from disk via inspect_vpk_file.
-        let recaptured = capture_deadlock_profile_in(&data_dir, &root, &[], "Recaptured").unwrap();
+        let recaptured =
+            capture_deadlock_profile_in(&data_dir, &root, &[], "Recaptured", Vec::<String>::new())
+                .unwrap();
         let recaptured_id = recaptured.active_profile_id.unwrap();
         let recaptured_detail =
             load_deadlock_profile_detail_in(&data_dir, &root, &recaptured_id).unwrap();
@@ -4448,7 +4691,8 @@ mod tests {
         fs::write(citadel.join("gameinfo.gi"), stock_gi).unwrap();
 
         let data_dir = dir.join("data");
-        let lib = capture_deadlock_profile_in(&data_dir, &root, &[], "Main").unwrap();
+        let lib = capture_deadlock_profile_in(&data_dir, &root, &[], "Main", Vec::<String>::new())
+            .unwrap();
         let main_id = lib.active_profile_id.unwrap();
 
         // Install a regular addon first so coexistence and slot ordering are verified.
@@ -4631,7 +4875,8 @@ mod tests {
         );
         fs::write(citadel.join("gameinfo.gi"), stock_gi).unwrap();
 
-        let lib = capture_deadlock_profile_in(&data_dir, &root, &[], "Main").unwrap();
+        let lib = capture_deadlock_profile_in(&data_dir, &root, &[], "Main", Vec::<String>::new())
+            .unwrap();
         let main_id = lib.active_profile_id.unwrap();
 
         // Install a competing mod touching unit_status_v2.vcss_c to verify conflict reporting.
@@ -4879,7 +5124,8 @@ mod tests {
         stock_files.insert("materials/brick/brick_01.vtex_c".into(), vtex);
         fs::write(citadel.join("pak01_dir.vpk"), write_vpk_v2(&stock_files)).unwrap();
 
-        let lib = capture_deadlock_profile_in(&data_dir, &root, &[], "Main").unwrap();
+        let lib = capture_deadlock_profile_in(&data_dir, &root, &[], "Main", Vec::<String>::new())
+            .unwrap();
         let main_id = lib.active_profile_id.unwrap();
 
         let perf_cfg = DeadlockPerfConfig {
@@ -5003,7 +5249,8 @@ mod tests {
         let dir = crate::test_temp_dir();
         let data_dir = dir.join("data");
         let root = setup_deadlock_fixture(&dir, "PGI-1", false);
-        let lib = capture_deadlock_profile_in(&data_dir, &root, &[], "Main").unwrap();
+        let lib = capture_deadlock_profile_in(&data_dir, &root, &[], "Main", Vec::<String>::new())
+            .unwrap();
         let main_id = lib.active_profile_id.unwrap();
 
         let hud_vpk = write_vpk_v2(&BTreeMap::from([(
@@ -5087,6 +5334,322 @@ mod tests {
             .iter()
             .all(|m| matches!(m.source, DeadlockModSource::Local { .. })));
         assert!(detail.performance.mods.is_all_off());
+
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn refuses_all_library_mutations_while_deadlock_is_running() {
+        let dir = crate::test_temp_dir();
+        let data_dir = dir.join("data");
+        let root = setup_deadlock_fixture(&dir, "PGI-LOCK", false);
+
+        assert!(
+            capture_deadlock_profile_in(&data_dir, &root, &[], "Blocked", ["deadlock.exe"])
+                .is_err()
+        );
+        assert!(
+            create_deadlock_profile_in(&data_dir, &root, "Blocked", false, ["deadlock.exe"])
+                .is_err()
+        );
+
+        let lib = create_deadlock_profile_in(&data_dir, &root, "Main", true, Vec::<String>::new())
+            .unwrap();
+        let id = lib.active_profile_id.unwrap();
+
+        assert!(
+            rename_deadlock_profile_in(&data_dir, &root, &id, "Renamed", ["deadlock.exe"]).is_err()
+        );
+        assert!(delete_deadlock_profile_in(&data_dir, &root, &id, ["deadlock.exe"]).is_err());
+        assert!(
+            adopt_deadlock_steam_launch_options_in(&data_dir, &id, &[], ["deadlock.exe"]).is_err()
+        );
+
+        // Failed create(activate=true) leaves no orphaned profile directory behind.
+        assert!(
+            create_deadlock_profile_in(&data_dir, &root, "Orphan", true, ["deadlock.exe"]).is_err()
+        );
+        let profile_dirs: Vec<_> = fs::read_dir(deadlock_profiles_dir(&data_dir))
+            .unwrap()
+            .flatten()
+            .filter(|e| e.path().is_dir())
+            .collect();
+        assert_eq!(profile_dirs.len(), 1);
+
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn failed_live_projection_does_not_commit_manifest_changes() {
+        let dir = crate::test_temp_dir();
+        let data_dir = dir.join("data");
+        let root = setup_deadlock_fixture(&dir, "PGI-1", true);
+        let vpk1 = make_vpk("Mod 1", "models/a.vmdl_c", b"A", "6895");
+        let vpk2 = make_vpk("Mod 2", "models/b.vmdl_c", b"B", "6895");
+        fs::write(root.join("game/citadel/addons/pak01_dir.vpk"), &vpk1).unwrap();
+        fs::write(root.join("game/citadel/addons/pak02_dir.vpk"), &vpk2).unwrap();
+
+        let lib =
+            capture_deadlock_profile_in(&data_dir, &root, &[], "Custom", Vec::<String>::new())
+                .unwrap();
+        let id = lib.active_profile_id.unwrap();
+        let before = load_deadlock_profile_detail_in(&data_dir, &root, &id).unwrap();
+        assert_eq!(before.mods.len(), 2);
+        let mod1_id = before.mods[0].id.clone();
+        let mod2_id = before.mods[1].id.clone();
+
+        // Bump live PGIVersion so live projection fails with PGI mismatch.
+        let bumped =
+            "\"GameInfo\"\n{\n\tgame\t\"citadel\"\n\tPGIVersion \"PGI-2\"\n\tFileSystem\n\t{\n\t\tSearchPaths\n\t\t{\n\t\t\tGame\t\t\t\tcitadel\n\t\t\tGame\t\t\t\tcore\n\t\t}\n\t}\n}\n";
+        fs::write(root.join("game/citadel/gameinfo.gi"), bumped).unwrap();
+
+        assert!(set_deadlock_mod_enabled_in(
+            &data_dir,
+            &root,
+            &id,
+            &mod1_id,
+            false,
+            Vec::<String>::new(),
+        )
+        .is_err());
+        assert!(reorder_deadlock_mods_in(
+            &data_dir,
+            &root,
+            &id,
+            &[mod2_id.clone(), mod1_id.clone()],
+            Vec::<String>::new(),
+        )
+        .is_err());
+        assert!(
+            remove_deadlock_mod_in(&data_dir, &root, &id, &mod1_id, Vec::<String>::new()).is_err()
+        );
+
+        let after = load_deadlock_profile_detail_in(&data_dir, &root, &id).unwrap();
+        assert_eq!(after.mods.len(), 2);
+        assert_eq!(after.mods[0].id, mod1_id);
+        assert!(after.mods[0].enabled);
+
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn reset_to_stock_refuses_when_no_stock_snapshot_exists_and_live_is_custom() {
+        let dir = crate::test_temp_dir();
+        let data_dir = dir.join("data");
+        let root = setup_deadlock_fixture(&dir, "PGI-CUSTOM", true);
+        let lib =
+            capture_deadlock_profile_in(&data_dir, &root, &[], "CompLock", Vec::<String>::new())
+                .unwrap();
+        let id = lib.active_profile_id.unwrap();
+        let saved_gi_path = profile_dir(&data_dir, &id).unwrap().join("gameinfo.gi");
+        assert!(saved_gi_path.is_file());
+
+        let err = reset_deadlock_profile_gameinfo_to_stock_in(
+            &data_dir,
+            &root,
+            &id,
+            Vec::<String>::new(),
+        )
+        .unwrap_err();
+        assert!(err.message().contains("Verify Deadlock"));
+        assert!(saved_gi_path.is_file());
+        let detail = load_deadlock_profile_detail_in(&data_dir, &root, &id).unwrap();
+        assert_eq!(detail.gameinfo_mode, GameInfoMode::Custom);
+
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn execs_patched_stock_gameinfo_is_not_custom_and_capture_adopt_strip_perf_markers() {
+        let dir = crate::test_temp_dir();
+        let data_dir = dir.join("data");
+        let root = setup_deadlock_fixture(&dir, "PGI-STOCK", false);
+        // Add an existing stock ConVar inside ConVars so patching it edits in place.
+        let stock_with_convars = concat!(
+            "\"GameInfo\"\n{\n",
+            "\tgame\t\"citadel\"\n",
+            "\tPGIVersion \"PGI-STOCK\"\n",
+            "\tFileSystem\n\t{\n\t\tSearchPaths\n\t\t{\n",
+            "\t\t\tGame\t\t\t\tcitadel\n",
+            "\t\t\tGame\t\t\t\tcore\n",
+            "\t\t}\n\t}\n",
+            "\tConVars\n\t{\n",
+            "\t\t\"citadel_custom_test_cvar\" \"1\"\n",
+            "\t}\n}\n",
+        );
+        fs::write(root.join("game/citadel/gameinfo.gi"), stock_with_convars).unwrap();
+
+        let lib = create_deadlock_profile_in(&data_dir, &root, "Main", true, Vec::<String>::new())
+            .unwrap();
+        let main_id = lib.active_profile_id.unwrap();
+
+        let mut perf = DeadlockPerfConfig::default();
+        perf.extra_convars
+            .insert("citadel_custom_test_cvar".into(), "2".into());
+        perf.overrides.cloth_simulation = Some(false);
+        let detail = set_deadlock_perf_config_in(
+            &data_dir,
+            &root,
+            &main_id,
+            perf,
+            &[],
+            Vec::<String>::new(),
+        )
+        .unwrap();
+        assert!(!detail.gameinfo_check.live_is_custom);
+        assert_eq!(detail.gameinfo_mode, GameInfoMode::StockManaged);
+
+        // Capturing a new profile from a custom gameinfo that has execs perf markers
+        // strips the markers before saving profiles/<id>/gameinfo.gi.
+        let custom_live = format!("// deadlockconfig.com\n{}", stock_with_convars);
+        let patched_custom =
+            patch_gameinfo_convars(&custom_live, &[("cloth_update".into(), "false".into())])
+                .unwrap();
+        fs::write(root.join("game/citadel/gameinfo.gi"), &patched_custom).unwrap();
+        let captured =
+            capture_deadlock_profile_in(&data_dir, &root, &[], "Captured", Vec::<String>::new())
+                .unwrap();
+        let cap_id = captured.active_profile_id.unwrap();
+        let stored_gi = read_profile_gameinfo(&data_dir, &cap_id).unwrap().unwrap();
+        assert!(!super::super::gameinfo::has_execs_perf_marker(&stored_gi));
+        assert!(!stored_gi.contains("execs-convars"));
+
+        // Adopting live custom gameinfo with perf markers also strips them before saving.
+        fs::write(root.join("game/citadel/gameinfo.gi"), &patched_custom).unwrap();
+        adopt_deadlock_live_gameinfo_in(&data_dir, &root, &cap_id, Vec::<String>::new()).unwrap();
+        let adopted_gi = read_profile_gameinfo(&data_dir, &cap_id).unwrap().unwrap();
+        assert!(!super::super::gameinfo::has_execs_perf_marker(&adopted_gi));
+        assert!(!adopted_gi.contains("execs-convars"));
+
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn blob_pruning_aborts_if_any_profile_manifest_cannot_be_read() {
+        let dir = crate::test_temp_dir();
+        let data_dir = dir.join("data");
+        let root = setup_deadlock_fixture(&dir, "PGI-BLOB", false);
+
+        let lib1 = create_deadlock_profile_in(&data_dir, &root, "One", true, Vec::<String>::new())
+            .unwrap();
+        let id1 = lib1.active_profile_id.unwrap();
+        let vpk1 = make_vpk("Keep Me", "models/keep.vmdl_c", b"KEEP", "6895");
+        let detail1 = install_deadlock_mod_bytes_in(
+            &data_dir,
+            &root,
+            &id1,
+            "keep.vpk",
+            &vpk1,
+            DeadlockModSource::Local {
+                file_name: "keep.vpk".into(),
+            },
+            Vec::<String>::new(),
+        )
+        .unwrap();
+        let keep_sha = detail1.mods[0].blob_sha256.clone();
+
+        let lib2 = create_deadlock_profile_in(&data_dir, &root, "Two", true, Vec::<String>::new())
+            .unwrap();
+        let id2 = lib2.active_profile_id.unwrap();
+        let vpk2 = make_vpk("Remove Me", "models/drop.vmdl_c", b"DROP", "6895");
+        let detail2 = install_deadlock_mod_bytes_in(
+            &data_dir,
+            &root,
+            &id2,
+            "drop.vpk",
+            &vpk2,
+            DeadlockModSource::Local {
+                file_name: "drop.vpk".into(),
+            },
+            Vec::<String>::new(),
+        )
+        .unwrap();
+        let drop_mod_id = detail2.mods[0].id.clone();
+
+        // Corrupt profile One's manifest so load_manifest fails, then remove a mod
+        // on profile Two (which triggers prune_unused_blobs).
+        fs::write(
+            profile_dir(&data_dir, &id1).unwrap().join("manifest.json"),
+            "{corrupt json",
+        )
+        .unwrap();
+        remove_deadlock_mod_in(&data_dir, &root, &id2, &drop_mod_id, Vec::<String>::new()).unwrap();
+
+        assert!(deadlock_blobs_dir(&data_dir)
+            .join(format!("{keep_sha}.vpk"))
+            .is_file());
+
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn deduplicates_cfg_case_collisions_and_cleans_uppercase_pak_slots() {
+        let dir = crate::test_temp_dir();
+        let data_dir = dir.join("data");
+        let root = setup_deadlock_fixture(&dir, "PGI-CASE", false);
+        let lib = create_deadlock_profile_in(&data_dir, &root, "Main", true, Vec::<String>::new())
+            .unwrap();
+        let id = lib.active_profile_id.unwrap();
+
+        save_deadlock_cfg_file_in(
+            &data_dir,
+            &root,
+            &id,
+            "autoexec.cfg",
+            "fps_max 240\n",
+            Vec::<String>::new(),
+        )
+        .unwrap();
+        // Saving with different casing updates the existing entry rather than duplicating it.
+        let cfgs = save_deadlock_cfg_file_in(
+            &data_dir,
+            &root,
+            &id,
+            "Autoexec.cfg",
+            "fps_max 300\n",
+            Vec::<String>::new(),
+        )
+        .unwrap();
+        let editable: Vec<_> = cfgs.iter().filter(|f| !f.read_only).collect();
+        assert_eq!(editable.len(), 1);
+        assert_eq!(editable[0].path, "autoexec.cfg");
+        assert_eq!(editable[0].text, "fps_max 300\n");
+
+        // Deleting with different casing removes it cleanly.
+        let after_del = delete_deadlock_cfg_file_in(
+            &data_dir,
+            &root,
+            &id,
+            "AUTOEXEC.CFG",
+            Vec::<String>::new(),
+        )
+        .unwrap();
+        assert!(after_del.iter().all(|f| f.read_only));
+
+        // On case-sensitive Unix filesystems, an uppercase PAK01_DIR.VPK is removed
+        // when pak01_dir.vpk is projected.
+        #[cfg(unix)]
+        {
+            let vpk = make_vpk("Mod", "models/m.vmdl_c", b"M", "6895");
+            let upper = root.join("game/citadel/addons/PAK01_DIR.VPK");
+            fs::write(&upper, b"stale").unwrap();
+            install_deadlock_mod_bytes_in(
+                &data_dir,
+                &root,
+                &id,
+                "mod.vpk",
+                &vpk,
+                DeadlockModSource::Local {
+                    file_name: "mod.vpk".into(),
+                },
+                Vec::<String>::new(),
+            )
+            .unwrap();
+            assert!(root.join("game/citadel/addons/pak01_dir.vpk").is_file());
+            if !is_same_file_entry(&upper, &root.join("game/citadel/addons/pak01_dir.vpk")) {
+                assert!(!upper.exists());
+            }
+        }
 
         fs::remove_dir_all(dir).unwrap();
     }

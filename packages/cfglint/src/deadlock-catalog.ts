@@ -1,4 +1,11 @@
-// Offline Deadlock / Source 2 command and convar catalog. Everything lowercased.
+// Offline Deadlock / Source 2 command, convar, and input-action catalog. Everything lowercased.
+
+export type DeadlockCatalogKind = "command" | "cvar" | "action";
+
+export interface DeadlockCatalogEntry {
+  name: string;
+  kind: DeadlockCatalogKind;
+}
 
 const DEADLOCK_CONVAR_PREFIXES = [
   "citadel_",
@@ -34,7 +41,7 @@ const DEADLOCK_CONVAR_PREFIXES = [
   "dsp_",
 ];
 
-const DEADLOCK_EXACT_COMMANDS = new Set([
+const DEADLOCK_COMMANDS = new Set([
   // Core engine & cfg commands
   "alias",
   "bind",
@@ -45,7 +52,6 @@ const DEADLOCK_EXACT_COMMANDS = new Set([
   "condump",
   "connect",
   "cvarlist",
-  "developer",
   "differences",
   "disconnect",
   "echo",
@@ -65,13 +71,10 @@ const DEADLOCK_EXACT_COMMANDS = new Set([
   "explode",
   "map",
   "multvar",
-  "name",
   "pause",
   "pause_game",
-  "ping",
   "playdemo",
   "quit",
-  "rate",
   "record",
   "redirect",
   "retry",
@@ -92,38 +95,7 @@ const DEADLOCK_EXACT_COMMANDS = new Set([
   "unpause",
   "users",
   "version",
-  // Gameplay / client convars without a shared prefix above
-  "budget_show_history",
-  "cheats",
-  "crosshair",
-  "dsp_volume",
-  "fps_max",
-  "fps_max_tools",
-  "fps_max_ui",
-  "mix_ahead",
-  "sensitivity",
-  "speaker_config",
-  "volume",
-  "zoom_sensitivity_ratio",
-  "zoom_sensitivity_ratio_mouse",
-  // Source 2 / Deadlock movement & UI actions (also matched with +/- prefix)
-  "attack",
-  "attack2",
-  "back",
-  "duck",
-  "forward",
-  "jump",
-  "left",
-  "moveleft",
-  "moveright",
-  "reload",
-  "right",
-  "score",
-  "showscores",
-  "sprint",
-  "use",
-  "voicerecord",
-  "zoom",
+  // Inventory / slot commands
   "slot1",
   "slot2",
   "slot3",
@@ -149,27 +121,83 @@ const DEADLOCK_EXACT_COMMANDS = new Set([
   "bot_kick",
 ]);
 
+const DEADLOCK_CVARS = new Set([
+  "budget_show_history",
+  "cheats",
+  "crosshair",
+  "developer",
+  "dsp_volume",
+  "fps_max",
+  "fps_max_tools",
+  "fps_max_ui",
+  "mix_ahead",
+  "name",
+  "rate",
+  "sensitivity",
+  "speaker_config",
+  "volume",
+  "zoom_sensitivity_ratio",
+  "zoom_sensitivity_ratio_mouse",
+]);
+
+// Source 2 / Deadlock holdable input actions (matched only with a leading +/-).
+const DEADLOCK_ACTIONS = new Set([
+  "attack",
+  "attack2",
+  "back",
+  "duck",
+  "forward",
+  "jump",
+  "left",
+  "moveleft",
+  "moveright",
+  "reload",
+  "right",
+  "score",
+  "showscores",
+  "sprint",
+  "use",
+  "voicerecord",
+  "zoom",
+]);
+
+/**
+ * Look up a Source 2 or Deadlock command, convar, or bindable `+/-` input action.
+ */
+export function lookupDeadlockEntry(name: string): DeadlockCatalogEntry | undefined {
+  const lower = name.toLowerCase();
+  if (!lower) return undefined;
+
+  if (lower.startsWith("+") || lower.startsWith("-")) {
+    const base = lower.slice(1);
+    if (!base) return undefined;
+    if ((base.startsWith("in_") && base.length > 3) || DEADLOCK_ACTIONS.has(base)) {
+      return { name: lower, kind: "action" };
+    }
+    return undefined;
+  }
+
+  if (DEADLOCK_COMMANDS.has(lower)) {
+    return { name: lower, kind: "command" };
+  }
+
+  if (DEADLOCK_CVARS.has(lower)) {
+    return { name: lower, kind: "cvar" };
+  }
+
+  for (const prefix of DEADLOCK_CONVAR_PREFIXES) {
+    if (lower.startsWith(prefix) && lower.length > prefix.length) {
+      return { name: lower, kind: "cvar" };
+    }
+  }
+
+  return undefined;
+}
+
 /**
  * Returns true if `name` (case-insensitive) is a known Source 2 or Deadlock
  * command, convar, or bindable input action.
  */
 export function lookupDeadlockCommand(name: string): boolean {
-  const lower = name.toLowerCase();
-  if (!lower) return false;
-  if (DEADLOCK_EXACT_COMMANDS.has(lower)) return true;
-
-  if (lower.startsWith("+") || lower.startsWith("-")) {
-    const base = lower.slice(1);
-    if (!base) return false;
-    if (base.startsWith("in_")) return base.length > 3;
-    if (DEADLOCK_EXACT_COMMANDS.has(base)) return true;
-  }
-
-  for (const prefix of DEADLOCK_CONVAR_PREFIXES) {
-    if (lower.startsWith(prefix) && lower.length > prefix.length) {
-      return true;
-    }
-  }
-
-  return false;
+  return lookupDeadlockEntry(name) !== undefined;
 }

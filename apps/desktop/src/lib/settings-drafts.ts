@@ -1,3 +1,4 @@
+import type { GameId } from "./game";
 import type { SettingsTab } from "./settings-ui";
 
 export type PendingSave = {
@@ -12,6 +13,11 @@ export type SettingsDraft = {
   owner: string;
   profile: string | null;
   tab: SettingsTab;
+  game?: GameId;
+  /** Override display label when the draft belongs to a non-TF2 pane. */
+  label?: string;
+  /** Override pane navigation when the draft belongs to a non-TF2 pane. */
+  onOpen?: () => void;
   save?: PendingSave;
 };
 
@@ -59,6 +65,9 @@ export function createSettingsDraftStore() {
       }
       if (
         previous?.owner === entry.owner &&
+        previous.game === entry.game &&
+        previous.label === entry.label &&
+        previous.onOpen === entry.onOpen &&
         previous.save?.saving === entry.save?.saving &&
         previous.save?.failed === entry.save?.failed &&
         previous.save?.locked === entry.save?.locked &&

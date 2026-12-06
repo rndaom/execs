@@ -1,7 +1,7 @@
 import { argumentFindings } from "./arguments.ts";
 import { lookupCommand, suggestCvarByRemovingOneCharacter } from "./catalog.ts";
 import { lookupCvar } from "./corpus.ts";
-import { lookupDeadlockCommand } from "./deadlock-catalog.ts";
+import { lookupDeadlockEntry } from "./deadlock-catalog.ts";
 import { evaluateStartup } from "./execution.ts";
 import { parseCommands } from "./parser.ts";
 import {
@@ -441,10 +441,11 @@ export function lint(files: CfgFile[], opts: LintOptions = {}): LintResult {
       return;
     }
     if (name === "host_writeconfig") {
+      const gameLabel = game === "deadlock" ? "Deadlock" : "TF2";
       report(
         "warn",
         "host-writeconfig",
-        `When run in TF2, host_writeconfig serializes current settings and binds to ${cmd.args[0] ? `${cmd.args[0].replace(/\.cfg$/i, "")}.cfg` : "config.cfg"}; it does not preserve this source's comments or alias definitions`,
+        `When run in ${gameLabel}, host_writeconfig serializes current settings and binds to ${cmd.args[0] ? `${cmd.args[0].replace(/\.cfg$/i, "")}.cfg` : "config.cfg"}; it does not preserve this source's comments or alias definitions`,
         cmd,
         ctx.via,
       );
@@ -454,8 +455,12 @@ export function lint(files: CfgFile[], opts: LintOptions = {}): LintResult {
     if (name === "alias" && cmd.args.length >= 1) {
       const aliasName = cmd.args[0].toLowerCase();
       const bare = aliasName.replace(/^[+-]/, "");
-      const entry = lookupCommand(aliasName) ?? lookupCommand(bare);
-      if (ALIAS_SHADOW_DENYLIST.has(bare) || entry?.kind === "command") {
+      const shadowsEngineCommand =
+        game === "deadlock"
+          ? lookupDeadlockEntry(aliasName)?.kind === "command" ||
+            lookupDeadlockEntry(bare)?.kind === "command"
+          : (lookupCommand(aliasName) ?? lookupCommand(bare))?.kind === "command";
+      if (ALIAS_SHADOW_DENYLIST.has(bare) || shadowsEngineCommand) {
         report(
           "block",
           "alias-shadow",
@@ -571,7 +576,7 @@ export function lint(files: CfgFile[], opts: LintOptions = {}): LintResult {
       );
     }
 
-    if (game === "deadlock" && lookupDeadlockCommand(name)) {
+    if (game === "deadlock" && lookupDeadlockEntry(name)) {
       return;
     }
 
@@ -779,7 +784,7 @@ export function lint(files: CfgFile[], opts: LintOptions = {}): LintResult {
     classesTouched,
     get summary(): SummarySection[] {
       if (summaryCache === undefined) {
-        summaryCache = buildSummary(effective);
+        summaryCache = buildSummary(effective, game);
       }
       return summaryCache;
     },

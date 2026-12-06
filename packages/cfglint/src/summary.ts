@@ -1,12 +1,15 @@
 import { lookupCvar } from "./corpus.ts";
 import { classifyDomain, DOMAIN_LABELS } from "./rules-data.ts";
-import type { CvarValue, SummarySection } from "./types.ts";
+import type { CvarValue, LintGame, SummarySection } from "./types.ts";
 
 /** Groups the effective cvar state into the human-readable "what this changes" panel. */
-export function buildSummary(effective: Map<string, CvarValue>): SummarySection[] {
+export function buildSummary(
+  effective: Map<string, CvarValue>,
+  game: LintGame = "tf2",
+): SummarySection[] {
   const byDomain = new Map<string, SummarySection>();
   for (const [cvar, { value }] of effective) {
-    const entry = lookupCvar(cvar);
+    const entry = game === "tf2" ? lookupCvar(cvar) : undefined;
     // Skip values that match the game default — they change nothing.
     if (entry?.d !== undefined && entry.d === value) continue;
     const domain = classifyDomain(cvar);

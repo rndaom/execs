@@ -318,14 +318,21 @@ export function DeadlockSoundsPane({
     setLocalError(null);
     setDraft((prev) => {
       const prevSlot = prev[targetSlotKind];
+      const totalMs = Math.max(0, asset.waveform.durationMs);
+      let trimStartMs = Math.max(0, Math.min(asset.waveform.suggestedTrimStartMs, totalMs));
+      let trimEndMs = Math.max(trimStartMs, Math.min(asset.waveform.suggestedTrimEndMs, totalMs));
+      if (totalMs >= 10 && trimEndMs - trimStartMs < 10) {
+        trimEndMs = Math.min(totalMs, trimStartMs + 10);
+        if (trimEndMs - trimStartMs < 10) {
+          trimStartMs = Math.max(0, trimEndMs - 10);
+        }
+      }
       return {
         ...prev,
         [targetSlotKind]: {
           source,
-          trimStartMs: asset.waveform.suggestedTrimStartMs,
-          ...(asset.waveform.suggestedTrimEndMs < asset.waveform.durationMs
-            ? { trimEndMs: asset.waveform.suggestedTrimEndMs }
-            : {}),
+          trimStartMs,
+          ...(trimEndMs < totalMs ? { trimEndMs } : {}),
           gainDb: prevSlot.source.kind === "stock" ? 0 : prevSlot.gainDb,
           pitchPct: prevSlot.source.kind === "stock" ? 100 : prevSlot.pitchPct,
         },

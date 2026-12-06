@@ -97,4 +97,94 @@ describe("deadlock cfglint mode", () => {
     expect(omitted.findings.some((f) => f.ruleId === "unknown-command")).toBe(true);
     expect(explicitTf2.findings).toEqual(omitted.findings);
   });
+
+  it("allows TF2-only command names as Deadlock aliases while still blocking Deadlock commands", () => {
+    const allowed = lint(
+      [
+        {
+          path: "autoexec.cfg",
+          text: [
+            'alias build "echo build"',
+            'alias destroy "echo destroy"',
+            'alias disguise "echo disguise"',
+            'alias save "echo save"',
+            'alias load "echo load"',
+            'alias use "+use"',
+            'alias ping "+in_ping"',
+            'alias +taunt "echo taunt"',
+            'alias +zoom "+attack2"',
+          ].join("\n"),
+        },
+      ],
+      { game: "deadlock", trust: "self", bundleRelativeExec: true },
+    );
+
+    expect(allowed.ok).toBe(true);
+    expect(allowed.findings).toEqual([]);
+
+    const blocked = lint(
+      [
+        {
+          path: "autoexec.cfg",
+          text: ['alias echo "quit"', 'alias bind "echo nope"', 'alias exec "echo nope"'].join(
+            "\n",
+          ),
+        },
+      ],
+      { game: "deadlock", trust: "self", bundleRelativeExec: true },
+    );
+    expect(blocked.ok).toBe(false);
+    expect(blocked.findings.filter((f) => f.ruleId === "alias-shadow")).toHaveLength(3);
+  });
+
+  it("distinguishes Deadlock commands, convars, and actions and avoids TF2 summary defaults", () => {
+    const res = lint(
+      [
+        {
+          path: "autoexec.cfg",
+          text: [
+            'echo "ready"',
+            "record match01",
+            "fps_max 300",
+            "volume 0.6",
+            "host_writeconfig",
+          ].join("\n"),
+        },
+      ],
+      { game: "deadlock", trust: "self", bundleRelativeExec: true },
+    );
+
+    // Commands do not appear in effective convars.
+    expect(res.effective.has("echo")).toBe(false);
+    expect(res.effective.has("record")).toBe(false);
+    expect(res.effective.get("fps_max")?.value).toBe("300");
+    expect(res.effective.get("volume")?.value).toBe("0.6");
+
+    // Summary does not drop fps_max 300 as a TF2 default or attach TF2 help text.
+    const allSummaryEntries = res.summary.flatMap((section) => section.entries);
+    const fpsEntry = allSummaryEntries.find((entry) => entry.cvar === "fps_max");
+    expect(fpsEntry).toBeDefined();
+    expect(fpsEntry?.defaultValue).toBeUndefined();
+    expect(fpsEntry?.help).toBeUndefined();
+
+    // host_writeconfig names Deadlock instead of TF2.
+    const hw = res.findings.find((f) => f.ruleId === "host-writeconfig");
+    expect(hw?.message).toContain("Deadlock");
+    expect(hw?.message).not.toContain("TF2");
+
+    // Invalid +/- prefixes on convars or commands are flagged.
+    const invalidSigned = lint(
+      [
+        {
+          path: "autoexec.cfg",
+          text: ["+volume 1", "-fps_max 144", "+echo hi", "-quit"].join("\n"),
+        },
+      ],
+      { game: "deadlock", trust: "self", bundleRelativeExec: true },
+    );
+    const unknownNames = invalidSigned.findings
+      .filter((f) => f.ruleId === "unknown-command")
+      .map((f) => f.message);
+    expect(unknownNames).toHaveLength(4);
+  });
 });

@@ -235,6 +235,10 @@ export function App({
   });
   const launchPending = launching || lifecycle.launchingTf2;
   const [launchingDeadlock, setLaunchingDeadlock] = useState(false);
+  const [deadlockWorkspaceBusy, setDeadlockWorkspaceBusy] = useState(false);
+  useEffect(() => {
+    if (activeGame !== "deadlock") setDeadlockWorkspaceBusy(false);
+  }, [activeGame]);
   const lifecycleBusy =
     !lifecycle.available ||
     lifecycle.launchingTf2 ||
@@ -249,14 +253,17 @@ export function App({
         : null;
   const filesExit = useFilesExitGuard(
     filesDraftStore,
-    lock.running,
+    activeGame === "deadlock" ? deadlockLock.running : lock.running,
     busy ||
+      deadlockWorkspaceBusy ||
+      launchingDeadlock ||
       hudReviewBusy ||
       appSettings.saving ||
       progress.state.active ||
       update.progress !== null,
     settingsDraftStore,
     reviewSettings,
+    activeGame,
   );
   const anyBusy =
     busy ||
@@ -312,11 +319,7 @@ export function App({
         }, 690);
         transitionTimers.current = [t1, t2, t3];
       };
-      if (activeGameRef.current === "tf2") {
-        filesExit.request(run);
-      } else {
-        run();
-      }
+      filesExit.request(run);
     },
     [api, dismissError, filesExit, setError],
   );
@@ -324,7 +327,7 @@ export function App({
   const gameSwitcher = (
     <GameSwitcher
       game={activeGame}
-      disabled={anyBusy || launchingDeadlock || progress.state.active}
+      disabled={anyBusy || deadlockWorkspaceBusy || launchingDeadlock || progress.state.active}
       onChange={switchGame}
     />
   );
@@ -333,7 +336,7 @@ export function App({
     <GameSwitcher
       game={activeGame}
       align="right"
-      disabled={anyBusy || launchingDeadlock || progress.state.active}
+      disabled={anyBusy || deadlockWorkspaceBusy || launchingDeadlock || progress.state.active}
       onChange={switchGame}
     />
   );
@@ -384,21 +387,22 @@ export function App({
   // unsaved Files edits.
   const filesVersion = useSyncExternalStore(filesDraftStore.subscribe, filesDraftStore.getVersion);
   const changedProfileId = profiles.library?.activeProfileId ?? null;
+  const tf2SettingsDrafts = settingsDrafts.filter((entry) => (entry.game ?? "tf2") === "tf2");
   const changedTabs = useMemo(() => {
     const tabs = new Set<SettingsTab>(
-      settingsDrafts
+      tf2SettingsDrafts
         .filter((entry) => entry.profile === changedProfileId)
         .map((entry) => entry.tab),
     );
     if (filesVersion >= 0 && filesDraftStore.hasDirty(changedProfileId)) tabs.add("files");
     return tabs;
-  }, [settingsDrafts, filesVersion, filesDraftStore, changedProfileId]);
+  }, [tf2SettingsDrafts, filesVersion, filesDraftStore, changedProfileId]);
   const pendingPanes = [
-    ...new Set(settingsDrafts.map((entry) => SETTINGS_TAB_LABELS[entry.tab])),
+    ...new Set(tf2SettingsDrafts.map((entry) => SETTINGS_TAB_LABELS[entry.tab])),
   ].join(", ");
   const failedPanes = [
     ...new Set(
-      settingsDrafts
+      tf2SettingsDrafts
         .filter((entry) => entry.save?.failed)
         .map((entry) => SETTINGS_TAB_LABELS[entry.tab]),
     ),
@@ -692,7 +696,10 @@ export function App({
   function renderAppPreferences() {
     if (activeGame === "deadlock") {
       const deadlockBusy =
-        launchingDeadlock || lifecycle.installingUpdate || update.progress !== null;
+        deadlockWorkspaceBusy ||
+        launchingDeadlock ||
+        lifecycle.installingUpdate ||
+        update.progress !== null;
       return (
         <AppSettingsPane
           api={api}
@@ -707,13 +714,21 @@ export function App({
               {deadlockReady ? "Back to Deadlock" : "Back to setup"}
             </button>
           }
-          onChangeInstall={() => {
-            setAppSettingsOpen(false);
-            deadlockInstall.change();
-          }}
-          onUninstall={(deleteData, onError) => {
-            void api.uninstallExecs(deleteData).catch((err) => onError(invokeErrorMessage(err)));
-          }}
+          onChangeInstall={() =>
+            filesExit.request(() => {
+              setAppSettingsOpen(false);
+              deadlockInstall.change();
+            })
+          }
+          onUninstall={(deleteData, onError) =>
+            filesExit.request(async () => {
+              try {
+                await api.uninstallExecs(deleteData);
+              } catch (err) {
+                onError(invokeErrorMessage(err));
+              }
+            })
+          }
           uninstallBlockedReason={
             deadlockLock.running
               ? "Close Deadlock before uninstalling."
@@ -1031,7 +1046,7 @@ export function App({
           error,
           setError,
           dismissError,
-          busy: anyBusy || launchingDeadlock || progress.state.active,
+          busy: anyBusy || deadlockWorkspaceBusy || launchingDeadlock || progress.state.active,
           running: activeGame === "deadlock" ? deadlockLock.running : lock.running,
         }}
       >
@@ -1207,6 +1222,7 @@ export function App({
               }}
               blocked={
                 busy ||
+                deadlockWorkspaceBusy ||
                 settingsBusy ||
                 settingsPending ||
                 progress.state.active ||
@@ -1250,6 +1266,9 @@ export function App({
                       appVersion={update.version}
                       initialTab={preview ? previewDeadlockTab(preview) : undefined}
                       initialModsTask={preview ? previewDeadlockModsTask(preview) : undefined}
+                      settingsDraftStore={settingsDraftStore}
+                      requestExit={filesExit.request}
+                      onBusyChange={setDeadlockWorkspaceBusy}
                       onLaunch={onLaunchDeadlock}
                       onChangeInstall={deadlockInstall.change}
                       onOpenAppSettings={openAppSettings}

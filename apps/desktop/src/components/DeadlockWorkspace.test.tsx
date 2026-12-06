@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPreviewApi } from "../lib/preview-bridge";
+import { createSettingsDraftStore } from "../lib/settings-drafts";
 import { DeadlockWorkspace } from "./DeadlockWorkspace";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -649,5 +650,255 @@ describe("DeadlockWorkspace", () => {
     });
     await flushUi();
     expect(box.textContent).toContain("execs HP Bars");
+  });
+
+  it("reports Steam write failures, disables Write to Steam with no account, and refreshes on focus / Check again", async () => {
+    const api = createPreviewApi("deadlock-launch");
+    let syncState = {
+      profileOptions: "-console -novid",
+      steamOptions: null as string | null,
+      inSync: false,
+      steamRunning: false,
+    };
+    const getSyncSpy = vi
+      .spyOn(api, "getDeadlockLaunchSyncStatus")
+      .mockImplementation(async () => ({ ...syncState }));
+    vi.spyOn(api, "setDeadlockLaunchOptions").mockResolvedValue({
+      launchOptions: "-console -novid",
+      steamWrite: "steam_open",
+    });
+
+    await act(async () =>
+      root.render(
+        <DeadlockWorkspace
+          api={api}
+          install={SAMPLE_INSTALL}
+          running={false}
+          busy={false}
+          error={null}
+          onDismissError={() => {}}
+          gameSwitcher={<div />}
+          appSettingsOpen={false}
+          initialTab="launch"
+          onLaunch={() => {}}
+          onChangeInstall={() => {}}
+          onOpenAppSettings={() => {}}
+          onCloseAppSettings={() => {}}
+        />,
+      ),
+    );
+    await flushUi();
+
+    // No Steam account detected -> Write to Steam is disabled, Check again is shown.
+    const writeBtn = box.querySelector<HTMLButtonElement>(
+      '[data-testid="deadlock-launch-write-steam"]',
+    );
+    expect(writeBtn?.disabled).toBe(true);
+    const checkAgain = box.querySelector<HTMLButtonElement>(
+      '[data-testid="deadlock-launch-check-again"]',
+    );
+    expect(checkAgain).not.toBeNull();
+
+    // Steam appears open -> clicking Check again updates state; closing Steam and focusing window enables Write to Steam.
+    syncState = {
+      profileOptions: "-console -novid",
+      steamOptions: "-novid",
+      inSync: false,
+      steamRunning: true,
+    };
+    await act(async () => {
+      checkAgain?.click();
+    });
+    await flushUi();
+    expect(
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-launch-write-steam"]')?.disabled,
+    ).toBe(true);
+
+    syncState = {
+      profileOptions: "-console -novid",
+      steamOptions: "-novid",
+      inSync: false,
+      steamRunning: false,
+    };
+    const callsBeforeFocus = getSyncSpy.mock.calls.length;
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await flushUi();
+    expect(getSyncSpy.mock.calls.length).toBeGreaterThan(callsBeforeFocus);
+    const enabledWriteBtn = box.querySelector<HTMLButtonElement>(
+      '[data-testid="deadlock-launch-write-steam"]',
+    );
+    expect(enabledWriteBtn?.disabled).toBe(false);
+
+    // Clicking Write to Steam when backend returns steamOpen shows an error instead of Written to Steam.
+    await act(async () => {
+      enabledWriteBtn?.click();
+    });
+    await flushUi();
+    await act(async () => {
+      document
+        .querySelector<HTMLButtonElement>('[data-testid="deadlock-launch-confirm-steam"]')
+        ?.click();
+    });
+    await flushUi();
+    expect(box.textContent).toContain("Close Steam, then write to Steam again");
+    expect(box.textContent).not.toContain("Written to Steam");
+  });
+
+  it("disables gameinfo Adopt and profile Rename controls while Deadlock is running", async () => {
+    const api = createPreviewApi("deadlock-gameinfo-mismatch");
+    await act(async () =>
+      root.render(
+        <DeadlockWorkspace
+          api={api}
+          install={SAMPLE_INSTALL}
+          running
+          busy={false}
+          error={null}
+          onDismissError={() => {}}
+          gameSwitcher={<div />}
+          appSettingsOpen={false}
+          initialTab="mods"
+          initialModsTask="setup"
+          onLaunch={() => {}}
+          onChangeInstall={() => {}}
+          onOpenAppSettings={() => {}}
+          onCloseAppSettings={() => {}}
+        />,
+      ),
+    );
+    await flushUi();
+
+    expect(
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-adopt-gameinfo"]')?.disabled,
+    ).toBe(true);
+
+    // Open profile menu and open More actions for the first profile -> Rename… is disabled while running.
+    const moreBtn = box.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]');
+    await act(async () => {
+      moreBtn?.click();
+    });
+    await flushUi();
+    const renameItem = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+    ).find((btn) => btn.textContent?.includes("Rename"));
+    expect(renameItem?.disabled).toBe(true);
+  });
+
+  it("registers unsaved drafts in settingsDraftStore, guards profile switch, cancels staged mods on unmount, and keeps retryable staged modal open", async () => {
+    const api = createPreviewApi("deadlock-performance");
+    const store = createSettingsDraftStore();
+    const requestExit = vi.fn();
+    const onBusyChange = vi.fn();
+    const cancelSpy = vi.spyOn(api, "cancelDeadlockStagedMod").mockResolvedValue(undefined);
+    vi.spyOn(api, "importDeadlockModDialog").mockResolvedValue({
+      kind: "chooseVpks",
+      stagingId: "stage-keep-me",
+      archiveName: "bundle.zip",
+      displayName: "Bundle",
+      entries: [
+        {
+          archivePath: "a.vpk",
+          title: "Mod A",
+          bytes: 1024,
+          filesCount: 2,
+          builtForClient: "6897",
+        },
+        {
+          archivePath: "b.vpk",
+          title: "Mod B",
+          bytes: 1024,
+          filesCount: 2,
+          builtForClient: "6897",
+        },
+      ],
+    });
+    vi.spyOn(api, "confirmDeadlockStagedMod").mockRejectedValue({
+      code: "GameRunning",
+      message: "Close Deadlock before installing mods.",
+    });
+
+    await act(async () =>
+      root.render(
+        <DeadlockWorkspace
+          api={api}
+          install={SAMPLE_INSTALL}
+          running={false}
+          busy={false}
+          error={null}
+          onDismissError={() => {}}
+          gameSwitcher={<div />}
+          appSettingsOpen={false}
+          initialTab="performance"
+          settingsDraftStore={store}
+          requestExit={requestExit}
+          onBusyChange={onBusyChange}
+          onLaunch={() => {}}
+          onChangeInstall={() => {}}
+          onOpenAppSettings={() => {}}
+          onCloseAppSettings={() => {}}
+        />,
+      ),
+    );
+    await flushUi();
+
+    // Dirty the Performance pane -> registered in settingsDraftStore.
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>("#deadlock-perf-view-mods")?.click();
+    });
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-perf-mod-sound-cap"]')?.click();
+    });
+    await flushUi();
+    expect(
+      store.getSnapshot().some((d) => d.game === "deadlock" && d.label === "Performance"),
+    ).toBe(true);
+
+    // Switching profile goes through requestExit instead of silently dropping drafts.
+    await act(async () => {
+      box
+        .querySelector<HTMLButtonElement>('[data-testid="deadlock-profile-switch-dl-vanilla"]')
+        ?.click();
+    });
+    expect(requestExit).toHaveBeenCalledOnce();
+
+    // Discarding through settingsDraftStore clears the draft cleanly.
+    await act(async () => {
+      expect(store.discard()).toBe(true);
+    });
+    await flushUi();
+    expect(store.getSnapshot()).toHaveLength(0);
+
+    // Open staged VPK modal -> reports busy, stays open on retryable error, and cancels on unmount.
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-tab-mods"]')?.click();
+    });
+    await flushUi();
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-mods-import"]')?.click();
+    });
+    await flushUi();
+    expect(document.querySelector('[data-testid="deadlock-vpk-choice"]')).not.toBeNull();
+    expect(onBusyChange).toHaveBeenLastCalledWith(true);
+
+    // Select a VPK and confirm -> retryable GameRunning error leaves modal open.
+    await act(async () => {
+      document.querySelector<HTMLInputElement>('[data-testid="deadlock-vpk-entry-0"]')?.click();
+    });
+    await act(async () => {
+      document
+        .querySelector<HTMLButtonElement>('[data-testid="deadlock-vpk-install-selected"]')
+        ?.click();
+    });
+    await flushUi();
+    expect(document.querySelector('[data-testid="deadlock-vpk-choice"]')).not.toBeNull();
+
+    // Unmounting cancels the open staging archive and clears busy.
+    await act(async () => root.unmount());
+    expect(cancelSpy).toHaveBeenCalledWith("stage-keep-me");
+    expect(onBusyChange).toHaveBeenLastCalledWith(false);
+    // Re-create root so afterEach unmount succeeds cleanly.
+    root = createRoot(box);
   });
 });

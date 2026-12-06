@@ -1,6 +1,6 @@
 import { lookupCommand } from "./catalog.ts";
 import { lookupCvar } from "./corpus.ts";
-import { lookupDeadlockCommand } from "./deadlock-catalog.ts";
+import { lookupDeadlockEntry } from "./deadlock-catalog.ts";
 import { BUILTIN_COMMANDS, MAX_ALIAS_DEPTH, MAX_EXEC_DEPTH, RCON_NAMES } from "./rules-data.ts";
 import type { Command, CvarValue, LintGame } from "./types.ts";
 
@@ -151,8 +151,9 @@ export function evaluateStartup(ctx: ExecutionContext): {
       }
       if (BUILTIN_COMMANDS.has(name)) continue;
       if (ctx.game === "deadlock") {
-        if (lookupDeadlockCommand(name)) {
-          if (args.length > 0 && !name.startsWith("+") && !name.startsWith("-")) {
+        const entry = lookupDeadlockEntry(name);
+        if (entry) {
+          if (entry.kind === "cvar" && args.length > 0) {
             effective.set(name, { value: args.join(" "), file: cmd.file, line: cmd.line });
           }
           continue;
