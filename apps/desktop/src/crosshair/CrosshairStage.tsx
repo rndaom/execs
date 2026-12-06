@@ -18,10 +18,13 @@ import {
   visibleBounds,
 } from "../lib/crosshair-size";
 import { type CrosshairColor, tintCrosshairRgba } from "../lib/crosshair-ui";
+import { CROSSHAIR_TF2_BACKDROPS } from "../lib/tf2-previews";
 import type { PreviewPixels } from "./useCrosshairDraft";
 
 export type StageView = "actual" | "screen" | "zoom";
-export type StageScene = "dark" | "light" | "mixed";
+export type StageScene = "dark" | "light" | "mixed" | "upward" | "sky" | "indoor";
+
+const STAGE_SCENES: readonly StageScene[] = ["dark", "light", "mixed", "upward", "sky", "indoor"];
 
 const VIEW_KEY = "execs.crosshair.view";
 const SCENE_KEY = "execs.crosshair.scene";
@@ -94,9 +97,11 @@ export function CrosshairStage({
   const [view, setView] = useState<StageView>(() =>
     readChoice(VIEW_KEY, ["actual", "screen", "zoom"] as const, "actual"),
   );
-  const [scene, setScene] = useState<StageScene>(() =>
-    readChoice(SCENE_KEY, ["dark", "light", "mixed"] as const, "dark"),
-  );
+  const [scene, setScene] = useState<StageScene>(() => readChoice(SCENE_KEY, STAGE_SCENES, "dark"));
+  const backdropImage =
+    scene === "upward" || scene === "sky" || scene === "indoor"
+      ? CROSSHAIR_TF2_BACKDROPS[scene].src
+      : null;
   const [metrics, setMetrics] = useState(screenMetrics);
   const frame = useRef<HTMLDivElement | null>(null);
   const [frameSize, setFrameSize] = useState({ width: 0, height: 0 });
@@ -162,6 +167,15 @@ export function CrosshairStage({
           view === "screen" ? { aspectRatio: `${display.width} / ${display.height}` } : undefined
         }
       >
+        {backdropImage ? (
+          <img
+            src={backdropImage}
+            alt=""
+            aria-hidden="true"
+            draggable={false}
+            className="crosshair-scene-image"
+          />
+        ) : null}
         {view === "screen" ? (
           // Faint outlines where TF2's HUD usually sits, for a sense of scale.
           <span className="crosshair-stage-hud" aria-hidden="true">
@@ -209,6 +223,15 @@ export function CrosshairStage({
               data-testid="crosshair-stage-loupe"
               aria-hidden="true"
             >
+              {backdropImage ? (
+                <img
+                  src={backdropImage}
+                  alt=""
+                  aria-hidden="true"
+                  draggable={false}
+                  className="crosshair-scene-image"
+                />
+              ) : null}
               <span className="crosshair-stage-sprite">
                 <GameCanvas
                   pixels={gamePixels}
@@ -250,11 +273,14 @@ export function CrosshairStage({
           <legend className="sr-only">Preview background</legend>
           {(
             [
-              ["dark", "Dark background"],
-              ["light", "Bright background"],
-              ["mixed", "Half dark, half bright"],
+              ["dark", "Dark background", null],
+              ["light", "Bright background", null],
+              ["mixed", "Half dark, half bright", null],
+              ["upward", CROSSHAIR_TF2_BACKDROPS.upward.label, CROSSHAIR_TF2_BACKDROPS.upward.src],
+              ["sky", CROSSHAIR_TF2_BACKDROPS.sky.label, CROSSHAIR_TF2_BACKDROPS.sky.src],
+              ["indoor", CROSSHAIR_TF2_BACKDROPS.indoor.label, CROSSHAIR_TF2_BACKDROPS.indoor.src],
             ] as const
-          ).map(([id, name]) => (
+          ).map(([id, name, thumb]) => (
             <label key={id} title={name} className="crosshair-scene-choice">
               <input
                 type="radio"
@@ -266,7 +292,20 @@ export function CrosshairStage({
                   writeChoice(SCENE_KEY, id);
                 }}
               />
-              <span className={`crosshair-scene-swatch crosshair-scene-${id}`} aria-hidden="true" />
+              {thumb ? (
+                <img
+                  src={thumb}
+                  alt=""
+                  aria-hidden="true"
+                  draggable={false}
+                  className="crosshair-scene-swatch crosshair-scene-thumb"
+                />
+              ) : (
+                <span
+                  className={`crosshair-scene-swatch crosshair-scene-${id}`}
+                  aria-hidden="true"
+                />
+              )}
               <span className="sr-only">{name}</span>
             </label>
           ))}

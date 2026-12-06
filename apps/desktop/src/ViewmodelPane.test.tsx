@@ -187,7 +187,8 @@ describe("Viewmodels source-derived draft", () => {
     expect(element('[data-testid="viewmodel-build"]').textContent).toBe("Apply changes");
     expect(element('[data-testid="viewmodel-discard-draft"]').textContent).toBe("Discard changes");
     expect(element<HTMLButtonElement>('[data-testid="viewmodel-build"]').disabled).toBe(false);
-    expect(box.querySelector("img")).toBeNull();
+    expect(element('[data-testid="viewmodel-view-weapons"]').querySelector("img")).toBeNull();
+    expect(box.querySelector('[data-testid="viewmodel-preview-stage"]')).not.toBeNull();
     await click('[data-testid="viewmodel-import"]');
     expect(importPack).toHaveBeenCalledWith(false);
   });

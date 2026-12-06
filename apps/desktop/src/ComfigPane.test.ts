@@ -230,7 +230,7 @@ describe("ComfigPane workspaces", () => {
     expect(apply).toHaveBeenCalledWith("high");
     expect(document.querySelector<HTMLInputElement>("#comfig-preset-medium")?.checked).toBe(true);
     expect(summary?.textContent).toBe("1 module changed from Medium");
-    expect(document.querySelector("img")).toBeNull();
+    expect(document.querySelector('[data-testid="comfig-preset-before-after"]')).not.toBeNull();
     for (const preset of COMFIG_PRESETS) {
       expect(document.getElementById(`comfig-preset-${preset.id}`)).not.toBeNull();
     }
@@ -243,7 +243,20 @@ describe("ComfigPane workspaces", () => {
       "Medium high, which current mastercomfig no longer supports",
     );
     expect(document.getElementById("comfig-preset-medium_high")).toBeNull();
-    expect(document.querySelector("img")).toBeNull();
+    expect(document.querySelector('[data-testid="comfig-preset-preview"]')).not.toBeNull();
+  });
+
+  it("expands an inline before/after preview for visual modules", async () => {
+    await act(async () => render());
+    const toggle = document.querySelector<HTMLButtonElement>(
+      '[data-testid="comfig-preview-toggle-shadows"]',
+    );
+    expect(toggle).not.toBeNull();
+    expect(document.querySelector('[data-testid="comfig-preview-shadows"]')).toBeNull();
+    await act(async () => toggle?.click());
+    expect(document.querySelector('[data-testid="comfig-preview-shadows"]')).not.toBeNull();
+    await act(async () => toggle?.click());
+    expect(document.querySelector('[data-testid="comfig-preview-shadows"]')).toBeNull();
   });
 
   it("retains the write lock for presets, module values and addon package writes", async () => {

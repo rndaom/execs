@@ -35,7 +35,7 @@ Valve's Casual servers use sv_pure, which normally blocks custom materials and p
 
 - **Preload on launch**: TF2 opens the offline itemtest map once at startup to load your content, then returns to the menu.
 - **Material bypass**: edits one line in `gameinfo.txt` so preloaded materials stay active. The original is backed up first.
-- **Casual selection**: the addons (Flat Textures, Developer Textures, No Burning Overlay, No Sentry Shield Overlay) and particle sources from your installed mods. Changes wait in a bar at the bottom of the page: **Apply changes** downloads the addons' verified author files, packs them into your preload addon and patches the particle files, and **Discard changes** goes back. Applying turns Preload on.
+- **Casual selection**: the addons (Flat Textures, Developer Textures, No Burning Overlay, No Sentry Shield Overlay — each with an inline before/after **Preview**) and particle sources from your installed mods. Changes wait in a bar at the bottom of the page: **Apply changes** downloads the addons' verified author files, packs them into your preload addon and patches the particle files, and **Discard changes** goes back. Applying turns Preload on.
 
 **Your packs on Casual** says what each custom pack in the profile can do on Casual servers.
 
