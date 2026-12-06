@@ -4,7 +4,7 @@ Gameplay settings save on their own to the profile's `execs_gameplay.cfg`, which
 
 ## Field of view
 
-**World FOV** goes from 75 to 90, TF2's own range. If a cfg sets a value outside it (for example 60), TF2 uses the nearest allowed value; execs keeps your cfg's value until you move the slider.
+**World FOV** goes from 75 to 90, TF2's own range. The preview zooms live between `75°` stock framing and `90°` wide view. If a cfg sets a value outside it (for example 60), TF2 uses the nearest allowed value; execs keeps your cfg's value until you move the slider.
 
 Viewmodel FOV is in **Viewmodels**.
 

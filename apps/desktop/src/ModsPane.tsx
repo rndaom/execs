@@ -1,3 +1,4 @@
+import { Eye, EyeSlash } from "@phosphor-icons/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { GameBananaBrowser } from "./components/GameBananaBrowser";
 import { ModContentAudit } from "./components/ModContentAudit";
@@ -5,6 +6,7 @@ import { ModImport } from "./components/ModImport";
 import { ModList } from "./components/ModList";
 import { Alert } from "./components/ui/Alert";
 import { ApplyBar } from "./components/ui/ApplyBar";
+import { BeforeAfterPreview } from "./components/ui/BeforeAfterPreview";
 import { ClassTabs } from "./components/ui/ClassTabs";
 import { Modal } from "./components/ui/Modal";
 import { PaneHeader } from "./components/ui/PaneHeader";
@@ -57,6 +59,7 @@ import {
   toggleName,
   visibleModSelection,
 } from "./lib/mods-ui";
+import { CASUAL_ADDON_PREVIEWS } from "./lib/tf2-previews";
 
 export type ModsPaneProps = {
   api: Api;
@@ -233,6 +236,10 @@ export function ModsPane({
     setTask("installed");
   }, [packFocusKey]);
   const [confirmRestore, setConfirmRestore] = useState(false);
+  const [openAddonPreview, setOpenAddonPreview] = useState<string | null>(null);
+  useEffect(() => {
+    if (!active || task !== "casual") setOpenAddonPreview(null);
+  }, [active, task]);
   // Steam's verify runs outside the app; while it does, poll the status and,
   // once every stale file reads as stock again, put the selection back.
   const [repair, setRepair] = useState<RepairState>("idle");
@@ -709,6 +716,12 @@ export function ModsPane({
                           addon={addon}
                           legacy={!directIds.includes(addon.id)}
                           checked={addons.includes(addon.id)}
+                          previewOpen={openAddonPreview === addon.id}
+                          onTogglePreview={() =>
+                            setOpenAddonPreview((current) =>
+                              current === addon.id ? null : addon.id,
+                            )
+                          }
                           disabled={
                             !payload ||
                             busy ||
@@ -1018,15 +1031,20 @@ function AddonRow({
   legacy = false,
   checked,
   disabled,
+  previewOpen = false,
+  onTogglePreview,
   onToggle,
 }: {
   addon: CatalogAddon;
   legacy?: boolean;
   checked: boolean;
   disabled: boolean;
+  previewOpen?: boolean;
+  onTogglePreview?: () => void;
   onToggle: () => void;
 }) {
   const id = `mods-addon-${addon.id.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`;
+  const preview = CASUAL_ADDON_PREVIEWS[addon.id];
   return (
     <li className="border-b border-edge py-3">
       <div className="flex items-start justify-between gap-3">
@@ -1047,14 +1065,42 @@ function AddonRow({
             </span>
           ) : null}
         </span>
-        <Switch
-          checked={checked}
-          disabled={disabled}
-          label={addon.name}
-          testId={id}
-          onChange={onToggle}
-        />
+        <div className="flex shrink-0 items-center gap-2">
+          {preview && onTogglePreview ? (
+            <button
+              type="button"
+              data-testid={`mods-addon-preview-toggle-${preview.id}`}
+              aria-expanded={previewOpen}
+              onClick={onTogglePreview}
+              className="btn btn-quiet px-2 py-1 text-[12px]"
+            >
+              {previewOpen ? (
+                <EyeSlash size={13} aria-hidden="true" />
+              ) : (
+                <Eye size={13} aria-hidden="true" />
+              )}
+              {previewOpen ? "Hide preview" : "Preview"}
+            </button>
+          ) : null}
+          <Switch
+            checked={checked}
+            disabled={disabled}
+            label={addon.name}
+            testId={id}
+            onChange={onToggle}
+          />
+        </div>
       </div>
+      {preview && previewOpen ? (
+        <div className="mt-3">
+          <BeforeAfterPreview
+            testId={`mods-addon-preview-${preview.id}`}
+            beforeLabel={preview.beforeLabel}
+            afterLabel={preview.afterLabel}
+            media={preview.media}
+          />
+        </div>
+      ) : null}
     </li>
   );
 }

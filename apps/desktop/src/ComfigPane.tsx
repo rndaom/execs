@@ -1,6 +1,7 @@
-import { ArrowSquareOut, MagnifyingGlass } from "@phosphor-icons/react";
+import { ArrowSquareOut, Eye, EyeSlash, MagnifyingGlass } from "@phosphor-icons/react";
 import { useEffect, useRef, useState } from "react";
 import { PresetSummary } from "./components/PresetSummary";
+import { BeforeAfterPreview } from "./components/ui/BeforeAfterPreview";
 import { ChoiceChips } from "./components/ui/ChoiceChips";
 import { ClassTabs } from "./components/ui/ClassTabs";
 import { OptionTile } from "./components/ui/OptionTile";
@@ -35,6 +36,12 @@ import {
 } from "./lib/comfig-ui";
 import { OFFICIAL_ADDONS } from "./lib/first-run-ui";
 import { canWriteSettings } from "./lib/settings-ui";
+import { COMFIG_MODULE_PREVIEWS, COMFIG_PRESET_PREVIEWS } from "./lib/tf2-previews";
+import {
+  COMFIG_PREVIEW_PRESETS,
+  type ComfigPreviewPreset,
+  defaultPresetComparePair,
+} from "./lib/tf2-previews-math";
 
 type ComfigView = "preset" | "modules";
 type ModuleFilter = "all" | "changed" | ComfigModuleGroupId;
@@ -48,13 +55,18 @@ function ModuleControl({
   module,
   value,
   locked,
+  previewOpen,
+  onTogglePreview,
   onChange,
 }: {
   module: ComfigModule;
   value: string;
   locked: boolean;
+  previewOpen: boolean;
+  onTogglePreview: (id: string) => void;
   onChange: (value: string) => void;
 }) {
+  const preview = COMFIG_MODULE_PREVIEWS[module.id];
   return (
     <div className="comfig-module">
       <p className="t-row">{module.label}</p>
@@ -76,6 +88,32 @@ function ModuleControl({
         }))}
         onChange={onChange}
       />
+      {preview ? (
+        <button
+          type="button"
+          data-testid={`comfig-preview-toggle-${module.id}`}
+          aria-expanded={previewOpen}
+          onClick={() => onTogglePreview(module.id)}
+          className="comfig-module-preview-btn btn btn-quiet px-2 py-1 text-[12px]"
+        >
+          {previewOpen ? (
+            <EyeSlash size={13} aria-hidden="true" />
+          ) : (
+            <Eye size={13} aria-hidden="true" />
+          )}
+          {previewOpen ? "Hide preview" : "Preview"}
+        </button>
+      ) : null}
+      {preview && previewOpen ? (
+        <div className="comfig-module-preview">
+          <BeforeAfterPreview
+            testId={`comfig-preview-${module.id}`}
+            beforeLabel={preview.beforeLabel}
+            afterLabel={preview.afterLabel}
+            media={preview.media}
+          />
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -131,6 +169,19 @@ export function ComfigPane({
   const [view, setView] = useState<ComfigView>("preset");
   const [moduleFilter, setModuleFilter] = useState<ModuleFilter>("all");
   const [moduleSearch, setModuleSearch] = useState("");
+  const [openModulePreview, setOpenModulePreview] = useState<string | null>(null);
+  const [comparePair, setComparePair] = useState<{
+    left: ComfigPreviewPreset;
+    right: ComfigPreviewPreset;
+  }>(() => defaultPresetComparePair(state.preset));
+
+  useEffect(() => {
+    setComparePair(defaultPresetComparePair(state.preset));
+  }, [state.preset]);
+
+  function toggleModulePreview(id: string) {
+    setOpenModulePreview((current) => (current === id ? null : id));
+  }
 
   const supported = detail?.layer === "comfig" && state.supportedLoader !== false;
   const locked = !supported || !canWriteSettings(running, busy);
@@ -330,6 +381,52 @@ export function ComfigPane({
               ))}
             </div>
             {supported ? <PresetSummary preset={state.preset} /> : null}
+            {supported ? (
+              <div data-testid="comfig-preset-preview" className="mt-4">
+                <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="t-meta">Left</span>
+                    <Segmented<ComfigPreviewPreset>
+                      label="Left preset preview"
+                      size="sm"
+                      testIdPrefix="comfig-compare-left"
+                      value={comparePair.left}
+                      options={COMFIG_PREVIEW_PRESETS.map((id) => ({
+                        id,
+                        label: COMFIG_PRESET_PREVIEWS[id].label,
+                      }))}
+                      onChange={(left) => setComparePair((curr) => ({ ...curr, left }))}
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="t-meta">Right</span>
+                    <Segmented<ComfigPreviewPreset>
+                      label="Right preset preview"
+                      size="sm"
+                      testIdPrefix="comfig-compare-right"
+                      value={comparePair.right}
+                      options={COMFIG_PREVIEW_PRESETS.map((id) => ({
+                        id,
+                        label: COMFIG_PRESET_PREVIEWS[id].label,
+                      }))}
+                      onChange={(right) => setComparePair((curr) => ({ ...curr, right }))}
+                    />
+                  </div>
+                </div>
+                <BeforeAfterPreview
+                  testId="comfig-preset-before-after"
+                  beforeLabel={COMFIG_PRESET_PREVIEWS[comparePair.left].label}
+                  afterLabel={COMFIG_PRESET_PREVIEWS[comparePair.right].label}
+                  media={{
+                    kind: "image",
+                    beforeSrc: COMFIG_PRESET_PREVIEWS[comparePair.left].src,
+                    afterSrc: COMFIG_PRESET_PREVIEWS[comparePair.right].src,
+                    altBefore: COMFIG_PRESET_PREVIEWS[comparePair.left].alt,
+                    altAfter: COMFIG_PRESET_PREVIEWS[comparePair.right].alt,
+                  }}
+                />
+              </div>
+            ) : null}
           </section>
 
           <PaneSection
@@ -516,6 +613,8 @@ export function ComfigPane({
                     module={module}
                     value={state.modules[module.id] ?? ""}
                     locked={locked}
+                    previewOpen={openModulePreview === module.id}
+                    onTogglePreview={toggleModulePreview}
                     onChange={(value) => updateModule(module.id, value)}
                   />
                 ))}

@@ -1,6 +1,26 @@
 import { ArrowsLeftRight, Pause, Play } from "@phosphor-icons/react";
 import { type KeyboardEvent, type PointerEvent, useEffect, useRef, useState } from "react";
-import type { BeforeAfterMedia } from "../../lib/deadlock-perf-ui";
+
+export type BeforeAfterMedia =
+  | {
+      kind: "image";
+      beforeSrc: string;
+      afterSrc: string;
+      altBefore: string;
+      altAfter: string;
+    }
+  | {
+      kind: "video";
+      beforeSrc: string;
+      afterSrc: string;
+      posterBefore?: string;
+      posterAfter?: string;
+    }
+  | {
+      kind: "pending";
+      beforeDetail: string;
+      afterDetail: string;
+    };
 
 function clampPercent(value: number): number {
   return Math.max(0, Math.min(100, value));

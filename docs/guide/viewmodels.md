@@ -4,6 +4,8 @@ Viewmodels has two tabs: **In game** and **Per weapon**.
 
 ## In game
 
+The live preview updates as you change any of these settings:
+
 - **Viewmodel FOV**: your weapon's perspective, separate from world FOV.
 - **Draw viewmodel**, **Min viewmodels** (compact weapon placement) and **Left-handed viewmodels**. TF2 won't change left-handed while you are connected to a server.
 - **Transparent viewmodels** is mastercomfig's addon; it needs DirectX 9 and a HUD that supports it, and turns off anti-aliasing.

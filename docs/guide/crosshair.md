@@ -14,7 +14,7 @@ Custom crosshairs usually work on Valve Casual servers.
 
 TF2 draws crosshairs in screen pixels and doesn't scale them with resolution. At size 32, a 64 px sprite covers 64 px whether you play at 1280 × 720 or 2560 × 1440, so it looks smaller at higher resolutions.
 
-The preview uses your game resolution: one you set in execs, then `-w`/`-h` in launch options, then TF2's saved video setting, then your screen. **Actual size** shows exactly the pixels the crosshair covers. Fullscreen below your screen's resolution is stretched to fill the screen, so the crosshair grows with it.
+The preview uses your game resolution: one you set in execs, then `-w`/`-h` in launch options, then TF2's saved video setting, then your screen. **Actual size** shows exactly the pixels the crosshair covers. Fullscreen below your screen's resolution is stretched to fill the screen, so the crosshair grows with it. Background swatches switch between flat dark/bright/mixed contrast fields and real TF2 map scenes.
 
 ## Designs and imports
 
