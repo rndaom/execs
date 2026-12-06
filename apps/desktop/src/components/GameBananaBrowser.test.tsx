@@ -838,7 +838,8 @@ describe("GameBananaBrowser presentation", () => {
     expect(createdAudios[0].play).toHaveBeenCalledTimes(1);
     expect(createdAudios[0].volume).toBe(0.5);
 
-    // Clicking the second card pauses the first and starts the second.
+    // Clicking the second card pauses the first, shows a load error, and retries on a single click.
+    previewAudio.mockRejectedValueOnce(new Error("Temporary error"));
     const secondBtn = box.querySelector<HTMLButtonElement>(
       '[data-testid="mods-gb-audio-toggle-85733"]',
     );
@@ -846,7 +847,12 @@ describe("GameBananaBrowser presentation", () => {
     await act(async () => Promise.resolve());
 
     expect(createdAudios[0].pause).toHaveBeenCalled();
-    expect(previewAudio).toHaveBeenCalledWith(
+    expect(box.textContent).toContain("Temporary error");
+
+    await act(async () => secondBtn?.click());
+    await act(async () => Promise.resolve());
+
+    expect(previewAudio).toHaveBeenLastCalledWith(
       "https://files.gamebanana.com/preview/sounds/silver_ult.ogg",
     );
     expect(createdAudios).toHaveLength(2);

@@ -45,6 +45,7 @@ describe("useGameBananaAudioPreview helpers", () => {
     expect(formatPreviewAudioTime(65.2)).toBe("1:05");
     expect(formatPreviewAudioTime(Number.NaN)).toBe("0:00");
     expect(formatPreviewAudioReadout(0, 0.42)).toBe("0.0s / 0.4s");
+    expect(formatPreviewAudioReadout(0, 0.96)).toBe("0:00 / 0:01");
     expect(formatPreviewAudioReadout(3.2, 14.8)).toBe("0:03 / 0:14");
   });
 });

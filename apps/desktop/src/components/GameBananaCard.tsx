@@ -115,7 +115,7 @@ export function GameBananaCard({
               ? "Install HUD"
               : "Install";
   const category = mod.subCategory ? `${mod.category} · ${mod.subCategory}` : mod.category;
-  const hasInlineAudio = !mod.thumb && Boolean(mod.audioPreviewUrl);
+  const hasInlineAudio = Boolean(mod.audioPreviewUrl);
 
   return (
     <article
@@ -132,12 +132,15 @@ export function GameBananaCard({
           <GameBananaAudioPreview
             mod={mod}
             audio={audioPreview}
+            disabled={working}
             onToggle={() => onToggleAudio?.()}
             onSeek={(seconds) => onSeekAudio?.(seconds)}
           />
         ) : (
           <button
             type="button"
+            disabled={working}
+            tabIndex={working ? -1 : undefined}
             className="block w-full cursor-pointer text-left"
             aria-label={`View preview and details for ${mod.name} on GameBanana`}
             onClick={onView}
@@ -146,18 +149,18 @@ export function GameBananaCard({
           </button>
         )}
         {hasInlineAudio ? (
-          <div className="pointer-events-none absolute top-2 right-2 left-2 flex items-start justify-between gap-1.5">
-            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <div className="pointer-events-none absolute top-2 right-2 left-2 flex flex-nowrap items-center justify-between gap-1.5 overflow-hidden">
+            <div className="flex min-w-0 flex-nowrap items-center gap-1.5 overflow-hidden">
               {installed && !working ? (
                 <span
                   data-testid={`mods-gb-installed-${mod.id}`}
-                  className="inline-flex items-center gap-1.5 rounded-md bg-brand px-2.5 py-1 font-semibold text-[12px] text-on-brand leading-none"
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-brand px-2 py-1 font-semibold text-[12px] text-on-brand leading-none"
                 >
                   <Check size={13} weight="bold" aria-hidden="true" />
                   Installed
                 </span>
               ) : null}
-              <span className="badge truncate bg-panel">{category}</span>
+              <span className="badge min-w-0 truncate bg-panel">{category}</span>
             </div>
             {mod.mature ? <span className="badge shrink-0 bg-panel">Mature</span> : null}
           </div>
@@ -323,14 +326,17 @@ export function GameBananaCard({
 function GameBananaAudioPreview({
   mod,
   audio,
+  disabled,
   onToggle,
   onSeek,
 }: {
   mod: GameBananaMod;
   audio: GameBananaCardAudioState | null;
+  disabled: boolean;
   onToggle: () => void;
   onSeek: (seconds: number) => void;
 }) {
+  const [brokenThumbUrl, setBrokenThumbUrl] = useState<string | null>(null);
   const status = audio?.status ?? "idle";
   const isPlaying = status === "playing";
   const isLoading = status === "loading";
@@ -338,6 +344,7 @@ function GameBananaAudioPreview({
   const duration = audio?.duration ?? 0;
   const currentTime = audio?.currentTime ?? 0;
   const progressPct = duration > 0 ? Math.max(0, Math.min(100, (currentTime / duration) * 100)) : 0;
+  const showThumb = Boolean(mod.thumb && brokenThumbUrl !== mod.thumb);
 
   // Deterministic acoustic bar silhouette so cards look structured without network pre-fetching.
   const { activeBarsPath, idleBarsPath } = (() => {
@@ -367,19 +374,34 @@ function GameBananaAudioPreview({
       data-testid={`mods-gb-audio-${mod.id}`}
       className="relative flex aspect-[2/1] w-full flex-col justify-between overflow-hidden border-b border-edge bg-bg px-3 pt-9 pb-2.5"
     >
-      <svg
-        viewBox="0 0 100 100"
-        preserveAspectRatio="none"
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-x-3 top-9 bottom-8 h-[calc(100%-4.25rem)] w-[calc(100%-1.5rem)] opacity-35"
-      >
-        {idleBarsPath ? <path d={idleBarsPath} className="fill-edge-strong" /> : null}
-        {activeBarsPath ? <path d={activeBarsPath} className="fill-brand" /> : null}
-      </svg>
+      {showThumb && mod.thumb ? (
+        <>
+          <img
+            src={mod.thumb}
+            alt=""
+            loading="lazy"
+            className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-35"
+            onError={() => setBrokenThumbUrl(mod.thumb)}
+          />
+          <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-bg/55" />
+        </>
+      ) : (
+        <svg
+          viewBox="0 0 100 100"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-3 top-9 bottom-8 h-[calc(100%-4.25rem)] w-[calc(100%-1.5rem)] opacity-35"
+        >
+          {idleBarsPath ? <path d={idleBarsPath} className="fill-edge-strong" /> : null}
+          {activeBarsPath ? <path d={activeBarsPath} className="fill-brand" /> : null}
+        </svg>
+      )}
 
       <div className="relative z-10 flex flex-1 items-center justify-center">
         <button
           type="button"
+          disabled={disabled}
+          tabIndex={disabled ? -1 : undefined}
           data-testid={`mods-gb-audio-toggle-${mod.id}`}
           aria-label={
             isPlaying
@@ -414,9 +436,11 @@ function GameBananaAudioPreview({
           <>
             <input
               type="range"
+              disabled={disabled}
+              tabIndex={disabled ? -1 : undefined}
               min={0}
               max={duration}
-              step={0.05}
+              step={duration < 1 ? 0.01 : 0.05}
               value={Math.min(currentTime, duration)}
               aria-label={`Seek audio preview for ${mod.name}`}
               data-testid={`mods-gb-audio-seek-${mod.id}`}

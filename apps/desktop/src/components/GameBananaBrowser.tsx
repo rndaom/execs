@@ -35,6 +35,7 @@ import {
 } from "../lib/gamebanana-browser-ui";
 import { hudIdFromName } from "../lib/hud-ui";
 import { foldCategories, isGameBananaInstalled, type ModInstallResult } from "../lib/mods-ui";
+import { DEFAULT_PREVIEW_VOLUME } from "../lib/sound-library";
 import { GameBananaCard, type GameBananaInstallState } from "./GameBananaCard";
 import { GameBananaPagination } from "./GameBananaPagination";
 import { Alert } from "./ui/Alert";
@@ -287,6 +288,14 @@ export function GameBananaBrowser({
   }, [browser.loading, browser.page]);
 
   const shown = browser.page?.records ?? [];
+  const activeAudioKey = audioPreview.activeKey;
+  const stopAudioPreview = audioPreview.stop;
+  useEffect(() => {
+    if (!activeAudioKey) return;
+    if (!shown.some((mod) => listingKey(mod) === activeAudioKey)) {
+      stopAudioPreview();
+    }
+  }, [activeAudioKey, shown, stopAudioPreview]);
   const pager = gameBananaPager(
     browser.pageNumber,
     browser.page?.total ?? { kind: "unknown" },
@@ -501,11 +510,30 @@ export function GameBananaBrowser({
                     type="button"
                     data-testid="mods-gb-audio-mute"
                     className="btn btn-quiet p-1.5"
-                    aria-label={audioPreview.level.muted ? "Unmute previews" : "Mute previews"}
-                    title={audioPreview.level.muted ? "Unmute previews" : "Mute previews"}
-                    onClick={() =>
-                      audioPreview.setPreviewLevel({ muted: !audioPreview.level.muted })
+                    aria-label={
+                      audioPreview.level.muted || audioPreview.level.volume === 0
+                        ? "Unmute previews"
+                        : "Mute previews"
                     }
+                    title={
+                      audioPreview.level.muted || audioPreview.level.volume === 0
+                        ? "Unmute previews"
+                        : "Mute previews"
+                    }
+                    onClick={() => {
+                      const isMuted = audioPreview.level.muted || audioPreview.level.volume === 0;
+                      audioPreview.setPreviewLevel(
+                        isMuted
+                          ? {
+                              muted: false,
+                              volume:
+                                audioPreview.level.volume === 0
+                                  ? DEFAULT_PREVIEW_VOLUME
+                                  : audioPreview.level.volume,
+                            }
+                          : { muted: true },
+                      );
+                    }}
                   >
                     {audioPreview.level.muted || audioPreview.level.volume === 0 ? (
                       <SpeakerSlash size={15} aria-hidden="true" />

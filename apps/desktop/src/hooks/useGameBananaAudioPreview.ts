@@ -52,11 +52,12 @@ export function formatPreviewAudioTime(seconds: number): string {
 
 export function formatPreviewAudioReadout(currentTime: number, duration: number): string {
   if (!Number.isFinite(duration) || duration <= 0) return "0:00 / 0:00";
-  if (duration < 1) {
+  if (duration < 0.95) {
     const safeCurrent = Number.isFinite(currentTime) && currentTime > 0 ? currentTime : 0;
     return `${safeCurrent.toFixed(1)}s / ${Math.max(0.1, duration).toFixed(1)}s`;
   }
-  return `${formatPreviewAudioTime(currentTime)} / ${formatPreviewAudioTime(duration)}`;
+  const displayDuration = duration < 1 ? 1 : duration;
+  return `${formatPreviewAudioTime(currentTime)} / ${formatPreviewAudioTime(displayDuration)}`;
 }
 
 /**
@@ -72,6 +73,7 @@ export function useGameBananaAudioPreview({ api, active }: { api: Api; active: b
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const activeKeyRef = useRef<string | null>(null);
+  const loadingKeyRef = useRef<string | null>(null);
   const activeUrlRef = useRef<string | null>(null);
   const seqRef = useRef(0);
   const mountedRef = useRef(true);
@@ -100,6 +102,7 @@ export function useGameBananaAudioPreview({ api, active }: { api: Api; active: b
     seqRef.current += 1;
     detachAudio();
     activeKeyRef.current = null;
+    loadingKeyRef.current = null;
     activeUrlRef.current = null;
     setActiveCard(null);
   }, [detachAudio]);
@@ -142,6 +145,15 @@ export function useGameBananaAudioPreview({ api, active }: { api: Api; active: b
     });
   }, []);
 
+  const evictBlobUrl = useCallback((url: string) => {
+    const map = blobCacheRef.current;
+    const existing = map.get(url);
+    if (existing) {
+      map.delete(url);
+      URL.revokeObjectURL(existing);
+    }
+  }, []);
+
   const cacheBlobUrl = useCallback((url: string, blobUrl: string) => {
     const map = blobCacheRef.current;
     if (map.has(url)) {
@@ -153,7 +165,7 @@ export function useGameBananaAudioPreview({ api, active }: { api: Api; active: b
       const oldestKey = map.keys().next().value;
       if (oldestKey === undefined) break;
       const oldestUrl = map.get(oldestKey);
-      if (oldestUrl && oldestUrl !== activeUrlRef.current) {
+      if (oldestUrl) {
         URL.revokeObjectURL(oldestUrl);
       }
       map.delete(oldestKey);
@@ -200,7 +212,7 @@ export function useGameBananaAudioPreview({ api, active }: { api: Api; active: b
         return;
       }
 
-      if (activeKeyRef.current === key && !currentAudio) {
+      if (loadingKeyRef.current === key) {
         // Clicked while still loading -> cancel.
         stop();
         return;
@@ -209,12 +221,17 @@ export function useGameBananaAudioPreview({ api, active }: { api: Api; active: b
       detachAudio();
       const seq = ++seqRef.current;
       activeKeyRef.current = key;
+      loadingKeyRef.current = key;
       activeUrlRef.current = null;
       setActiveCard({ key, status: "loading", currentTime: 0, duration: 0 });
 
       try {
         let blobUrl = blobCacheRef.current.get(url);
-        if (!blobUrl) {
+        if (blobUrl) {
+          // Promote cache hit to most recently used.
+          blobCacheRef.current.delete(url);
+          blobCacheRef.current.set(url, blobUrl);
+        } else {
           if (!api.gameBananaPreviewAudio) {
             throw new Error("Audio previews are not available.");
           }
@@ -263,6 +280,10 @@ export function useGameBananaAudioPreview({ api, active }: { api: Api; active: b
         audio.onerror = () => {
           if (seq !== seqRef.current || !mountedRef.current) return;
           detachAudio();
+          activeKeyRef.current = null;
+          loadingKeyRef.current = null;
+          activeUrlRef.current = null;
+          evictBlobUrl(url);
           setActiveCard({
             key,
             status: "error",
@@ -274,6 +295,7 @@ export function useGameBananaAudioPreview({ api, active }: { api: Api; active: b
 
         await audio.play();
         if (seq !== seqRef.current || !mountedRef.current) return;
+        loadingKeyRef.current = null;
         const duration = Number.isFinite(audio.duration) ? audio.duration : 0;
         setActiveCard({
           key,
@@ -284,6 +306,9 @@ export function useGameBananaAudioPreview({ api, active }: { api: Api; active: b
       } catch (err) {
         if (seq !== seqRef.current || !mountedRef.current) return;
         detachAudio();
+        activeKeyRef.current = null;
+        loadingKeyRef.current = null;
+        activeUrlRef.current = null;
         setActiveCard({
           key,
           status: "error",
@@ -293,7 +318,7 @@ export function useGameBananaAudioPreview({ api, active }: { api: Api; active: b
         });
       }
     },
-    [api, cacheBlobUrl, detachAudio, stop],
+    [api, cacheBlobUrl, detachAudio, evictBlobUrl, stop],
   );
 
   const seek = useCallback((key: string, seconds: number) => {
@@ -316,6 +341,7 @@ export function useGameBananaAudioPreview({ api, active }: { api: Api; active: b
   );
 
   return {
+    activeKey: activeCard?.key ?? null,
     stateFor,
     toggle,
     seek,

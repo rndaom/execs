@@ -743,14 +743,20 @@ pub fn validated_audio_preview_url(raw: &str) -> Option<String> {
     {
         return None;
     }
+    let lower_path = parsed.path().to_ascii_lowercase();
+    if ["%2e", "%2f", "%5c", "%00"]
+        .iter()
+        .any(|needle| lower_path.contains(needle))
+    {
+        return None;
+    }
     let segments: Vec<&str> = parsed.path_segments()?.collect();
     if segments.len() < 3 || segments[0] != "preview" || segments[1] != "sounds" {
         return None;
     }
-    if segments[2..]
-        .iter()
-        .any(|seg| seg.is_empty() || *seg == "." || *seg == "..")
-    {
+    if segments[2..].iter().any(|seg| {
+        seg.is_empty() || *seg == "." || *seg == ".." || seg.bytes().any(|b| b < 0x20 || b == 0x7f)
+    }) {
         return None;
     }
     Some(parsed.to_string())
@@ -2804,6 +2810,18 @@ mod tests {
         );
         assert!(validated_audio_preview_url(
             "https://files.gamebanana.com/preview/sounds/../mods/secret.mp3"
+        )
+        .is_none());
+        assert!(validated_audio_preview_url(
+            "https://files.gamebanana.com/preview/sounds/%2e%2e/mods/secret.mp3"
+        )
+        .is_none());
+        assert!(validated_audio_preview_url(
+            "https://files.gamebanana.com/preview/sounds/%2E%2E%2fsecret.mp3"
+        )
+        .is_none());
+        assert!(validated_audio_preview_url(
+            "https://files.gamebanana.com/preview/sounds/foo%5cbar.mp3"
         )
         .is_none());
         assert!(validated_audio_preview_url(
