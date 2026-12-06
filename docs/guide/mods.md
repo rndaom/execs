@@ -22,6 +22,7 @@ A part that would also replace TF2's hit or kill sound says so and isn't picked 
 
 ## Custom packs
 
+- **Inspect** opens a read-only viewer for the pack's 3D `.mdl` models (drag to orbit, scroll to zoom, switch `RED`/`BLU` skins, and toggle **Mod / Stock TF2** when a model replaces a stock TF2 asset), decoded `.vtf` textures, and playable `.wav`/`.mp3`/`.ogg` sounds.
 - **Turn a pack off** to keep it in the profile without TF2 loading it.
 - **Copy to another profile** copies the saved pack without downloading it again.
 - **Check for updates** compares GameBanana packs with their listing.

@@ -61,6 +61,9 @@ Steam helper is documented in
 - [Symphonia](https://github.com/pdeljanov/Symphonia) decodes MP3 and Ogg Vorbis
   clips chosen in Sounds before they are prepared as hit or kill sound WAVs.
   MPL-2.0, used unmodified; its notices are in the dependency inventory.
+- [Three.js](https://threejs.org/) renders the lazy-loaded interactive 3D Source
+  model viewer in Viewmodels and the custom pack inspector in Mods. MIT license;
+  its notice is included in the dependency inventory.
 
 Runtime dependencies are listed in `apps/desktop/package.json` and
 `apps/desktop/src-tauri/Cargo.toml`. The Rust and JavaScript dependency inventory records permissive licenses

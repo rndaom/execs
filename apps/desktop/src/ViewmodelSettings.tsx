@@ -5,6 +5,7 @@ import { ViewmodelPreviewStage } from "./components/ViewmodelPreviewStage";
 import { useAppStatus } from "./hooks/useAppStatus";
 import { useAutosave } from "./hooks/useAutosave";
 import { draftRecordKey, useSeededDraft } from "./hooks/useSeededDraft";
+import type { DecodedSourceModel } from "./lib/bridge";
 import { OFFICIAL_ADDON_DETAILS } from "./lib/comfig-ui";
 import {
   clampGameplay,
@@ -29,6 +30,8 @@ export type ViewmodelSettingsProps = {
   /** Official addon belongs to a Comfig profile. */
   canUseComfigAddons: boolean;
   onToggleTransparentViewmodels: () => void;
+  /** Optional stock TF2 3D model loader for the live 3D viewmodel preview. */
+  loadStockModel?: (modelPath: string) => Promise<DecodedSourceModel>;
   /** Resolves when the write settles. */
   onSave: (gameplayText: string) => Promise<unknown>;
 };
@@ -42,6 +45,7 @@ export function ViewmodelSettings({
   transparentViewmodels,
   canUseComfigAddons,
   onToggleTransparentViewmodels,
+  loadStockModel,
   onSave,
 }: ViewmodelSettingsProps) {
   const { running, busy } = useAppStatus();
@@ -75,6 +79,7 @@ export function ViewmodelSettings({
         flip={draft.cl_flipviewmodels === 1}
         transparent={transparentViewmodels}
         frames={TF2_VIEWMODEL_FRAMES}
+        loadStockModel={loadStockModel}
       />
       <div className="pane-split">
         <div className="min-w-0">
