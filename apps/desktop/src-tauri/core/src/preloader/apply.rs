@@ -70,7 +70,7 @@ struct SelectionEntry<'a> {
 }
 
 enum SelectionEntryInner<'a> {
-    Zip(Box<zip::read::ZipFile<'a>>),
+    Zip(Box<zip::read::ZipFile<'a, Box<dyn ModLibraryReader>>>),
     Content(Cursor<&'a [u8]>),
 }
 
@@ -189,7 +189,10 @@ fn selection_archive(
         let entry = cueki
             .by_index(index)
             .map_err(|err| format!("Could not read the mod library: {err}"))?;
-        let name = entry.name().replace('\\', "/");
+        let name = entry
+            .name()
+            .map_err(|err| format!("Could not read the mod library: {err}"))?
+            .replace('\\', "/");
         // Once this selection uses the direct author file, no copy from
         // cueki's bundled version can replace it, including on a mixed pick.
         if selection.uses_flat_textures()

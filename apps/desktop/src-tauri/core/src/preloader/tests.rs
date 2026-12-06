@@ -987,9 +987,10 @@ fn pinned_flat_selection_survives_switch_export_import_and_stock_restore() {
     crate::zip::export_profile_to(&profiles, &root, &target, &exported).unwrap();
     let zip_file = std::fs::File::open(&exported).unwrap();
     let exported_zip = zip::ZipArchive::new(zip_file).unwrap();
-    assert!(!exported_zip
-        .file_names()
-        .any(|name| name.contains("execs-preloader.vpk") || name.contains("flattexturesv1-")));
+    assert!(!exported_zip.file_names().any(|name| {
+        let name = name.unwrap();
+        name.contains("execs-preloader.vpk") || name.contains("flattexturesv1-")
+    }));
     let imported = crate::zip::import_profile_from(&profiles, &root, &exported, ["bash"])
         .unwrap()
         .profiles
@@ -1098,6 +1099,7 @@ fn pinned_developer_selection_survives_switch_export_import_and_stock_restore() 
     let zip_file = std::fs::File::open(&exported).unwrap();
     let exported_zip = zip::ZipArchive::new(zip_file).unwrap();
     assert!(!exported_zip.file_names().any(|name| {
+        let name = name.unwrap();
         name.contains("execs-preloader.vpk") || name.contains("developer-textures-v2-")
     }));
     let imported = crate::zip::import_profile_from(&profiles, &root, &exported, ["bash"])
@@ -1205,9 +1207,10 @@ fn pinned_square_overlay_selections_survive_switch_export_import_and_stock_resto
     let exported = data.join("square-profile.zip");
     crate::zip::export_profile_to(&profiles, &root, &target, &exported).unwrap();
     let exported_zip = zip::ZipArchive::new(std::fs::File::open(&exported).unwrap()).unwrap();
-    assert!(!exported_zip
-        .file_names()
-        .any(|name| name.contains("execs-preloader.vpk") || name.contains("square-overlays-")));
+    assert!(!exported_zip.file_names().any(|name| {
+        let name = name.unwrap();
+        name.contains("execs-preloader.vpk") || name.contains("square-overlays-")
+    }));
     let imported = crate::zip::import_profile_from(&profiles, &root, &exported, ["bash"])
         .unwrap()
         .profiles
@@ -1873,7 +1876,7 @@ fn corrupt_zip_payload(path: &Path, name: &str) {
     let file = std::fs::File::open(path).unwrap();
     let mut archive = zip::ZipArchive::new(file).unwrap();
     let entry = archive.by_name(name).unwrap();
-    let at = entry.data_start() + entry.compressed_size() / 2;
+    let at = entry.data_start().unwrap() + entry.compressed_size() / 2;
     drop(entry);
     drop(archive);
 

@@ -91,7 +91,7 @@ function addPackage(name, version, source, directory, license, explicit) {
   if (name === "libz-sys") {
     // MSVC builds include the bundled zlib C source, whose notice is separate
     // from the Rust wrapper crate's MIT/Apache notices.
-    if (version !== "1.1.29")
+    if (version !== "1.1.33")
       throw new Error(`Review the vendored zlib notice for libz-sys ${version}`);
     const licenseFile = join(directory, "src", "zlib", "LICENSE");
     if (!existsSync(licenseFile)) throw new Error("Vendored zlib LICENSE is missing");
@@ -99,7 +99,7 @@ function addPackage(name, version, source, directory, license, explicit) {
     const digest = createHash("sha256").update(bytes).digest("hex");
     if (digest !== "e32ff4e00d9d94930537635291da39e7e612703334bf6fde8c7f1686fe8a45a2")
       throw new Error("Vendored zlib LICENSE changed; review its notice");
-    contents.push(`Vendored zlib 1.3.2 LICENSE\n\n${normalize(bytes.toString("utf8"))}`);
+    contents.push(`Vendored zlib 1.4 LICENSE\n\n${normalize(bytes.toString("utf8"))}`);
   }
   if (name === "unrar-ng-sys") {
     // The Rust binding's MIT/Apache license does not cover its native decoder.

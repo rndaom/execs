@@ -62,5 +62,10 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["src/**/*.test.{ts,tsx}"],
+    // Node 25+ exposes a global `localStorage` getter that returns `undefined`
+    // without `--localstorage-file`, blocking Vitest from populating jsdom's.
+    execArgv: process.allowedNodeEnvironmentFlags.has("--no-experimental-webstorage")
+      ? ["--no-experimental-webstorage"]
+      : [],
   },
 });

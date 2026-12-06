@@ -243,7 +243,14 @@ fn extract_zip_file_filtered(
         if entry.is_dir() {
             continue;
         }
-        let rel = match keep_entry(entry.name()) {
+        let entry_name = match entry.name() {
+            Ok(name) => name,
+            Err(err) => {
+                remove_extracted_files(extracted);
+                return Err(ProfileError::Io(err.to_string()));
+            }
+        };
+        let rel = match keep_entry(&entry_name) {
             Ok(Some(rel)) => rel,
             Ok(None) => continue,
             Err(err) => {
@@ -463,7 +470,10 @@ pub fn extract_zip(
         if entry.is_dir() {
             continue;
         }
-        let Some(rel) = keep_entry(entry.name())? else {
+        let entry_name = entry
+            .name()
+            .map_err(|err| ProfileError::Io(err.to_string()))?;
+        let Some(rel) = keep_entry(&entry_name)? else {
             continue;
         };
         let key = portable_path_key(&rel)?;
