@@ -1,4 +1,4 @@
-import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from "react";
 
 export type TabItem<Id extends string> = {
   id: Id;
@@ -6,6 +6,24 @@ export type TabItem<Id extends string> = {
   /** Small count/badge shown after the label. */
   meta?: ReactNode;
 };
+
+type IndicatorRect = {
+  x: number;
+  y: number;
+  width: number;
+  rootWidth: number;
+  animate: boolean;
+};
+
+function primitivePart(node: ReactNode): string {
+  return typeof node === "string" || typeof node === "number" ? String(node) : "";
+}
+
+function tabSignature<Id extends string>(tabs: readonly TabItem<Id>[]): string {
+  return tabs
+    .map((tab) => `${tab.id}:${primitivePart(tab.label)}:${primitivePart(tab.meta)}`)
+    .join("|");
+}
 
 /**
  * Underlined tab strip with a roving tabindex (only the selected tab is in the
@@ -30,39 +48,81 @@ export function ClassTabs<Id extends string>({
   onSelect: (id: Id) => void;
 }) {
   const strip = useRef<HTMLDivElement | null>(null);
-  const [indicator, setIndicator] = useState<{
-    x: number;
-    width: number;
-    y: number;
-    ready: boolean;
-  } | null>(null);
+  const [indicator, setIndicator] = useState<IndicatorRect | null>(null);
   const selectedIndex = tabs.findIndex((tab) => tab.id === selected);
+  const selectedIndexRef = useRef(selectedIndex);
+  selectedIndexRef.current = selectedIndex;
+  const previousSelectedRef = useRef<Id>(selected);
 
-  // One underline glides to the selected tab; the first placement snaps.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: tab labels re-measure when they change.
+  const tabIdsKey = tabs.map((tab) => tab.id).join("|");
+  const measureKey = tabSignature(tabs);
+
+  const measure = useCallback((animateOnChange: boolean) => {
+    const root = strip.current;
+    if (!root) return;
+    const index = selectedIndexRef.current;
+    const target = index >= 0 ? root.querySelectorAll<HTMLElement>(".class-tab")[index] : undefined;
+    const rootWidth = root.clientWidth;
+    if (!target || target.offsetWidth === 0 || rootWidth === 0) {
+      setIndicator((current) => (current === null ? current : null));
+      return;
+    }
+    const x = target.offsetLeft;
+    const width = target.offsetWidth;
+    // Anchor from the top so wrapped rows and zoom use one measurement basis.
+    const y = target.offsetTop + target.offsetHeight - 1;
+    setIndicator((current) => {
+      if (
+        current &&
+        current.x === x &&
+        current.y === y &&
+        current.width === width &&
+        current.rootWidth === rootWidth
+      ) {
+        return current;
+      }
+      return {
+        x,
+        y,
+        width,
+        rootWidth,
+        animate: animateOnChange && current !== null,
+      };
+    });
+  }, []);
+
+  // Observe the strip and individual tab buttons so wrapped or badge-driven
+  // size changes update without tearing down the observer on tab switches.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-observe buttons when the tab list changes.
   useLayoutEffect(() => {
     const root = strip.current;
     if (!root) return;
-    const place = () => {
-      const target = root.querySelectorAll<HTMLElement>(".class-tab")[selectedIndex];
-      if (!target || target.offsetWidth === 0) {
-        setIndicator(null);
-        return;
+    let cancelled = false;
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(() => measure(false));
+      observer.observe(root);
+      for (const button of root.querySelectorAll<HTMLElement>(".class-tab")) {
+        observer.observe(button);
       }
-      setIndicator((current) => ({
-        x: target.offsetLeft,
-        width: target.offsetWidth,
-        // Anchor from the top so wrapped rows and zoom use one measurement basis.
-        y: target.offsetTop + target.offsetHeight - 1,
-        ready: current !== null,
-      }));
+    }
+    document.fonts?.ready?.then(() => {
+      if (!cancelled) measure(false);
+    });
+    return () => {
+      cancelled = true;
+      observer?.disconnect();
     };
-    place();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(place);
-    observer.observe(root);
-    return () => observer.disconnect();
-  }, [selectedIndex, tabs.length, tabs.map((tab) => tab.id).join("|")]);
+  }, [tabIdsKey, measure]);
+
+  // One underline glides when the selected tab changes; initial placement,
+  // re-appearance from hidden, and label/meta updates snap.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-measure synchronously when tab labels or meta counts change.
+  useLayoutEffect(() => {
+    const selectedChanged = previousSelectedRef.current !== selected;
+    previousSelectedRef.current = selected;
+    measure(selectedChanged);
+  }, [selected, selectedIndex, measureKey, measure]);
 
   function move(from: number, key: string) {
     let next: number | null = null;
@@ -98,10 +158,11 @@ export function ClassTabs<Id extends string>({
         <span
           aria-hidden="true"
           className="class-tabs-indicator"
-          data-ready={indicator.ready ? "true" : "false"}
+          data-ready={indicator.animate ? "true" : "false"}
           style={{
-            transform: `translate(${indicator.x}px, ${indicator.y}px)`,
-            width: indicator.width,
+            transform: `translate3d(${indicator.x}px, ${indicator.y}px, 0) scaleX(${
+              indicator.width / indicator.rootWidth
+            })`,
           }}
         />
       ) : null}

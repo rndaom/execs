@@ -1315,6 +1315,7 @@ export function App({
                 {hideChromeBackdropAndFooter ? null : (
                   <AppFooter
                     api={api}
+                    game={activeGame}
                     update={{
                       ...update,
                       install: async () => {

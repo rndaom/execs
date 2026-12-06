@@ -1,12 +1,23 @@
-import { BookOpen, FolderOpen, GearSix, Package, Play, Plus } from "@phosphor-icons/react";
+import {
+  BookOpen,
+  FolderOpen,
+  GearSix,
+  Package,
+  Play,
+  Plus,
+  SlidersHorizontal,
+} from "@phosphor-icons/react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AutosaveActivity } from "../hooks/useAutosave";
 import type { Api } from "../lib/api";
 import {
+  type DeadlockConfigImportReview,
   type DeadlockInstall,
   type DeadlockLaunchSyncStatus,
   type DeadlockLibrary,
   type DeadlockModInstallOutcome,
+  type DeadlockPerfConfig,
+  type DeadlockPerfOverrides,
   type DeadlockProfileDetail,
   type GameBananaSection,
   invokeErrorMessage,
@@ -25,6 +36,7 @@ import { WorkspaceShell } from "../SettingsLayout";
 import { DeadlockFilesPane } from "./deadlock/DeadlockFilesPane";
 import { DeadlockLaunchPane } from "./deadlock/DeadlockLaunchPane";
 import { DeadlockModsPane, type DeadlockStagedPrompt } from "./deadlock/DeadlockModsPane";
+import { DeadlockPerformancePane } from "./deadlock/DeadlockPerformancePane";
 import { DeadlockProfileMenu } from "./deadlock/DeadlockProfileMenu";
 import { ReadyHeader } from "./ReadyPanel/ReadyHeader";
 import { Alert } from "./ui/Alert";
@@ -34,6 +46,7 @@ import { SaveAlertSlot, useToast } from "./ui/Toast";
 import type { TabIcon } from "./ui/tabIcons";
 
 const DEADLOCK_TAB_ICONS: Record<DeadlockTab, TabIcon> = {
+  performance: SlidersHorizontal,
   mods: Package,
   files: FolderOpen,
   launch: Play,
@@ -41,8 +54,8 @@ const DEADLOCK_TAB_ICONS: Record<DeadlockTab, TabIcon> = {
 
 /**
  * The main Deadlock workspace once an install is confirmed: shared ReadyHeader,
- * profile menu, unified WorkspaceShell sidebar (Mods / Files / Launch), and
- * utility links matching the TF2 workspace.
+ * profile menu, unified WorkspaceShell sidebar (Performance / Mods / Files / Launch),
+ * and utility links matching the TF2 workspace.
  */
 export function DeadlockWorkspace({
   api,
@@ -55,7 +68,7 @@ export function DeadlockWorkspace({
   appSettingsOpen,
   appSettingsContent,
   appVersion = "",
-  initialTab = "mods",
+  initialTab = "performance",
   initialModsTask = "browse",
   onLaunch,
   onChangeInstall,
@@ -89,6 +102,7 @@ export function DeadlockWorkspace({
   const [localError, setLocalError] = useState<string | null>(null);
   const [profileMenuRequest, setProfileMenuRequest] = useState(0);
   const [setupName, setSetupName] = useState("Main");
+  const [perfDirty, setPerfDirty] = useState(false);
   const [filesDirty, setFilesDirty] = useState(false);
   const [launchDirty, setLaunchDirty] = useState(false);
   const [stagedPrompt, setStagedPrompt] = useState<DeadlockStagedPrompt | null>(null);
@@ -149,10 +163,11 @@ export function DeadlockWorkspace({
 
   const changedTabs = useMemo(() => {
     const next = new Set<DeadlockTab>();
+    if (perfDirty) next.add("performance");
     if (filesDirty) next.add("files");
     if (launchDirty) next.add("launch");
     return next;
-  }, [filesDirty, launchDirty]);
+  }, [perfDirty, filesDirty, launchDirty]);
 
   const combinedBusy = busy || localBusy;
   const combinedError = error ?? localError;
@@ -435,6 +450,49 @@ export function DeadlockWorkspace({
     }
   }
 
+  async function handleSavePerfConfig(config: DeadlockPerfConfig): Promise<boolean> {
+    const next = await runAction(() => api.setDeadlockPerfConfig(config), {
+      source: "deadlock:perf-save",
+      success: "Applied performance settings",
+    });
+    if (!next) return false;
+    setDetail(next);
+    await refreshState();
+    return true;
+  }
+
+  async function handleCleanDeadVideoKeys(): Promise<string[] | null> {
+    const res = await runAction(() => api.cleanDeadlockVideoDeadKeys(), {
+      source: "deadlock:video-clean",
+      success: "Cleaned dead video.txt lines",
+    });
+    if (!res) return null;
+    setDetail(res.detail);
+    await refreshState();
+    return res.removedKeys;
+  }
+
+  async function handleImportConfigDialog(): Promise<DeadlockConfigImportReview | null> {
+    return runAction(() => api.importDeadlockConfigDialog(), {
+      source: "deadlock:config-import-inspect",
+      quiet: true,
+    });
+  }
+
+  async function handleApplyConfigImport(
+    overrides: DeadlockPerfOverrides,
+    extraConvars: Record<string, string>,
+  ): Promise<boolean> {
+    const next = await runAction(() => api.applyDeadlockConfigImport(overrides, extraConvars), {
+      source: "deadlock:config-import-apply",
+      success: "Applied imported overrides",
+    });
+    if (!next) return false;
+    setDetail(next);
+    await refreshState();
+    return true;
+  }
+
   async function handleSaveLaunchOptions(options: string, writeSteam: boolean): Promise<boolean> {
     const res = await runAction(() => api.setDeadlockLaunchOptions(options, writeSteam), {
       source: "deadlock:launch-save",
@@ -568,6 +626,20 @@ export function DeadlockWorkspace({
           }
         >
           <div hidden={appSettingsOpen}>
+            <div hidden={tab !== "performance"}>
+              <DeadlockPerformancePane
+                detail={detail}
+                active={!appSettingsOpen && tab === "performance"}
+                running={running}
+                busy={combinedBusy}
+                onSavePerfConfig={handleSavePerfConfig}
+                onCleanDeadVideoKeys={handleCleanDeadVideoKeys}
+                onImportConfigDialog={handleImportConfigDialog}
+                onApplyConfigImport={handleApplyConfigImport}
+                onDirtyChange={setPerfDirty}
+              />
+            </div>
+
             <div hidden={tab !== "mods"}>
               <DeadlockModsPane
                 api={api}

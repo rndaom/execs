@@ -13,12 +13,16 @@ import {
   BridgeError,
   type ComfigState,
   type DeadlockCfgFile,
+  type DeadlockConfigImportReview,
   type DeadlockGameInfoCheck,
   type DeadlockInstall,
   type DeadlockLibrary,
   type DeadlockModConflict,
   type DeadlockModInstallOutcome,
   type DeadlockModView,
+  type DeadlockPerfConfig,
+  type DeadlockPerfOverrides,
+  type DeadlockPerfStatus,
   type DeadlockProfileDetail,
   type DeadlockProfileSummary,
   type FilesSource,
@@ -305,6 +309,8 @@ export function createPreviewApi(state: PreviewState): Api {
     launchOptions: string;
     mods: DeadlockModView[];
     cfgFiles: DeadlockCfgFile[];
+    performance: DeadlockPerfConfig;
+    deadVideoKeys: string[];
   }[] = [
     {
       id: "dl-main",
@@ -432,6 +438,15 @@ export function createPreviewApi(state: PreviewState): Api {
           readOnly: true,
         },
       ],
+      performance: {
+        preset: "competitive_plus",
+        overrides: {},
+      },
+      deadVideoKeys: [
+        "setting.mem_level",
+        "setting.r_citadel_motion_blur",
+        "setting.r_particle_max_detail_level",
+      ],
     },
     {
       id: "dl-vanilla",
@@ -455,6 +470,11 @@ export function createPreviewApi(state: PreviewState): Api {
           readOnly: true,
         },
       ],
+      performance: {
+        preset: "stock",
+        overrides: {},
+      },
+      deadVideoKeys: [],
     },
   ];
   let activeDeadlockProfileId: string | null = "dl-main";
@@ -538,6 +558,30 @@ export function createPreviewApi(state: PreviewState): Api {
       };
     });
     profile.mods = mods;
+    const perf = profile.performance;
+    const extraCount = Object.keys(perf.extraConvars ?? {}).length;
+    const gameinfoConvarCount =
+      (perf.preset === "competitive_plus" ? 3 : 0) +
+      (perf.overrides.aspectRatio && perf.overrides.aspectRatio > 0 ? 1 : 0) +
+      (perf.overrides.ragdollDuration !== undefined && perf.overrides.ragdollDuration !== 5
+        ? 1
+        : 0) +
+      (perf.overrides.healthBarTickAmount !== undefined &&
+      perf.overrides.healthBarTickAmount !== 250
+        ? 1
+        : 0) +
+      extraCount;
+    const isPresetNonStock = perf.preset !== "stock";
+    const performanceStatus: DeadlockPerfStatus = {
+      videoFileFound: true,
+      machineConvarsFound: true,
+      deadVideoKeys: [...profile.deadVideoKeys],
+      gameinfoConvarCount,
+      videoKeyCount: isPresetNonStock ? 13 : 0,
+      archiveConvarCount: isPresetNonStock ? 2 : 0,
+      hasBaselineBackup: isPresetNonStock || gameinfoConvarCount > 0,
+      note: null,
+    };
     return {
       id: profile.id,
       name: profile.name,
@@ -549,6 +593,12 @@ export function createPreviewApi(state: PreviewState): Api {
       conflicts,
       cfgFiles: profile.cfgFiles.map((f) => ({ ...f })),
       clientVersion: resolvedClientVersion,
+      performance: {
+        preset: perf.preset,
+        overrides: { ...perf.overrides },
+        ...(perf.extraConvars ? { extraConvars: { ...perf.extraConvars } } : {}),
+      },
+      performanceStatus,
     };
   }
 
@@ -893,6 +943,13 @@ export function createPreviewApi(state: PreviewState): Api {
           launchOptions: active?.launchOptions ?? "",
           mods: active ? active.mods.map((m) => ({ ...m })) : [],
           cfgFiles: active ? active.cfgFiles.map((f) => ({ ...f })) : [],
+          performance: active
+            ? {
+                preset: active.performance.preset,
+                overrides: { ...active.performance.overrides },
+              }
+            : { preset: "stock", overrides: {} },
+          deadVideoKeys: active ? [...active.deadVideoKeys] : [],
         },
       ];
       activeDeadlockProfileId = id;
@@ -918,6 +975,8 @@ export function createPreviewApi(state: PreviewState): Api {
           launchOptions: "",
           mods: [],
           cfgFiles: [],
+          performance: { preset: "stock", overrides: {} },
+          deadVideoKeys: [],
         },
       ];
       if (activate) activeDeadlockProfileId = id;
@@ -1161,6 +1220,89 @@ export function createPreviewApi(state: PreviewState): Api {
       const { profile } = requireActiveDeadlockProfile();
       profile.cfgFiles = profile.cfgFiles.filter((f) => f.path !== path);
       return profile.cfgFiles.map((f) => ({ ...f }));
+    },
+    async setDeadlockPerfConfig(config: DeadlockPerfConfig) {
+      refuseIfDeadlockRunningInPreview();
+      const { profile } = requireActiveDeadlockProfile();
+      profile.performance = {
+        preset: config.preset,
+        overrides: { ...config.overrides },
+        ...(config.extraConvars && Object.keys(config.extraConvars).length > 0
+          ? { extraConvars: { ...config.extraConvars } }
+          : {}),
+      };
+      profile.updatedAt = Date.now();
+      return recomputeDeadlockProfile(profile, deadlockConfirmed?.clientVersion);
+    },
+    async cleanDeadlockVideoDeadKeys() {
+      refuseIfDeadlockRunningInPreview();
+      const { profile } = requireActiveDeadlockProfile();
+      const removedKeys = [...profile.deadVideoKeys];
+      profile.deadVideoKeys = [];
+      profile.updatedAt = Date.now();
+      return {
+        removedKeys,
+        detail: recomputeDeadlockProfile(profile, deadlockConfirmed?.clientVersion),
+      };
+    },
+    async importDeadlockConfigDialog(): Promise<DeadlockConfigImportReview | null> {
+      refuseIfDeadlockRunningInPreview();
+      requireActiveDeadlockProfile();
+      return {
+        fileName: "community_gameinfo.gi",
+        fileKind: "gameinfo",
+        matchedSettings: [
+          {
+            settingId: "aspectRatio",
+            label: "Field of View (aspect ratio)",
+            targetFile: "gameinfo.gi",
+            currentValue: "0 (Stock)",
+            importedValue: "2.15",
+          },
+          {
+            settingId: "ragdollDuration",
+            label: "Hero ragdoll duration",
+            targetFile: "gameinfo.gi",
+            currentValue: "5",
+            importedValue: "2s",
+          },
+        ],
+        overridesPatch: {
+          aspectRatio: 2.15,
+          ragdollDuration: 2,
+        },
+        extraConvars: {
+          citadel_hud_objective_health_idle_timeout: "5",
+        },
+        pgiSectionWarnings: [
+          "Skipped SceneSystem section edits — Deadlock matchmaking checks SceneSystem (UnverifiedPGI).",
+        ],
+        blockedConvars: ["r_shadows"],
+        ignoredKeys: [],
+        skippedHardwareKeys: [],
+        skippedLineCount: 4,
+      };
+    },
+    async applyDeadlockConfigImport(
+      overrides: DeadlockPerfOverrides,
+      extraConvars: Record<string, string>,
+    ) {
+      refuseIfDeadlockRunningInPreview();
+      const { profile } = requireActiveDeadlockProfile();
+      const nextExtra = {
+        ...(profile.performance.extraConvars ?? {}),
+        ...extraConvars,
+      };
+      profile.performance = {
+        preset: profile.performance.preset,
+        overrides: {
+          ...profile.performance.overrides,
+          ...overrides,
+        },
+        ...(Object.keys(nextExtra).length > 0 ? { extraConvars: nextExtra } : {}),
+      };
+      profile.updatedAt = Date.now();
+      return recomputeDeadlockProfile(profile, deadlockConfirmed?.clientVersion);
     },
 
     // --- library ------------------------------------------------------------
@@ -1558,6 +1700,9 @@ export function createPreviewApi(state: PreviewState): Api {
       return () => {
         importReadingHandler = null;
       };
+    },
+    async onGameBananaInstallProgress() {
+      return () => {};
     },
     async importProfile() {
       importReadingHandler?.();
@@ -2279,6 +2424,7 @@ export function createPreviewApi(state: PreviewState): Api {
       id: number,
       section: GameBananaSection = "mod",
       fileUse: GameBananaFileUse = "pack",
+      _game: GameId = "tf2",
     ): Promise<GameBananaDownloadVariant[]> {
       const listing = previewGameBananaListing(id, section);
       const soundSlot = listing?.route === "hitSound" || listing?.route === "killSound";

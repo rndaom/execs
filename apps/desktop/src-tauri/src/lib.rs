@@ -743,6 +743,10 @@ pub fn run() {
             commands::deadlock::get_deadlock_cfg_files,
             commands::deadlock::save_deadlock_cfg_file,
             commands::deadlock::delete_deadlock_cfg_file,
+            commands::deadlock::set_deadlock_perf_config,
+            commands::deadlock::clean_deadlock_video_dead_keys,
+            commands::deadlock::import_deadlock_config_dialog,
+            commands::deadlock::apply_deadlock_config_import,
             commands::finder::launch_deadlock,
             commands::app_settings::run_automatic_tidy_up,
             commands::app_settings::tidy_up_again,
@@ -900,6 +904,7 @@ pub fn run() {
             app.manage(write_gate);
             app.manage(commands::library::PendingProfileImport::default());
             app.manage(commands::mod_import::PendingModImport::default());
+            execs_core::cleanup_stale_deadlock_staging();
             app.manage(commands::deadlock::PendingDeadlockModInstall::default());
             app.manage(HitsoundCacheGate::default());
             if let Some(token) = restored_launch {

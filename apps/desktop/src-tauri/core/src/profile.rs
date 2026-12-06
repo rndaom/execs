@@ -104,6 +104,7 @@ pub enum ProfileError {
     FilesRootChanged,
     CfgLayerChanged,
     GameRunning,
+    DeadlockRunning,
     RootMismatch {
         library_root: String,
         confirmed_root: String,
@@ -128,8 +129,11 @@ pub enum ProfileError {
 }
 
 impl From<WriteLockError> for ProfileError {
-    fn from(_: WriteLockError) -> Self {
-        Self::GameRunning
+    fn from(err: WriteLockError) -> Self {
+        match err {
+            WriteLockError::GameRunning => Self::GameRunning,
+            WriteLockError::DeadlockRunning => Self::DeadlockRunning,
+        }
     }
 }
 
@@ -140,7 +144,7 @@ impl ProfileError {
             Self::FilesProfileChanged => "ProfileChanged",
             Self::FilesRootChanged => "RootChanged",
             Self::CfgLayerChanged => "CfgLayerChanged",
-            Self::GameRunning => "GameRunning",
+            Self::GameRunning | Self::DeadlockRunning => "GameRunning",
             Self::RootMismatch { .. } => "RootMismatch",
             Self::NotInitialized => "NotInitialized",
             Self::UnknownProfile => "UnknownProfile",
@@ -176,6 +180,7 @@ impl ProfileError {
                 "TF2's cfg loader changed. Refresh the profile before saving.".into()
             }
             Self::GameRunning => WriteLockError::GameRunning.message().into(),
+            Self::DeadlockRunning => WriteLockError::DeadlockRunning.message().into(),
             Self::RootMismatch {
                 library_root,
                 confirmed_root,

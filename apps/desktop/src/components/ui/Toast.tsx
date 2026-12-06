@@ -6,10 +6,12 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { createPortal } from "react-dom";
 import {
+  deferredMessageForGame,
   failureMessage,
   TOAST_SAVING_DELAY_MS,
   type ToastEvent,
@@ -18,6 +20,7 @@ import {
   toastLingerMs,
   toastStep,
 } from "../../lib/toast-ui";
+import { useActiveGame } from "../GameContext";
 import { Loading } from "./Spinner";
 
 export type ToastApi = {
@@ -116,6 +119,9 @@ export function SaveAlertSlot() {
  * live here.
  */
 export function ToastProvider({ children }: { children?: ReactNode }) {
+  const activeGame = useActiveGame();
+  const activeGameRef = useRef(activeGame);
+  activeGameRef.current = activeGame;
   const [feedback, setFeedback] = useState(toastInitial);
   const [statusSlot, setStatusSlot] = useState<HTMLElement | null>(null);
   const [alertSlot, setAlertSlot] = useState<HTMLElement | null>(null);
@@ -166,7 +172,8 @@ export function ToastProvider({ children }: { children?: ReactNode }) {
         send({ type: "fail", message: failureMessage(reason, prefix), source });
       },
       cancelSave: (source) => changeInFlight(source, -1),
-      deferDraft: (source) => send({ type: "defer", source }),
+      deferDraft: (source) =>
+        send({ type: "defer", source, message: deferredMessageForGame(activeGameRef.current) }),
       resolveDraft: (source) => send({ type: "resolve-draft", source }),
       clearSource: (source) => send({ type: "clear-source", source }),
       noteQuietSave: () => setSavedCount((count) => count + 1),

@@ -2,11 +2,16 @@
 //! `addoninfo.txt`, `mods.txt`) and slot-priority conflict computation.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::mods::DEADLOCK_MAX_MOD_BYTES;
 use crate::profile::ProfileError;
-use crate::vpk::{read_vpk_dir_bytes_filtered, validate_vpk_dir_bytes_with_paths};
+use crate::vpk::{
+    inspect_single_vpk_file, read_vpk_dir_bytes_filtered, validate_vpk_dir_bytes_with_paths,
+    VpkArchive,
+};
 
 const MAX_CONFLICT_SAMPLE_PATHS: usize = 25;
 
@@ -44,6 +49,9 @@ fn is_meta_entry(path: &str) -> bool {
     path.eq_ignore_ascii_case("modinfo.json") || path.eq_ignore_ascii_case("addoninfo.txt")
 }
 
+const MAX_DEADLOCK_META_ENTRY_BYTES: u64 = 1024 * 1024;
+const MAX_DEADLOCK_META_TOTAL_BYTES: u64 = 2 * 1024 * 1024;
+
 /// Inspect a single-file Deadlock addon VPK from raw bytes, validating the
 /// directory header, collecting normalized entry paths, and extracting
 /// `modinfo.json` and `addoninfo.txt` if present.
@@ -60,6 +68,33 @@ pub fn inspect_vpk_bytes(bytes: &[u8]) -> Result<DeadlockVpkInfo, ProfileError> 
     let meta_archive = read_vpk_dir_bytes_filtered(bytes, &|rel| is_meta_entry(rel))
         .map_err(|err| ProfileError::Io(err.message()))?;
 
+    Ok(parse_deadlock_meta(entry_paths, &meta_archive))
+}
+
+/// Inspect a single-file Deadlock addon VPK from disk in one pass without
+/// loading its asset payload into memory.
+pub fn inspect_vpk_file(path: &Path) -> Result<DeadlockVpkInfo, ProfileError> {
+    let mut entry_paths = Vec::new();
+    let (_, meta_archive) = inspect_single_vpk_file(
+        path,
+        DEADLOCK_MAX_MOD_BYTES,
+        DEADLOCK_MAX_MOD_BYTES,
+        &is_meta_entry,
+        MAX_DEADLOCK_META_ENTRY_BYTES,
+        MAX_DEADLOCK_META_TOTAL_BYTES,
+        &mut |rel| {
+            if !is_meta_entry(rel) {
+                entry_paths.push(rel.to_string());
+            }
+            Ok(())
+        },
+    )
+    .map_err(|err| ProfileError::Io(err.message()))?;
+
+    Ok(parse_deadlock_meta(entry_paths, &meta_archive))
+}
+
+fn parse_deadlock_meta(entry_paths: Vec<String>, meta_archive: &VpkArchive) -> DeadlockVpkInfo {
     let mut info = DeadlockVpkInfo {
         entry_count: entry_paths.len(),
         entry_paths,
@@ -94,7 +129,7 @@ pub fn inspect_vpk_bytes(bytes: &[u8]) -> Result<DeadlockVpkInfo, ProfileError> 
         }
     }
 
-    Ok(info)
+    info
 }
 
 fn parse_addoninfo(text: &str, info: &mut DeadlockVpkInfo) {
@@ -278,6 +313,13 @@ mod tests {
         assert_eq!(info.built_for_client.as_deref(), Some("6895"));
         assert_eq!(info.entry_paths, vec!["panorama/styles/hud.vcss_c"]);
         assert_eq!(info.entry_count, 1);
+
+        let dir = crate::test_temp_dir();
+        let file_path = dir.join("addon.vpk");
+        std::fs::write(&file_path, &bytes).unwrap();
+        let file_info = inspect_vpk_file(&file_path).unwrap();
+        assert_eq!(file_info, info);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

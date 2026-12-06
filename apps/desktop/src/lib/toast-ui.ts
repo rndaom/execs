@@ -15,6 +15,8 @@
  *    stretch rather than on every keystroke.
  */
 
+import type { GameId } from "./game";
+
 /** A save quicker than this shows no pill at all: a flicker reads as a glitch. */
 export const TOAST_SAVING_DELAY_MS = 400;
 
@@ -47,6 +49,11 @@ export function toastInitial(): ToastState {
 export const SAVING_MESSAGE = "Saving…";
 export const SAVED_MESSAGE = "Saved";
 export const DEFERRED_MESSAGE = "Draft kept until TF2 closes";
+export const DEADLOCK_DEFERRED_MESSAGE = "Draft kept until Deadlock closes";
+
+export function deferredMessageForGame(game: GameId): string {
+  return game === "deadlock" ? DEADLOCK_DEFERRED_MESSAGE : DEFERRED_MESSAGE;
+}
 
 export type ToastEvent =
   /**
@@ -57,8 +64,8 @@ export type ToastEvent =
   /** A write finished; `message` names what happened when it was not a save. */
   | { type: "done"; message?: string; source?: string }
   | { type: "fail"; message: string; source?: string }
-  /** TF2 is running and a dirty draft is waiting for it to close. */
-  | { type: "defer"; source?: string }
+  /** The active game is running and a dirty draft is waiting for it to close. */
+  | { type: "defer"; source?: string; message?: string }
   | { type: "resolve-draft"; source: string }
   | { type: "clear-source"; source: string }
   | { type: "cancel" }
@@ -132,7 +139,7 @@ export function toastStep(state: ToastState, event: ToastEvent): ToastState {
       const next = { ...state, deferred: [...state.deferred, source] };
       return state.toast?.kind === "error"
         ? next
-        : { ...next, toast: { kind: "deferred", message: DEFERRED_MESSAGE } };
+        : { ...next, toast: { kind: "deferred", message: event.message ?? DEFERRED_MESSAGE } };
     }
     case "resolve-draft": {
       if (!state.deferred.includes(event.source)) return state;

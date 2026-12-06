@@ -2,6 +2,8 @@
 //! launch options, and user `.cfg` projection.
 
 pub mod gameinfo;
+pub mod kv;
+pub mod perf;
 pub mod profiles;
 pub mod vpk_meta;
 
@@ -12,32 +14,44 @@ use crate::profile::ProfileError;
 use crate::settings::{execs_data_dir, try_execs_data_dir};
 
 pub use gameinfo::{
-    has_addons_search_path, is_custom_gameinfo, parse_pgi_version, patch_addons_search_path,
-    snapshot_stock_gameinfo, verify_custom_gameinfo_pgi, GameInfoCheck, GameInfoMode,
+    has_addons_search_path, has_execs_perf_marker, is_custom_gameinfo, parse_pgi_version,
+    patch_addons_search_path, patch_gameinfo_convars, snapshot_stock_gameinfo,
+    verify_custom_gameinfo_pgi, GameInfoCheck, GameInfoMode,
+};
+pub use perf::{
+    inspect_deadlock_config_import, resolve_perf_targets, DeadlockConfigImportReview,
+    DeadlockImportedSetting, DeadlockPerfConfig, DeadlockPerfOverrides, DeadlockPerfPreset,
+    DeadlockPerfStatus,
 };
 pub use profiles::{
     adopt_deadlock_live_gameinfo, adopt_deadlock_live_gameinfo_in,
     adopt_deadlock_steam_launch_options, adopt_deadlock_steam_launch_options_in,
-    capture_deadlock_profile, capture_deadlock_profile_in, create_deadlock_profile,
+    apply_deadlock_config_import, apply_deadlock_config_import_in, capture_deadlock_profile,
+    capture_deadlock_profile_in, clean_deadlock_video_dead_keys, clean_deadlock_video_dead_keys_in,
+    cleanup_stale_deadlock_staging, cleanup_stale_deadlock_staging_in,
+    create_deadlock_download_scratch, create_deadlock_download_scratch_in, create_deadlock_profile,
     create_deadlock_profile_in, deadlock_launch_sync_status, deadlock_launch_sync_status_in,
     delete_deadlock_cfg_file, delete_deadlock_cfg_file_in, delete_deadlock_profile,
-    delete_deadlock_profile_in, inspect_deadlock_mod_payload, install_deadlock_mod_bytes,
-    install_deadlock_mod_bytes_in, install_deadlock_staged_vpks, install_deadlock_staged_vpks_in,
-    load_deadlock_library, load_deadlock_library_in, load_deadlock_profile_detail,
-    load_deadlock_profile_detail_in, read_deadlock_cfg_files, read_deadlock_cfg_files_in,
-    remove_deadlock_mod, remove_deadlock_mod_in, rename_deadlock_profile,
-    rename_deadlock_profile_in, reorder_deadlock_mods, reorder_deadlock_mods_in,
-    reset_deadlock_profile_gameinfo_to_stock, reset_deadlock_profile_gameinfo_to_stock_in,
-    save_deadlock_cfg_file, save_deadlock_cfg_file_in, set_deadlock_launch_options,
-    set_deadlock_launch_options_in, set_deadlock_mod_enabled, set_deadlock_mod_enabled_in,
+    delete_deadlock_profile_in, inspect_deadlock_config_import_for_profile,
+    inspect_deadlock_config_import_for_profile_in, inspect_deadlock_mod_download,
+    inspect_deadlock_mod_download_in, inspect_deadlock_mod_file, inspect_deadlock_mod_file_in,
+    inspect_deadlock_mod_payload, install_deadlock_mod_bytes, install_deadlock_mod_bytes_in,
+    install_deadlock_staged_vpks, install_deadlock_staged_vpks_in, load_deadlock_library,
+    load_deadlock_library_in, load_deadlock_profile_detail, load_deadlock_profile_detail_in,
+    read_deadlock_cfg_files, read_deadlock_cfg_files_in, remove_deadlock_mod,
+    remove_deadlock_mod_in, rename_deadlock_profile, rename_deadlock_profile_in,
+    reorder_deadlock_mods, reorder_deadlock_mods_in, reset_deadlock_profile_gameinfo_to_stock,
+    reset_deadlock_profile_gameinfo_to_stock_in, save_deadlock_cfg_file, save_deadlock_cfg_file_in,
+    set_deadlock_launch_options, set_deadlock_launch_options_in, set_deadlock_mod_enabled,
+    set_deadlock_mod_enabled_in, set_deadlock_perf_config, set_deadlock_perf_config_in,
     switch_deadlock_profile, switch_deadlock_profile_in, DeadlockArchiveVpkEntry, DeadlockCfgFile,
-    DeadlockLaunchSyncStatus, DeadlockLibrary, DeadlockModRecord, DeadlockModSource,
-    DeadlockModView, DeadlockProfileDetail, DeadlockProfileSummary, DeadlockSetLaunchResult,
-    DeadlockStagedVpk,
+    DeadlockDownloadScratch, DeadlockLaunchSyncStatus, DeadlockLibrary, DeadlockModRecord,
+    DeadlockModSource, DeadlockModView, DeadlockProfileDetail, DeadlockProfileSummary,
+    DeadlockSetLaunchResult, DeadlockStagedSource, DeadlockStagedVpk, DeadlockVideoCleanupResult,
 };
 pub use vpk_meta::{
-    compute_mod_conflicts, inspect_vpk_bytes, parse_mods_txt_titles, DeadlockModConflict,
-    DeadlockVpkInfo,
+    compute_mod_conflicts, inspect_vpk_bytes, inspect_vpk_file, parse_mods_txt_titles,
+    DeadlockModConflict, DeadlockVpkInfo,
 };
 
 /// Base storage folder for Deadlock (`<data dir>/deadlock`).
@@ -64,6 +78,10 @@ pub fn deadlock_blobs_dir(data_dir: &Path) -> PathBuf {
 
 pub fn deadlock_gameinfo_stock_dir(data_dir: &Path) -> PathBuf {
     deadlock_data_dir(data_dir).join("gameinfo-stock")
+}
+
+pub fn deadlock_staging_dir(data_dir: &Path) -> PathBuf {
+    deadlock_data_dir(data_dir).join("staging")
 }
 
 pub fn citadel_dir(root: &Path) -> PathBuf {

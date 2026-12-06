@@ -10,6 +10,9 @@ use crate::profile::ProfileError;
 
 pub const MAX_GAMEINFO_BYTES: usize = 2 * 1024 * 1024;
 pub const PGI_MISMATCH_PREFIX: &str = "Deadlock updated gameinfo.gi (PGIVersion changed)";
+pub const EXECS_PERF_MARKER: &str = "// execs:perf";
+const EXECS_CONVARS_BEGIN: &str = "// >>> execs-convars";
+const EXECS_CONVARS_END: &str = "// <<< execs-convars";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -208,7 +211,15 @@ pub fn is_custom_gameinfo(text: &str) -> bool {
     is_custom_gameinfo_against(text, None)
 }
 
+pub fn has_execs_perf_marker(text: &str) -> bool {
+    text.trim_start_matches('\u{feff}')
+        .starts_with(EXECS_PERF_MARKER)
+}
+
 pub fn is_custom_gameinfo_against(text: &str, stock_baseline: Option<&str>) -> bool {
+    if has_execs_perf_marker(text) {
+        return false;
+    }
     if let Some(stock) = stock_baseline {
         if let (Ok(norm_live), Ok(norm_stock)) = (
             patch_addons_search_path(text, false),
@@ -343,6 +354,72 @@ pub fn patch_addons_search_path(text: &str, enable: bool) -> Result<String, Prof
     Ok(out)
 }
 
+/// Patch verified keys inside `GameInfo { ConVars { ... } }` while leaving
+/// every matchmaking-checked section and `SearchPaths` untouched.
+pub fn patch_gameinfo_convars(
+    base: &str,
+    convars: &[(String, String)],
+) -> Result<String, ProfileError> {
+    if convars.is_empty() {
+        return Ok(base.to_string());
+    }
+    for (k, v) in convars {
+        super::perf::validate_gameinfo_convar_entry(k, v)?;
+    }
+
+    let (bom, body) = if let Some(rest) = base.strip_prefix('\u{feff}') {
+        ("\u{feff}", rest)
+    } else {
+        ("", base)
+    };
+    let nl = super::kv::newline_of(body);
+    let already_marked = body.starts_with(EXECS_PERF_MARKER);
+
+    let before_root = super::kv::scan_kv(body)?;
+    let before_pgi_sections: Vec<Vec<(String, String)>> = super::perf::PGI_CHECKED_SECTIONS
+        .iter()
+        .map(|sec| {
+            before_root
+                .path(&["GameInfo", sec])
+                .map(|node| node.flatten_block(""))
+                .unwrap_or_default()
+        })
+        .collect();
+
+    let pairs: Vec<(&str, &str)> = convars
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
+    let edits = super::kv::set_block_values(
+        body,
+        &["GameInfo", "ConVars"],
+        &pairs,
+        Some("default"),
+        Some((EXECS_CONVARS_BEGIN, EXECS_CONVARS_END)),
+    )?;
+    let patched_body = super::kv::apply_edits(body, edits)?;
+    let out = if already_marked {
+        format!("{bom}{patched_body}")
+    } else {
+        format!("{bom}{EXECS_PERF_MARKER} (managed by execs){nl}{patched_body}")
+    };
+
+    let after_root = super::kv::scan_kv(&out)?;
+    for (idx, sec) in super::perf::PGI_CHECKED_SECTIONS.iter().enumerate() {
+        let after_sec = after_root
+            .path(&["GameInfo", sec])
+            .map(|node| node.flatten_block(""))
+            .unwrap_or_default();
+        if after_sec != before_pgi_sections[idx] {
+            return Err(ProfileError::Io(format!(
+                "Refusing gameinfo.gi patch: matchmaking-checked section '{sec}' changed."
+            )));
+        }
+    }
+
+    Ok(out)
+}
+
 /// Snapshot a clean stock copy (addons SearchPath stripped) under
 /// `<stock_dir>/<pgi>.gi` when `text` appears stock.
 pub fn snapshot_stock_gameinfo(
@@ -352,7 +429,7 @@ pub fn snapshot_stock_gameinfo(
     let Some(pgi) = parse_pgi_version(text) else {
         return Ok(None);
     };
-    if is_custom_gameinfo(text) {
+    if has_execs_perf_marker(text) || is_custom_gameinfo(text) {
         return Ok(None);
     }
     if !pgi
@@ -470,6 +547,36 @@ mod tests {
 
         let live_same = sample_stock_gi("\n", "OLDHASH");
         verify_custom_gameinfo_pgi(&live_same, &custom_enabled).unwrap();
+    }
+
+    #[test]
+    fn patches_convars_alongside_addons_without_touching_pgi_sections() {
+        let stock = sample_stock_gi("\r\n", "HASH2").replace(
+            "\tConVars",
+            "\tSceneSystem\r\n\t{\r\n\t\tCSMCascadeResolution\t2048\r\n\t}\r\n\tConVars",
+        );
+        let with_addons = patch_addons_search_path(&stock, true).unwrap();
+        let patched = patch_gameinfo_convars(
+            &with_addons,
+            &[
+                ("cloth_update".into(), "false".into()),
+                ("r_aspectratio".into(), "2.15".into()),
+            ],
+        )
+        .unwrap();
+
+        assert!(has_execs_perf_marker(&patched));
+        assert!(has_addons_search_path(&patched));
+        assert!(!is_custom_gameinfo(&patched));
+        assert!(patched.contains("CSMCascadeResolution\t2048"));
+        let vals = super::super::kv::scan_kv(&patched)
+            .unwrap()
+            .values_of(&["GameInfo", "ConVars"]);
+        assert_eq!(vals.get("cloth_update"), Some(&vec!["false".into()]));
+        assert_eq!(vals.get("r_aspectratio"), Some(&vec!["2.15".into()]));
+
+        // Blocked convar is refused.
+        assert!(patch_gameinfo_convars(&with_addons, &[("r_shadows".into(), "0".into())]).is_err());
     }
 
     #[test]

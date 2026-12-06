@@ -53,6 +53,12 @@ const MAX_VPK_TREE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_VPK_ENTRY_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_MATERIALIZED_VPK_BYTES: u64 = 512 * 1024 * 1024;
 
+const DEADLOCK_IMPORT_LIMITS: TreeLimits = TreeLimits {
+    entries: 100_000,
+    path_bytes: 32 * 1024 * 1024,
+    tree_bytes: 32 * 1024 * 1024,
+};
+
 #[derive(Clone, Copy)]
 struct MaterializationLimits {
     entry_bytes: u64,
@@ -164,6 +170,116 @@ pub fn read_vpk_dir_file_filtered_bounded_partial(
             skip_oversize_entries: true,
         },
     )
+}
+
+/// Validate a single-file VPK on disk and extract only selected metadata
+/// entries in a single pass, without materializing large asset payloads or
+/// clamping `on_disk_len` to TF2's 512 MiB materialization budget.
+pub fn inspect_single_vpk_file(
+    path: &Path,
+    max_entry_bytes: u64,
+    max_total_bytes: u64,
+    keep_meta: &dyn Fn(&str) -> bool,
+    max_meta_entry_bytes: u64,
+    max_meta_total_bytes: u64,
+    visit_path: &mut dyn FnMut(&str) -> Result<(), VpkError>,
+) -> Result<(VpkSummary, VpkArchive), VpkError> {
+    let (mut file, metadata, identity, canonical_parent) = open_regular_no_follow(path, false)?;
+    let (tree, on_disk_len) = read_tree_from_file(&mut file, DEADLOCK_IMPORT_LIMITS)?;
+    let overlap_budget = on_disk_len
+        .saturating_mul(2)
+        .saturating_add(MATERIALIZE_HEADROOM);
+    let mut summary = VpkSummary::default();
+    let mut meta_files = BTreeMap::new();
+    let mut meta_total: u64 = 0;
+
+    let tree_end = walk_vpk_tree(&tree, on_disk_len, DEADLOCK_IMPORT_LIMITS, &mut |entry| {
+        let length = u64::from(entry.length);
+        let total_len = (entry.preload.len() as u64)
+            .checked_add(length)
+            .ok_or_else(|| VpkError("VPK entry size overflows.".into()))?;
+        if total_len > max_entry_bytes {
+            return Err(VpkError(format!(
+                "{} is larger than {}.",
+                entry.rel,
+                crate::disk_space::readable_size(max_entry_bytes)
+            )));
+        }
+        if length > 0 && entry.archive_index != DIR_ARCHIVE {
+            return Err(VpkError(
+                "Refusing a split VPK (all mod assets must be packed in one .vpk file).".into(),
+            ));
+        }
+        if length > 0 {
+            let start = entry
+                .data_base
+                .checked_add(u64::from(entry.offset))
+                .ok_or_else(|| VpkError("VPK file data offset overflows.".into()))?;
+            let end = start
+                .checked_add(length)
+                .ok_or_else(|| VpkError("VPK file data size overflows.".into()))?;
+            if end > entry.data_end {
+                return Err(VpkError("VPK entry leaves its data section.".into()));
+            }
+            if end > on_disk_len {
+                return Err(VpkError("VPK file data is truncated.".into()));
+            }
+        }
+        summary.files += 1;
+        summary.bytes = summary
+            .bytes
+            .checked_add(total_len)
+            .ok_or_else(|| VpkError("VPK size overflows.".into()))?;
+        if summary.bytes > max_total_bytes {
+            return Err(VpkError(format!(
+                "VPK exceeds the {} limit.",
+                crate::disk_space::readable_size(max_total_bytes)
+            )));
+        }
+        if summary.bytes > overlap_budget {
+            return Err(VpkError(
+                "VPK entries overlap far beyond the archive's size; refusing to load it.".into(),
+            ));
+        }
+        visit_path(&entry.rel)?;
+
+        if keep_meta(&entry.rel) {
+            if total_len > max_meta_entry_bytes {
+                return Err(VpkError(format!("{} is too large to inspect.", entry.rel)));
+            }
+            meta_total = meta_total
+                .checked_add(total_len)
+                .ok_or_else(|| VpkError("VPK metadata size overflows.".into()))?;
+            if meta_total > max_meta_total_bytes {
+                return Err(VpkError(
+                    "VPK metadata files are too large to inspect.".into(),
+                ));
+            }
+            let total_usize = usize::try_from(total_len)
+                .map_err(|_| VpkError("VPK metadata entry is too large.".into()))?;
+            let mut body = Vec::new();
+            body.try_reserve_exact(total_usize)
+                .map_err(|_| VpkError("Not enough memory for a VPK metadata entry.".into()))?;
+            body.extend_from_slice(entry.preload);
+            if length > 0 {
+                let start = entry.data_base + u64::from(entry.offset);
+                file.seek(SeekFrom::Start(start))
+                    .map_err(|err| VpkError(err.to_string()))?;
+                let len_usize = usize::try_from(length)
+                    .map_err(|_| VpkError("VPK metadata entry is too large.".into()))?;
+                append_exact(&mut file, &mut body, len_usize)?;
+            }
+            meta_files.insert(entry.rel, body);
+        }
+        Ok(())
+    })?;
+    if tree_end != tree.len() {
+        return Err(VpkError(
+            "VPK changed while its tree was being inspected.".into(),
+        ));
+    }
+    verify_open_identity(path, &file, &metadata, &identity, &canonical_parent)?;
+    Ok((summary, VpkArchive { files: meta_files }))
 }
 
 pub fn read_vpk_dir_bytes(bytes: &[u8]) -> Result<VpkArchive, VpkError> {
@@ -2155,6 +2271,92 @@ mod tests {
         };
         let err = read_vpk_entry(&dir_path, &entry).unwrap_err();
         assert!(err.0.contains("past the archive"), "{}", err.0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn single_vpk_file_inspection_reads_meta_and_enforces_bounds_without_reading_payload() {
+        let dir = crate::test_temp_dir();
+        let path = dir.join("addon.vpk");
+        let mut files = BTreeMap::new();
+        files.insert("modinfo.json".into(), br#"{"title":"Large Mod"}"#.to_vec());
+        files.insert("models/big.vmdl_c".into(), vec![5u8; 2 * 1024 * 1024]);
+        std::fs::write(&path, write_vpk_v2(&files)).unwrap();
+
+        let mut visited = Vec::new();
+        let (summary, meta) = inspect_single_vpk_file(
+            &path,
+            4 * 1024 * 1024 * 1024,
+            4 * 1024 * 1024 * 1024,
+            &|rel| rel == "modinfo.json",
+            1024 * 1024,
+            2 * 1024 * 1024,
+            &mut |rel| {
+                visited.push(rel.to_string());
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(summary.files, 2);
+        assert_eq!(meta.files.len(), 1);
+        assert_eq!(meta.files["modinfo.json"], br#"{"title":"Large Mod"}"#);
+        assert_eq!(visited, vec!["modinfo.json", "models/big.vmdl_c"]);
+
+        let too_small_cap = inspect_single_vpk_file(
+            &path,
+            1024 * 1024,
+            4 * 1024 * 1024 * 1024,
+            &|_| false,
+            1024 * 1024,
+            2 * 1024 * 1024,
+            &mut |_| Ok(()),
+        )
+        .unwrap_err();
+        assert!(
+            too_small_cap.0.contains("larger than"),
+            "{}",
+            too_small_cap.0
+        );
+
+        // Craft an overlapping-entry bomb: two entries pointing to the same data
+        // region exceeding `2 * on_disk_len + MATERIALIZE_HEADROOM`.
+        let bomb_path = dir.join("bomb.vpk");
+        let payload_len = (MATERIALIZE_HEADROOM + 1024) as u32;
+        let mut tree = Vec::new();
+        for name in ["a", "b", "c", "d"] {
+            write_cstring(&mut tree, "vtf");
+            write_cstring(&mut tree, "materials");
+            write_cstring(&mut tree, name);
+            tree.extend_from_slice(&0u32.to_le_bytes());
+            tree.extend_from_slice(&0u16.to_le_bytes());
+            tree.extend_from_slice(&DIR_ARCHIVE.to_le_bytes());
+            tree.extend_from_slice(&0u32.to_le_bytes());
+            tree.extend_from_slice(&payload_len.to_le_bytes());
+            tree.extend_from_slice(&0xffffu16.to_le_bytes());
+            tree.push(0);
+            tree.push(0);
+        }
+        tree.push(0);
+        let mut bomb = Vec::new();
+        bomb.extend_from_slice(&SIGNATURE.to_le_bytes());
+        bomb.extend_from_slice(&1u32.to_le_bytes());
+        bomb.extend_from_slice(&(tree.len() as u32).to_le_bytes());
+        bomb.extend_from_slice(&tree);
+        bomb.resize(bomb.len() + payload_len as usize, 0);
+        std::fs::write(&bomb_path, bomb).unwrap();
+
+        let err = inspect_single_vpk_file(
+            &bomb_path,
+            4 * 1024 * 1024 * 1024,
+            4 * 1024 * 1024 * 1024,
+            &|_| false,
+            1024 * 1024,
+            2 * 1024 * 1024,
+            &mut |_| Ok(()),
+        )
+        .unwrap_err();
+        assert!(err.0.contains("overlap"), "{}", err.0);
+
         let _ = std::fs::remove_dir_all(dir);
     }
 }

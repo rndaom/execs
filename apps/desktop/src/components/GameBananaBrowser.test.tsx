@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Api } from "../lib/api";
-import type { GameBananaMod, GameBananaPage } from "../lib/bridge";
+import type { GameBananaInstallProgress, GameBananaMod, GameBananaPage } from "../lib/bridge";
 import type { ModInstallResult } from "../lib/mods-ui";
 import { GameBananaBrowser } from "./GameBananaBrowser";
 
@@ -111,6 +111,7 @@ function api(): Api {
     searchGameBananaMods: search,
     gameBananaModCategories: vi.fn(async () => []),
     gameBananaDownloadVariants: variants,
+    onGameBananaInstallProgress: vi.fn(async () => () => {}),
   } as unknown as Api;
 }
 
@@ -529,5 +530,163 @@ describe("GameBananaBrowser presentation", () => {
     await act(async () => submit?.click());
     await act(async () => Promise.resolve());
     expect(onInstallMany).toHaveBeenCalledWith(11, [112, 111], "mod");
+  });
+
+  it("allows 710.8 MB files and shows Deadlock 4 GB instructions for files above 4 GB", async () => {
+    variants.mockResolvedValue([
+      {
+        id: 211,
+        fileName: "respawn_dances_dir_32ee0.rar",
+        description: "",
+        sizeBytes: 710.8 * 1024 * 1024,
+        addedAt: 1_764_201_600,
+        supported: true,
+        splitPart: false,
+      },
+      {
+        id: 212,
+        fileName: "huge_overhaul.rar",
+        description: "",
+        sizeBytes: 4.5 * 1024 * 1024 * 1024,
+        addedAt: 1_764_201_600,
+        supported: false,
+        splitPart: false,
+      },
+    ]);
+    await act(async () => {
+      root.render(
+        <GameBananaBrowser
+          api={api()}
+          active
+          game="deadlock"
+          installed={[]}
+          locked={false}
+          running={false}
+          onInstall={vi.fn(async () => true as const)}
+        />,
+      );
+    });
+    await act(async () => Promise.resolve());
+    await act(async () =>
+      box.querySelector<HTMLButtonElement>('[data-testid="mods-gb-install-11"]')?.click(),
+    );
+    await act(async () => Promise.resolve());
+
+    expect(variants).toHaveBeenCalledWith(11, "mod", "pack", "deadlock");
+    const playableOption = box.querySelector('[data-testid="mods-gb-file-211"]');
+    expect(playableOption).not.toBeNull();
+    expect(playableOption?.hasAttribute("aria-disabled")).toBe(false);
+    expect((box.querySelector('input[value="211"]') as HTMLInputElement | null)?.disabled).toBe(
+      false,
+    );
+
+    const notice = box.querySelector('[data-testid="mods-gb-oversized-notice"]')?.textContent ?? "";
+    expect(notice).toContain("execs installs mods up to 4 GB.");
+    expect(notice).toContain("Deadlock");
+    expect(notice).toContain("game/citadel/addons");
+    expect(notice).not.toContain("TF2");
+    expect(notice).not.toContain("tf/custom");
+  });
+
+  it("shows live downloading, extracting, and installing progress on the card", async () => {
+    let emitProgress: ((progress: GameBananaInstallProgress) => void) | null = null;
+    let resolveInstall: ((result: ModInstallResult) => void) | null = null;
+    const customApi = {
+      ...api(),
+      onGameBananaInstallProgress: vi.fn(
+        async (handler: (progress: GameBananaInstallProgress) => void) => {
+          emitProgress = handler;
+          return () => {
+            emitProgress = null;
+          };
+        },
+      ),
+    } as unknown as Api;
+    const onInstall = vi.fn(
+      () =>
+        new Promise<ModInstallResult>((resolve) => {
+          resolveInstall = resolve;
+        }),
+    );
+
+    await act(async () => {
+      root.render(
+        <GameBananaBrowser
+          api={customApi}
+          active
+          game="deadlock"
+          installed={[]}
+          locked={false}
+          running={false}
+          onInstall={onInstall}
+        />,
+      );
+    });
+    await act(async () => Promise.resolve());
+    await act(async () =>
+      box.querySelector<HTMLButtonElement>('[data-testid="mods-gb-install-11"]')?.click(),
+    );
+    await act(async () => Promise.resolve());
+    await act(async () => {
+      box.querySelector<HTMLInputElement>('[data-testid="mods-gb-file-111"]')?.click();
+    });
+    await act(async () =>
+      box.querySelector<HTMLButtonElement>('[data-testid="mods-gb-install-selected"]')?.click(),
+    );
+    await act(async () => Promise.resolve());
+
+    const overlay = () =>
+      box.querySelector('[data-testid="mods-gb-working-11"]')?.textContent ?? "";
+    const button = () =>
+      box.querySelector<HTMLButtonElement>('[data-testid="mods-gb-install-11"]')?.textContent ?? "";
+
+    expect(overlay()).toContain("Installing");
+    expect(button()).toBe("Installing…");
+
+    const totalBytes = Math.round(710.9 * 1024 * 1024);
+    const downloadedBytes = 450 * 1024 * 1024;
+    await act(async () => {
+      emitProgress?.({
+        section: "mod",
+        id: 11,
+        fileId: 111,
+        stage: "downloading",
+        downloadedBytes,
+        totalBytes,
+      });
+    });
+    expect(overlay()).toContain("Downloading");
+    expect(overlay()).toContain("450.0 MB / 710.9 MB");
+    expect(button()).toBe("Downloading 63%");
+
+    await act(async () => {
+      emitProgress?.({
+        section: "mod",
+        id: 11,
+        fileId: 111,
+        stage: "extracting",
+        downloadedBytes: totalBytes,
+        totalBytes,
+      });
+    });
+    expect(overlay()).toContain("Extracting");
+    expect(button()).toBe("Extracting…");
+
+    await act(async () => {
+      emitProgress?.({
+        section: "mod",
+        id: 11,
+        fileId: 111,
+        stage: "installing",
+        downloadedBytes: totalBytes,
+        totalBytes,
+      });
+    });
+    expect(overlay()).toContain("Installing");
+    expect(button()).toBe("Installing…");
+
+    await act(async () => {
+      resolveInstall?.(true);
+    });
   });
 });

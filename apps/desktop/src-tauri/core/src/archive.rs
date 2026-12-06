@@ -8,8 +8,8 @@
 
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
-use std::io::{Cursor, Read};
-use std::path::Path;
+use std::io::{Cursor, Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
 
 use same_file::Handle as SameFileHandle;
 use sevenz_rust2::{ArchiveReader, EncoderMethod, Password};
@@ -80,19 +80,342 @@ impl ArchiveLimits {
         ))
     }
 
+    fn format_bytes(bytes: u64) -> String {
+        const GIB: u64 = 1024 * MIB;
+        if bytes >= GIB && bytes.is_multiple_of(GIB) {
+            format!("{} GiB", bytes / GIB)
+        } else {
+            format!("{} MiB", bytes / MIB)
+        }
+    }
+
     fn entry_too_big(&self, rel: &str) -> ProfileError {
         ProfileError::Io(format!(
-            "{rel} is larger than {} MiB; refusing to unpack it.",
-            self.max_entry_bytes / MIB
+            "{rel} is larger than {}; refusing to unpack it.",
+            Self::format_bytes(self.max_entry_bytes)
         ))
     }
 
     fn total_too_big(&self) -> ProfileError {
         ProfileError::Io(format!(
-            "That archive unpacks to more than {} MiB; refusing to unpack it.",
-            self.max_total_bytes / MIB
+            "That archive unpacks to more than {}; refusing to unpack it.",
+            Self::format_bytes(self.max_total_bytes)
         ))
     }
+}
+
+fn map_archive_write_err(msg: String) -> ProfileError {
+    if crate::disk_space::is_disk_full_error(&msg) {
+        ProfileError::Io(crate::disk_space::disk_full_message(&msg))
+    } else {
+        ProfileError::Io(format!("Could not extract archive entry ({msg})."))
+    }
+}
+
+fn copy_bounded_to_file(
+    src: &mut dyn Read,
+    limit: u64,
+    dest_path: &Path,
+) -> Result<u64, ProfileError> {
+    let file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(dest_path)
+        .map_err(|err| map_archive_write_err(err.to_string()))?;
+    let mut writer = std::io::BufWriter::with_capacity(64 * 1024, file);
+    let mut limited = src.take(limit.saturating_add(1));
+    let mut buf = [0u8; 64 * 1024];
+    let mut written = 0u64;
+    let res = (|| -> Result<u64, ProfileError> {
+        loop {
+            let n = limited
+                .read(&mut buf)
+                .map_err(|err| ProfileError::Io(err.to_string()))?;
+            if n == 0 {
+                break;
+            }
+            writer
+                .write_all(&buf[..n])
+                .map_err(|err| map_archive_write_err(err.to_string()))?;
+            written = written.saturating_add(n as u64);
+        }
+        writer
+            .flush()
+            .map_err(|err| map_archive_write_err(err.to_string()))?;
+        Ok(written)
+    })();
+    if res.is_err() {
+        drop(writer);
+        let _ = fs::remove_file(dest_path);
+    }
+    res
+}
+
+fn remove_extracted_files(files: Vec<(String, PathBuf)>) {
+    for (_, path) in files {
+        let _ = fs::remove_file(path);
+    }
+}
+
+/// Stream matching entries out of a local archive file directly onto disk inside
+/// `out_dir`, enforcing member/total/metadata/dictionary bounds without loading
+/// the archive or extracted payloads into RAM.
+pub fn extract_archive_file_filtered(
+    path: &Path,
+    limits: ArchiveLimits,
+    source_is_private: bool,
+    out_dir: &Path,
+    keep_member: &dyn Fn(&str) -> bool,
+) -> Result<Vec<(String, PathBuf)>, ProfileError> {
+    let (mut file, metadata, identity) = open_untrusted_regular(path)?;
+    let verify_handle = file
+        .try_clone()
+        .map_err(|err| ProfileError::Io(err.to_string()))?;
+    let file_len = metadata.len();
+    let mut magic = [0u8; 8];
+    let magic_len = usize::try_from(file_len.min(magic.len() as u64)).unwrap_or(magic.len());
+    if magic_len > 0 {
+        file.read_exact(&mut magic[..magic_len])
+            .map_err(|err| ProfileError::Io(err.to_string()))?;
+    }
+    file.seek(SeekFrom::Start(0))
+        .map_err(|err| ProfileError::Io(err.to_string()))?;
+    let head = &magic[..magic_len];
+    if head.starts_with(b"PK") {
+        let out = extract_zip_file_filtered(file, limits, out_dir, keep_member)?;
+        verify_open_identity(path, &verify_handle, &metadata, &identity)
+            .inspect_err(|_| remove_extracted_files(out.clone()))?;
+        return Ok(out);
+    }
+    if head.starts_with(&SEVEN_ZIP_MAGIC) {
+        let out = extract_7z_file_filtered(file, file_len, limits, out_dir, keep_member)?;
+        verify_open_identity(path, &verify_handle, &metadata, &identity)
+            .inspect_err(|_| remove_extracted_files(out.clone()))?;
+        return Ok(out);
+    }
+    if head.starts_with(b"Rar!") {
+        let out = rar::extract_file_filtered(
+            path,
+            file,
+            file_len,
+            limits,
+            source_is_private,
+            out_dir,
+            keep_member,
+        )?;
+        verify_open_identity(path, &verify_handle, &metadata, &identity)
+            .inspect_err(|_| remove_extracted_files(out.clone()))?;
+        return Ok(out);
+    }
+    if head.starts_with(b"<") || head.starts_with(b"{") {
+        return Err(ProfileError::Io(
+            "The download returned a web page instead of the archive. Try again later or open the author's page.".into(),
+        ));
+    }
+    Err(ProfileError::Io(
+        "The download is not a ZIP, 7z or RAR archive.".into(),
+    ))
+}
+
+fn extract_zip_file_filtered(
+    file: File,
+    limits: ArchiveLimits,
+    out_dir: &Path,
+    keep_member: &dyn Fn(&str) -> bool,
+) -> Result<Vec<(String, PathBuf)>, ProfileError> {
+    let mut archive = ZipArchive::new(file).map_err(|err| ProfileError::Io(err.to_string()))?;
+    if archive.len() > limits.max_entries {
+        return Err(limits.too_many());
+    }
+    let mut extracted: Vec<(String, PathBuf)> = Vec::new();
+    let mut seen = HashSet::new();
+    let mut total: u64 = 0;
+    let mut declared_total: u64 = 0;
+    let mut next_idx: usize = 0;
+    for index in 0..archive.len() {
+        let mut entry = match archive.by_index(index) {
+            Ok(entry) => entry,
+            Err(err) => {
+                remove_extracted_files(extracted);
+                return Err(ProfileError::Io(err.to_string()));
+            }
+        };
+        if entry.is_dir() {
+            continue;
+        }
+        let rel = match keep_entry(entry.name()) {
+            Ok(Some(rel)) => rel,
+            Ok(None) => continue,
+            Err(err) => {
+                remove_extracted_files(extracted);
+                return Err(err);
+            }
+        };
+        let key = match portable_path_key(&rel) {
+            Ok(key) => key,
+            Err(err) => {
+                remove_extracted_files(extracted);
+                return Err(err);
+            }
+        };
+        if !seen.insert(key) {
+            remove_extracted_files(extracted);
+            return Err(ProfileError::Io(format!(
+                "That archive contains colliding file paths: {rel}"
+            )));
+        }
+        if entry.size() > limits.max_entry_bytes {
+            remove_extracted_files(extracted);
+            return Err(limits.entry_too_big(&rel));
+        }
+        let declared = entry.size();
+        declared_total = match declared_total.checked_add(declared) {
+            Some(v) if v <= limits.max_total_bytes => v,
+            _ => {
+                remove_extracted_files(extracted);
+                return Err(limits.total_too_big());
+            }
+        };
+        if !keep_member(&rel) {
+            continue;
+        }
+        let budget = limits.max_total_bytes.saturating_sub(total);
+        let dest = out_dir.join(format!("{next_idx}.bin"));
+        next_idx += 1;
+        let written =
+            match copy_bounded_to_file(&mut entry, budget.min(limits.max_entry_bytes), &dest) {
+                Ok(written) => written,
+                Err(err) => {
+                    remove_extracted_files(extracted);
+                    return Err(err);
+                }
+            };
+        if written > limits.max_entry_bytes {
+            let _ = fs::remove_file(&dest);
+            remove_extracted_files(extracted);
+            return Err(limits.entry_too_big(&rel));
+        }
+        total = match total.checked_add(written) {
+            Some(v) if v <= limits.max_total_bytes => v,
+            _ => {
+                let _ = fs::remove_file(&dest);
+                remove_extracted_files(extracted);
+                return Err(limits.total_too_big());
+            }
+        };
+        if let Err(err) = validate_actual_archive_entry(&rel, written, declared) {
+            let _ = fs::remove_file(&dest);
+            remove_extracted_files(extracted);
+            return Err(err);
+        }
+        extracted.push((rel, dest));
+    }
+    Ok(extracted)
+}
+
+fn extract_7z_file_filtered(
+    mut file: File,
+    file_len: u64,
+    limits: ArchiveLimits,
+    out_dir: &Path,
+    keep_member: &dyn Fn(&str) -> bool,
+) -> Result<Vec<(String, PathBuf)>, ProfileError> {
+    validate_7z_start_header_reader(&mut file, file_len)?;
+    let mut reader = ArchiveReader::new(file, Password::empty()).map_err(seven_z_error)?;
+    reader.set_thread_count(1);
+    let archive = reader.archive();
+    if archive.files.len() > limits.max_entries {
+        return Err(limits.too_many());
+    }
+    validate_7z_dictionaries(archive)?;
+    let mut declared_total = 0u64;
+    let mut seen = HashSet::new();
+    for entry in &archive.files {
+        if entry.is_directory() {
+            continue;
+        }
+        declared_total = declared_total
+            .checked_add(entry.size())
+            .ok_or_else(|| limits.total_too_big())?;
+        if declared_total > limits.max_total_bytes {
+            return Err(limits.total_too_big());
+        }
+        let Some(rel) = keep_entry(entry.name())? else {
+            continue;
+        };
+        let key = portable_path_key(&rel)?;
+        if !seen.insert(key) {
+            return Err(ProfileError::Io(format!(
+                "That archive contains colliding file paths: {rel}"
+            )));
+        }
+        if entry.size() > limits.max_entry_bytes {
+            return Err(limits.entry_too_big(&rel));
+        }
+    }
+
+    let mut extracted: Vec<(String, PathBuf)> = Vec::new();
+    let mut total: u64 = 0;
+    let mut count = 0usize;
+    let mut next_idx = 0usize;
+    let run = reader
+        .for_each_entries(|entry, stream| {
+            if entry.is_directory() {
+                return Ok(true);
+            }
+            count += 1;
+            if count > limits.max_entries {
+                return Err(sevenz_rust2::Error::Other(
+                    limits.too_many().message().into(),
+                ));
+            }
+            let kept = keep_entry(entry.name())
+                .map_err(|err| sevenz_rust2::Error::Other(err.message().into()))?;
+            let Some(rel) = kept else {
+                return Ok(true);
+            };
+            if !keep_member(&rel) {
+                return Ok(true);
+            }
+            if entry.size() > limits.max_entry_bytes {
+                return Err(sevenz_rust2::Error::Other(
+                    limits.entry_too_big(&rel).message().into(),
+                ));
+            }
+            let budget = limits.max_total_bytes.saturating_sub(total);
+            let dest = out_dir.join(format!("{next_idx}.bin"));
+            next_idx += 1;
+            let written = copy_bounded_to_file(stream, budget.min(limits.max_entry_bytes), &dest)
+                .map_err(|err| sevenz_rust2::Error::Other(err.message().into()))?;
+            if written > limits.max_entry_bytes {
+                let _ = fs::remove_file(&dest);
+                return Err(sevenz_rust2::Error::Other(
+                    limits.entry_too_big(&rel).message().into(),
+                ));
+            }
+            total = total.checked_add(written).ok_or_else(|| {
+                let _ = fs::remove_file(&dest);
+                sevenz_rust2::Error::Other(limits.total_too_big().message().into())
+            })?;
+            if total > limits.max_total_bytes {
+                let _ = fs::remove_file(&dest);
+                return Err(sevenz_rust2::Error::Other(
+                    limits.total_too_big().message().into(),
+                ));
+            }
+            validate_actual_archive_entry(&rel, written, entry.size()).map_err(|err| {
+                let _ = fs::remove_file(&dest);
+                sevenz_rust2::Error::Other(err.message().into())
+            })?;
+            extracted.push((rel, dest));
+            Ok(true)
+        })
+        .map_err(seven_z_error);
+    if let Err(err) = run {
+        remove_extracted_files(extracted);
+        return Err(err);
+    }
+    Ok(extracted)
 }
 
 /// One archive of whatever kind the host handed back, sniffed by magic rather
@@ -303,7 +626,27 @@ fn validate_actual_archive_entry(
 /// bytes; this lower application cap prevents even a genuinely huge metadata
 /// region from becoming a large allocation before we can inspect file count.
 fn validate_7z_start_header(bytes: &[u8]) -> Result<(), ProfileError> {
-    if bytes.len() < 32 || !bytes.starts_with(&SEVEN_ZIP_MAGIC) {
+    let mut cursor = Cursor::new(bytes);
+    validate_7z_start_header_reader(&mut cursor, bytes.len() as u64)
+}
+
+fn validate_7z_start_header_reader<R: Read + Seek>(
+    reader: &mut R,
+    file_len: u64,
+) -> Result<(), ProfileError> {
+    if file_len < 32 {
+        return Err(ProfileError::Io(
+            "That 7z archive has a truncated header.".into(),
+        ));
+    }
+    reader
+        .seek(SeekFrom::Start(0))
+        .map_err(|err| ProfileError::Io(err.to_string()))?;
+    let mut bytes = [0u8; 32];
+    reader
+        .read_exact(&mut bytes)
+        .map_err(|_| ProfileError::Io("That 7z archive has a truncated header.".into()))?;
+    if !bytes.starts_with(&SEVEN_ZIP_MAGIC) {
         return Err(ProfileError::Io(
             "That 7z archive has a truncated header.".into(),
         ));
@@ -316,22 +659,30 @@ fn validate_7z_start_header(bytes: &[u8]) -> Result<(), ProfileError> {
             MAX_7Z_NEXT_HEADER_BYTES / MIB
         )));
     }
-    let header_end = 32u64
+    let header_start = 32u64
         .checked_add(next_offset)
-        .and_then(|start| start.checked_add(next_size))
         .ok_or_else(|| ProfileError::Io("That 7z archive has an invalid header offset.".into()))?;
-    if header_end > bytes.len() as u64 {
+    let header_end = header_start
+        .checked_add(next_size)
+        .ok_or_else(|| ProfileError::Io("That 7z archive has an invalid header size.".into()))?;
+    if header_end > file_len {
         return Err(ProfileError::Io(
             "That 7z archive points past the end of the file.".into(),
         ));
     }
-    let header_start = 32usize
-        .checked_add(next_offset as usize)
-        .ok_or_else(|| ProfileError::Io("That 7z archive has an invalid header offset.".into()))?;
-    let header_end = header_start
-        .checked_add(next_size as usize)
-        .ok_or_else(|| ProfileError::Io("That 7z archive has an invalid header size.".into()))?;
-    preflight_encoded_7z_header(&bytes[header_start..header_end])?;
+    let next_len = usize::try_from(next_size)
+        .map_err(|_| ProfileError::Io("That 7z archive has an invalid header size.".into()))?;
+    reader
+        .seek(SeekFrom::Start(header_start))
+        .map_err(|err| ProfileError::Io(err.to_string()))?;
+    let mut header = vec![0u8; next_len];
+    reader
+        .read_exact(&mut header)
+        .map_err(|err| ProfileError::Io(err.to_string()))?;
+    preflight_encoded_7z_header(&header)?;
+    reader
+        .seek(SeekFrom::Start(0))
+        .map_err(|err| ProfileError::Io(err.to_string()))?;
     Ok(())
 }
 
@@ -1740,5 +2091,61 @@ mod tests {
         validate_imported_launch_options("+echo before;+password hunter2").unwrap();
         validate_exported_launch_options("-novid +password hunter2").unwrap();
         validate_exported_launch_options("+echo before;+rcon_password hunter2").unwrap();
+    }
+
+    #[test]
+    fn filtered_file_extraction_streams_zip_7z_and_rar_without_leaking_skipped_files() {
+        let dir = crate::test_temp_dir();
+        let limits = ArchiveLimits::new(100, 4 * 1024 * 1024 * 1024, 8 * 1024 * 1024 * 1024);
+
+        // ZIP: keep only `.vpk` entries and verify GiB limit formatting.
+        assert!(limits.entry_too_big("big.vpk").message().contains("4 GiB"));
+        assert!(limits.total_too_big().message().contains("8 GiB"));
+        let zip_bytes = zip_bytes(&[
+            ("readme.txt", b"ignore"),
+            ("nested/hero.vpk", b"VPK_DATA"),
+            ("nested/alt.vpk", b"ALT_DATA"),
+        ]);
+        let zip_path = dir.join("pack.zip");
+        std::fs::write(&zip_path, &zip_bytes).unwrap();
+        let zip_out = dir.join("zip-out");
+        std::fs::create_dir_all(&zip_out).unwrap();
+        let kept_zip = extract_archive_file_filtered(&zip_path, limits, false, &zip_out, &|rel| {
+            rel.to_ascii_lowercase().ends_with(".vpk")
+        })
+        .unwrap();
+        assert_eq!(kept_zip.len(), 2);
+        assert_eq!(kept_zip[0].0, "nested/hero.vpk");
+        assert_eq!(std::fs::read(&kept_zip[0].1).unwrap(), b"VPK_DATA");
+        assert_eq!(kept_zip[1].0, "nested/alt.vpk");
+        assert_eq!(std::fs::read(&kept_zip[1].1).unwrap(), b"ALT_DATA");
+
+        // 7z: filter down to a later file in the solid product fixture.
+        let seven_bytes = include_bytes!("../fixtures/hud-min.7z");
+        let seven_path = dir.join("pack.7z");
+        std::fs::write(&seven_path, seven_bytes).unwrap();
+        let seven_out = dir.join("seven-out");
+        std::fs::create_dir_all(&seven_out).unwrap();
+        let kept_seven =
+            extract_archive_file_filtered(&seven_path, limits, true, &seven_out, &|rel| {
+                rel.ends_with("info.vdf")
+            })
+            .unwrap();
+        assert_eq!(kept_seven.len(), 1);
+        assert!(kept_seven[0].0.ends_with("info.vdf"));
+        assert!(!std::fs::read(&kept_seven[0].1).unwrap().is_empty());
+
+        // RAR: filter down to one member via `extract_archive_file_filtered`.
+        let rar_bytes = include_bytes!("../fixtures/rar/rar5-normal.rar");
+        let rar_path = dir.join("pack.rar");
+        std::fs::write(&rar_path, rar_bytes).unwrap();
+        let rar_out = dir.join("rar-out");
+        std::fs::create_dir_all(&rar_out).unwrap();
+        let kept_rar =
+            extract_archive_file_filtered(&rar_path, limits, false, &rar_out, &|_| true).unwrap();
+        assert_eq!(kept_rar.len(), 1);
+        assert!(!std::fs::read(&kept_rar[0].1).unwrap().is_empty());
+
+        let _ = fs::remove_dir_all(dir);
     }
 }

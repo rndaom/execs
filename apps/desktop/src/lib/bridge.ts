@@ -1708,12 +1708,33 @@ export async function gameBananaDownloadVariants(
   id: number,
   section: GameBananaSection = "mod",
   fileUse: GameBananaFileUse = "pack",
+  game: GameId = "tf2",
 ): Promise<GameBananaDownloadVariant[]> {
   return call<GameBananaDownloadVariant[]>("gamebanana_download_variants", {
     id,
     section,
     forSounds: fileUse === "sound",
     forHud: fileUse === "hud",
+    game,
+  });
+}
+
+export type GameBananaInstallStage = "downloading" | "extracting" | "installing";
+
+export type GameBananaInstallProgress = {
+  section: GameBananaSection;
+  id: number;
+  fileId: number;
+  stage: GameBananaInstallStage;
+  downloadedBytes: number;
+  totalBytes: number | null;
+};
+
+export async function onGameBananaInstallProgress(
+  handler: (progress: GameBananaInstallProgress) => void,
+): Promise<UnlistenFn> {
+  return listen<GameBananaInstallProgress>("gamebanana-install-progress", (event) => {
+    handler(event.payload);
   });
 }
 
@@ -2054,6 +2075,70 @@ export type DeadlockLibrary = {
   liveAddonCount: number;
 };
 
+export type DeadlockPerfPreset = "stock" | "competitive" | "competitive_plus";
+
+export type DeadlockPerfOverrides = {
+  aspectRatio?: number;
+  skipUnchangedEntityCallbacks?: boolean;
+  clothSimulation?: boolean;
+  cacheHudLayers?: boolean;
+  ragdollDuration?: number;
+  healthBarTickAmount?: number;
+  shadowQuality?: number;
+  upscaling?: number;
+  antialiasing?: number;
+  renderScale?: number;
+  textureMipBias?: number;
+  ssaoQuality?: number;
+  fogQuality?: number;
+  postBloom?: boolean;
+  effectsBloom?: boolean;
+  areaLights?: boolean;
+  depthOfField?: boolean;
+  fpsMax?: number;
+  lowLatency?: number;
+  vsync?: boolean;
+  networkRate?: number;
+};
+
+export type DeadlockPerfConfig = {
+  preset: DeadlockPerfPreset;
+  overrides: DeadlockPerfOverrides;
+  extraConvars?: Record<string, string>;
+};
+
+export type DeadlockPerfStatus = {
+  videoFileFound: boolean;
+  machineConvarsFound: boolean;
+  deadVideoKeys: string[];
+  gameinfoConvarCount: number;
+  videoKeyCount: number;
+  archiveConvarCount: number;
+  hasBaselineBackup: boolean;
+  note?: string | null;
+};
+
+export type DeadlockImportedSetting = {
+  settingId: string;
+  label: string;
+  targetFile: string;
+  currentValue: string;
+  importedValue: string;
+};
+
+export type DeadlockConfigImportReview = {
+  fileName: string;
+  fileKind: string;
+  matchedSettings: DeadlockImportedSetting[];
+  overridesPatch: DeadlockPerfOverrides;
+  extraConvars: Record<string, string>;
+  pgiSectionWarnings: string[];
+  blockedConvars: string[];
+  ignoredKeys: string[];
+  skippedHardwareKeys: string[];
+  skippedLineCount: number;
+};
+
 export type DeadlockProfileDetail = {
   id: string;
   name: string;
@@ -2065,6 +2150,13 @@ export type DeadlockProfileDetail = {
   conflicts: DeadlockModConflict[];
   cfgFiles: DeadlockCfgFile[];
   clientVersion: string | null;
+  performance: DeadlockPerfConfig;
+  performanceStatus: DeadlockPerfStatus;
+};
+
+export type DeadlockVideoCleanupResult = {
+  removedKeys: string[];
+  detail: DeadlockProfileDetail;
 };
 
 export type DeadlockArchiveVpkEntry = {
@@ -2203,4 +2295,25 @@ export async function saveDeadlockCfgFile(path: string, text: string): Promise<D
 
 export async function deleteDeadlockCfgFile(path: string): Promise<DeadlockCfgFile[]> {
   return call<DeadlockCfgFile[]>("delete_deadlock_cfg_file", { path });
+}
+
+export async function setDeadlockPerfConfig(
+  config: DeadlockPerfConfig,
+): Promise<DeadlockProfileDetail> {
+  return call<DeadlockProfileDetail>("set_deadlock_perf_config", { config });
+}
+
+export async function cleanDeadlockVideoDeadKeys(): Promise<DeadlockVideoCleanupResult> {
+  return call<DeadlockVideoCleanupResult>("clean_deadlock_video_dead_keys");
+}
+
+export async function importDeadlockConfigDialog(): Promise<DeadlockConfigImportReview | null> {
+  return call<DeadlockConfigImportReview | null>("import_deadlock_config_dialog");
+}
+
+export async function applyDeadlockConfigImport(
+  overrides: DeadlockPerfOverrides,
+  extraConvars: Record<string, string>,
+): Promise<DeadlockProfileDetail> {
+  return call<DeadlockProfileDetail>("apply_deadlock_config_import", { overrides, extraConvars });
 }

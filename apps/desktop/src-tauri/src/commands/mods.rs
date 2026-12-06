@@ -190,8 +190,13 @@ pub async fn gamebanana_download_variants(
     section: Option<String>,
     for_sounds: Option<bool>,
     for_hud: Option<bool>,
+    game: Option<String>,
 ) -> Result<Vec<GameBananaDownloadVariant>, CommandError> {
     let section = GameBananaSection::parse(section.as_deref())?;
+    let game_id = match game.as_deref() {
+        Some("deadlock") => gamebanana::DEADLOCK_GAME_ID,
+        _ => gamebanana::TF2_GAME_ID,
+    };
     let file_use = if for_sounds.unwrap_or(false) {
         FileUse::Sound
     } else if for_hud.unwrap_or(false) {
@@ -199,5 +204,10 @@ pub async fn gamebanana_download_variants(
     } else {
         FileUse::Pack
     };
-    blocking(move || Ok(gamebanana::download_variants_in(section, id, file_use)?)).await
+    blocking(move || {
+        Ok(gamebanana::download_variants_for_game(
+            game_id, section, id, file_use,
+        )?)
+    })
+    .await
 }

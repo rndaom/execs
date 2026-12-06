@@ -11,15 +11,16 @@ import type {
 import type { CompletionCatalog, CompletionEntry } from "./files-completion";
 import type { LintBundleResult } from "./files-ui";
 
-export const DEADLOCK_TABS = ["mods", "files", "launch"] as const;
+export const DEADLOCK_TABS = ["performance", "mods", "files", "launch"] as const;
 export type DeadlockTab = (typeof DEADLOCK_TABS)[number];
 export type DeadlockModsTask = "browse" | "installed" | "setup";
 
 export const DEADLOCK_TAB_GROUPS: readonly (readonly DeadlockTab[])[] = [
-  ["mods", "files", "launch"],
+  ["performance", "mods", "files", "launch"],
 ];
 
 export const DEADLOCK_TAB_LABELS: Record<DeadlockTab, string> = {
+  performance: "Performance",
   mods: "Mods",
   files: "Files",
   launch: "Launch",

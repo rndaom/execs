@@ -6,6 +6,7 @@ import type {
   GameBananaSort,
   GameBananaTotal,
 } from "./bridge";
+import type { GameId } from "./game";
 import { compactCount } from "./hud-ui";
 import { formatModBytes } from "./mods-ui";
 
@@ -231,6 +232,7 @@ const FILE_DATE = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 export function gameBananaVariantFacts(
   variant: GameBananaDownloadVariant,
   dates: Intl.DateTimeFormat = FILE_DATE,
+  game: GameId = "tf2",
 ): string {
   const facts = [variant.sizeBytes === null ? "Size unknown" : formatModBytes(variant.sizeBytes)];
   // Absolute dates tell an old version from a current one; relative ones blur.
@@ -238,7 +240,8 @@ export function gameBananaVariantFacts(
     facts.push(`Added ${dates.format(new Date(variant.addedAt * 1000))}`);
   }
   if (variant.splitPart) facts.push("Part of a split download");
-  else if (gameBananaVariantOversized(variant)) facts.push("Over execs' 512 MB mod limit");
+  else if (gameBananaVariantOversized(variant, game))
+    facts.push(`Over execs' ${modLimitLabelForGame(game)} mod limit`);
   else if (!variant.supported) facts.push("Not supported for Mods");
   return facts.join(" · ");
 }
@@ -255,16 +258,35 @@ export function gameBananaSoundSlot(mod: GameBananaMod): "hit" | "kill" | null {
   return null;
 }
 
-/** Mods over this size install only by hand; matches the native `MAX_MOD_BYTES`. */
+/** Mods over this size install only by hand; matches native `MAX_MOD_BYTES` / `DEADLOCK_MAX_MOD_BYTES`. */
 export const MOD_MAX_BYTES = 512 * 1024 * 1024;
+export const DEADLOCK_MOD_MAX_BYTES = 4 * 1024 * 1024 * 1024;
 
-export function gameBananaVariantOversized(variant: GameBananaDownloadVariant): boolean {
-  return variant.sizeBytes !== null && variant.sizeBytes > MOD_MAX_BYTES;
+export function modMaxBytesForGame(game: GameId = "tf2"): number {
+  return game === "deadlock" ? DEADLOCK_MOD_MAX_BYTES : MOD_MAX_BYTES;
+}
+
+export function modLimitLabelForGame(game: GameId = "tf2"): string {
+  return game === "deadlock" ? "4 GB" : "512 MB";
+}
+
+export function gameBananaVariantOversized(
+  variant: GameBananaDownloadVariant,
+  game: GameId = "tf2",
+): boolean {
+  return variant.sizeBytes !== null && variant.sizeBytes > modMaxBytesForGame(game);
 }
 
 /** The manual route for a mod too large for execs to install. */
 export const OVERSIZED_MOD_ROUTE =
   "To use a larger file, close TF2, extract the mod into tf/custom yourself, then choose Update profile when execs asks.";
+
+export const DEADLOCK_OVERSIZED_MOD_ROUTE =
+  "To use a larger file, close Deadlock and place the extracted .vpk in game/citadel/addons yourself.";
+
+export function oversizedModRoute(game: GameId = "tf2"): string {
+  return game === "deadlock" ? DEADLOCK_OVERSIZED_MOD_ROUTE : OVERSIZED_MOD_ROUTE;
+}
 
 /**
  * The only installable file is chosen up front. Next to split parts, the one
