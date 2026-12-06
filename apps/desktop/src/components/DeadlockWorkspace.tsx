@@ -37,10 +37,14 @@ import type { ModInstallResult } from "../lib/mods-ui";
 import { WorkspaceShell } from "../SettingsLayout";
 import { DeadlockFilesPane } from "./deadlock/DeadlockFilesPane";
 import { DeadlockLaunchPane } from "./deadlock/DeadlockLaunchPane";
-import { DeadlockModsPane, type DeadlockStagedPrompt } from "./deadlock/DeadlockModsPane";
+import { DeadlockModsPane } from "./deadlock/DeadlockModsPane";
 import { DeadlockPerformancePane } from "./deadlock/DeadlockPerformancePane";
 import { DeadlockProfileMenu } from "./deadlock/DeadlockProfileMenu";
 import { DeadlockSoundsPane } from "./deadlock/DeadlockSoundsPane";
+import {
+  type DeadlockStagedPrompt,
+  DeadlockStagedVpkModal,
+} from "./deadlock/DeadlockStagedVpkModal";
 import { ReadyHeader } from "./ReadyPanel/ReadyHeader";
 import { Alert } from "./ui/Alert";
 import { OperationError } from "./ui/OperationError";
@@ -114,6 +118,7 @@ export function DeadlockWorkspace({
   const stagedResolverRef = useRef<
     ((outcome: "installed" | "cancelled" | { failed: string }) => void) | null
   >(null);
+  const stagedInFlightRef = useRef(false);
 
   useEffect(() => {
     setTab(initialTab);
@@ -305,7 +310,8 @@ export function DeadlockWorkspace({
 
   async function handleConfirmStaged(selectedPaths: string[]) {
     const prompt = stagedPrompt;
-    if (!prompt) return;
+    if (!prompt || stagedInFlightRef.current) return;
+    stagedInFlightRef.current = true;
     setLocalError(null);
     setLocalBusy(true);
     toast.startSave("deadlock:mod-install", "Installing selected mods…");
@@ -323,17 +329,20 @@ export function DeadlockWorkspace({
       stagedResolverRef.current?.({ failed: message });
       stagedResolverRef.current = null;
     } finally {
+      stagedInFlightRef.current = false;
       setLocalBusy(false);
     }
   }
 
   async function handleCancelStaged() {
     const prompt = stagedPrompt;
-    if (!prompt) return;
+    if (!prompt || stagedInFlightRef.current) return;
+    stagedInFlightRef.current = true;
     setStagedPrompt(null);
     try {
       await api.cancelDeadlockStagedMod(prompt.stagingId);
     } catch {}
+    stagedInFlightRef.current = false;
     stagedResolverRef.current?.("cancelled");
     stagedResolverRef.current = null;
   }
@@ -545,7 +554,7 @@ export function DeadlockWorkspace({
   async function handleSaveHitsounds(config: DeadlockHitsoundConfig): Promise<void> {
     const nextDetail = await runAction(() => api.setDeadlockHitsoundsConfig(config), {
       source: "deadlock:hitsounds-save",
-      success: "Hitsounds saved",
+      success: "Custom sounds saved",
     });
     if (nextDetail) {
       setDetail(nextDetail);
@@ -665,6 +674,8 @@ export function DeadlockWorkspace({
                 running={running}
                 busy={combinedBusy}
                 onSaveHitsounds={handleSaveHitsounds}
+                onInstallGameBanana={handleInstallGameBanana}
+                onInstallGameBananaMany={handleInstallGameBananaMany}
                 onOpenInstalledMods={() => {
                   setModsTask("installed");
                   openTab("mods");
@@ -683,9 +694,6 @@ export function DeadlockWorkspace({
                 running={running}
                 busy={combinedBusy}
                 initialTask={modsTask}
-                stagedPrompt={stagedPrompt}
-                onConfirmStaged={handleConfirmStaged}
-                onCancelStaged={handleCancelStaged}
                 onImportMod={handleImportMod}
                 onToggleMod={handleToggleMod}
                 onReorderMods={handleReorderMods}
@@ -727,6 +735,14 @@ export function DeadlockWorkspace({
           </div>
 
           {appSettingsOpen ? appSettingsContent : null}
+
+          <DeadlockStagedVpkModal
+            open={!appSettingsOpen}
+            prompt={stagedPrompt}
+            locked={running || combinedBusy}
+            onConfirm={handleConfirmStaged}
+            onCancel={handleCancelStaged}
+          />
         </WorkspaceShell>
       ) : appSettingsOpen && appSettingsContent ? (
         <div className="settings-scroll">

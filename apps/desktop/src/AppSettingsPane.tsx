@@ -335,7 +335,7 @@ export function AppSettingsPane({
           <div className="space-y-3">
             <p className="t-meta">
               {game === "deadlock"
-                ? "Built with the Deadlock modding community and GameBanana."
+                ? "Built with the Deadlock modding community, GameBanana, and comfig.app."
                 : "Built with the TF2 community: mastercomfig, hud-db, TF2HUD.Editor, casual-pre-loader and GameBanana. Previously built viewmodel packs used CompVMInstaller; previously installed Venom Crosshairs, TF2Hitsounds and comfig.app sounds remain credited."}
             </p>
             <p className="t-meta">

@@ -598,11 +598,7 @@ fn prune_unused_blobs(data_dir: &Path, index: &DeadlockIndex) {
             for m in manifest.mods {
                 keep_vpk.insert(m.blob_sha256);
             }
-            for slot in [
-                &manifest.hitsounds.body,
-                &manifest.hitsounds.headshot,
-                &manifest.hitsounds.kill,
-            ] {
+            for (_, slot) in manifest.hitsounds.all_slots() {
                 if let DeadlockHitsoundSource::Custom { sha256, .. } = &slot.source {
                     keep_audio.insert(sha256.clone());
                 }
@@ -3871,16 +3867,30 @@ mod tests {
         )
         .unwrap();
 
-        // Import a custom WAV audio clip for headshot.
-        let custom_samples = super::super::vsnd::synth_builtin_preset("glass-chime").unwrap();
-        let custom_wav = super::super::vsnd::encode_mono_44100_wav(&custom_samples);
-        let asset =
-            import_deadlock_hitsound_audio_in(&data_dir, "headshot.wav", &custom_wav).unwrap();
+        // Import custom WAV audio clips for body hit, headshot, and heavy melee.
+        let body_wav = super::super::vsnd::encode_mono_44100_wav(
+            &super::super::vsnd::test_sine_wave(1400.0, 70),
+        );
+        let body_asset =
+            import_deadlock_hitsound_audio_in(&data_dir, "body.wav", &body_wav).unwrap();
+
+        let head_wav = super::super::vsnd::encode_mono_44100_wav(
+            &super::super::vsnd::test_sine_wave(2200.0, 90),
+        );
+        let head_asset =
+            import_deadlock_hitsound_audio_in(&data_dir, "headshot.wav", &head_wav).unwrap();
+
+        let melee_wav = super::super::vsnd::encode_mono_44100_wav(
+            &super::super::vsnd::test_sine_wave(340.0, 140),
+        );
+        let melee_asset =
+            import_deadlock_hitsound_audio_in(&data_dir, "heavy-melee.wav", &melee_wav).unwrap();
 
         let config = DeadlockHitsoundConfig {
             body: DeadlockHitsoundSlot {
-                source: DeadlockHitsoundSource::Preset {
-                    id: "crisp-tick".into(),
+                source: DeadlockHitsoundSource::Custom {
+                    sha256: body_asset.sha256.clone(),
+                    name: body_asset.name.clone(),
                 },
                 trim_start_ms: 0,
                 trim_end_ms: None,
@@ -3889,15 +3899,25 @@ mod tests {
             },
             headshot: DeadlockHitsoundSlot {
                 source: DeadlockHitsoundSource::Custom {
-                    sha256: asset.sha256.clone(),
-                    name: asset.name.clone(),
+                    sha256: head_asset.sha256.clone(),
+                    name: head_asset.name.clone(),
                 },
                 trim_start_ms: 0,
-                trim_end_ms: Some(120),
+                trim_end_ms: Some(80),
                 gain_db: 0,
                 pitch_pct: 100,
             },
-            kill: DeadlockHitsoundSlot::default(),
+            heavy_melee: DeadlockHitsoundSlot {
+                source: DeadlockHitsoundSource::Custom {
+                    sha256: melee_asset.sha256.clone(),
+                    name: melee_asset.name.clone(),
+                },
+                trim_start_ms: 0,
+                trim_end_ms: Some(120),
+                gain_db: -2,
+                pitch_pct: 95,
+            },
+            ..DeadlockHitsoundConfig::default()
         };
 
         // Refuses while Deadlock is running.
@@ -3911,7 +3931,7 @@ mod tests {
         )
         .is_err());
 
-        // Saves, compiles VPK, places execs Hitsounds in slot 1 alongside the existing mod.
+        // Saves, compiles VPK, places execs Custom Sounds in slot 1 alongside the existing mod.
         let detail = set_deadlock_hitsounds_config_in(
             &data_dir,
             &root,
@@ -3943,9 +3963,18 @@ mod tests {
         assert!(archive
             .files
             .contains_key("sounds/hit_indicators/damage_send_crit_06.vsnd_c"));
+        assert!(archive
+            .files
+            .contains_key("sounds/hit_indicators/melee_impact_heavy_01.vsnd_c"));
+        assert!(archive
+            .files
+            .contains_key("sounds/hit_indicators/melee_impact_heavy_npc_04.vsnd_c"));
         assert!(!archive
             .files
             .contains_key("sounds/hit_indicators/damage_send_lethal_01.vsnd_c"));
+        assert!(!archive
+            .files
+            .contains_key("sounds/player/melee/shared/melee_parry_success.vsnd_c"));
 
         // Switching to a blank profile removes pak01, switching back restores it.
         let lib2 =

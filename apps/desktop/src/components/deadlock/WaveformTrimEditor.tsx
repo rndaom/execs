@@ -177,7 +177,7 @@ export function WaveformTrimEditor({
 
       <div
         ref={trackRef}
-        className="waveform-track relative h-20 w-full select-none overflow-hidden rounded-[6px] border border-edge bg-canvas"
+        className="waveform-track relative h-20 w-full select-none overflow-hidden rounded-[6px] border border-edge bg-bg"
       >
         <svg
           viewBox="0 0 100 100"
@@ -186,20 +186,20 @@ export function WaveformTrimEditor({
           aria-hidden="true"
         >
           {mutedPath ? <path d={mutedPath} className="fill-edge-strong opacity-45" /> : null}
-          {activePath ? <path d={activePath} className="fill-accent" /> : null}
+          {activePath ? <path d={activePath} className="fill-brand" /> : null}
         </svg>
 
         {startPct > 0 ? (
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 left-0 bg-canvas/70"
+            className="pointer-events-none absolute inset-y-0 left-0 bg-bg/70"
             style={{ width: `${startPct}%` }}
           />
         ) : null}
         {endPct < 100 ? (
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 right-0 bg-canvas/70"
+            className="pointer-events-none absolute inset-y-0 right-0 bg-bg/70"
             style={{ width: `${100 - endPct}%` }}
           />
         ) : null}

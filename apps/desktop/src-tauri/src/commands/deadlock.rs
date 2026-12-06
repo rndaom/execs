@@ -799,7 +799,7 @@ pub async fn pick_deadlock_hitsound_dialog(
     let picked = tauri::async_runtime::spawn_blocking(move || {
         app.dialog()
             .file()
-            .set_title("Choose Deadlock hitsound audio")
+            .set_title("Choose Deadlock audio file")
             .add_filter("Audio files", &["wav", "mp3", "ogg", "oga"])
             .blocking_pick_file()
     })
@@ -861,6 +861,33 @@ pub async fn render_deadlock_hitsound_preview(
 }
 
 #[tauri::command]
+pub async fn preview_comfig_sound(hash: String) -> Result<tauri::ipc::Response, CommandError> {
+    let bytes = blocking(move || {
+        let wav = crate::hitsound_fetch::fetch_comfig_wav(&hash)?;
+        Ok(execs_core::preview_wav(&wav))
+    })
+    .await?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[tauri::command]
+pub async fn import_deadlock_comfig_sound(
+    hash: String,
+    name: String,
+) -> Result<DeadlockHitsoundAssetInfo, CommandError> {
+    blocking(move || {
+        let wav = crate::hitsound_fetch::fetch_comfig_wav(&hash)?;
+        let label = if name.trim().is_empty() {
+            "comfig-sound.wav"
+        } else {
+            name.as_str()
+        };
+        execs_core::import_deadlock_hitsound_audio(label, &wav).map_err(map_deadlock_err)
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn set_deadlock_hitsounds_config(
     gate: tauri::State<'_, WriteGate>,
     config: DeadlockHitsoundConfig,
@@ -873,6 +900,6 @@ pub async fn set_deadlock_hitsounds_config(
             .map_err(map_deadlock_err)
     })
     .await?;
-    execs_core::activity_log::record("done", "Saved Deadlock hitsounds");
+    execs_core::activity_log::record("done", "Saved Deadlock custom sounds");
     Ok(detail)
 }

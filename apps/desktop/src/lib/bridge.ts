@@ -2142,7 +2142,6 @@ export type DeadlockConfigImportReview = {
 
 export type DeadlockHitsoundSource =
   | { kind: "stock" }
-  | { kind: "preset"; id: string }
   | { kind: "custom"; sha256: string; name: string };
 
 export type DeadlockHitsoundSlot = {
@@ -2157,6 +2156,10 @@ export type DeadlockHitsoundConfig = {
   body: DeadlockHitsoundSlot;
   headshot: DeadlockHitsoundSlot;
   kill: DeadlockHitsoundSlot;
+  death: DeadlockHitsoundSlot;
+  heavyMelee: DeadlockHitsoundSlot;
+  parry: DeadlockHitsoundSlot;
+  soulOrb: DeadlockHitsoundSlot;
 };
 
 export type DeadlockHitsoundWaveform = {
@@ -2361,6 +2364,17 @@ export async function importDeadlockHitsoundBytes(
   bytes: number[],
 ): Promise<DeadlockHitsoundAssetInfo> {
   return call<DeadlockHitsoundAssetInfo>("import_deadlock_hitsound_bytes", { fileName, bytes });
+}
+
+export async function previewComfigSound(hash: string): Promise<ArrayBuffer> {
+  return call<ArrayBuffer>("preview_comfig_sound", { hash });
+}
+
+export async function importDeadlockComfigSound(
+  hash: string,
+  name: string,
+): Promise<DeadlockHitsoundAssetInfo> {
+  return call<DeadlockHitsoundAssetInfo>("import_deadlock_comfig_sound", { hash, name });
 }
 
 export async function inspectDeadlockHitsoundSource(

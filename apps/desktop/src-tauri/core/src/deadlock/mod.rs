@@ -63,7 +63,7 @@ pub use vpk_meta::{
     compute_mod_conflicts, inspect_vpk_bytes, inspect_vpk_file, parse_mods_txt_titles,
     DeadlockModConflict, DeadlockVpkInfo,
 };
-pub use vsnd::{BuiltinHitsoundPreset, DeadlockHitsoundSlotKind, BUILTIN_PRESETS};
+pub use vsnd::DeadlockHitsoundSlotKind;
 
 /// Base storage folder for Deadlock (`<data dir>/deadlock`).
 pub fn deadlock_data_dir(data_dir: &Path) -> PathBuf {

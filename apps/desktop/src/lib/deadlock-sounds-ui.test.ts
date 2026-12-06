@@ -3,7 +3,9 @@ import {
   buildPreviewHitsoundWav,
   buildPreviewHitsoundWaveform,
   clampTrimRange,
+  cloneHitsoundConfig,
   customHitsoundCount,
+  DEADLOCK_HITSOUND_SLOTS,
   deadlockHitsoundsSummary,
   emptyHitsoundConfig,
   formatDb,
@@ -12,23 +14,41 @@ import {
 } from "./deadlock-sounds-ui";
 
 describe("deadlock-sounds-ui", () => {
-  it("compares configs and formats summary cleanly", () => {
+  it("covers all 7 shared Deadlock cues and formats summaries cleanly", () => {
+    expect(DEADLOCK_HITSOUND_SLOTS.map((slot) => slot.kind)).toEqual([
+      "body",
+      "headshot",
+      "kill",
+      "death",
+      "heavyMelee",
+      "parry",
+      "soulOrb",
+    ]);
+
     const stock = emptyHitsoundConfig();
     expect(customHitsoundCount(stock)).toBe(0);
-    expect(deadlockHitsoundsSummary(stock)).toBe("Stock Deadlock sounds");
+    expect(deadlockHitsoundsSummary(stock)).toContain("Browse GameBanana sound mods");
 
     const edited = {
-      ...stock,
-      body: {
-        source: { kind: "preset" as const, id: "crisp-tick" },
+      ...cloneHitsoundConfig(stock),
+      heavyMelee: {
+        source: { kind: "custom" as const, sha256: "a".repeat(64), name: "heavy.wav" },
         trimStartMs: 0,
         gainDb: 3,
         pitchPct: 110,
       },
+      parry: {
+        source: { kind: "custom" as const, sha256: "b".repeat(64), name: "parry.wav" },
+        trimStartMs: 10,
+        trimEndMs: 140,
+        gainDb: -2,
+        pitchPct: 95,
+      },
     };
     expect(hitsoundConfigsEqual(stock, edited)).toBe(false);
-    expect(customHitsoundCount(edited)).toBe(1);
-    expect(deadlockHitsoundsSummary(edited, "pak01_dir.vpk")).toBe("1 custom slot · pak01_dir.vpk");
+    expect(hitsoundConfigsEqual(edited, cloneHitsoundConfig(edited))).toBe(true);
+    expect(customHitsoundCount(edited)).toBe(2);
+    expect(deadlockHitsoundsSummary(edited, "pak01_dir.vpk")).toBe("2 custom cues · pak01_dir.vpk");
     expect(formatDb(6)).toBe("+6 dB");
     expect(formatDb(-3)).toBe("-3 dB");
     expect(formatMs(140)).toBe("140 ms");
@@ -42,10 +62,10 @@ describe("deadlock-sounds-ui", () => {
   });
 
   it("builds deterministic preview waveform and playable RIFF WAV", () => {
-    const wave = buildPreviewHitsoundWaveform("preset:crisp-tick");
+    const wave = buildPreviewHitsoundWaveform("custom:sample");
     expect(wave.peaks.length).toBe(120);
     const wav = buildPreviewHitsoundWav({
-      source: { kind: "preset", id: "crisp-tick" },
+      source: { kind: "custom", sha256: "a".repeat(64), name: "sample.wav" },
       trimStartMs: 0,
       gainDb: 0,
       pitchPct: 100,
@@ -53,5 +73,13 @@ describe("deadlock-sounds-ui", () => {
     expect(wav.byteLength).toBeGreaterThan(44);
     const header = new TextDecoder().decode(new Uint8Array(wav, 0, 4));
     expect(header).toBe("RIFF");
+    expect(
+      buildPreviewHitsoundWav({
+        source: { kind: "stock" },
+        trimStartMs: 0,
+        gainDb: 0,
+        pitchPct: 100,
+      }).byteLength,
+    ).toBe(0);
   });
 });
