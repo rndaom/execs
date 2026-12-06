@@ -173,9 +173,9 @@ pub fn decode_audio_to_mono_44100(bytes: &[u8], file_name: &str) -> Result<Vec<f
 
     let wav_bytes = if bytes.starts_with(b"RIFF") {
         bytes.to_vec()
-    } else if ext == "mp3" || (ext != "wav" && looks_like_mp3(bytes)) {
+    } else if looks_like_mp3(bytes) || ext == "mp3" {
         decode_to_wav(bytes, "mp3").map_err(ProfileError::Io)?
-    } else if ext == "ogg" || ext == "oga" || (ext != "wav" && looks_like_ogg(bytes)) {
+    } else if looks_like_ogg(bytes) || ext == "ogg" || ext == "oga" {
         decode_to_wav(bytes, "ogg").map_err(ProfileError::Io)?
     } else {
         bytes.to_vec()

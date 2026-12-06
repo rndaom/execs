@@ -118,6 +118,7 @@ export function DeadlockWorkspace({
   const stagedResolverRef = useRef<
     ((outcome: "installed" | "cancelled" | { failed: string }) => void) | null
   >(null);
+  const stagedInFlightRef = useRef(false);
 
   useEffect(() => {
     setTab(initialTab);
@@ -309,7 +310,8 @@ export function DeadlockWorkspace({
 
   async function handleConfirmStaged(selectedPaths: string[]) {
     const prompt = stagedPrompt;
-    if (!prompt) return;
+    if (!prompt || stagedInFlightRef.current) return;
+    stagedInFlightRef.current = true;
     setLocalError(null);
     setLocalBusy(true);
     toast.startSave("deadlock:mod-install", "Installing selected mods…");
@@ -327,17 +329,20 @@ export function DeadlockWorkspace({
       stagedResolverRef.current?.({ failed: message });
       stagedResolverRef.current = null;
     } finally {
+      stagedInFlightRef.current = false;
       setLocalBusy(false);
     }
   }
 
   async function handleCancelStaged() {
     const prompt = stagedPrompt;
-    if (!prompt) return;
+    if (!prompt || stagedInFlightRef.current) return;
+    stagedInFlightRef.current = true;
     setStagedPrompt(null);
     try {
       await api.cancelDeadlockStagedMod(prompt.stagingId);
     } catch {}
+    stagedInFlightRef.current = false;
     stagedResolverRef.current?.("cancelled");
     stagedResolverRef.current = null;
   }

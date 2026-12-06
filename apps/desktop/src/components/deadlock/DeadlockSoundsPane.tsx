@@ -250,13 +250,16 @@ export function DeadlockSoundsPane({
     void api
       .inspectDeadlockHitsoundSource(currentSlot.source)
       .then((wave) => {
-        if (!cancelled && wave) {
+        if (!mountedRef.current) return;
+        if (wave) {
           setWaveforms((prev) => ({ ...prev, [currentSourceKey]: wave }));
+        } else {
+          fetchedWaveformsRef.current.delete(currentSourceKey);
         }
       })
       .catch((err) => {
         fetchedWaveformsRef.current.delete(currentSourceKey);
-        if (!cancelled) {
+        if (!cancelled && mountedRef.current) {
           setLocalError(invokeErrorMessage(err) || "Could not load waveform.");
         }
       });
@@ -522,7 +525,8 @@ export function DeadlockSoundsPane({
     }
   }
 
-  const locked = running || busy;
+  const busyOrImporting = busy || importing || importingComfigHash !== null;
+  const locked = running || busyOrImporting;
 
   return (
     <div data-testid="deadlock-sounds-pane" className="min-w-0 text-left">
@@ -547,7 +551,7 @@ export function DeadlockSoundsPane({
               <button
                 type="button"
                 data-testid="deadlock-sounds-reset-all"
-                disabled={busy}
+                disabled={busyOrImporting}
                 onClick={() => {
                   stopPlayback();
                   setDraft(emptyHitsoundConfig());
@@ -683,7 +687,7 @@ export function DeadlockSoundsPane({
                   <button
                     type="button"
                     data-testid="deadlock-sounds-use-stock"
-                    disabled={busy}
+                    disabled={busyOrImporting}
                     onClick={() => {
                       stopPlayback();
                       updateSlot(slotKind, emptyHitsoundSlot());
@@ -1003,7 +1007,7 @@ export function DeadlockSoundsPane({
               <button
                 type="button"
                 data-testid="deadlock-sounds-discard"
-                disabled={busy}
+                disabled={busyOrImporting}
                 onClick={() => {
                   stopPlayback();
                   setDraft(cloneHitsoundConfig(detail.hitsounds));
