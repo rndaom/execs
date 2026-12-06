@@ -15,6 +15,10 @@ import {
   type DeadlockCfgFile,
   type DeadlockConfigImportReview,
   type DeadlockGameInfoCheck,
+  type DeadlockHitsoundAssetInfo,
+  type DeadlockHitsoundConfig,
+  type DeadlockHitsoundSlot,
+  type DeadlockHitsoundSource,
   type DeadlockInstall,
   type DeadlockLibrary,
   type DeadlockModConflict,
@@ -49,6 +53,14 @@ import {
 } from "./bridge";
 import { PREVIEW_COMFIG_STATE } from "./comfig-ui";
 import { previewCrosshairRecord } from "./crosshair-ui";
+import {
+  buildPreviewHitsoundWav,
+  buildPreviewHitsoundWaveform,
+  cloneHitsoundConfig,
+  customHitsoundCount,
+  emptyHitsoundConfig,
+  hitsoundSourceKey,
+} from "./deadlock-sounds-ui";
 import { validateDeadlockCfgPath } from "./deadlock-ui";
 import { isNewCfgPath } from "./files-create";
 import { editorPathFits, editorTextBytes } from "./files-limits";
@@ -310,6 +322,7 @@ export function createPreviewApi(state: PreviewState): Api {
     mods: DeadlockModView[];
     cfgFiles: DeadlockCfgFile[];
     performance: DeadlockPerfConfig;
+    hitsounds: DeadlockHitsoundConfig;
     deadVideoKeys: string[];
   }[] = [
     {
@@ -442,6 +455,7 @@ export function createPreviewApi(state: PreviewState): Api {
         preset: "competitive_plus",
         overrides: {},
       },
+      hitsounds: emptyHitsoundConfig(),
       deadVideoKeys: [
         "setting.mem_level",
         "setting.r_citadel_motion_blur",
@@ -474,6 +488,7 @@ export function createPreviewApi(state: PreviewState): Api {
         preset: "stock",
         overrides: {},
       },
+      hitsounds: emptyHitsoundConfig(),
       deadVideoKeys: [],
     },
   ];
@@ -599,6 +614,7 @@ export function createPreviewApi(state: PreviewState): Api {
         ...(perf.extraConvars ? { extraConvars: { ...perf.extraConvars } } : {}),
       },
       performanceStatus,
+      hitsounds: cloneHitsoundConfig(profile.hitsounds),
     };
   }
 
@@ -949,6 +965,7 @@ export function createPreviewApi(state: PreviewState): Api {
                 overrides: { ...active.performance.overrides },
               }
             : { preset: "stock", overrides: {} },
+          hitsounds: active ? cloneHitsoundConfig(active.hitsounds) : emptyHitsoundConfig(),
           deadVideoKeys: active ? [...active.deadVideoKeys] : [],
         },
       ];
@@ -976,6 +993,7 @@ export function createPreviewApi(state: PreviewState): Api {
           mods: [],
           cfgFiles: [],
           performance: { preset: "stock", overrides: {} },
+          hitsounds: emptyHitsoundConfig(),
           deadVideoKeys: [],
         },
       ];
@@ -1157,6 +1175,9 @@ export function createPreviewApi(state: PreviewState): Api {
       refuseIfDeadlockRunningInPreview();
       const { install, profile } = requireActiveDeadlockProfile();
       profile.mods = profile.mods.filter((m) => m.id !== modId);
+      if (modId === "execs-deadlock-hitsounds") {
+        profile.hitsounds = emptyHitsoundConfig();
+      }
       profile.addonsEnabled = profile.mods.some((m) => m.enabled);
       return recomputeDeadlockProfile(profile, install.clientVersion);
     },
@@ -1301,6 +1322,70 @@ export function createPreviewApi(state: PreviewState): Api {
         },
         ...(Object.keys(nextExtra).length > 0 ? { extraConvars: nextExtra } : {}),
       };
+      profile.updatedAt = Date.now();
+      return recomputeDeadlockProfile(profile, deadlockConfirmed?.clientVersion);
+    },
+    async pickDeadlockHitsoundDialog(): Promise<DeadlockHitsoundAssetInfo | null> {
+      const name = "custom-ding.wav";
+      const sha256 = "a".repeat(64);
+      return {
+        sha256,
+        name,
+        waveform: buildPreviewHitsoundWaveform(`custom:${sha256}`),
+      };
+    },
+    async importDeadlockHitsoundBytes(
+      fileName: string,
+      _bytes: number[],
+    ): Promise<DeadlockHitsoundAssetInfo> {
+      const sha256 = "b".repeat(64);
+      return {
+        sha256,
+        name: fileName,
+        waveform: buildPreviewHitsoundWaveform(`custom:${fileName}`),
+      };
+    },
+    async inspectDeadlockHitsoundSource(source: DeadlockHitsoundSource) {
+      if (source.kind === "stock") return null;
+      return buildPreviewHitsoundWaveform(hitsoundSourceKey(source));
+    },
+    async renderDeadlockHitsoundPreview(slot: DeadlockHitsoundSlot) {
+      return buildPreviewHitsoundWav(slot);
+    },
+    async setDeadlockHitsoundsConfig(config: DeadlockHitsoundConfig) {
+      refuseIfDeadlockRunningInPreview();
+      const { profile } = requireActiveDeadlockProfile();
+      profile.hitsounds = cloneHitsoundConfig(config);
+      const customSlots = customHitsoundCount(config);
+      const modId = "execs-deadlock-hitsounds";
+      const existingIdx = profile.mods.findIndex((m) => m.id === modId);
+      if (customSlots > 0) {
+        const record: DeadlockModView = {
+          id: modId,
+          name: "execs Hitsounds",
+          author: "execs",
+          version: null,
+          builtForClient: null,
+          source: { kind: "hitsoundPack" },
+          enabled: existingIdx >= 0 ? profile.mods[existingIdx].enabled : true,
+          blobSha256: "e".repeat(64),
+          bytes: customSlots * 28_000,
+          filesCount: customSlots * 6 + 1,
+          originalName: "execs-hitsounds.vpk",
+          installedAt: Math.floor(Date.now() / 1000),
+          slot: 1,
+          pakName: "pak01_dir.vpk",
+          clientMismatch: false,
+          conflictCount: 0,
+        };
+        if (existingIdx >= 0) {
+          profile.mods[existingIdx] = record;
+        } else {
+          profile.mods = [record, ...profile.mods];
+        }
+      } else if (existingIdx >= 0) {
+        profile.mods = profile.mods.filter((m) => m.id !== modId);
+      }
       profile.updatedAt = Date.now();
       return recomputeDeadlockProfile(profile, deadlockConfirmed?.clientVersion);
     },

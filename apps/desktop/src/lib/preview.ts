@@ -58,6 +58,7 @@ export const PREVIEW_STATES = [
   "deadlock-one",
   "deadlock-ready",
   "deadlock-performance",
+  "deadlock-sounds",
   "deadlock-mods",
   "deadlock-browse",
   "deadlock-launch",
@@ -142,6 +143,7 @@ export function previewGame(state: PreviewState): GameId {
     case "deadlock-one":
     case "deadlock-ready":
     case "deadlock-performance":
+    case "deadlock-sounds":
     case "deadlock-mods":
     case "deadlock-browse":
     case "deadlock-launch":
@@ -160,6 +162,7 @@ export function previewDeadlockInstalls(state: PreviewState): DeadlockInstall[] 
     state === "deadlock-one" ||
     state === "deadlock-ready" ||
     state === "deadlock-performance" ||
+    state === "deadlock-sounds" ||
     state === "deadlock-mods" ||
     state === "deadlock-browse" ||
     state === "deadlock-launch" ||
@@ -176,6 +179,7 @@ export function previewDeadlockInstalls(state: PreviewState): DeadlockInstall[] 
 export function previewDeadlockConfirmed(state: PreviewState): DeadlockInstall | null {
   return state === "deadlock-ready" ||
     state === "deadlock-performance" ||
+    state === "deadlock-sounds" ||
     state === "deadlock-mods" ||
     state === "deadlock-browse" ||
     state === "deadlock-launch" ||
@@ -188,6 +192,8 @@ export function previewDeadlockConfirmed(state: PreviewState): DeadlockInstall |
 
 export function previewDeadlockTab(state: PreviewState): DeadlockTab {
   switch (state) {
+    case "deadlock-sounds":
+      return "sounds";
     case "deadlock-mods":
     case "deadlock-browse":
     case "deadlock-gameinfo-mismatch":

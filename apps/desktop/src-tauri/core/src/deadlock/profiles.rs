@@ -40,6 +40,13 @@ use super::gameinfo::{
     strip_execs_perf_markers, verify_custom_gameinfo_pgi, GameInfoCheck, GameInfoMode,
     MAX_GAMEINFO_BYTES, PGI_MISMATCH_PREFIX,
 };
+use super::hitsounds::{
+    build_hitsound_pack_bytes_in, import_hitsound_audio_in, inspect_hitsound_source_in,
+    render_hitsound_preview_wav_in, validate_hitsound_config, DeadlockHitsoundAssetInfo,
+    DeadlockHitsoundConfig, DeadlockHitsoundSlot, DeadlockHitsoundSource, DeadlockHitsoundWaveform,
+    EXECS_DEADLOCK_HITSOUNDS_FILE_NAME, EXECS_DEADLOCK_HITSOUNDS_MOD_ID,
+    EXECS_DEADLOCK_HITSOUNDS_TITLE,
+};
 use super::perf::{
     apply_perf_user_files, clean_video_dead_keys_in, inspect_deadlock_config_import,
     inspect_perf_status, merge_perf_import, resolve_perf_targets, validate_perf_config,
@@ -88,6 +95,7 @@ pub enum DeadlockModSource {
         author: Option<String>,
         version: Option<String>,
     },
+    HitsoundPack,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -275,6 +283,7 @@ pub struct DeadlockProfileDetail {
     pub client_version: Option<String>,
     pub performance: DeadlockPerfConfig,
     pub performance_status: DeadlockPerfStatus,
+    pub hitsounds: DeadlockHitsoundConfig,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -336,6 +345,8 @@ struct DeadlockManifest {
     cfg_files: Vec<String>,
     #[serde(default)]
     performance: DeadlockPerfConfig,
+    #[serde(default)]
+    hitsounds: DeadlockHitsoundConfig,
 }
 
 fn now_millis() -> i64 {
@@ -1108,6 +1119,7 @@ pub fn load_deadlock_profile_detail_with_steam_in(
         client_version,
         performance: manifest.performance,
         performance_status,
+        hitsounds: manifest.hitsounds,
     })
 }
 
@@ -1231,6 +1243,7 @@ pub fn capture_deadlock_profile_in(
         mods,
         cfg_files: cfg_paths,
         performance: DeadlockPerfConfig::default(),
+        hitsounds: DeadlockHitsoundConfig::default(),
     };
     save_manifest(data_dir, &manifest)?;
 
@@ -1290,6 +1303,7 @@ where
         mods: Vec::new(),
         cfg_files: Vec::new(),
         performance: DeadlockPerfConfig::default(),
+        hitsounds: DeadlockHitsoundConfig::default(),
     };
     save_manifest(data_dir, &manifest)?;
 
@@ -2343,6 +2357,9 @@ where
     if manifest.mods.len() == before {
         return Err(ProfileError::Io("Deadlock mod not found.".into()));
     }
+    if mod_id == EXECS_DEADLOCK_HITSOUNDS_MOD_ID {
+        manifest.hitsounds = DeadlockHitsoundConfig::default();
+    }
     save_manifest(data_dir, &manifest)?;
     touch_profile_updated(data_dir, profile_id)?;
 
@@ -2811,6 +2828,146 @@ where
         removed_keys,
         detail,
     })
+}
+
+pub fn import_deadlock_hitsound_audio(
+    file_name: &str,
+    bytes: &[u8],
+) -> Result<DeadlockHitsoundAssetInfo, ProfileError> {
+    let data_dir = try_default_deadlock_data_dir()?;
+    import_deadlock_hitsound_audio_in(&data_dir, file_name, bytes)
+}
+
+pub fn import_deadlock_hitsound_audio_in(
+    data_dir: &Path,
+    file_name: &str,
+    bytes: &[u8],
+) -> Result<DeadlockHitsoundAssetInfo, ProfileError> {
+    ensure_store_dirs(data_dir)?;
+    import_hitsound_audio_in(data_dir, file_name, bytes)
+}
+
+pub fn inspect_deadlock_hitsound_source(
+    source: &DeadlockHitsoundSource,
+) -> Result<Option<DeadlockHitsoundWaveform>, ProfileError> {
+    let data_dir = try_default_deadlock_data_dir()?;
+    inspect_deadlock_hitsound_source_in(&data_dir, source)
+}
+
+pub fn inspect_deadlock_hitsound_source_in(
+    data_dir: &Path,
+    source: &DeadlockHitsoundSource,
+) -> Result<Option<DeadlockHitsoundWaveform>, ProfileError> {
+    ensure_store_dirs(data_dir)?;
+    inspect_hitsound_source_in(data_dir, source)
+}
+
+pub fn render_deadlock_hitsound_preview_wav(
+    slot: &DeadlockHitsoundSlot,
+) -> Result<Option<Vec<u8>>, ProfileError> {
+    let data_dir = try_default_deadlock_data_dir()?;
+    render_deadlock_hitsound_preview_wav_in(&data_dir, slot)
+}
+
+pub fn render_deadlock_hitsound_preview_wav_in(
+    data_dir: &Path,
+    slot: &DeadlockHitsoundSlot,
+) -> Result<Option<Vec<u8>>, ProfileError> {
+    ensure_store_dirs(data_dir)?;
+    render_hitsound_preview_wav_in(data_dir, slot)
+}
+
+pub fn set_deadlock_hitsounds_config(
+    root: &Path,
+    profile_id: &str,
+    config: DeadlockHitsoundConfig,
+) -> Result<DeadlockProfileDetail, ProfileError> {
+    let data_dir = try_default_deadlock_data_dir()?;
+    set_deadlock_hitsounds_config_in(
+        &data_dir,
+        root,
+        profile_id,
+        config,
+        &discover_steam_roots(),
+        live_process_names(),
+    )
+}
+
+pub fn set_deadlock_hitsounds_config_in<I, S>(
+    data_dir: &Path,
+    root: &Path,
+    profile_id: &str,
+    config: DeadlockHitsoundConfig,
+    steam_roots: &[PathBuf],
+    process_names: I,
+) -> Result<DeadlockProfileDetail, ProfileError>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let root = normalize_root(root)?;
+    refuse_if_game_running_among(GameId::Deadlock, process_names)
+        .map_err(|err| ProfileError::Io(err.message().to_string()))?;
+    validate_hitsound_config(&config)?;
+
+    let mut manifest = load_manifest(data_dir, profile_id)?;
+    let existing_idx = manifest
+        .mods
+        .iter()
+        .position(|m| m.id == EXECS_DEADLOCK_HITSOUNDS_MOD_ID);
+    let was_enabled = existing_idx
+        .map(|idx| manifest.mods[idx].enabled)
+        .unwrap_or(true);
+
+    if let Some(vpk_bytes) = build_hitsound_pack_bytes_in(data_dir, &config)? {
+        if existing_idx.is_none() && manifest.mods.len() >= MAX_ADDON_SLOTS {
+            return Err(ProfileError::Io(format!(
+                "Deadlock supports at most {MAX_ADDON_SLOTS} addon slots per profile."
+            )));
+        }
+        let info = inspect_vpk_bytes(&vpk_bytes)?;
+        let sha = store_blob_and_index(data_dir, &vpk_bytes, &info.entry_paths)?;
+        let record = DeadlockModRecord {
+            id: EXECS_DEADLOCK_HITSOUNDS_MOD_ID.to_string(),
+            name: EXECS_DEADLOCK_HITSOUNDS_TITLE.to_string(),
+            author: Some("execs".to_string()),
+            version: None,
+            built_for_client: None,
+            source: DeadlockModSource::HitsoundPack,
+            enabled: was_enabled,
+            blob_sha256: sha,
+            bytes: vpk_bytes.len() as u64,
+            files_count: info.entry_count,
+            original_name: EXECS_DEADLOCK_HITSOUNDS_FILE_NAME.to_string(),
+            installed_at: now_millis() / 1000,
+        };
+        if let Some(idx) = existing_idx {
+            manifest.mods[idx] = record;
+        } else {
+            manifest.mods.insert(0, record);
+        }
+    } else if let Some(idx) = existing_idx {
+        manifest.mods.remove(idx);
+    }
+
+    manifest.hitsounds = config;
+    save_manifest(data_dir, &manifest)?;
+    touch_profile_updated(data_dir, profile_id)?;
+
+    let index = load_index(data_dir)?;
+    if index.active_profile_id.as_deref() == Some(profile_id) {
+        project_live_deadlock_with(
+            data_dir,
+            &root,
+            Some(&manifest),
+            &manifest,
+            steam_roots,
+            Vec::<String>::new(),
+        )?;
+    }
+    prune_unused_blobs(data_dir, &index);
+
+    load_deadlock_profile_detail_with_steam_in(data_dir, &root, profile_id, steam_roots)
 }
 
 pub fn inspect_deadlock_config_import_for_profile(
@@ -3636,6 +3793,156 @@ mod tests {
         let recaptured_detail =
             load_deadlock_profile_detail_in(&data_dir, &root, &recaptured_id).unwrap();
         assert_eq!(recaptured_detail.mods.len(), 2);
+
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn hitsound_pack_compiles_coexists_with_mods_switches_reverts_and_blocks_while_running() {
+        let dir = crate::test_temp_dir();
+        let root = dir.join("Deadlock");
+        let citadel = root.join("game/citadel");
+        fs::create_dir_all(citadel.join("addons")).unwrap();
+        fs::create_dir_all(citadel.join("cfg")).unwrap();
+        fs::write(
+            citadel.join("steam.inf"),
+            "appID=1422450\nClientVersion=6910\n",
+        )
+        .unwrap();
+        let stock_gi = concat!(
+            "\"GameInfo\"\n{\n",
+            "\tPGIVersion\t\"HITSOUND_PGI\"\n",
+            "\tFileSystem\n\t{\n\t\tSearchPaths\n\t\t{\n",
+            "\t\t\tGame\t\t\t\tcitadel\n",
+            "\t\t\tGame\t\t\t\tcore\n",
+            "\t\t}\n\t}\n",
+            "\tConVars\n\t{\n\t}\n",
+            "}\n",
+        );
+        fs::write(citadel.join("gameinfo.gi"), stock_gi).unwrap();
+
+        let data_dir = dir.join("data");
+        let lib = capture_deadlock_profile_in(&data_dir, &root, &[], "Main").unwrap();
+        let main_id = lib.active_profile_id.unwrap();
+
+        // Install a regular addon first so coexistence and slot ordering are verified.
+        let mut other_files = BTreeMap::new();
+        other_files.insert("materials/hud/test.vmat_c".to_string(), b"mat".to_vec());
+        let other_vpk = crate::vpk::write_vpk_v2(&other_files);
+        install_deadlock_mod_bytes_in(
+            &data_dir,
+            &root,
+            &main_id,
+            "other.vpk",
+            &other_vpk,
+            DeadlockModSource::Local {
+                file_name: "other.vpk".into(),
+            },
+            Vec::<String>::new(),
+        )
+        .unwrap();
+
+        // Import a custom WAV audio clip for headshot.
+        let custom_samples = super::super::vsnd::synth_builtin_preset("glass-chime").unwrap();
+        let custom_wav = super::super::vsnd::encode_mono_44100_wav(&custom_samples);
+        let asset =
+            import_deadlock_hitsound_audio_in(&data_dir, "headshot.wav", &custom_wav).unwrap();
+
+        let config = DeadlockHitsoundConfig {
+            body: DeadlockHitsoundSlot {
+                source: DeadlockHitsoundSource::Preset {
+                    id: "crisp-tick".into(),
+                },
+                trim_start_ms: 0,
+                trim_end_ms: None,
+                gain_db: 2,
+                pitch_pct: 105,
+            },
+            headshot: DeadlockHitsoundSlot {
+                source: DeadlockHitsoundSource::Custom {
+                    sha256: asset.sha256.clone(),
+                    name: asset.name.clone(),
+                },
+                trim_start_ms: 0,
+                trim_end_ms: Some(120),
+                gain_db: 0,
+                pitch_pct: 100,
+            },
+            kill: DeadlockHitsoundSlot::default(),
+        };
+
+        // Refuses while Deadlock is running.
+        assert!(set_deadlock_hitsounds_config_in(
+            &data_dir,
+            &root,
+            &main_id,
+            config.clone(),
+            &[],
+            vec!["deadlock.exe"],
+        )
+        .is_err());
+
+        // Saves, compiles VPK, places execs Hitsounds in slot 1 alongside the existing mod.
+        let detail = set_deadlock_hitsounds_config_in(
+            &data_dir,
+            &root,
+            &main_id,
+            config.clone(),
+            &[],
+            Vec::<String>::new(),
+        )
+        .unwrap();
+        assert_eq!(detail.hitsounds, config);
+        assert_eq!(detail.mods.len(), 2);
+        assert_eq!(detail.mods[0].id, EXECS_DEADLOCK_HITSOUNDS_MOD_ID);
+        assert_eq!(detail.mods[0].source, DeadlockModSource::HitsoundPack);
+        assert_eq!(detail.mods[0].slot, Some(1));
+        assert_eq!(detail.mods[1].slot, Some(2));
+        assert!(has_addons_search_path(
+            &fs::read_to_string(citadel.join("gameinfo.gi")).unwrap()
+        ));
+
+        let pak1 = fs::read(citadel.join("addons/pak01_dir.vpk")).unwrap();
+        let archive = crate::vpk::read_vpk_dir_bytes(&pak1).unwrap();
+        let body_vsnd = archive
+            .files
+            .get("sounds/hit_indicators/damage_send_default_01.vsnd_c")
+            .expect("body vsnd_c in pak01");
+        let summary = super::super::vsnd::parse_vsnd_v5_summary(body_vsnd).unwrap();
+        assert_eq!(summary.format, "PCM16");
+        assert_eq!(summary.sample_rate, 44_100);
+        assert!(archive
+            .files
+            .contains_key("sounds/hit_indicators/damage_send_crit_06.vsnd_c"));
+        assert!(!archive
+            .files
+            .contains_key("sounds/hit_indicators/damage_send_lethal_01.vsnd_c"));
+
+        // Switching to a blank profile removes pak01, switching back restores it.
+        let lib2 =
+            create_deadlock_profile_in(&data_dir, &root, "Clean", true, Vec::<String>::new())
+                .unwrap();
+        let clean_id = lib2.active_profile_id.unwrap();
+        assert_ne!(clean_id, main_id);
+        assert!(!citadel.join("addons/pak01_dir.vpk").exists());
+
+        switch_deadlock_profile_in(&data_dir, &root, &main_id, Vec::<String>::new()).unwrap();
+        assert!(citadel.join("addons/pak01_dir.vpk").exists());
+        assert!(citadel.join("addons/pak02_dir.vpk").exists());
+
+        // Reverting all slots to Stock removes the managed hitsound pack while keeping other mods.
+        let reverted = set_deadlock_hitsounds_config_in(
+            &data_dir,
+            &root,
+            &main_id,
+            DeadlockHitsoundConfig::default(),
+            &[],
+            Vec::<String>::new(),
+        )
+        .unwrap();
+        assert_eq!(reverted.mods.len(), 1);
+        assert_eq!(reverted.mods[0].slot, Some(1));
+        assert!(!citadel.join("addons/pak02_dir.vpk").exists());
 
         fs::remove_dir_all(dir).unwrap();
     }

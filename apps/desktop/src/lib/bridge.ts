@@ -2018,7 +2018,8 @@ export type DeadlockModSource =
       pageUrl: string;
       author?: string | null;
       version?: string | null;
-    };
+    }
+  | { kind: "hitsoundPack" };
 
 export type DeadlockModView = {
   id: string;
@@ -2139,6 +2140,38 @@ export type DeadlockConfigImportReview = {
   skippedLineCount: number;
 };
 
+export type DeadlockHitsoundSource =
+  | { kind: "stock" }
+  | { kind: "preset"; id: string }
+  | { kind: "custom"; sha256: string; name: string };
+
+export type DeadlockHitsoundSlot = {
+  source: DeadlockHitsoundSource;
+  trimStartMs: number;
+  trimEndMs?: number | null;
+  gainDb: number;
+  pitchPct: number;
+};
+
+export type DeadlockHitsoundConfig = {
+  body: DeadlockHitsoundSlot;
+  headshot: DeadlockHitsoundSlot;
+  kill: DeadlockHitsoundSlot;
+};
+
+export type DeadlockHitsoundWaveform = {
+  durationMs: number;
+  suggestedTrimStartMs: number;
+  suggestedTrimEndMs: number;
+  peaks: number[];
+};
+
+export type DeadlockHitsoundAssetInfo = {
+  sha256: string;
+  name: string;
+  waveform: DeadlockHitsoundWaveform;
+};
+
 export type DeadlockProfileDetail = {
   id: string;
   name: string;
@@ -2152,6 +2185,7 @@ export type DeadlockProfileDetail = {
   clientVersion: string | null;
   performance: DeadlockPerfConfig;
   performanceStatus: DeadlockPerfStatus;
+  hitsounds: DeadlockHitsoundConfig;
 };
 
 export type DeadlockVideoCleanupResult = {
@@ -2316,4 +2350,33 @@ export async function applyDeadlockConfigImport(
   extraConvars: Record<string, string>,
 ): Promise<DeadlockProfileDetail> {
   return call<DeadlockProfileDetail>("apply_deadlock_config_import", { overrides, extraConvars });
+}
+
+export async function pickDeadlockHitsoundDialog(): Promise<DeadlockHitsoundAssetInfo | null> {
+  return call<DeadlockHitsoundAssetInfo | null>("pick_deadlock_hitsound_dialog");
+}
+
+export async function importDeadlockHitsoundBytes(
+  fileName: string,
+  bytes: number[],
+): Promise<DeadlockHitsoundAssetInfo> {
+  return call<DeadlockHitsoundAssetInfo>("import_deadlock_hitsound_bytes", { fileName, bytes });
+}
+
+export async function inspectDeadlockHitsoundSource(
+  source: DeadlockHitsoundSource,
+): Promise<DeadlockHitsoundWaveform | null> {
+  return call<DeadlockHitsoundWaveform | null>("inspect_deadlock_hitsound_source", { source });
+}
+
+export async function renderDeadlockHitsoundPreview(
+  slot: DeadlockHitsoundSlot,
+): Promise<ArrayBuffer> {
+  return call<ArrayBuffer>("render_deadlock_hitsound_preview", { slot });
+}
+
+export async function setDeadlockHitsoundsConfig(
+  config: DeadlockHitsoundConfig,
+): Promise<DeadlockProfileDetail> {
+  return call<DeadlockProfileDetail>("set_deadlock_hitsounds_config", { config });
 }
