@@ -853,6 +853,7 @@ pub fn run() {
             commands::viewmodel::viewmodel_build_available,
             commands::viewmodel::viewmodel_preview_image,
             commands::hitsound::hitsound_bytes,
+            commands::hitsound::inspect_tf2_hitsound_waveform,
             commands::hitsound::comfig_hitsound_index,
             commands::hitsound::list_stock_hitsounds,
             commands::hitsound::get_hitsound_sources,

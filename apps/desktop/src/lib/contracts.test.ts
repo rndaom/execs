@@ -62,7 +62,15 @@ const VIEWMODEL = shape<ViewmodelRecord>(
   { id: true, source: true, preload: true, options: true },
 );
 const HITSOUND_ENTRY = shape<HitsoundEntry>(
-  { name: true, source: true, token: true, hash: true, boost: true },
+  {
+    name: true,
+    source: true,
+    token: true,
+    hash: true,
+    boost: true,
+    trimStartMs: true,
+    trimEndMs: true,
+  },
   { name: true, source: true },
 );
 const HITSOUND = shape<HitsoundRecord>({ sourceChanged: true, hit: true, kill: true }, {});

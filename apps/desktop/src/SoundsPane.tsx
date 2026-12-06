@@ -14,12 +14,14 @@ import {
 } from "@phosphor-icons/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CopySettings, type CopySettingsSource } from "./components/CopySettings";
+import { Tf2PitchTester } from "./components/Tf2PitchTester";
 import { ClassTabs } from "./components/ui/ClassTabs";
 import { Disclosure } from "./components/ui/Disclosure";
 import { PaneHeader } from "./components/ui/PaneHeader";
 import { Segmented } from "./components/ui/Segmented";
 import { Loading, Spinner } from "./components/ui/Spinner";
 import { Switch } from "./components/ui/Switch";
+import { WaveformTrimEditor } from "./components/ui/WaveformTrimEditor";
 import { useAppStatus } from "./hooks/useAppStatus";
 import { useAutosave } from "./hooks/useAutosave";
 import { draftRecordKey, useSeededDraft } from "./hooks/useSeededDraft";
@@ -35,6 +37,7 @@ import {
   openExternal,
   type PickedHitsound,
   type ProfileFile,
+  type Tf2HitsoundWaveform,
 } from "./lib/bridge";
 import {
   clampGameplay,
@@ -60,6 +63,8 @@ import {
   serializeSoundsDraft,
   slotChange,
   soundsToCvars,
+  trimEndOf,
+  trimStartOf,
 } from "./lib/hitsound-ui";
 import { copySettingsBlocked } from "./lib/settings-ui";
 import {
@@ -347,7 +352,12 @@ export function SoundsPane({
   }
 
   function assign(kind: HitsoundKind, entry: SoundLibraryEntry) {
-    patchSlot(kind, { choice: entry.choiceFor(kind), enabled: true });
+    patchSlot(kind, {
+      choice: entry.choiceFor(kind),
+      enabled: true,
+      trimStartMs: 0,
+      trimEndMs: undefined,
+    });
   }
 
   function toggle(kind: HitsoundKind, choice: SoundChoice) {
@@ -503,11 +513,13 @@ export function SoundsPane({
             {(["hit", "kill"] as const).map((kind) => (
               <SoundSlot
                 key={kind}
+                api={api}
                 kind={kind}
                 slot={draft[kind]}
                 locked={locked}
                 canAudition={canAudition}
                 playing={player.playing}
+                recordIdentity={JSON.stringify([profileId, record?.[kind] ?? null])}
                 onPlay={(choice) => toggle(kind, choice)}
                 onChange={(update) => patchSlot(kind, update)}
                 onBrowse={() => {
@@ -570,6 +582,20 @@ export function SoundsPane({
                       }
                     />
                   ) : null}
+                  <Tf2PitchTester
+                    api={api}
+                    kind={kind}
+                    pick={pickForChoice(kind, draft[kind].choice)}
+                    pitchMin={draft[kind].pitchMin}
+                    pitchMax={draft[kind].pitchMax}
+                    volumePercent={draft[kind].volume}
+                    previewLevel={previewAudible / 100}
+                    boostDb={draft[kind].choice.kind === "stock" ? 0 : draft[kind].boost}
+                    trimStartMs={draft[kind].trimStartMs ?? 0}
+                    trimEndMs={draft[kind].trimEndMs}
+                    applyTrimSlice={draft[kind].choice.kind !== "installed"}
+                    repeatDelaySeconds={kind === "hit" ? draft.repeatDelay : undefined}
+                  />
                 </fieldset>
               ))}
             </div>
@@ -592,6 +618,8 @@ export function SoundsPane({
                       patchSlot(kind, {
                         choice: { kind: "installed", entry },
                         boost: boostOf(entry),
+                        trimStartMs: trimStartOf(entry),
+                        trimEndMs: trimEndOf(entry),
                       })
                     }
                   >
@@ -1091,28 +1119,56 @@ function SoundPagination({
 }
 
 function SoundSlot({
+  api,
   kind,
   slot,
   locked,
   canAudition,
   playing,
+  recordIdentity,
   onPlay,
   onChange,
   onBrowse,
 }: {
+  api: Api;
   kind: HitsoundKind;
   slot: SlotDraft;
   locked: boolean;
   canAudition: boolean;
   playing: string | null;
+  recordIdentity: string;
   onPlay: (choice: SoundChoice) => void;
   onChange: (update: Partial<SlotDraft>) => void;
   onBrowse: () => void;
 }) {
   const title = SLOT_TITLES[kind];
-  const key = soundKey(pickForChoice(kind, slot.choice));
+  const pick = pickForChoice(kind, slot.choice);
+  const key = soundKey(pick);
   const isPlaying = playing === key;
   const retiredBoost = slot.choice.kind === "installed" && slot.choice.entry.source === "community";
+  const canTrim = slot.choice.kind !== "stock" && !retiredBoost;
+  const [waveform, setWaveform] = useState<Tf2HitsoundWaveform | null>(null);
+
+  useEffect(() => {
+    void recordIdentity;
+    if (!canTrim || typeof api.inspectTf2HitsoundWaveform !== "function") {
+      setWaveform(null);
+      return;
+    }
+    let cancelled = false;
+    const parsedPick = JSON.parse(key) as ReturnType<typeof pickForChoice>;
+    api
+      .inspectTf2HitsoundWaveform(parsedPick)
+      .then((next) => {
+        if (!cancelled) setWaveform(next);
+      })
+      .catch(() => {
+        if (!cancelled) setWaveform(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [api, canTrim, key, recordIdentity]);
   return (
     <section data-testid={`sounds-${kind}`} className="min-w-0">
       <div className="flex items-center justify-between gap-4">
@@ -1194,6 +1250,19 @@ function SoundSlot({
           onChange={(id) => onChange({ boost: Number(id) as BoostDb })}
         />
       </div>
+      {canTrim ? (
+        <div className="mt-3 border-t border-edge pt-3">
+          <WaveformTrimEditor
+            waveform={waveform}
+            trimStartMs={slot.trimStartMs ?? 0}
+            trimEndMs={slot.trimEndMs}
+            disabled={locked}
+            compact
+            testIdPrefix={`sounds-${kind}-waveform`}
+            onChange={({ trimStartMs, trimEndMs }) => onChange({ trimStartMs, trimEndMs })}
+          />
+        </div>
+      ) : null}
     </section>
   );
 }

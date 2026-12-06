@@ -2,7 +2,8 @@
 
 use execs_core::hitsound::HITSOUND_MAX_BYTES;
 use execs_core::{
-    HitsoundChange, HitsoundEntry, HitsoundKind, HitsoundSource, ProfileDetail, WavInfo,
+    HitsoundChange, HitsoundEntry, HitsoundKind, HitsoundSource, ProfileDetail,
+    Tf2HitsoundWaveform, WavInfo,
 };
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
@@ -112,6 +113,25 @@ pub async fn hitsound_bytes(pick: HitsoundPick) -> Result<tauri::ipc::Response, 
     })
     .await?;
     Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// Waveform peak overview and `-36 dB` auto-trim bounds for a TF2 hit/kill sound.
+/// Installed sounds inspect their original untrimmed source when available so
+/// trimming remains non-destructive.
+#[tauri::command]
+pub async fn inspect_tf2_hitsound_waveform(
+    pick: HitsoundPick,
+) -> Result<Tf2HitsoundWaveform, CommandError> {
+    with_profile(move |root, profile_id| {
+        let bytes = match &pick {
+            HitsoundPick::Installed { slot } => installed_source(&profile_id, *slot)
+                .map(|(_, raw)| raw)
+                .or_else(|_| pick_bytes(&root, &profile_id, &pick))?,
+            _ => pick_bytes(&root, &profile_id, &pick)?,
+        };
+        Ok(execs_core::inspect_hitsound_waveform(&bytes)?)
+    })
+    .await
 }
 
 /// comfig.app's hits library (pinned index, cached), for the browsable list.
@@ -428,6 +448,12 @@ pub enum HitsoundSlotChange {
         /// 0, 6 or 12 dB applied to the file itself.
         #[serde(default)]
         boost: u8,
+        /// Optional start trim point in milliseconds.
+        #[serde(default)]
+        trim_start_ms: u32,
+        /// Optional end trim point in milliseconds.
+        #[serde(default)]
+        trim_end_ms: Option<u32>,
     },
 }
 
@@ -439,7 +465,12 @@ fn resolve_change(
     Ok(match change {
         HitsoundSlotChange::Keep => HitsoundChange::Keep,
         HitsoundSlotChange::Clear => HitsoundChange::Clear,
-        HitsoundSlotChange::Install { pick, boost } => {
+        HitsoundSlotChange::Install {
+            pick,
+            boost,
+            trim_start_ms,
+            trim_end_ms,
+        } => {
             let boost = execs_core::clamp_boost_db(boost);
             let (entry, raw) =
                 match &pick {
@@ -456,8 +487,8 @@ fn resolve_change(
                         entry.token = Some(token.clone());
                         (entry, pick_bytes(root, profile_id, &pick)?)
                     }
-                    // Re-install what is already there at a different boost: the
-                    // installed bytes are already boosted, so go back to the source.
+                    // Re-install what is already there at a different boost or trim:
+                    // the installed bytes are already processed, so go back to the source.
                     HitsoundPick::Installed { slot } => installed_source(profile_id, *slot)?,
                     HitsoundPick::Stock { .. } => return Err(CommandError::unknown(
                         "Stock sounds are chosen with the effect setting, not installed as files.",
@@ -465,7 +496,10 @@ fn resolve_change(
                 };
             let mut entry = entry;
             entry.boost = boost;
-            let (wav, _) = execs_core::prepare_hitsound_wav_boosted(&raw, boost)?;
+            entry.trim_start_ms = trim_start_ms;
+            entry.trim_end_ms = trim_end_ms;
+            let (wav, _) =
+                execs_core::prepare_hitsound_wav_shaped(&raw, boost, trim_start_ms, trim_end_ms)?;
             HitsoundChange::Install { entry, wav }
         }
     })
@@ -486,9 +520,9 @@ fn installed_source(
     .ok_or_else(|| CommandError::unknown("Nothing is installed in that slot."))?;
     require_boostable_source(entry.source)?;
     // The installed bytes are the source whenever nothing was baked into them
-    // yet; only an already-boosted user file has to go back to its stash.
+    // yet; an already-boosted or trimmed user file has to go back to its stash.
     let installed = || {
-        if entry.boost == 0 {
+        if entry.boost == 0 && entry.trim_start_ms == 0 && entry.trim_end_ms.is_none() {
             execs_core::stored_hitsound(&execs_core::profiles_dir(), profile_id, slot)
         } else {
             None
@@ -627,7 +661,12 @@ mod tests {
                 resolve_change(
                     root,
                     "unused",
-                    HitsoundSlotChange::Install { pick, boost: 0 },
+                    HitsoundSlotChange::Install {
+                        pick,
+                        boost: 0,
+                        trim_start_ms: 0,
+                        trim_end_ms: None,
+                    },
                 )
                 .unwrap_err()
                 .code,

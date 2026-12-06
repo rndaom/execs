@@ -1353,6 +1353,10 @@ export type HitsoundEntry = {
   hash?: string | null;
   /** Gain baked into the file: 0, 6 or 12 dB. */
   boost?: number;
+  /** Optional start of the active slice in milliseconds when trimmed. */
+  trimStartMs?: number;
+  /** Optional end of the active slice in milliseconds when trimmed. */
+  trimEndMs?: number | null;
 };
 
 /** What the profile's sound pack holds; a missing slot plays the engine's own sound. */
@@ -1373,7 +1377,20 @@ export type HitsoundPick =
 export type HitsoundSlotChange =
   | { change: "keep" }
   | { change: "clear" }
-  | { change: "install"; pick: HitsoundPick; boost: number };
+  | {
+      change: "install";
+      pick: HitsoundPick;
+      boost: number;
+      trimStartMs?: number;
+      trimEndMs?: number | null;
+    };
+
+export type Tf2HitsoundWaveform = {
+  durationMs: number;
+  peaks: number[];
+  suggestedTrimStartMs: number;
+  suggestedTrimEndMs: number;
+};
 
 export type WavInfo = {
   formatTag: number;
@@ -1395,6 +1412,10 @@ export type PickedHitsound = {
 /** Raw WAV bytes for auditioning one pick in an audio element. */
 export async function hitsoundBytes(pick: HitsoundPick): Promise<ArrayBuffer> {
   return call<ArrayBuffer>("hitsound_bytes", { pick });
+}
+
+export async function inspectTf2HitsoundWaveform(pick: HitsoundPick): Promise<Tf2HitsoundWaveform> {
+  return call<Tf2HitsoundWaveform>("inspect_tf2_hitsound_waveform", { pick });
 }
 
 /** Stems of the stock hit/kill sounds found in the user's own sound VPK. */
