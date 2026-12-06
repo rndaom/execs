@@ -235,6 +235,7 @@ const PREVIEW_DEADLOCK_SOUND_RECORDS: GameBananaMod[] = [
     updatedAt: 1_761_100_000,
     modifiedAt: 1_761_100_000,
     thumb: null,
+    audioPreviewUrl: "https://files.gamebanana.com/preview/sounds/heavy_melee_overhaul.mp3",
     url: "https://gamebanana.com/sounds/910001",
     mature: false,
   },
@@ -254,6 +255,7 @@ const PREVIEW_DEADLOCK_SOUND_RECORDS: GameBananaMod[] = [
     updatedAt: 1_761_050_000,
     modifiedAt: 1_761_050_000,
     thumb: null,
+    audioPreviewUrl: "https://files.gamebanana.com/preview/sounds/seven_storm_cloud_ult.mp3",
     url: "https://gamebanana.com/sounds/910002",
     mature: false,
   },
@@ -273,6 +275,7 @@ const PREVIEW_DEADLOCK_SOUND_RECORDS: GameBananaMod[] = [
     updatedAt: 1_760_950_000,
     modifiedAt: 1_760_950_000,
     thumb: null,
+    audioPreviewUrl: "https://files.gamebanana.com/preview/sounds/crisp_parry_bell.ogg",
     url: "https://gamebanana.com/sounds/910003",
     mature: false,
   },
@@ -292,6 +295,7 @@ const PREVIEW_DEADLOCK_SOUND_RECORDS: GameBananaMod[] = [
     updatedAt: 1_760_700_000,
     modifiedAt: 1_760_700_000,
     thumb: null,
+    audioPreviewUrl: "https://files.gamebanana.com/preview/sounds/arcade_killsound_pack.mp3",
     url: "https://gamebanana.com/sounds/910004",
     mature: false,
   },
@@ -2621,6 +2625,14 @@ export function createPreviewApi(state: PreviewState): Api {
       return section === "sound"
         ? PREVIEW_GAMEBANANA_SOUND_CATEGORIES
         : PREVIEW_GAMEBANANA_CATEGORIES;
+    },
+    async gameBananaPreviewAudio(url: string): Promise<ArrayBuffer> {
+      return buildPreviewHitsoundWav({
+        source: { kind: "custom", sha256: url.slice(-64).padStart(64, "a"), name: "preview" },
+        trimStartMs: 0,
+        gainDb: 0,
+        pitchPct: 100,
+      });
     },
     async gameBananaDownloadVariants(
       id: number,
