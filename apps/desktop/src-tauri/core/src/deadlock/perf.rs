@@ -22,6 +22,7 @@ use super::kv::{
     set_block_values, KvSpan,
 };
 use super::live_cfg_dir;
+use super::profiles::DeadlockArchiveVpkEntry;
 
 const MAX_USER_CFG_BYTES: usize = 2 * 1024 * 1024;
 const MAX_EXTRA_CONVARS: usize = 128;
@@ -181,6 +182,8 @@ pub const KNOWN_DEAD_VIDEO_KEYS: &[&str] = &[
     "setting.lb_csm_override_staticgeo_cascades_value",
 ];
 
+pub const HEALTH_BAR_TICKS_OFF: u32 = 1_000_000;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DeadlockPerfPreset {
@@ -188,6 +191,44 @@ pub enum DeadlockPerfPreset {
     Stock,
     Competitive,
     CompetitivePlus,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeadlockParticlePruning {
+    #[default]
+    Off,
+    Standard,
+    ReducedTracers,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeadlockPerfModsConfig {
+    #[serde(default)]
+    pub sound_update_cap: bool,
+    #[serde(default)]
+    pub particle_pruning: DeadlockParticlePruning,
+    #[serde(default)]
+    pub brighter_lighting: bool,
+    #[serde(default)]
+    pub low_detail_map: bool,
+}
+
+impl DeadlockPerfModsConfig {
+    pub fn is_all_off(&self) -> bool {
+        !self.sound_update_cap
+            && self.particle_pruning == DeadlockParticlePruning::Off
+            && !self.brighter_lighting
+            && !self.low_detail_map
+    }
+
+    pub fn enabled_count(&self) -> usize {
+        usize::from(self.sound_update_cap)
+            + usize::from(self.particle_pruning != DeadlockParticlePruning::Off)
+            + usize::from(self.brighter_lighting)
+            + usize::from(self.low_detail_map)
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -202,13 +243,23 @@ pub struct DeadlockPerfOverrides {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_hud_layers: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color_correction: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ragdoll_duration: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub health_bar_tick_amount: Option<u16>,
+    pub health_bar_tick_amount: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shadow_quality: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upscaling: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dlss_settings_mode: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dlss_preset: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fsr_rcas_sharpness: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fsr2_sharpness: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub antialiasing: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -228,6 +279,10 @@ pub struct DeadlockPerfOverrides {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub depth_of_field: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub light_sensitivity_mode: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fullscreen_gamma: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fps_max: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub low_latency: Option<u8>,
@@ -244,6 +299,8 @@ pub struct DeadlockPerfConfig {
     pub preset: DeadlockPerfPreset,
     #[serde(default)]
     pub overrides: DeadlockPerfOverrides,
+    #[serde(default, skip_serializing_if = "DeadlockPerfModsConfig::is_all_off")]
+    pub mods: DeadlockPerfModsConfig,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub extra_convars: BTreeMap<String, String>,
 }
@@ -285,6 +342,10 @@ pub struct DeadlockConfigImportReview {
     pub ignored_keys: Vec<String>,
     pub skipped_hardware_keys: Vec<String>,
     pub skipped_line_count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pack_staging_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pack_vpks: Vec<DeadlockArchiveVpkEntry>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -347,13 +408,25 @@ fn format_aspect_ratio(value: f32) -> String {
     s.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
-fn format_render_scale(pct: u8) -> String {
+fn format_percent_unit(pct: u8) -> String {
     if pct == 100 {
         return "1".to_string();
+    }
+    if pct == 0 {
+        return "0".to_string();
     }
     let scale = f64::from(pct) / 100.0;
     let s = format!("{scale:.2}");
     s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+fn format_render_scale(pct: u8) -> String {
+    format_percent_unit(pct)
+}
+
+fn format_gamma(value: f32) -> String {
+    let rounded = (value * 100.0).round() / 100.0;
+    format!("{rounded:.6}")
 }
 
 fn bool_str(value: bool) -> String {
@@ -389,9 +462,9 @@ pub fn validate_perf_config(config: &DeadlockPerfConfig) -> Result<(), ProfileEr
         }
     }
     if let Some(amt) = o.health_bar_tick_amount {
-        if !(50..=2000).contains(&amt) {
+        if amt != HEALTH_BAR_TICKS_OFF && !(50..=2000).contains(&amt) {
             return Err(ProfileError::Io(
-                "Health bar tick spacing must be between 50 and 2000 HP.".into(),
+                "Health bar tick spacing must be 50–2000 HP or Off (1000000).".into(),
             ));
         }
     }
@@ -403,6 +476,37 @@ pub fn validate_perf_config(config: &DeadlockPerfConfig) -> Result<(), ProfileEr
     if let Some(v) = o.upscaling {
         if v > 5 {
             return Err(ProfileError::Io("Upscaling mode must be 0–5.".into()));
+        }
+    }
+    if let Some(v) = o.dlss_settings_mode {
+        if v > 4 {
+            return Err(ProfileError::Io("DLSS quality mode must be 0–4.".into()));
+        }
+    }
+    if let Some(v) = o.dlss_preset {
+        if v > 15 {
+            return Err(ProfileError::Io("DLSS preset must be 0–15.".into()));
+        }
+    }
+    if let Some(v) = o.fsr_rcas_sharpness {
+        if v > 100 {
+            return Err(ProfileError::Io(
+                "FSR sharpness must be between 0% and 100%.".into(),
+            ));
+        }
+    }
+    if let Some(v) = o.fsr2_sharpness {
+        if v > 100 {
+            return Err(ProfileError::Io(
+                "FSR 2 sharpness must be between 0% and 100%.".into(),
+            ));
+        }
+    }
+    if let Some(gamma) = o.fullscreen_gamma {
+        if !gamma.is_finite() || !(1.59..=2.61).contains(&gamma) {
+            return Err(ProfileError::Io(
+                "Fullscreen gamma must be between 1.6 and 2.6.".into(),
+            ));
         }
     }
     if let Some(v) = o.antialiasing {
@@ -552,6 +656,13 @@ pub fn resolve_perf_targets(
             gi.remove("panorama_min_comp_layer_cache_cost");
         }
     }
+    if let Some(cc) = o.color_correction {
+        if !cc {
+            gi.insert("mat_colorcorrection".to_string(), "false".to_string());
+        } else {
+            gi.remove("mat_colorcorrection");
+        }
+    }
     if let Some(duration) = o.ragdoll_duration {
         if duration == 5 {
             gi.remove("citadel_death_ragdoll_duration");
@@ -579,6 +690,24 @@ pub fn resolve_perf_targets(
     if let Some(v) = o.upscaling {
         video.insert("setting.r_citadel_upscaling".into(), v.to_string());
     }
+    if let Some(v) = o.dlss_settings_mode {
+        video.insert("setting.r_citadel_dlss_settings_mode".into(), v.to_string());
+    }
+    if let Some(v) = o.dlss_preset {
+        video.insert("setting.r_dlss_preset".into(), v.to_string());
+    }
+    if let Some(v) = o.fsr_rcas_sharpness {
+        video.insert(
+            "setting.r_citadel_fsr_rcas_sharpness".into(),
+            format_percent_unit(v),
+        );
+    }
+    if let Some(v) = o.fsr2_sharpness {
+        video.insert(
+            "setting.r_citadel_fsr2_sharpness".into(),
+            format_percent_unit(v),
+        );
+    }
     if let Some(v) = o.antialiasing {
         video.insert("setting.r_citadel_antialiasing".into(), v.to_string());
     }
@@ -605,6 +734,12 @@ pub fn resolve_perf_targets(
     }
     if let Some(v) = o.depth_of_field {
         video.insert("setting.r_depth_of_field".into(), bool_str(v));
+    }
+    if let Some(v) = o.light_sensitivity_mode {
+        video.insert("setting.r_light_sensitivity_mode".into(), bool_str(v));
+    }
+    if let Some(v) = o.fullscreen_gamma {
+        video.insert("setting.r_fullscreen_gamma".into(), format_gamma(v));
     }
     if let Some(v) = o.low_latency {
         video.insert("setting.r_low_latency".into(), v.to_string());
@@ -1259,6 +1394,19 @@ fn apply_known_convar_import(
                 return true;
             }
         }
+        "mat_colorcorrection" => {
+            if let Some(b) = parse_kv_bool(val) {
+                patch.color_correction = Some(b);
+                push_match(
+                    matched,
+                    "colorCorrection",
+                    "Color correction",
+                    "true",
+                    bool_str(b),
+                );
+                return true;
+            }
+        }
         "citadel_death_ragdoll_duration" => {
             if let Some(d) = parse_kv_u8_clamped(val, 0, 10) {
                 patch.ragdoll_duration = Some(d);
@@ -1273,16 +1421,32 @@ fn apply_known_convar_import(
             }
         }
         "citadel_unit_status_breakpoint_line_small_amt" => {
-            if let Some(amt) = parse_kv_u16_clamped(val, 50, 2000) {
-                patch.health_bar_tick_amount = Some(amt);
-                push_match(
-                    matched,
-                    "healthBarTickAmount",
-                    "Health bar tick spacing",
-                    "250",
-                    format!("{amt} HP"),
-                );
-                return true;
+            if let Ok(raw_num) = val.parse::<f64>() {
+                if raw_num.is_finite() {
+                    let rounded = raw_num.round();
+                    if rounded >= 100_000.0 {
+                        patch.health_bar_tick_amount = Some(HEALTH_BAR_TICKS_OFF);
+                        push_match(
+                            matched,
+                            "healthBarTickAmount",
+                            "Health bar tick spacing",
+                            "250",
+                            "Off".into(),
+                        );
+                        return true;
+                    } else if (50.0..=2000.0).contains(&rounded) {
+                        let amt = rounded as u32;
+                        patch.health_bar_tick_amount = Some(amt);
+                        push_match(
+                            matched,
+                            "healthBarTickAmount",
+                            "Health bar tick spacing",
+                            "250",
+                            format!("{amt} HP"),
+                        );
+                        return true;
+                    }
+                }
             }
         }
         "fps_max" => {
@@ -1364,6 +1528,58 @@ fn apply_known_video_import(
                 patch.upscaling = Some(v);
                 push_match(matched, "upscaling", "Upscaling", "0", v.to_string());
                 return true;
+            }
+        }
+        "setting.r_citadel_dlss_settings_mode" => {
+            if let Some(v) = parse_kv_u8_clamped(val, 0, 4) {
+                patch.dlss_settings_mode = Some(v);
+                push_match(
+                    matched,
+                    "dlssSettingsMode",
+                    "DLSS quality",
+                    "0",
+                    v.to_string(),
+                );
+                return true;
+            }
+        }
+        "setting.r_dlss_preset" => {
+            if let Some(v) = parse_kv_u8_clamped(val, 0, 15) {
+                patch.dlss_preset = Some(v);
+                push_match(matched, "dlssPreset", "DLSS model", "6", v.to_string());
+                return true;
+            }
+        }
+        "setting.r_citadel_fsr_rcas_sharpness" => {
+            if let Ok(num) = val.parse::<f64>() {
+                if num.is_finite() && (0.0..=1.0).contains(&num) {
+                    let pct = (num * 100.0).round() as u8;
+                    patch.fsr_rcas_sharpness = Some(pct);
+                    push_match(
+                        matched,
+                        "fsrRcasSharpness",
+                        "FSR sharpness",
+                        "25%",
+                        format!("{pct}%"),
+                    );
+                    return true;
+                }
+            }
+        }
+        "setting.r_citadel_fsr2_sharpness" => {
+            if let Ok(num) = val.parse::<f64>() {
+                if num.is_finite() && (0.0..=1.0).contains(&num) {
+                    let pct = (num * 100.0).round() as u8;
+                    patch.fsr2_sharpness = Some(pct);
+                    push_match(
+                        matched,
+                        "fsr2Sharpness",
+                        "FSR 2 sharpness",
+                        "50%",
+                        format!("{pct}%"),
+                    );
+                    return true;
+                }
             }
         }
         "setting.r_citadel_antialiasing" => {
@@ -1460,6 +1676,35 @@ fn apply_known_video_import(
                     bool_str(b),
                 );
                 return true;
+            }
+        }
+        "setting.r_light_sensitivity_mode" => {
+            if let Some(b) = parse_kv_bool(val) {
+                patch.light_sensitivity_mode = Some(b);
+                push_match(
+                    matched,
+                    "lightSensitivityMode",
+                    "Reduce flashing effects",
+                    "false",
+                    bool_str(b),
+                );
+                return true;
+            }
+        }
+        "setting.r_fullscreen_gamma" => {
+            if let Ok(g) = val.parse::<f32>() {
+                if g.is_finite() && (1.59..=2.61).contains(&g) {
+                    let rounded = (g * 100.0).round() / 100.0;
+                    patch.fullscreen_gamma = Some(rounded);
+                    push_match(
+                        matched,
+                        "fullscreenGamma",
+                        "Fullscreen brightness (gamma)",
+                        "2.20",
+                        format!("{rounded:.2}"),
+                    );
+                    return true;
+                }
             }
         }
         "setting.r_low_latency" => {
@@ -1693,7 +1938,86 @@ pub fn inspect_deadlock_config_import(
         ignored_keys,
         skipped_hardware_keys,
         skipped_line_count,
+        pack_staging_id: None,
+        pack_vpks: Vec::new(),
     })
+}
+
+/// Merge a secondary config import review into a combined pack review.
+pub fn merge_import_review_into(
+    target: &mut DeadlockConfigImportReview,
+    part: DeadlockConfigImportReview,
+) {
+    for item in part.matched_settings {
+        target
+            .matched_settings
+            .retain(|m| !(m.target_file == item.target_file && m.setting_id == item.setting_id));
+        target.matched_settings.push(item);
+    }
+    macro_rules! merge_opt {
+        ($field:ident) => {
+            if part.overrides_patch.$field.is_some() {
+                target.overrides_patch.$field = part.overrides_patch.$field;
+            }
+        };
+    }
+    merge_opt!(aspect_ratio);
+    merge_opt!(skip_unchanged_entity_callbacks);
+    merge_opt!(cloth_simulation);
+    merge_opt!(cache_hud_layers);
+    merge_opt!(color_correction);
+    merge_opt!(ragdoll_duration);
+    merge_opt!(health_bar_tick_amount);
+    merge_opt!(shadow_quality);
+    merge_opt!(upscaling);
+    merge_opt!(dlss_settings_mode);
+    merge_opt!(dlss_preset);
+    merge_opt!(fsr_rcas_sharpness);
+    merge_opt!(fsr2_sharpness);
+    merge_opt!(antialiasing);
+    merge_opt!(render_scale);
+    merge_opt!(texture_mip_bias);
+    merge_opt!(ssao_quality);
+    merge_opt!(fog_quality);
+    merge_opt!(post_bloom);
+    merge_opt!(effects_bloom);
+    merge_opt!(area_lights);
+    merge_opt!(depth_of_field);
+    merge_opt!(light_sensitivity_mode);
+    merge_opt!(fullscreen_gamma);
+    merge_opt!(fps_max);
+    merge_opt!(low_latency);
+    merge_opt!(vsync);
+    merge_opt!(network_rate);
+
+    for (k, v) in part.extra_convars {
+        if target.extra_convars.len() < MAX_EXTRA_CONVARS || target.extra_convars.contains_key(&k) {
+            target.extra_convars.insert(k, v);
+        }
+    }
+    for w in part.pgi_section_warnings {
+        if !target.pgi_section_warnings.contains(&w) {
+            target.pgi_section_warnings.push(w);
+        }
+    }
+    for b in part.blocked_convars {
+        if !target.blocked_convars.contains(&b) {
+            target.blocked_convars.push(b);
+        }
+    }
+    for i in part.ignored_keys {
+        if !target.ignored_keys.contains(&i) {
+            target.ignored_keys.push(i);
+        }
+    }
+    for h in part.skipped_hardware_keys {
+        if !target.skipped_hardware_keys.contains(&h) {
+            target.skipped_hardware_keys.push(h);
+        }
+    }
+    target.skipped_line_count = target
+        .skipped_line_count
+        .saturating_add(part.skipped_line_count);
 }
 
 /// Merge accepted import overrides and optional extra ConVars onto `current`.
@@ -1715,10 +2039,15 @@ pub fn merge_perf_import(
     merge_opt!(skip_unchanged_entity_callbacks);
     merge_opt!(cloth_simulation);
     merge_opt!(cache_hud_layers);
+    merge_opt!(color_correction);
     merge_opt!(ragdoll_duration);
     merge_opt!(health_bar_tick_amount);
     merge_opt!(shadow_quality);
     merge_opt!(upscaling);
+    merge_opt!(dlss_settings_mode);
+    merge_opt!(dlss_preset);
+    merge_opt!(fsr_rcas_sharpness);
+    merge_opt!(fsr2_sharpness);
     merge_opt!(antialiasing);
     merge_opt!(render_scale);
     merge_opt!(texture_mip_bias);
@@ -1728,6 +2057,8 @@ pub fn merge_perf_import(
     merge_opt!(effects_bloom);
     merge_opt!(area_lights);
     merge_opt!(depth_of_field);
+    merge_opt!(light_sensitivity_mode);
+    merge_opt!(fullscreen_gamma);
     merge_opt!(fps_max);
     merge_opt!(low_latency);
     merge_opt!(vsync);
@@ -1968,5 +2299,118 @@ mod tests {
                 .map(String::as_str),
             Some("1")
         );
+    }
+
+    #[test]
+    fn resolves_and_imports_extended_visual_and_health_tick_overrides() {
+        let cfg = DeadlockPerfConfig {
+            preset: DeadlockPerfPreset::Stock,
+            overrides: DeadlockPerfOverrides {
+                health_bar_tick_amount: Some(HEALTH_BAR_TICKS_OFF),
+                color_correction: Some(false),
+                light_sensitivity_mode: Some(true),
+                fullscreen_gamma: Some(1.9),
+                upscaling: Some(4),
+                dlss_settings_mode: Some(3),
+                dlss_preset: Some(10),
+                fsr_rcas_sharpness: Some(40),
+                fsr2_sharpness: Some(65),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let resolved = resolve_perf_targets(&cfg).unwrap();
+        assert!(resolved.gameinfo_convars.contains(&(
+            "citadel_unit_status_breakpoint_line_small_amt".into(),
+            "1000000".into()
+        )));
+        assert!(resolved
+            .gameinfo_convars
+            .contains(&("mat_colorcorrection".into(), "false".into())));
+        assert_eq!(
+            resolved
+                .video
+                .get("setting.r_light_sensitivity_mode")
+                .map(String::as_str),
+            Some("true")
+        );
+        assert_eq!(
+            resolved
+                .video
+                .get("setting.r_fullscreen_gamma")
+                .map(String::as_str),
+            Some("1.900000")
+        );
+        assert_eq!(
+            resolved
+                .video
+                .get("setting.r_citadel_dlss_settings_mode")
+                .map(String::as_str),
+            Some("3")
+        );
+        assert_eq!(
+            resolved
+                .video
+                .get("setting.r_dlss_preset")
+                .map(String::as_str),
+            Some("10")
+        );
+        assert_eq!(
+            resolved
+                .video
+                .get("setting.r_citadel_fsr_rcas_sharpness")
+                .map(String::as_str),
+            Some("0.4")
+        );
+        assert_eq!(
+            resolved
+                .video
+                .get("setting.r_citadel_fsr2_sharpness")
+                .map(String::as_str),
+            Some("0.65")
+        );
+
+        let gi = concat!(
+            "\"GameInfo\"\n{\n",
+            "\tConVars {\n",
+            "\t\t\"citadel_unit_status_breakpoint_line_small_amt\" \"1000000\"\n",
+            "\t\t\"mat_colorcorrection\" \"false\"\n",
+            "\t}\n}\n",
+        );
+        let review_gi =
+            inspect_deadlock_config_import("gameinfo.gi", gi, None, &DeadlockPerfConfig::default())
+                .unwrap();
+        assert_eq!(
+            review_gi.overrides_patch.health_bar_tick_amount,
+            Some(HEALTH_BAR_TICKS_OFF)
+        );
+        assert_eq!(review_gi.overrides_patch.color_correction, Some(false));
+
+        let video = concat!(
+            "\"video.cfg\"\n{\n",
+            "\t\"setting.r_light_sensitivity_mode\" \"true\"\n",
+            "\t\"setting.r_fullscreen_gamma\" \"1.850000\"\n",
+            "\t\"setting.r_citadel_dlss_settings_mode\" \"2\"\n",
+            "\t\"setting.r_dlss_preset\" \"10\"\n",
+            "\t\"setting.r_citadel_fsr_rcas_sharpness\" \"0.35\"\n",
+            "\t\"setting.r_citadel_fsr2_sharpness\" \"0.75\"\n",
+            "}\n",
+        );
+        let review_video = inspect_deadlock_config_import(
+            "video.txt",
+            video,
+            None,
+            &DeadlockPerfConfig::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            review_video.overrides_patch.light_sensitivity_mode,
+            Some(true)
+        );
+        assert_eq!(review_video.overrides_patch.fullscreen_gamma, Some(1.85));
+        assert_eq!(review_video.overrides_patch.dlss_settings_mode, Some(2));
+        assert_eq!(review_video.overrides_patch.dlss_preset, Some(10));
+        assert_eq!(review_video.overrides_patch.fsr_rcas_sharpness, Some(35));
+        assert_eq!(review_video.overrides_patch.fsr2_sharpness, Some(75));
     }
 }

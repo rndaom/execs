@@ -262,6 +262,7 @@ export function deadlockModSourceLabel(source: DeadlockModSource): string {
       return "GameBanana";
     case "hitsoundPack":
     case "hpBarPack":
+    case "perfMod":
       return "Built by execs";
   }
 }
