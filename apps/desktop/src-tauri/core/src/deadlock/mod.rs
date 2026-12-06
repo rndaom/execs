@@ -3,6 +3,7 @@
 
 pub mod gameinfo;
 pub mod hitsounds;
+pub mod hpbars;
 pub mod kv;
 pub mod perf;
 pub mod profiles;
@@ -23,6 +24,12 @@ pub use gameinfo::{
 pub use hitsounds::{
     DeadlockHitsoundAssetInfo, DeadlockHitsoundConfig, DeadlockHitsoundSlot,
     DeadlockHitsoundSource, DeadlockHitsoundWaveform, EXECS_DEADLOCK_HITSOUNDS_MOD_ID,
+};
+pub use hpbars::{
+    resolve_hp_bars_gameinfo_convars, validate_and_normalize_hp_bars_config, DeadlockCriticalPulse,
+    DeadlockDamageTrailSpeed, DeadlockHeroNameMode, DeadlockHpBarConfig, DeadlockHpBarShape,
+    DeadlockHpBarTickStyle, DeadlockHpValueMode, EXECS_DEADLOCK_HPBARS_FILE_NAME,
+    EXECS_DEADLOCK_HPBARS_MOD_ID, EXECS_DEADLOCK_HPBARS_TITLE, UNIT_STATUS_VCSS_PATH,
 };
 pub use perf::{
     inspect_deadlock_config_import, resolve_perf_targets, DeadlockConfigImportReview,
@@ -51,13 +58,13 @@ pub use profiles::{
     render_deadlock_hitsound_preview_wav_in, reorder_deadlock_mods, reorder_deadlock_mods_in,
     reset_deadlock_profile_gameinfo_to_stock, reset_deadlock_profile_gameinfo_to_stock_in,
     save_deadlock_cfg_file, save_deadlock_cfg_file_in, set_deadlock_hitsounds_config,
-    set_deadlock_hitsounds_config_in, set_deadlock_launch_options, set_deadlock_launch_options_in,
-    set_deadlock_mod_enabled, set_deadlock_mod_enabled_in, set_deadlock_perf_config,
-    set_deadlock_perf_config_in, switch_deadlock_profile, switch_deadlock_profile_in,
-    DeadlockArchiveVpkEntry, DeadlockCfgFile, DeadlockDownloadScratch, DeadlockLaunchSyncStatus,
-    DeadlockLibrary, DeadlockModRecord, DeadlockModSource, DeadlockModView, DeadlockProfileDetail,
-    DeadlockProfileSummary, DeadlockSetLaunchResult, DeadlockStagedSource, DeadlockStagedVpk,
-    DeadlockVideoCleanupResult,
+    set_deadlock_hitsounds_config_in, set_deadlock_hpbars_config, set_deadlock_hpbars_config_in,
+    set_deadlock_launch_options, set_deadlock_launch_options_in, set_deadlock_mod_enabled,
+    set_deadlock_mod_enabled_in, set_deadlock_perf_config, set_deadlock_perf_config_in,
+    switch_deadlock_profile, switch_deadlock_profile_in, DeadlockArchiveVpkEntry, DeadlockCfgFile,
+    DeadlockDownloadScratch, DeadlockLaunchSyncStatus, DeadlockLibrary, DeadlockModRecord,
+    DeadlockModSource, DeadlockModView, DeadlockProfileDetail, DeadlockProfileSummary,
+    DeadlockSetLaunchResult, DeadlockStagedSource, DeadlockStagedVpk, DeadlockVideoCleanupResult,
 };
 pub use vpk_meta::{
     compute_mod_conflicts, inspect_vpk_bytes, inspect_vpk_file, parse_mods_txt_titles,

@@ -47,6 +47,11 @@ use super::hitsounds::{
     EXECS_DEADLOCK_HITSOUNDS_FILE_NAME, EXECS_DEADLOCK_HITSOUNDS_MOD_ID,
     EXECS_DEADLOCK_HITSOUNDS_TITLE,
 };
+use super::hpbars::{
+    build_hp_bars_pack_bytes_for_root, resolve_hp_bars_gameinfo_convars,
+    validate_and_normalize_hp_bars_config, DeadlockHpBarConfig, EXECS_DEADLOCK_HPBARS_FILE_NAME,
+    EXECS_DEADLOCK_HPBARS_MOD_ID, EXECS_DEADLOCK_HPBARS_TITLE,
+};
 use super::perf::{
     apply_perf_user_files, clean_video_dead_keys_in, inspect_deadlock_config_import,
     inspect_perf_status, merge_perf_import, resolve_perf_targets, validate_perf_config,
@@ -96,6 +101,7 @@ pub enum DeadlockModSource {
         version: Option<String>,
     },
     HitsoundPack,
+    HpBarPack,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -284,6 +290,7 @@ pub struct DeadlockProfileDetail {
     pub performance: DeadlockPerfConfig,
     pub performance_status: DeadlockPerfStatus,
     pub hitsounds: DeadlockHitsoundConfig,
+    pub hp_bars: DeadlockHpBarConfig,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -347,6 +354,8 @@ struct DeadlockManifest {
     performance: DeadlockPerfConfig,
     #[serde(default)]
     hitsounds: DeadlockHitsoundConfig,
+    #[serde(default)]
+    hp_bars: DeadlockHpBarConfig,
 }
 
 fn now_millis() -> i64 {
@@ -805,6 +814,25 @@ fn resolve_target_gameinfo_text(
     let live_text = read_live_gameinfo(root)?;
     let enable_addons = manifest.mods.iter().any(|m| m.enabled);
     let perf_targets = resolve_perf_targets(&manifest.performance)?;
+    let mut gameinfo_convars = perf_targets.gameinfo_convars;
+    let hpbars_mod_enabled = manifest
+        .mods
+        .iter()
+        .find(|m| m.id == EXECS_DEADLOCK_HPBARS_MOD_ID)
+        .map(|m| m.enabled)
+        .unwrap_or(true);
+    if hpbars_mod_enabled {
+        for (key, value) in resolve_hp_bars_gameinfo_convars(&manifest.hp_bars) {
+            if let Some(existing) = gameinfo_convars
+                .iter_mut()
+                .find(|(k, _)| k.eq_ignore_ascii_case(&key))
+            {
+                existing.1 = value;
+            } else {
+                gameinfo_convars.push((key, value));
+            }
+        }
+    }
     let with_addons = match manifest.gameinfo_mode {
         GameInfoMode::StockManaged => {
             let _ = snapshot_stock_gameinfo(&deadlock_gameinfo_stock_dir(data_dir), &live_text)?;
@@ -831,7 +859,7 @@ fn resolve_target_gameinfo_text(
             patch_addons_search_path(&profile_text, enable_addons)?
         }
     };
-    patch_gameinfo_convars(&with_addons, &perf_targets.gameinfo_convars)
+    patch_gameinfo_convars(&with_addons, &gameinfo_convars)
 }
 
 fn project_live_deadlock_with<I, S>(
@@ -1144,6 +1172,7 @@ pub fn load_deadlock_profile_detail_with_steam_in(
         performance: manifest.performance,
         performance_status,
         hitsounds: manifest.hitsounds,
+        hp_bars: manifest.hp_bars,
     })
 }
 
@@ -1268,6 +1297,7 @@ pub fn capture_deadlock_profile_in(
         cfg_files: cfg_paths,
         performance: DeadlockPerfConfig::default(),
         hitsounds: DeadlockHitsoundConfig::default(),
+        hp_bars: DeadlockHpBarConfig::default(),
     };
     save_manifest(data_dir, &manifest)?;
 
@@ -1328,6 +1358,7 @@ where
         cfg_files: Vec::new(),
         performance: DeadlockPerfConfig::default(),
         hitsounds: DeadlockHitsoundConfig::default(),
+        hp_bars: DeadlockHpBarConfig::default(),
     };
     save_manifest(data_dir, &manifest)?;
 
@@ -2384,6 +2415,9 @@ where
     if mod_id == EXECS_DEADLOCK_HITSOUNDS_MOD_ID {
         manifest.hitsounds = DeadlockHitsoundConfig::default();
     }
+    if mod_id == EXECS_DEADLOCK_HPBARS_MOD_ID {
+        manifest.hp_bars = DeadlockHpBarConfig::default();
+    }
     save_manifest(data_dir, &manifest)?;
     touch_profile_updated(data_dir, profile_id)?;
 
@@ -2976,6 +3010,100 @@ where
     }
 
     manifest.hitsounds = config;
+    save_manifest(data_dir, &manifest)?;
+    touch_profile_updated(data_dir, profile_id)?;
+
+    let index = load_index(data_dir)?;
+    if index.active_profile_id.as_deref() == Some(profile_id) {
+        project_live_deadlock_with(
+            data_dir,
+            &root,
+            Some(&manifest),
+            &manifest,
+            steam_roots,
+            Vec::<String>::new(),
+        )?;
+    }
+    prune_unused_blobs(data_dir, &index);
+
+    load_deadlock_profile_detail_with_steam_in(data_dir, &root, profile_id, steam_roots)
+}
+
+pub fn set_deadlock_hpbars_config(
+    root: &Path,
+    profile_id: &str,
+    config: DeadlockHpBarConfig,
+) -> Result<DeadlockProfileDetail, ProfileError> {
+    let data_dir = try_default_deadlock_data_dir()?;
+    set_deadlock_hpbars_config_in(
+        &data_dir,
+        root,
+        profile_id,
+        config,
+        &discover_steam_roots(),
+        live_process_names(),
+    )
+}
+
+pub fn set_deadlock_hpbars_config_in<I, S>(
+    data_dir: &Path,
+    root: &Path,
+    profile_id: &str,
+    config: DeadlockHpBarConfig,
+    steam_roots: &[PathBuf],
+    process_names: I,
+) -> Result<DeadlockProfileDetail, ProfileError>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let root = normalize_root(root)?;
+    refuse_if_game_running_among(GameId::Deadlock, process_names)
+        .map_err(|err| ProfileError::Io(err.message().to_string()))?;
+    let normalized = validate_and_normalize_hp_bars_config(&config)?;
+
+    let mut manifest = load_manifest(data_dir, profile_id)?;
+    let existing_idx = manifest
+        .mods
+        .iter()
+        .position(|m| m.id == EXECS_DEADLOCK_HPBARS_MOD_ID);
+    let was_enabled = existing_idx
+        .map(|idx| manifest.mods[idx].enabled)
+        .unwrap_or(true);
+
+    if let Some(vpk_bytes) = build_hp_bars_pack_bytes_for_root(&root, &normalized)? {
+        let enabled_count = manifest.mods.iter().filter(|m| m.enabled).count();
+        if existing_idx.is_none() && was_enabled && enabled_count >= MAX_ADDON_SLOTS {
+            return Err(ProfileError::Io(format!(
+                "Deadlock supports at most {MAX_ADDON_SLOTS} enabled addon slots per profile."
+            )));
+        }
+        let info = inspect_vpk_bytes(&vpk_bytes)?;
+        let sha = store_blob_and_index(data_dir, &vpk_bytes, &info.entry_paths)?;
+        let record = DeadlockModRecord {
+            id: EXECS_DEADLOCK_HPBARS_MOD_ID.to_string(),
+            name: EXECS_DEADLOCK_HPBARS_TITLE.to_string(),
+            author: Some("execs".to_string()),
+            version: None,
+            built_for_client: None,
+            source: DeadlockModSource::HpBarPack,
+            enabled: was_enabled,
+            blob_sha256: sha,
+            bytes: vpk_bytes.len() as u64,
+            files_count: info.entry_count,
+            original_name: EXECS_DEADLOCK_HPBARS_FILE_NAME.to_string(),
+            installed_at: now_millis() / 1000,
+        };
+        if let Some(idx) = existing_idx {
+            manifest.mods[idx] = record;
+        } else {
+            manifest.mods.insert(0, record);
+        }
+    } else if let Some(idx) = existing_idx {
+        manifest.mods.remove(idx);
+    }
+
+    manifest.hp_bars = normalized;
     save_manifest(data_dir, &manifest)?;
     touch_profile_updated(data_dir, profile_id)?;
 
@@ -4001,6 +4129,133 @@ mod tests {
         assert_eq!(reverted.mods.len(), 1);
         assert_eq!(reverted.mods[0].slot, Some(1));
         assert!(!citadel.join("addons/pak02_dir.vpk").exists());
+
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn hpbars_pack_projects_detects_conflicts_merges_convars_and_reverts() {
+        let dir = crate::test_temp_dir();
+        let data_dir = dir.join("data");
+        let root = dir.join("Deadlock");
+        let citadel = root.join("game/citadel");
+        fs::create_dir_all(citadel.join("addons")).unwrap();
+        fs::create_dir_all(citadel.join("cfg")).unwrap();
+        fs::write(
+            citadel.join("steam.inf"),
+            "appID=1422450\nClientVersion=6910\n",
+        )
+        .unwrap();
+        let stock_gi = concat!(
+            "\"GameInfo\"\n{\n",
+            "\tPGIVersion\t\"HPBARS_PGI\"\n",
+            "\tFileSystem\n\t{\n\t\tSearchPaths\n\t\t{\n",
+            "\t\t\tGame\t\t\t\tcitadel\n",
+            "\t\t\tGame\t\t\t\tcore\n",
+            "\t\t}\n\t}\n",
+            "\tConVars\n\t{\n\t}\n",
+            "}\n",
+        );
+        fs::write(citadel.join("gameinfo.gi"), stock_gi).unwrap();
+
+        let lib = capture_deadlock_profile_in(&data_dir, &root, &[], "Main").unwrap();
+        let main_id = lib.active_profile_id.unwrap();
+
+        // Install a competing mod touching unit_status_v2.vcss_c to verify conflict reporting.
+        let competing = crate::vpk::write_vpk_v2(&BTreeMap::from([(
+            super::super::hpbars::UNIT_STATUS_VCSS_PATH.to_string(),
+            b"stub-css".to_vec(),
+        )]));
+        install_deadlock_mod_bytes_in(
+            &data_dir,
+            &root,
+            &main_id,
+            "community-hud.vpk",
+            &competing,
+            DeadlockModSource::Local {
+                file_name: "community-hud.vpk".into(),
+            },
+            Vec::<String>::new(),
+        )
+        .unwrap();
+
+        let cfg = DeadlockHpBarConfig {
+            enabled: true,
+            shape: super::super::hpbars::DeadlockHpBarShape::Slanted,
+            flat_fill: true,
+            width_pct: 112,
+            height_pct: 108,
+            border_px: 2,
+            enemy_color: "#ff3b5c".to_string(),
+            tick_amount: 500,
+            damage_wiggle: false,
+            damage_trail_speed: super::super::hpbars::DeadlockDamageTrailSpeed::Instant,
+            ..Default::default()
+        };
+
+        // Write lock rejects while Deadlock is running.
+        assert!(set_deadlock_hpbars_config_in(
+            &data_dir,
+            &root,
+            &main_id,
+            cfg.clone(),
+            &[],
+            vec!["deadlock.exe"],
+        )
+        .is_err());
+
+        let detail = set_deadlock_hpbars_config_in(
+            &data_dir,
+            &root,
+            &main_id,
+            cfg,
+            &[],
+            Vec::<String>::new(),
+        )
+        .unwrap();
+
+        assert!(detail.hp_bars.enabled);
+        assert_eq!(detail.hp_bars.enemy_color, "#FF3B5C");
+        assert_eq!(detail.mods.len(), 2);
+        assert_eq!(detail.mods[0].id, EXECS_DEADLOCK_HPBARS_MOD_ID);
+        assert_eq!(detail.mods[0].source, DeadlockModSource::HpBarPack);
+        assert_eq!(detail.mods[0].slot, Some(1));
+        assert_eq!(detail.conflicts.len(), 1);
+        assert_eq!(detail.conflicts[0].winner_id, EXECS_DEADLOCK_HPBARS_MOD_ID);
+
+        let gi = fs::read_to_string(citadel.join("gameinfo.gi")).unwrap();
+        assert!(has_addons_search_path(&gi));
+        assert!(gi.contains("citadel_unit_status_breakpoint_line_small_amt"));
+        assert!(gi.contains("\"500\""));
+        assert!(gi.contains("citadel_unit_status_healthbar_highlight_speed"));
+
+        let pak1 = fs::read(citadel.join("addons/pak01_dir.vpk")).unwrap();
+        let archive = crate::vpk::read_vpk_dir_bytes(&pak1).unwrap();
+        assert!(archive
+            .files
+            .contains_key(super::super::hpbars::UNIT_STATUS_VCSS_PATH));
+        assert!(archive
+            .files
+            .contains_key(super::super::hpbars::HEALTHBAR_MASK_VSVG_PATH));
+        assert!(archive
+            .files
+            .contains_key(super::super::hpbars::HEALTHBAR_BORDER_VSVG_PATH));
+
+        // Reverting to Stock removes the managed pack and HP bar ConVars.
+        let reverted = set_deadlock_hpbars_config_in(
+            &data_dir,
+            &root,
+            &main_id,
+            DeadlockHpBarConfig::default(),
+            &[],
+            Vec::<String>::new(),
+        )
+        .unwrap();
+        assert!(!reverted.hp_bars.enabled);
+        assert_eq!(reverted.mods.len(), 1);
+        assert!(reverted.conflicts.is_empty());
+        let gi_after = fs::read_to_string(citadel.join("gameinfo.gi")).unwrap();
+        assert!(!gi_after.contains("citadel_unit_status_healthbar_highlight_speed"));
 
         fs::remove_dir_all(dir).unwrap();
     }

@@ -1,0 +1,214 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { DeadlockHpBarConfig } from "../../lib/bridge";
+import { EXECS_DEADLOCK_HPBARS_MOD_ID } from "../../lib/deadlock-hpbars-ui";
+import { createPreviewApi } from "../../lib/preview-bridge";
+import { DeadlockHpBarsPane } from "./DeadlockHpBarsPane";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let box: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  box = document.createElement("div");
+  document.body.appendChild(box);
+  root = createRoot(box);
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  box.remove();
+});
+
+async function flushUi() {
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 10));
+  });
+}
+
+describe("DeadlockHpBarsPane", () => {
+  it("switches Live Combat Strip plates, view modes, and applies a preset", async () => {
+    const api = createPreviewApi("deadlock-hud");
+    const detail = await api.getDeadlockProfileDetail();
+    if (!detail) throw new Error("expected Deadlock profile detail");
+    const onSave = vi.fn<(config: DeadlockHpBarConfig) => Promise<void>>(async () => {});
+    const onDirty = vi.fn();
+
+    await act(async () =>
+      root.render(
+        <DeadlockHpBarsPane
+          detail={detail}
+          active={true}
+          running={false}
+          busy={false}
+          onSaveHpBars={onSave}
+          onDirtyChange={onDirty}
+        />,
+      ),
+    );
+    await flushUi();
+
+    const stage = box.querySelector('[data-testid="deadlock-hpbar-stage"]') as HTMLElement;
+    expect(stage.dataset.backdrop).toBe("bright");
+    expect(stage.dataset.view).toBe("lineup");
+
+    // Switch lighting plate to Dark alley and Neutral, and open 2x Close-up
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="hpbar-backdrop-dark"]')?.click();
+    });
+    expect(stage.dataset.backdrop).toBe("dark");
+
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="hpbar-view-closeup"]')?.click();
+    });
+    expect(stage.dataset.view).toBe("closeup");
+    expect(box.querySelector('[data-testid="hpbar-closeup-target"]')).not.toBeNull();
+
+    // Test interactive combat controls
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="hpbar-action-hit"]')?.click();
+      box.querySelector<HTMLButtonElement>('[data-testid="hpbar-pool-3200"]')?.click();
+    });
+
+    // Apply button starts disabled until a change is made
+    const applyBtn = box.querySelector<HTMLButtonElement>('[data-testid="deadlock-hpbars-apply"]');
+    if (!applyBtn) throw new Error("expected apply button");
+    expect(applyBtn.disabled).toBe(true);
+
+    // Choose High contrast preset -> enables Apply bar with clear what-changes text
+    await act(async () => {
+      box
+        .querySelector<HTMLInputElement>('[data-testid="deadlock-hpbar-preset-high-contrast"]')
+        ?.click();
+    });
+    await flushUi();
+    expect(applyBtn.disabled).toBe(false);
+    expect(box.textContent).toContain("styles + shape masks");
+
+    await act(async () => {
+      applyBtn.click();
+    });
+    expect(onSave).toHaveBeenCalledOnce();
+    const savedArg = onSave.mock.calls[0]?.[0];
+    if (!savedArg) throw new Error("expected saved HP bar config");
+    expect(savedArg.enabled).toBe(true);
+    expect(savedArg.shape).toBe("beveled");
+    expect(savedArg.tickAmount).toBe(500);
+  });
+
+  it("locks apply while Deadlock is running and allows discarding draft changes", async () => {
+    const api = createPreviewApi("deadlock-hud");
+    const detail = await api.getDeadlockProfileDetail();
+    if (!detail) throw new Error("expected Deadlock profile detail");
+    const onSave = vi.fn<(config: DeadlockHpBarConfig) => Promise<void>>(async () => {});
+
+    await act(async () =>
+      root.render(
+        <DeadlockHpBarsPane
+          detail={detail}
+          active={true}
+          running={true}
+          busy={false}
+          onSaveHpBars={onSave}
+        />,
+      ),
+    );
+    await flushUi();
+
+    const applyBtn = box.querySelector<HTMLButtonElement>('[data-testid="deadlock-hpbars-apply"]');
+    if (!applyBtn) throw new Error("expected apply button");
+    expect(applyBtn.disabled).toBe(true);
+    expect(applyBtn.textContent).toContain("Close Deadlock to apply");
+  });
+
+  it("shows a calm note when winning an overlap and a one-click Move above button when hidden", async () => {
+    const api = createPreviewApi("deadlock-hud");
+    const base = await api.getDeadlockProfileDetail();
+    if (!base) throw new Error("expected Deadlock profile detail");
+
+    const winningDetail = {
+      ...base,
+      conflicts: [
+        {
+          winnerId: EXECS_DEADLOCK_HPBARS_MOD_ID,
+          winnerName: "execs HP Bars",
+          winnerSlot: 1,
+          loserId: "qol-lock",
+          loserName: "QOL Lock",
+          loserSlot: 2,
+          sharedCount: 1,
+          samplePaths: ["panorama/styles/unit_status_v2.vcss_c"],
+        },
+      ],
+    };
+
+    await act(async () =>
+      root.render(
+        <DeadlockHpBarsPane
+          detail={winningDetail}
+          active={true}
+          running={false}
+          busy={false}
+          onSaveHpBars={vi.fn(async () => {})}
+        />,
+      ),
+    );
+    await flushUi();
+    expect(
+      box.querySelector('[data-testid="deadlock-hpbars-override-note"]')?.textContent,
+    ).toContain("QOL Lock");
+    expect(box.querySelector('[data-testid="deadlock-hpbars-move-above"]')).toBeNull();
+
+    const onReorder = vi.fn(async () => {});
+    const hiddenDetail = {
+      ...base,
+      mods: [
+        { ...base.mods[0], id: "qol-lock", name: "QOL Lock", slot: 1, pakName: "pak01_dir.vpk" },
+        {
+          ...base.mods[0],
+          id: EXECS_DEADLOCK_HPBARS_MOD_ID,
+          name: "execs HP Bars",
+          slot: 2,
+          pakName: "pak02_dir.vpk",
+        },
+      ],
+      conflicts: [
+        {
+          winnerId: "qol-lock",
+          winnerName: "QOL Lock",
+          winnerSlot: 1,
+          loserId: EXECS_DEADLOCK_HPBARS_MOD_ID,
+          loserName: "execs HP Bars",
+          loserSlot: 2,
+          sharedCount: 1,
+          samplePaths: ["panorama/styles/unit_status_v2.vcss_c"],
+        },
+      ],
+    };
+
+    await act(async () =>
+      root.render(
+        <DeadlockHpBarsPane
+          detail={hiddenDetail}
+          active={true}
+          running={false}
+          busy={false}
+          onSaveHpBars={vi.fn(async () => {})}
+          onReorderMods={onReorder}
+        />,
+      ),
+    );
+    await flushUi();
+
+    const moveBtn = box.querySelector<HTMLButtonElement>(
+      '[data-testid="deadlock-hpbars-move-above"]',
+    );
+    if (!moveBtn) throw new Error("expected Move above button");
+    expect(moveBtn.textContent).toContain("Move above QOL Lock");
+    await act(async () => moveBtn.click());
+    expect(onReorder).toHaveBeenCalledWith([EXECS_DEADLOCK_HPBARS_MOD_ID, "qol-lock"]);
+  });
+});

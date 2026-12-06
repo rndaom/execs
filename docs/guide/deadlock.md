@@ -15,6 +15,15 @@ The **Performance** pane configures Deadlock presets and individual settings on 
 - **Engine & pacing:** Tune CPU ConVars (`cloth_update`, unchanged entity callbacks, Panorama HUD layer caching, ragdoll duration, health bar ticks) and `machine_convars.vcfg` frame-rate / latency / network settings.
 - **Import & cleanup:** Remove ignored dead `setting.*` lines from `video.txt` and safely extract overrides when importing a community `gameinfo.gi`, `video.txt`, or `.cfg`. execs edits existing files in place, preserves GPU/display keys and matchmaking-checked `gameinfo.gi` sections, and keeps `.orig` backups so later in-game menu changes survive.
 
+## HUD (HP Bars)
+
+The **HUD** pane (opening on **HP Bars**) customizes Deadlock's overhead hero health bars on the active profile while Deadlock is closed:
+
+- **Live Combat Strip:** Test readability across **Bright lane**, **Dark alley**, **Busy fight**, and **Neutral** backgrounds, switch between the three-distance **Lineup** and **2×** close-up, flip between **900 HP** (early game) and **3,200 HP** (late game) to check tick crowding, and click any bar (or use **Hit**, **Burst**, **Shield**, **Heal**, **Reset**) to test damage trails, hit wiggle, shields, and low-HP indicators live.
+- **Presets & shape:** Start from **Stock**, **Flat clean**, **High contrast**, **Minimal**, or **Colorblind safe**, or pick a custom bar shape (**Stock**, **Flat**, **Beveled**, **Slanted**, **Rounded**), solid flat vs stock textured fill, width/height scaling, and outline thickness.
+- **Colors & feedback:** Customize enemy, ally, neutral, shield, damage flash, healing, and empty-bar colors (including red-green and blue-yellow colorblind-safe palettes), plus tick spacing/style, HP numbers, hero nameplates, hit wiggle, damage trail speed, critical low-HP flash, and stamina pips.
+- Clicking **Apply HP bars** patches on top of your own installed Deadlock files and packs them into **execs HP Bars** at slot 1 alongside any matching `citadel_unit_status_*` settings. If another installed HUD mod also changes overhead health bars, execs notes that only its overhead bars are overridden (or offers a one-click **Move above \<mod\>** button if the other mod was moved ahead of `execs HP Bars`). Switching to **Stock** or clicking **Reset to stock** removes the pack and restores Valve's defaults cleanly.
+
 ## Sounds
 
 The **Sounds** pane gives you two ways to change Deadlock audio on your active profile while Deadlock is closed:
