@@ -890,6 +890,7 @@ pub fn run() {
             commands::mods::search_gamebanana_mods,
             commands::mods::gamebanana_mod_categories,
             commands::mods::gamebanana_download_variants,
+            commands::mods::gamebanana_preview_audio,
         ])
         .on_window_event(|window, event| {
             // Save before the close guard decides; a cancelled close only

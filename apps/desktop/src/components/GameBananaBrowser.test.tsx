@@ -735,4 +735,131 @@ describe("GameBananaBrowser presentation", () => {
     expect(box.querySelector('[data-testid="mods-gb-section-sound"]')).toBeNull();
     expect(box.querySelector('[data-testid="mods-gb-section-mod"]')).toBeNull();
   });
+
+  it("plays GameBanana sound previews inline on the card without opening a browser", async () => {
+    const soundRecords: GameBananaMod[] = [
+      {
+        ...records[0],
+        id: 83198,
+        section: "sound",
+        name: "Drifter Flow",
+        category: "Killsounds",
+        categoryId: 5843,
+        thumb: null,
+        audioPreviewUrl: "https://files.gamebanana.com/preview/sounds/drifter_flow_sample.mp3",
+        url: "https://gamebanana.com/sounds/83198",
+      },
+      {
+        ...records[1],
+        id: 85733,
+        section: "sound",
+        name: "Silver Ult SFX",
+        category: "Abilities",
+        categoryId: 6270,
+        thumb: null,
+        audioPreviewUrl: "https://files.gamebanana.com/preview/sounds/silver_ult.ogg",
+        url: "https://gamebanana.com/sounds/85733",
+      },
+    ];
+    const previewAudio = vi.fn(async (url: string) =>
+      url.endsWith(".ogg")
+        ? new Uint8Array([0x4f, 0x67, 0x67, 0x53, 0, 1]).buffer
+        : new Uint8Array([0x49, 0x44, 0x33, 0x03, 0, 0]).buffer,
+    );
+    const createdAudios: FakeAudio[] = [];
+    class FakeAudio {
+      src: string;
+      preload = "";
+      volume = 1;
+      paused = true;
+      ended = false;
+      currentTime = 0;
+      duration = 12;
+      onloadedmetadata: (() => void) | null = null;
+      ontimeupdate: (() => void) | null = null;
+      onended: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      pause = vi.fn(() => {
+        this.paused = true;
+      });
+      play = vi.fn(async () => {
+        this.paused = false;
+      });
+      constructor(src: string) {
+        this.src = src;
+        createdAudios.push(this);
+      }
+    }
+    vi.stubGlobal("Audio", FakeAudio);
+    const createObjectUrlSpy = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:preview-1");
+    const revokeObjectUrlSpy = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+
+    const customApi = {
+      ...api(),
+      searchGameBananaMods: vi.fn(async () => ({
+        ...page(1),
+        records: soundRecords,
+        total: { kind: "exact" as const, value: 2 },
+        complete: true,
+      })),
+      gameBananaPreviewAudio: previewAudio,
+    } as unknown as Api;
+
+    await act(async () => {
+      root.render(
+        <GameBananaBrowser
+          api={customApi}
+          active
+          game="deadlock"
+          lockedSection="sound"
+          installed={[]}
+          locked={false}
+          running={false}
+          onInstall={vi.fn(async () => true)}
+        />,
+      );
+    });
+    await act(async () => Promise.resolve());
+
+    expect(box.querySelector('[data-testid="mods-gb-audio-volume-control"]')).not.toBeNull();
+    const firstBtn = box.querySelector<HTMLButtonElement>(
+      '[data-testid="mods-gb-audio-toggle-83198"]',
+    );
+    expect(firstBtn).not.toBeNull();
+    expect(box.textContent).not.toContain("No preview");
+
+    await act(async () => firstBtn?.click());
+    await act(async () => Promise.resolve());
+
+    expect(previewAudio).toHaveBeenCalledWith(
+      "https://files.gamebanana.com/preview/sounds/drifter_flow_sample.mp3",
+    );
+    expect(createdAudios).toHaveLength(1);
+    expect(createdAudios[0].play).toHaveBeenCalledTimes(1);
+    expect(createdAudios[0].volume).toBe(0.5);
+
+    // Clicking the second card pauses the first, shows a load error, and retries on a single click.
+    previewAudio.mockRejectedValueOnce(new Error("Temporary error"));
+    const secondBtn = box.querySelector<HTMLButtonElement>(
+      '[data-testid="mods-gb-audio-toggle-85733"]',
+    );
+    await act(async () => secondBtn?.click());
+    await act(async () => Promise.resolve());
+
+    expect(createdAudios[0].pause).toHaveBeenCalled();
+    expect(box.textContent).toContain("Temporary error");
+
+    await act(async () => secondBtn?.click());
+    await act(async () => Promise.resolve());
+
+    expect(previewAudio).toHaveBeenLastCalledWith(
+      "https://files.gamebanana.com/preview/sounds/silver_ult.ogg",
+    );
+    expect(createdAudios).toHaveLength(2);
+    expect(createdAudios[1].play).toHaveBeenCalledTimes(1);
+
+    await act(async () => root.unmount());
+    expect(createObjectUrlSpy).toHaveBeenCalledTimes(2);
+    expect(revokeObjectUrlSpy).toHaveBeenCalled();
+  });
 });

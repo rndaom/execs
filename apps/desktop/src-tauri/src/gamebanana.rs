@@ -29,6 +29,10 @@ const LIST_TTL: Duration = Duration::from_secs(10 * 60);
 const CATEGORY_TTL: Duration = Duration::from_secs(10 * 60);
 const CACHE_MAX_ENTRIES: usize = 128;
 const CACHE_MAX_BYTES: usize = 16 * MIB as usize;
+const PREVIEW_AUDIO_TTL: Duration = Duration::from_secs(15 * 60);
+const PREVIEW_AUDIO_MAX_BYTES: u64 = 16 * MIB;
+const PREVIEW_AUDIO_CACHE_MAX_ENTRIES: usize = 24;
+const PREVIEW_AUDIO_CACHE_MAX_BYTES: usize = 16 * MIB as usize;
 const MAX_DOWNLOAD_VARIANTS: usize = 128;
 
 /// Mod archive ceilings matching what core enforces per game.
@@ -122,6 +126,10 @@ pub struct GameBananaMod {
     pub updated_at: Option<i64>,
     pub modified_at: Option<i64>,
     pub thumb: Option<String>,
+    /// Direct preview audio clip (`https://files.gamebanana.com/preview/sounds/...`)
+    /// carried on Sound listings so users can audition them in-app.
+    #[serde(default)]
+    pub audio_preview_url: Option<String>,
     pub url: String,
     /// GameBanana's content-rating flag (nudity, gore, ...). Hidden unless the
     /// user asks for mature content.
@@ -264,6 +272,14 @@ struct RawRecord {
 struct PreviewMedia {
     #[serde(rename = "_aImages", default)]
     images: Vec<PreviewImage>,
+    #[serde(rename = "_aMetadata", default)]
+    metadata: Option<PreviewMetadata>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct PreviewMetadata {
+    #[serde(rename = "_sAudioUrl", default)]
+    audio_url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -631,6 +647,7 @@ fn record_to_mod_for_game(
         updated_at: valid_timestamp(record.updated),
         modified_at: valid_timestamp(record.modified),
         thumb: record.preview.as_ref().and_then(thumb_url),
+        audio_preview_url: record.preview.as_ref().and_then(audio_preview_url),
         url: validated_mod_page(&record.profile_url, record.id, section)
             .unwrap_or_else(|| section.page_url(record.id)),
         mature: record.has_content_ratings,
@@ -703,6 +720,67 @@ fn thumb_url(preview: &PreviewMedia) -> Option<String> {
         && url.username().is_empty()
         && url.password().is_none())
     .then(|| url.to_string())
+}
+
+fn audio_preview_url(preview: &PreviewMedia) -> Option<String> {
+    let raw = preview.metadata.as_ref()?.audio_url.as_deref()?;
+    validated_audio_preview_url(raw)
+}
+
+pub fn validated_audio_preview_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains(['\\', '\0']) {
+        return None;
+    }
+    let parsed = reqwest::Url::parse(trimmed).ok()?;
+    if parsed.scheme() != "https"
+        || parsed.host_str() != Some("files.gamebanana.com")
+        || parsed.port().is_some()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
+        return None;
+    }
+    let lower_path = parsed.path().to_ascii_lowercase();
+    if ["%2e", "%2f", "%5c", "%00"]
+        .iter()
+        .any(|needle| lower_path.contains(needle))
+    {
+        return None;
+    }
+    let segments: Vec<&str> = parsed.path_segments()?.collect();
+    if segments.len() < 3 || segments[0] != "preview" || segments[1] != "sounds" {
+        return None;
+    }
+    if segments[2..].iter().any(|seg| {
+        seg.is_empty() || *seg == "." || *seg == ".." || seg.bytes().any(|b| b < 0x20 || b == 0x7f)
+    }) {
+        return None;
+    }
+    Some(parsed.to_string())
+}
+
+/// Download a GameBanana sound preview clip (`files.gamebanana.com/preview/sounds/...`)
+/// with a bounded in-memory cache so cards play directly inside the app.
+pub fn fetch_preview_audio(url: &str) -> Result<Vec<u8>, String> {
+    let validated = validated_audio_preview_url(url)
+        .ok_or_else(|| "That GameBanana sound preview URL is not supported.".to_string())?;
+    fetch_preview_audio_with(
+        preview_audio_cache(),
+        &validated,
+        PREVIEW_AUDIO_TTL,
+        Instant::now(),
+        || {
+            net::download_bytes_for_timeout(
+                &validated,
+                PREVIEW_AUDIO_MAX_BYTES,
+                RemoteSource::GameBananaDownload,
+                Some(Duration::from_secs(30)),
+            )
+        },
+    )
 }
 
 fn validated_mod_page(
@@ -1320,6 +1398,11 @@ struct CacheEntry {
     body: String,
 }
 
+struct AudioCacheEntry {
+    fetched: Instant,
+    bytes: Vec<u8>,
+}
+
 struct CachedBody {
     body: String,
     fresh_for_ms: u64,
@@ -1328,6 +1411,77 @@ struct CachedBody {
 fn cache() -> &'static Mutex<HashMap<String, CacheEntry>> {
     static CACHE: OnceLock<Mutex<HashMap<String, CacheEntry>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn preview_audio_cache() -> &'static Mutex<HashMap<String, AudioCacheEntry>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, AudioCacheEntry>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn fetch_preview_audio_with<F>(
+    store: &Mutex<HashMap<String, AudioCacheEntry>>,
+    url: &str,
+    ttl: Duration,
+    now: Instant,
+    fetch: F,
+) -> Result<Vec<u8>, String>
+where
+    F: FnOnce() -> Result<Vec<u8>, String>,
+{
+    if let Ok(map) = store.lock() {
+        if let Some(entry) = map.get(url) {
+            let elapsed = now
+                .checked_duration_since(entry.fetched)
+                .unwrap_or_default();
+            if elapsed < ttl {
+                return Ok(entry.bytes.clone());
+            }
+        }
+    }
+    let bytes = fetch()?;
+    if bytes.is_empty() {
+        return Err("GameBanana returned an empty audio preview.".into());
+    }
+    if let Ok(mut map) = store.lock() {
+        insert_audio_cached_at(&mut map, url, bytes.clone(), now);
+    }
+    Ok(bytes)
+}
+
+fn insert_audio_cached_at(
+    map: &mut HashMap<String, AudioCacheEntry>,
+    url: &str,
+    bytes: Vec<u8>,
+    now: Instant,
+) {
+    if map.get(url).is_some_and(|entry| entry.fetched > now) {
+        return;
+    }
+    map.remove(url);
+    while !map.is_empty()
+        && (map.len() >= PREVIEW_AUDIO_CACHE_MAX_ENTRIES
+            || map.values().map(|entry| entry.bytes.len()).sum::<usize>() + bytes.len()
+                > PREVIEW_AUDIO_CACHE_MAX_BYTES)
+    {
+        if let Some(oldest) = map
+            .iter()
+            .min_by_key(|(_, entry)| entry.fetched)
+            .map(|(key, _)| key.clone())
+        {
+            map.remove(&oldest);
+        } else {
+            break;
+        }
+    }
+    if bytes.len() <= PREVIEW_AUDIO_CACHE_MAX_BYTES {
+        map.insert(
+            url.to_string(),
+            AudioCacheEntry {
+                fetched: now,
+                bytes,
+            },
+        );
+    }
 }
 
 /// A GET whose body is remembered by URL for `ttl`. Paging back to a page the
@@ -2070,6 +2224,7 @@ mod tests {
                 file220: None,
                 file100: None,
             }],
+            metadata: None,
         };
         assert_eq!(thumb_url(&hostile), None);
     }
@@ -2587,5 +2742,120 @@ mod tests {
         let err = pick_file_by_id_for_game(DEADLOCK_GAME_ID, files, 3, FileUse::Pack).unwrap_err();
         assert!(err.contains("up to 4 GB"), "{err}");
         assert!(err.contains("Deadlock"), "{err}");
+    }
+
+    #[test]
+    fn parses_and_validates_gamebanana_sound_preview_audio_urls_and_cache() {
+        let json = serde_json::json!({
+            "_aMetadata": { "_nRecordCount": 2, "_nPerpage": 20, "_bIsComplete": true },
+            "_aRecords": [
+                {
+                    "_idRow": 83198,
+                    "_sModelName": "Sound",
+                    "_sName": "Drifter Flow",
+                    "_sProfileUrl": "https://gamebanana.com/sounds/83198",
+                    "_aPreviewMedia": {
+                        "_aMetadata": {
+                            "_sAudioUrl": "https://files.gamebanana.com/preview/sounds/drifter_flow_sample.mp3"
+                        }
+                    },
+                    "_aSubmitter": { "_sName": "Hopelessone" },
+                    "_aRootCategory": { "_sName": "Killsounds", "_sProfileUrl": "https://gamebanana.com/sounds/cats/5843" }
+                },
+                {
+                    "_idRow": 83199,
+                    "_sModelName": "Sound",
+                    "_sName": "Bad Preview Host",
+                    "_sProfileUrl": "https://gamebanana.com/sounds/83199",
+                    "_aPreviewMedia": {
+                        "_aMetadata": {
+                            "_sAudioUrl": "https://evil.example/preview/sounds/evil.mp3"
+                        }
+                    },
+                    "_aSubmitter": { "_sName": "Other" },
+                    "_aRootCategory": { "_sName": "Killsounds", "_sProfileUrl": "https://gamebanana.com/sounds/cats/5843" }
+                }
+            ]
+        });
+        let response: IndexResponse = serde_json::from_value(json).unwrap();
+        let page = page_from_for_game(
+            DEADLOCK_GAME_ID,
+            GameBananaSection::Sound,
+            response,
+            None,
+            true,
+            GameBananaCacheInfo {
+                source: GameBananaCacheSource::Network,
+                fresh_for_ms: 60_000,
+            },
+        );
+        assert_eq!(page.records.len(), 2);
+        assert_eq!(
+            page.records[0].audio_preview_url.as_deref(),
+            Some("https://files.gamebanana.com/preview/sounds/drifter_flow_sample.mp3")
+        );
+        assert_eq!(page.records[1].audio_preview_url, None);
+
+        assert!(validated_audio_preview_url(
+            "https://files.gamebanana.com/preview/sounds/e_s004.ogg"
+        )
+        .is_some());
+        assert!(validated_audio_preview_url(
+            "http://files.gamebanana.com/preview/sounds/e_s004.ogg"
+        )
+        .is_none());
+        assert!(
+            validated_audio_preview_url("https://files.gamebanana.com/mods/not_a_preview.zip")
+                .is_none()
+        );
+        assert!(validated_audio_preview_url(
+            "https://files.gamebanana.com/preview/sounds/../mods/secret.mp3"
+        )
+        .is_none());
+        assert!(validated_audio_preview_url(
+            "https://files.gamebanana.com/preview/sounds/%2e%2e/mods/secret.mp3"
+        )
+        .is_none());
+        assert!(validated_audio_preview_url(
+            "https://files.gamebanana.com/preview/sounds/%2E%2E%2fsecret.mp3"
+        )
+        .is_none());
+        assert!(validated_audio_preview_url(
+            "https://files.gamebanana.com/preview/sounds/foo%5cbar.mp3"
+        )
+        .is_none());
+        assert!(validated_audio_preview_url(
+            "https://files.gamebanana.com/preview/sounds/clip.mp3?token=1"
+        )
+        .is_none());
+
+        let store = Mutex::new(HashMap::new());
+        let now = Instant::now();
+        let mut calls = 0usize;
+        let first = fetch_preview_audio_with(
+            &store,
+            "https://files.gamebanana.com/preview/sounds/sample.mp3",
+            Duration::from_secs(60),
+            now,
+            || {
+                calls += 1;
+                Ok(b"ID3sample".to_vec())
+            },
+        )
+        .unwrap();
+        let second = fetch_preview_audio_with(
+            &store,
+            "https://files.gamebanana.com/preview/sounds/sample.mp3",
+            Duration::from_secs(60),
+            now + Duration::from_secs(5),
+            || {
+                calls += 1;
+                Ok(b"ID3fresh".to_vec())
+            },
+        )
+        .unwrap();
+        assert_eq!(calls, 1);
+        assert_eq!(first, b"ID3sample");
+        assert_eq!(second, b"ID3sample");
     }
 }

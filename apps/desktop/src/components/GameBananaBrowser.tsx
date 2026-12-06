@@ -1,5 +1,12 @@
-import { ArrowClockwise, MagnifyingGlass, SlidersHorizontal } from "@phosphor-icons/react";
+import {
+  ArrowClockwise,
+  MagnifyingGlass,
+  SlidersHorizontal,
+  SpeakerHigh,
+  SpeakerSlash,
+} from "@phosphor-icons/react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useGameBananaAudioPreview } from "../hooks/useGameBananaAudioPreview";
 import { useGameBananaBrowser } from "../hooks/useGameBananaBrowser";
 import type { Api } from "../lib/api";
 import type {
@@ -28,6 +35,7 @@ import {
 } from "../lib/gamebanana-browser-ui";
 import { hudIdFromName } from "../lib/hud-ui";
 import { foldCategories, isGameBananaInstalled, type ModInstallResult } from "../lib/mods-ui";
+import { DEFAULT_PREVIEW_VOLUME } from "../lib/sound-library";
 import { GameBananaCard, type GameBananaInstallState } from "./GameBananaCard";
 import { GameBananaPagination } from "./GameBananaPagination";
 import { Alert } from "./ui/Alert";
@@ -109,6 +117,7 @@ export function GameBananaBrowser({
   onManageInstalled?: () => void;
 }) {
   const browser = useGameBananaBrowser({ api, active, game, initialSection, lockedSection });
+  const audioPreview = useGameBananaAudioPreview({ api, active });
   const [moreOpen, setMoreOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   // Sounds and mods number their listings separately; `key` keeps them apart.
@@ -130,6 +139,7 @@ export function GameBananaBrowser({
 
   function goToPage(next: number) {
     focusAfterPage.current = true;
+    audioPreview.stop();
     browser.goToPage(next);
   }
 
@@ -278,6 +288,14 @@ export function GameBananaBrowser({
   }, [browser.loading, browser.page]);
 
   const shown = browser.page?.records ?? [];
+  const activeAudioKey = audioPreview.activeKey;
+  const stopAudioPreview = audioPreview.stop;
+  useEffect(() => {
+    if (!activeAudioKey) return;
+    if (!shown.some((mod) => listingKey(mod) === activeAudioKey)) {
+      stopAudioPreview();
+    }
+  }, [activeAudioKey, shown, stopAudioPreview]);
   const pager = gameBananaPager(
     browser.pageNumber,
     browser.page?.total ?? { kind: "unknown" },
@@ -367,6 +385,7 @@ export function GameBananaBrowser({
             value={browser.section}
             onChange={(next) => {
               setMoreOpen(false);
+              audioPreview.stop();
               browser.setSection(next);
             }}
           />
@@ -481,16 +500,77 @@ export function GameBananaBrowser({
               {totalLabel ? <span className="t-meta tnum">· {totalLabel}</span> : null}
               {previewData ? <span className="badge">Preview data</span> : null}
             </div>
-            {showPager ? (
-              <GameBananaPagination
-                compact
-                position="top"
-                page={browser.pageNumber}
-                pager={pager}
-                loading={browser.loading}
-                onPage={goToPage}
-              />
-            ) : null}
+            <div className="flex flex-wrap items-center gap-3">
+              {browser.section === "sound" || shown.some((mod) => Boolean(mod.audioPreviewUrl)) ? (
+                <div
+                  data-testid="mods-gb-audio-volume-control"
+                  className="flex items-center gap-1.5"
+                >
+                  <button
+                    type="button"
+                    data-testid="mods-gb-audio-mute"
+                    className="btn btn-quiet p-1.5"
+                    aria-label={
+                      audioPreview.level.muted || audioPreview.level.volume === 0
+                        ? "Unmute previews"
+                        : "Mute previews"
+                    }
+                    title={
+                      audioPreview.level.muted || audioPreview.level.volume === 0
+                        ? "Unmute previews"
+                        : "Mute previews"
+                    }
+                    onClick={() => {
+                      const isMuted = audioPreview.level.muted || audioPreview.level.volume === 0;
+                      audioPreview.setPreviewLevel(
+                        isMuted
+                          ? {
+                              muted: false,
+                              volume:
+                                audioPreview.level.volume === 0
+                                  ? DEFAULT_PREVIEW_VOLUME
+                                  : audioPreview.level.volume,
+                            }
+                          : { muted: true },
+                      );
+                    }}
+                  >
+                    {audioPreview.level.muted || audioPreview.level.volume === 0 ? (
+                      <SpeakerSlash size={15} aria-hidden="true" />
+                    ) : (
+                      <SpeakerHigh size={15} aria-hidden="true" />
+                    )}
+                  </button>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={5}
+                    aria-label="Preview volume"
+                    data-testid="mods-gb-audio-volume"
+                    value={audioPreview.level.muted ? 0 : audioPreview.level.volume}
+                    onChange={(event) => {
+                      const next = Number(event.target.value);
+                      audioPreview.setPreviewLevel({ volume: next, muted: next === 0 });
+                    }}
+                    className="h-1 w-20 cursor-pointer accent-[var(--color-brand)]"
+                  />
+                  <span className="t-meta tnum w-8 text-right font-mono text-[11px]">
+                    {audioPreview.level.muted ? 0 : audioPreview.level.volume}%
+                  </span>
+                </div>
+              ) : null}
+              {showPager ? (
+                <GameBananaPagination
+                  compact
+                  position="top"
+                  page={browser.pageNumber}
+                  pager={pager}
+                  loading={browser.loading}
+                  onPage={goToPage}
+                />
+              ) : null}
+            </div>
           </div>
         </div>
       ) : null}
@@ -525,31 +605,38 @@ export function GameBananaBrowser({
 
       {shown.length > 0 ? (
         <div data-testid="mods-gb-grid" aria-busy={browser.loading} className="mods-gb-grid mt-3">
-          {shown.map((mod) => (
-            <GameBananaCard
-              key={listingKey(mod)}
-              mod={mod}
-              game={game}
-              meta={gameBananaMetaLine(mod, browser.sort)}
-              installed={
-                game === "deadlock"
-                  ? isGameBananaInstalled(installed, mod.id, mod.section)
-                  : mod.route === "hud"
-                    ? installedHud?.id === hudIdFromName(mod.name)
-                    : gameBananaSoundSlot(mod) === null &&
-                      isGameBananaInstalled(installed, mod.id, mod.section)
-              }
-              locked={locked || install?.state === "installing"}
-              running={running}
-              installState={install?.key === listingKey(mod) ? install.state : "idle"}
-              installProgress={install?.key === listingKey(mod) ? install.progress : undefined}
-              failureReason={install?.key === listingKey(mod) ? install.reason : undefined}
-              onView={() => void openExternal(mod.url)}
-              onInstall={() => void prepareInstall(mod)}
-              onManage={onManageInstalled}
-              onOpenHud={() => onOpenHud?.()}
-            />
-          ))}
+          {shown.map((mod) => {
+            const key = listingKey(mod);
+            const audioUrl = mod.audioPreviewUrl ?? null;
+            return (
+              <GameBananaCard
+                key={key}
+                mod={mod}
+                game={game}
+                meta={gameBananaMetaLine(mod, browser.sort)}
+                installed={
+                  game === "deadlock"
+                    ? isGameBananaInstalled(installed, mod.id, mod.section)
+                    : mod.route === "hud"
+                      ? installedHud?.id === hudIdFromName(mod.name)
+                      : gameBananaSoundSlot(mod) === null &&
+                        isGameBananaInstalled(installed, mod.id, mod.section)
+                }
+                locked={locked || install?.state === "installing"}
+                running={running}
+                installState={install?.key === key ? install.state : "idle"}
+                installProgress={install?.key === key ? install.progress : undefined}
+                failureReason={install?.key === key ? install.reason : undefined}
+                audioPreview={audioPreview.stateFor(key)}
+                onToggleAudio={audioUrl ? () => void audioPreview.toggle(key, audioUrl) : undefined}
+                onSeekAudio={(seconds) => audioPreview.seek(key, seconds)}
+                onView={() => void openExternal(mod.url)}
+                onInstall={() => void prepareInstall(mod)}
+                onManage={onManageInstalled}
+                onOpenHud={() => onOpenHud?.()}
+              />
+            );
+          })}
         </div>
       ) : null}
 
