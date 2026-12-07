@@ -16,7 +16,7 @@ A HUD that is on GameBanana but not in this list can be installed from Mods: fin
 
 An imported HUD that is also in the catalog shows **Match to catalog** on the Installed view. Matching it lets execs check that HUD for updates; a folder named after a download (`rayshud-master`) is renamed to the catalog's name.
 
-When you install or import a HUD over another one, the old HUD is kept as a backup outside TF2's HUD folders. App settings → Storage lists those backups.
+When you install or import a HUD over another one, the old HUD is kept as a backup outside TF2's HUD folders. App settings → App data lists those backups.
 
 ## HUD options
 

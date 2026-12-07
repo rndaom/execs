@@ -44,9 +44,14 @@ cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --workspace --locke
 ## Ground rules
 
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) is the product spec. The rules under
-"Integrity rules" are not negotiable: the app writes only `tf/custom/`, `tf/cfg/overrides/` (or the
-vanilla user cfg files) and the Steam Cloud copy of `config.cfg`, never while
-the game is running, with the single documented exception for the Mods pane.
+"Integrity rules" are not negotiable: the app writes only the documented
+Team Fortress 2 surface (`tf/custom/`, `tf/cfg/overrides/` or the vanilla user
+cfg files, the Steam Cloud copy of `config.cfg`, Steam `localconfig.vdf` app
+`440` while Steam is closed, plus the documented Casual setup exception) and the
+documented Deadlock surface (`game/citadel/addons/`, `game/citadel/gameinfo.gi`,
+`game/citadel/cfg/`, `video.txt`, `machine_convars.vcfg`, and Steam
+`localconfig.vdf` app `1422450` while Steam is closed), never while the
+respective game (or Steam for `localconfig.vdf`) is running.
 
 Anything that installs third-party content must credit the source in the UI
 and in `THIRD_PARTY.md`, and must fetch it pinned to a release or commit rather

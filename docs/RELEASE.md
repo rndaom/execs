@@ -80,10 +80,13 @@ Walk this list:
 
 - A profile exported from the last public version still imports.
 - Absorb still sorts packs the same way.
-- The write lock still refuses changes to TF2's files while it runs.
-- Nothing new is written outside `tf/custom/`, `tf/cfg/overrides/` (or the
-  plain `tf/cfg` user files without mastercomfig) and Steam Cloud's
-  `config.cfg` copy, apart from the documented Casual setup exception.
+- The write lock still refuses changes to TF2's or Deadlock's files while that game runs, and Steam `localconfig.vdf` is written only while Steam is closed.
+- Nothing new is written outside the documented TF2 surface (`tf/custom/`,
+  `tf/cfg/overrides/` or plain `tf/cfg` user files without mastercomfig,
+  Steam Cloud's `config.cfg` copy, and Steam `localconfig.vdf` app `440`, apart
+  from the documented Casual setup exception) or the documented Deadlock surface
+  (`game/citadel/addons/`, `game/citadel/gameinfo.gi`, `game/citadel/cfg/`,
+  `video.txt`, `machine_convars.vcfg`, and Steam `localconfig.vdf` app `1422450`).
 - `tf2_misc_*_dir.vpk` is still never written.
 - `latest.json` will list both `windows-x86_64` and `linux-x86_64`.
 - `node scripts/pinned-sources.mjs` reports no change to comfig.app's hit

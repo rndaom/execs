@@ -1,13 +1,20 @@
 # Security
 
-execs writes into a Team Fortress 2 install. A bug that writes the wrong
-file, writes while the game is running, or bypasses the lock is a
+execs writes into Team Fortress 2 and Deadlock installs. A bug that writes the
+wrong file, writes while the game is running, or bypasses the lock is a
 security report, not a public issue.
 
 **Do not open a public GitHub issue** for anything that could damage an
-install, write outside the documented surface (`tf/custom/`,
-`tf/cfg/overrides/` or the vanilla user cfg files, and the Steam Cloud
-`config.cfg` copy), or skip the write lock.
+install, write outside the documented surface, or skip the write lock:
+
+- **Team Fortress 2:** `tf/custom/`, `tf/cfg/overrides/` (or the vanilla user
+  cfg files), the Steam Cloud `config.cfg` copy, Steam `localconfig.vdf` (app
+  `440`, only while Steam is closed), and the documented Casual setup
+  `gameinfo.txt` / `tf2_misc_*.vpk` exception.
+- **Deadlock:** `game/citadel/addons/`, `game/citadel/gameinfo.gi`,
+  `game/citadel/cfg/`, `video.txt` and `machine_convars.vcfg` (in Steam
+  userdata or `game/citadel/cfg/`), and Steam `localconfig.vdf` (app
+  `1422450`, only while Steam is closed).
 
 Use [Report a vulnerability](https://github.com/rndaom/execs/security/advisories/new)
 on this repository to send the report privately to the maintainers.

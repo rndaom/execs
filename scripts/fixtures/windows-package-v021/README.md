@@ -6,7 +6,8 @@ cfg, VPK and HUD profiles, not relabeled v0.2.0 archives. The payloads deliberat
 match the earlier compatibility cases. The tagged core writes the VPKs and export
 manifests itself; the smoke scripts author only disposable library identities,
 index, settings and TF2 root. Despite the directory name, the Linux development
-package job uses the same exports (see [development-package-v021.md](../development-package-v021.md)).
+package job used the same exports (`development-package-v021.md`, retained in Git
+history; the current baseline is [development-package-v030.md](../development-package-v030.md)).
 
 Generation verified all 325 extracted files against the Git tag's blob hashes:
 159 core files, the workspace Cargo.lock and 165 files of the vendored

@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/media/promo.gif" width="960" alt="A tour of execs: switching profiles, then Comfig, Binds, Crosshair, Viewmodels, Sounds and Files, what is new in 0.2.2, and the Inventory: inspecting, deleting, crafting a random hat, sorting and moving TF2 items">
+  <img src="docs/media/promo.gif" width="960" alt="A tour of execs: switching profiles, then Comfig, Binds, Crosshair, Viewmodels, Sounds and Files, recent updates, and the Inventory: inspecting, deleting, crafting a random hat, sorting and moving TF2 items">
 </p>
 
 ## What it does
@@ -22,12 +22,11 @@ A profile is everything that makes TF2 yours: config, binds, HUD, crosshair, vie
 - **Your backpack.** Sort, move and craft TF2 items, and review every change before it reaches Steam.
 - **Careful with your files.** Nothing is written while TF2 runs, changes you make in game come back into the profile, and a profile exports to one ZIP you can share.
 
-## New in 0.2.2
+## New in 0.3.0
 
-- **Game and music volume** are saved with each profile, so TF2 no longer resets to full volume.
-- **Crosshair, rebuilt.** One gallery of TF2's crosshairs, execs shapes and your own designs, per-weapon picks, and a preview at the size you'll see in game.
-- **More from GameBanana.** Sounds, maps and GUI mods install straight from Mods.
-- **A short welcome tour**, and a [guide](docs/guide/README.md) for every page.
+- **Expanded HUD options:** options now appear for every HUD supported by TF2HUD.Editor (including shared-schema HUDs and named imported folders), and individual options that don't fit a HUD version fold away instead of blocking the rest.
+- **Cleaner, calmer layout:** narrower reading columns, grouped sidebar navigation, tabbed Sounds and Viewmodels panes, and unified Discard/Apply bars for Crosshair, Viewmodels and Casual setup.
+- **Viewmodels and install polish:** hiding one weapon keeps shared-animation weapons visible unless hidden, moving TF2 across Steam libraries offers to move profiles cleanly, and the Linux AppImage starts Steam and browser links with a clean host environment.
 
 Everything else is in the [changelog](CHANGELOG.md).
 

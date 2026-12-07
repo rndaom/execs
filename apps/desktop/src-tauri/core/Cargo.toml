@@ -3,7 +3,7 @@ name = "execs-core"
 version = "0.3.0"
 edition = "2021"
 rust-version = "1.93"
-description = "TF2 finder, settings, write-lock, and profile library (no Tauri / WebKit)"
+description = "TF2 and Deadlock finder, settings, write-lock, and profile library (no Tauri / WebKit)"
 
 [dependencies]
 # Already in the graph through zip. VPK entry CRCs are checked over every stock
