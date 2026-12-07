@@ -4,7 +4,7 @@ execs manages Deadlock profiles separately from Team Fortress 2, using `<data di
 
 ## Profiles
 
-Use the **Profile** menu next to the game switcher in the header to capture your current setup (`Save current as…`), start a blank profile (`New profile`), switch between profiles, rename them, or delete them.
+Use the **Profile** menu next to the game switcher in the header to capture your current setup (`Save current as…`), start a blank profile (`New profile`), switch between profiles, rename them, or delete them. Unsaved changes in Deadlock panes prompt before switching profiles, switching games, changing installs, or closing the window.
 
 ## Performance
 
@@ -38,7 +38,7 @@ The **Mods** pane organizes everything under three views — **Browse**, **Insta
 
 - **Browse:** Search and install Deadlock mods and sound mods up to 4 GB directly from GameBanana (`20948`), using the `Mods | Sounds` switch to jump between visual/gameplay mods and sound mods. Select multiple uploaded files at once when a listing offers color variants, optional voice lines, or add-ons, and use **Files…** on an already-installed card to download additional files from the same page. If an archive holds multiple `.vpk` mods, execs lets you choose which ones to install.
 - **Installed mods:** Deadlock loads enabled addon VPKs in profile order from `game/citadel/addons/pak01_dir.vpk` through `pak99_dir.vpk`; execs leaves any existing `mods.txt` untouched and reads `mods.txt` only when capturing an existing setup or importing a pack archive to pick up mod titles. Use **Import mod…** in the header for local `.vpk`, `.zip`, `.7z`, or `.rar` files up to 4 GB. Lower slot numbers override higher slot numbers (`pak01` overrides `pak02`); when two enabled mods modify the same internal asset path, **Installed mods** reports the overlap with the winning and losing slot numbers. If an addon's `addoninfo.txt` declares a different `builtforclient` build number from your installed `steam.inf`, it is flagged as a build mismatch.
-- **Mod setup (`gameinfo.gi`):** **Stock (managed)** tracks Deadlock's own `game/citadel/gameinfo.gi` and toggles only the `Game citadel/addons` entry under `SearchPaths` depending on whether your profile has enabled mods, snapshotting clean stock `gameinfo.gi` files per `PGIVersion`. **Custom (captured)** keeps a custom `gameinfo.gi`; if a Deadlock patch bumps `PGIVersion`, execs stops profile switches with custom `gameinfo.gi` until you either **Adopt live gameinfo.gi** or **Reset to stock + addons**. **Install** details (folder path, client build, write lock) also live here.
+- **Mod setup (`gameinfo.gi`):** **Stock (managed)** tracks Deadlock's own `game/citadel/gameinfo.gi` and toggles only the `Game citadel/addons` entry under `SearchPaths` depending on whether your profile has enabled mods, snapshotting clean stock `gameinfo.gi` files per `PGIVersion`. **Custom (captured)** keeps a custom `gameinfo.gi`; if a Deadlock patch bumps `PGIVersion`, execs stops profile switches with custom `gameinfo.gi` until you either **Adopt live gameinfo.gi** or **Reset to stock + addons** (which refuses without deleting your saved copy if no clean stock backup exists and the live `gameinfo.gi` is custom — verify Deadlock's files in Steam first). **Install** details (folder path, client build, write lock) also live here.
 
 ## User configs and game settings (Files)
 
@@ -46,4 +46,4 @@ The **Mods** pane organizes everything under three views — **Browse**, **Insta
 
 ## Launch options
 
-**Launch** stores per-profile launch flags for Steam app `1422450` (managing common flags through `+ Add option` or editing the launch string directly) and lets you compare, write, or adopt options from Steam's `localconfig.vdf` while Steam is closed. Unsafe options (`-autoconfig`, `-default`, `+quit`) are stripped automatically.
+**Launch** stores per-profile launch flags for Steam app `1422450` (managing common flags through `+ Add option` or editing the launch string directly) and lets you compare, write, or adopt options from Steam's `localconfig.vdf` while Steam is closed. Steam sync refreshes when the window regains focus or when you click **Check again**, and disables writing to Steam if no Steam account config is found. Unsafe options (`-autoconfig`, `-default`, `+quit`) are stripped automatically.
