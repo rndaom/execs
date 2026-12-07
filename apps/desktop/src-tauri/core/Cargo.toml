@@ -28,7 +28,7 @@ tempfile = "3"
 symphonia = { version = "0.6", default-features = false, features = ["mp3", "ogg", "vorbis", "id3v2"] }
 
 [target.'cfg(windows)'.dependencies]
-winreg = "0.52"
+winreg = "0.55"
 # Free space of one volume (`GetDiskFreeSpaceExW`); the same windows release
 # sysinfo already builds, so no new crate enters the graph.
 windows = { version = "0.57", features = ["Win32_Storage_FileSystem"] }
