@@ -4,11 +4,52 @@ updates:
     directory: "/apps/desktop/src-tauri"
     schedule:
       interval: "weekly"
+    open-pull-requests-limit: 3
+    groups:
+      cargo-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+    ignore:
+      # Kept on 0.57 to share the windows release sysinfo 0.33 builds.
+      - dependency-name: "windows"
+        versions: [">=0.58.0"]
+      # 0.11 removes LowerHex on digests (8 call sites), and wry still uses 0.10.
+      - dependency-name: "sha2"
+        versions: [">=0.11.0"]
+
   - package-ecosystem: "npm"
     directory: "/"
     schedule:
       interval: "weekly"
+    open-pull-requests-limit: 3
+    groups:
+      npm-prod:
+        dependency-type: "production"
+        update-types:
+          - "minor"
+          - "patch"
+      npm-dev:
+        dependency-type: "development"
+        update-types:
+          - "minor"
+          - "patch"
+    ignore:
+      # Incompatible with @vitejs/plugin-react 4.x and safari13 worker transpilation.
+      - dependency-name: "vite"
+        versions: [">=8.0.0"]
+      # jsdom >=30.1 changes [hidden] focusability and 31.x changes CSSOM serialization in existing tests.
+      - dependency-name: "jsdom"
+        versions: [">=30.1.0"]
+
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
+    open-pull-requests-limit: 3
+    groups:
+      github-actions:
+        patterns:
+          - "*"
