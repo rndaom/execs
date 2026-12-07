@@ -102,6 +102,8 @@ export interface SummarySection {
  */
 export type LintTrust = "self" | "provided";
 
+export type LintGame = "tf2" | "deadlock";
+
 export interface LintOptions {
   /**
    * Ordered, exact bundle paths to execute when deriving settings. Other files
@@ -118,6 +120,8 @@ export interface LintOptions {
   startupAliases?: Readonly<Record<string, string>>;
   /** Who wrote these files. Default `"provided"`. See {@link LintTrust}. */
   trust?: LintTrust;
+  /** Target game command/convar catalog. Default `"tf2"`. */
+  game?: LintGame;
   /** exec targets outside the bundle that are considered safe. */
   externalExecAllowlist?: string[];
   /**

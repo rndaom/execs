@@ -14,8 +14,9 @@ How execs works, one page per part of the app. The app itself keeps to short lab
 - [Mods](mods.md): GameBanana, custom packs and Casual setup
 - [Files](files.md): editing cfgs directly
 - [Launch](launch.md): launch options
+- [Deadlock](deadlock.md): Deadlock profiles, addons, gameinfo.gi, launch options and configs
 - [Inventory](inventory.md)
-- [App settings](app-settings.md): updates, storage, health and uninstalling
+- [App settings](app-settings.md): updates, app data, health and uninstalling
 
 Two rules apply everywhere:
 

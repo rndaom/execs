@@ -3,7 +3,53 @@
 @keyframes profile-menu-reveal {
   from {
     opacity: 0;
-    transform: translateY(-5px);
+    transform: translateY(-6px) scale(0.97);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes game-switch-veil-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes game-switch-veil-out {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  to {
+    opacity: 0;
+    transform: scale(1.02);
+  }
+}
+
+@keyframes game-switch-mark-in {
+  from {
+    opacity: 0;
+    transform: scale(0.8) rotate(-22deg);
+  }
+
+  to {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes game-switch-label-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
   }
 
   to {
@@ -36,8 +82,35 @@
   }
 }
 
-details[open] > .profile-menu-panel {
-  animation: profile-menu-reveal var(--motion-move) var(--ease-out) backwards;
+details[open] > .profile-menu-panel,
+.game-menu-panel {
+  transform-origin: top left;
+  animation: profile-menu-reveal 180ms var(--ease-out) backwards;
+}
+
+.game-switch-veil[data-phase="in"] {
+  animation: game-switch-veil-in 240ms var(--ease-out) forwards;
+}
+
+.game-switch-veil[data-phase="out"] {
+  animation: game-switch-veil-out 280ms var(--ease-out) forwards;
+}
+
+.game-switch-mark {
+  animation: game-switch-mark-in 340ms var(--ease-out) backwards;
+}
+
+.game-switch-label {
+  animation: game-switch-label-in 280ms var(--ease-out) 60ms backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .game-menu-panel,
+  .game-switch-veil,
+  .game-switch-mark,
+  .game-switch-label {
+    animation: none;
+  }
 }
 
 /* Settings panes arrive section by section from lib/entrance.ts; the Binds

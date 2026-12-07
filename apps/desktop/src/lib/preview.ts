@@ -1,4 +1,6 @@
-import type { FirstRunKind, ProfileLibrary, Tf2Install } from "./bridge";
+import type { DeadlockInstall, FirstRunKind, ProfileLibrary, Tf2Install } from "./bridge";
+import type { DeadlockModsTask, DeadlockTab } from "./deadlock-ui";
+import type { GameId } from "./game";
 import {
   emptyLibrary,
   previewImportedLibrary,
@@ -52,12 +54,30 @@ export const PREVIEW_STATES = [
   "tf2-missing",
   "library-move",
   "tidy-up",
+  "deadlock-empty",
+  "deadlock-one",
+  "deadlock-ready",
+  "deadlock-performance",
+  "deadlock-hud",
+  "deadlock-sounds",
+  "deadlock-mods",
+  "deadlock-browse",
+  "deadlock-launch",
+  "deadlock-files",
+  "deadlock-gameinfo-mismatch",
+  "deadlock-locked",
+  "deadlock-missing",
 ] as const;
 
 export type PreviewState = (typeof PREVIEW_STATES)[number];
 
 const ONE: Tf2Install = {
   path: "/home/user/.local/share/Steam/steamapps/common/Team Fortress 2",
+};
+
+const DEADLOCK_ONE: DeadlockInstall = {
+  path: "/home/user/.local/share/Steam/steamapps/common/Deadlock",
+  clientVersion: "6895",
 };
 
 const MANY: Tf2Install[] = [
@@ -116,6 +136,99 @@ export function previewStateFromSearch(search: string): PreviewState | null {
 
 /** A TF2 folder saved on a drive that is not connected in the missing-drive preview. */
 export const PREVIEW_MISSING_ROOT = "/mnt/games/SteamLibrary/steamapps/common/Team Fortress 2";
+export const PREVIEW_DEADLOCK_MISSING_ROOT = "/mnt/games/SteamLibrary/steamapps/common/Deadlock";
+
+export function previewGame(state: PreviewState): GameId {
+  switch (state) {
+    case "deadlock-empty":
+    case "deadlock-one":
+    case "deadlock-ready":
+    case "deadlock-performance":
+    case "deadlock-hud":
+    case "deadlock-sounds":
+    case "deadlock-mods":
+    case "deadlock-browse":
+    case "deadlock-launch":
+    case "deadlock-files":
+    case "deadlock-gameinfo-mismatch":
+    case "deadlock-locked":
+    case "deadlock-missing":
+      return "deadlock";
+    default:
+      return "tf2";
+  }
+}
+
+export function previewDeadlockInstalls(state: PreviewState): DeadlockInstall[] {
+  if (
+    state === "deadlock-one" ||
+    state === "deadlock-ready" ||
+    state === "deadlock-performance" ||
+    state === "deadlock-hud" ||
+    state === "deadlock-sounds" ||
+    state === "deadlock-mods" ||
+    state === "deadlock-browse" ||
+    state === "deadlock-launch" ||
+    state === "deadlock-files" ||
+    state === "deadlock-gameinfo-mismatch" ||
+    state === "deadlock-locked" ||
+    state === "deadlock-missing"
+  ) {
+    return [DEADLOCK_ONE];
+  }
+  return [];
+}
+
+export function previewDeadlockConfirmed(state: PreviewState): DeadlockInstall | null {
+  return state === "deadlock-ready" ||
+    state === "deadlock-performance" ||
+    state === "deadlock-hud" ||
+    state === "deadlock-sounds" ||
+    state === "deadlock-mods" ||
+    state === "deadlock-browse" ||
+    state === "deadlock-launch" ||
+    state === "deadlock-files" ||
+    state === "deadlock-gameinfo-mismatch" ||
+    state === "deadlock-locked"
+    ? DEADLOCK_ONE
+    : null;
+}
+
+export function previewDeadlockTab(state: PreviewState): DeadlockTab {
+  switch (state) {
+    case "deadlock-hud":
+      return "hud";
+    case "deadlock-sounds":
+      return "sounds";
+    case "deadlock-mods":
+    case "deadlock-browse":
+    case "deadlock-gameinfo-mismatch":
+    case "deadlock-locked":
+      return "mods";
+    case "deadlock-launch":
+      return "launch";
+    case "deadlock-files":
+      return "files";
+    default:
+      return "performance";
+  }
+}
+
+export function previewDeadlockModsTask(state: PreviewState): DeadlockModsTask {
+  switch (state) {
+    case "deadlock-mods":
+    case "deadlock-locked":
+      return "installed";
+    case "deadlock-gameinfo-mismatch":
+      return "setup";
+    default:
+      return "browse";
+  }
+}
+
+export function previewDeadlockLocked(state: PreviewState): boolean {
+  return state === "deadlock-locked";
+}
 
 export function previewInstalls(state: PreviewState): Tf2Install[] {
   if (state === "many") {

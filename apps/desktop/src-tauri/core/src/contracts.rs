@@ -67,6 +67,8 @@ fn hitsound_record() -> HitsoundRecord {
             boost: 6,
             token: Some("0123456789abcdef0123456789abcdef".into()),
             hash: None,
+            trim_start_ms: 15,
+            trim_end_ms: Some(180),
         }),
         kill: Some(HitsoundEntry {
             name: "Classic".into(),
@@ -74,6 +76,8 @@ fn hitsound_record() -> HitsoundRecord {
             boost: 12,
             token: None,
             hash: Some(SHA.into()),
+            trim_start_ms: 0,
+            trim_end_ms: None,
         }),
     }
 }

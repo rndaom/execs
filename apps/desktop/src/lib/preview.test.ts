@@ -2,7 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   previewConfirmed,
   previewCreating,
+  previewDeadlockConfirmed,
+  previewDeadlockInstalls,
+  previewDeadlockLocked,
+  previewDeadlockModsTask,
+  previewDeadlockTab,
   previewFirstRunKind,
+  previewGame,
   previewInstalls,
   previewLibrary,
   previewLocked,
@@ -130,5 +136,53 @@ describe("preview query", () => {
     });
     expect(previewFirstRunKind("inactive-library")).toBeNull();
     expect(previewSettingsTab("inactive-library")).toBeNull();
+  });
+
+  it("maps Deadlock preview states cleanly", () => {
+    for (const name of [
+      "deadlock-empty",
+      "deadlock-one",
+      "deadlock-ready",
+      "deadlock-performance",
+      "deadlock-mods",
+      "deadlock-browse",
+      "deadlock-launch",
+      "deadlock-files",
+      "deadlock-gameinfo-mismatch",
+      "deadlock-locked",
+      "deadlock-missing",
+    ] as const) {
+      expect(previewStateFromSearch(`?preview=${name}`)).toBe(name);
+      expect(previewGame(name)).toBe("deadlock");
+    }
+    expect(previewGame("settings-comfig")).toBe("tf2");
+    expect(previewDeadlockInstalls("deadlock-empty")).toEqual([]);
+    expect(previewDeadlockInstalls("deadlock-one")).toHaveLength(1);
+    expect(previewDeadlockInstalls("deadlock-ready")).toHaveLength(1);
+    expect(previewDeadlockInstalls("deadlock-mods")).toHaveLength(1);
+    expect(previewDeadlockInstalls("deadlock-browse")).toHaveLength(1);
+    expect(previewDeadlockInstalls("deadlock-launch")).toHaveLength(1);
+    expect(previewDeadlockInstalls("deadlock-files")).toHaveLength(1);
+    expect(previewDeadlockInstalls("deadlock-gameinfo-mismatch")).toHaveLength(1);
+    expect(previewDeadlockInstalls("deadlock-locked")).toHaveLength(1);
+    expect(previewDeadlockInstalls("deadlock-missing")).toHaveLength(1);
+    expect(previewDeadlockConfirmed("deadlock-empty")).toBeNull();
+    expect(previewDeadlockConfirmed("deadlock-one")).toBeNull();
+    expect(previewDeadlockConfirmed("deadlock-missing")).toBeNull();
+    expect(previewDeadlockConfirmed("deadlock-ready")?.clientVersion).toBe("6895");
+    expect(previewDeadlockConfirmed("deadlock-performance")?.clientVersion).toBe("6895");
+    expect(previewDeadlockConfirmed("deadlock-mods")?.clientVersion).toBe("6895");
+    expect(previewDeadlockConfirmed("deadlock-locked")?.path).toContain("Deadlock");
+    expect(previewDeadlockLocked("deadlock-ready")).toBe(false);
+    expect(previewDeadlockLocked("deadlock-locked")).toBe(true);
+    expect(previewDeadlockTab("deadlock-ready")).toBe("performance");
+    expect(previewDeadlockTab("deadlock-performance")).toBe("performance");
+    expect(previewDeadlockTab("deadlock-browse")).toBe("mods");
+    expect(previewDeadlockTab("deadlock-mods")).toBe("mods");
+    expect(previewDeadlockTab("deadlock-files")).toBe("files");
+    expect(previewDeadlockTab("deadlock-launch")).toBe("launch");
+    expect(previewDeadlockModsTask("deadlock-browse")).toBe("browse");
+    expect(previewDeadlockModsTask("deadlock-mods")).toBe("installed");
+    expect(previewDeadlockModsTask("deadlock-gameinfo-mismatch")).toBe("setup");
   });
 });

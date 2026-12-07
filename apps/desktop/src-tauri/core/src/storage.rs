@@ -120,11 +120,15 @@ fn classify(data_dir: &Path, path: &Path) -> StorageGroupId {
         | "preloader/gameinfo.original.txt"
         | "preloader/state.json" => StorageGroupId::Protected,
         _ if name == format!("preloader/mods-{MODS_RELEASE}.zip") => StorageGroupId::Protected,
+        "deadlock/profiles" | "deadlock/blobs" => StorageGroupId::Profiles,
+        "deadlock/restore-points" => StorageGroupId::RestorePoints,
+        "deadlock/caches" => StorageGroupId::Downloads,
+        "deadlock/gameinfo-stock" => StorageGroupId::Protected,
         _ => StorageGroupId::Other,
     }
 }
 
-/// The entries to classify: top-level items, with the two mixed folders split.
+/// The entries to classify: top-level items, with mixed folders split.
 fn entries(data_dir: &Path) -> io::Result<Vec<PathBuf>> {
     let mut out = Vec::new();
     for entry in fs::read_dir(data_dir)? {
@@ -136,7 +140,7 @@ fn entries(data_dir: &Path) -> io::Result<Vec<PathBuf>> {
         let is_dir = fs::symlink_metadata(&path)
             .map(|meta| meta.is_dir() && !metadata_is_link(&meta))
             .unwrap_or(false);
-        if is_dir && (name == "preloader" || name == "hitsound-cache") {
+        if is_dir && (name == "preloader" || name == "hitsound-cache" || name == "deadlock") {
             match fs::read_dir(&path) {
                 Ok(children) => {
                     for child in children.flatten() {
@@ -407,5 +411,33 @@ mod tests {
         assert!(outside.join("precious.bin").is_file());
         fs::remove_dir_all(dir).unwrap();
         fs::remove_dir_all(outside).unwrap();
+    }
+
+    #[test]
+    fn classifies_and_clears_deadlock_storage() {
+        let dir = crate::test_temp_dir();
+        write(&dir, "deadlock/profiles/a/manifest.json", 120);
+        write(&dir, "deadlock/blobs/abc.vpk", 80);
+        write(&dir, "deadlock/restore-points/0123.zip", 45);
+        write(&dir, "deadlock/caches/gamebanana.json", 80);
+        write(&dir, "deadlock/gameinfo-stock/6895.gi", 30);
+        write(&dir, "deadlock/unknown.bin", 15);
+
+        let report = inspect_storage(&dir).unwrap();
+        assert_eq!(group(&report, StorageGroupId::Profiles).bytes, 200);
+        assert_eq!(group(&report, StorageGroupId::RestorePoints).bytes, 45);
+        assert_eq!(group(&report, StorageGroupId::Downloads).bytes, 80);
+        assert_eq!(group(&report, StorageGroupId::Protected).bytes, 30);
+        assert_eq!(group(&report, StorageGroupId::Other).bytes, 15);
+
+        let cleared = clear_download_caches(&dir).unwrap();
+        assert_eq!(cleared.freed_bytes, 80);
+        assert!(!dir.join("deadlock/caches").exists());
+        assert!(dir.join("deadlock/profiles/a/manifest.json").is_file());
+        assert!(dir.join("deadlock/blobs/abc.vpk").is_file());
+        assert!(dir.join("deadlock/restore-points/0123.zip").is_file());
+        assert!(dir.join("deadlock/gameinfo-stock/6895.gi").is_file());
+        assert!(dir.join("deadlock/unknown.bin").is_file());
+        fs::remove_dir_all(dir).unwrap();
     }
 }

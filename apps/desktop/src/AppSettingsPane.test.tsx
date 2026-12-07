@@ -8,6 +8,7 @@ import { useAppPreferences } from "./hooks/useAppPreferences";
 import type { AppUpdateState } from "./hooks/useAppUpdate";
 import type { Api } from "./lib/api";
 import { DEFAULT_APP_PREFERENCES } from "./lib/app-settings-ui";
+import type { GameId } from "./lib/game";
 import { createPreviewApi } from "./lib/preview-bridge";
 
 let container: HTMLDivElement;
@@ -37,14 +38,18 @@ function button(label: string) {
 
 async function renderSettings({
   api = createPreviewApi("empty"),
+  game = "tf2",
   confirmedRoot = null,
   changeInstallDisabled = false,
   ready = true,
+  onUninstall,
 }: {
   api?: Api;
+  game?: GameId;
   confirmedRoot?: string | null;
   changeInstallDisabled?: boolean;
   ready?: boolean;
+  onUninstall?: (deleteData: boolean, onError: (message: string) => void) => void;
 } = {}) {
   const changeInstall = vi.fn();
   const update: AppUpdateState = {
@@ -64,6 +69,7 @@ async function renderSettings({
       <ToastProvider>
         <AppSettingsPane
           api={api}
+          game={game}
           settings={settings}
           update={update}
           confirmedRoot={confirmedRoot}
@@ -71,6 +77,7 @@ async function renderSettings({
           changeInstallDisabled={changeInstallDisabled}
           changeInstallReason={changeInstallDisabled ? "Finish the profile switch first." : null}
           ready={ready}
+          onUninstall={onUninstall}
         />
       </ToastProvider>
     );
@@ -161,6 +168,7 @@ it.each([
   vi.spyOn(api, "getAppSettings").mockResolvedValue({
     preferences: DEFAULT_APP_PREFERENCES,
     dataDirectory: dataPath,
+    activeGame: "tf2",
   });
   const copy = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal("navigator", { clipboard: { writeText: copy } });
@@ -195,4 +203,27 @@ it("does not invent diagnostics after a read failure", async () => {
   await act(async () => button("Copy diagnostics").click());
   expect(copy).not.toHaveBeenCalled();
   expect(container.textContent).toContain("Diagnostics could not be read");
+});
+
+it("separates Deadlock and TF2 copy inside App settings", async () => {
+  const api = createPreviewApi("empty");
+  vi.spyOn(api, "getUninstallInfo").mockResolvedValue({
+    install: { kind: "unmanaged" },
+    dataDirectory: "/home/user/.local/share/execs",
+    casual: { patchedFiles: 0, gameinfoBypassed: false },
+  });
+  await renderSettings({ api, game: "deadlock", onUninstall: vi.fn() });
+  expect(container.textContent).toContain(
+    "Built with the Deadlock modding community, GameBanana, and comfig.app.",
+  );
+  expect(container.textContent).toContain("Your Deadlock setup stays as it is.");
+  expect(container.textContent).toContain("Deadlock and Steam");
+  expect(container.textContent).not.toContain("TF2");
+  expect(container.textContent).not.toContain("Team Fortress");
+  expect(container.textContent).not.toContain("mastercomfig");
+
+  await renderSettings({ api, game: "tf2", onUninstall: vi.fn() });
+  expect(container.textContent).toContain("Team Fortress and Steam");
+  expect(container.textContent).toContain("Your TF2 setup stays as it is.");
+  expect(container.textContent).not.toContain("Deadlock");
 });

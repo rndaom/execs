@@ -7,6 +7,7 @@
 //! back and forth does not hammer the site.
 
 use std::collections::{BTreeSet, HashMap};
+use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -15,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::net::{self, RemoteSource, MIB};
 
 pub const TF2_GAME_ID: u64 = 297;
+pub const DEADLOCK_GAME_ID: u64 = 20948;
 
 const API: &str = "https://gamebanana.com/apiv11";
 
@@ -27,10 +29,23 @@ const LIST_TTL: Duration = Duration::from_secs(10 * 60);
 const CATEGORY_TTL: Duration = Duration::from_secs(10 * 60);
 const CACHE_MAX_ENTRIES: usize = 128;
 const CACHE_MAX_BYTES: usize = 16 * MIB as usize;
+const PREVIEW_AUDIO_TTL: Duration = Duration::from_secs(15 * 60);
+const PREVIEW_AUDIO_MAX_BYTES: u64 = 16 * MIB;
+const PREVIEW_AUDIO_CACHE_MAX_ENTRIES: usize = 24;
+const PREVIEW_AUDIO_CACHE_MAX_BYTES: usize = 16 * MIB as usize;
 const MAX_DOWNLOAD_VARIANTS: usize = 128;
 
-/// A mod archive ceiling matching the one core enforces on a pack.
-pub const MOD_MAX_BYTES: u64 = 512 * MIB;
+/// Mod archive ceilings matching what core enforces per game.
+pub const MOD_MAX_BYTES: u64 = execs_core::mods::MAX_MOD_BYTES;
+pub const DEADLOCK_MOD_MAX_BYTES: u64 = execs_core::mods::DEADLOCK_MAX_MOD_BYTES;
+
+fn mod_max_bytes_for_game(game_id: u64) -> u64 {
+    if game_id == DEADLOCK_GAME_ID {
+        DEADLOCK_MOD_MAX_BYTES
+    } else {
+        MOD_MAX_BYTES
+    }
+}
 
 /// The GameBanana sections Browse reads. Each numbers its submissions on its
 /// own, so Sound 21865 and Mod 21865 are unrelated: every id travels with the
@@ -111,6 +126,10 @@ pub struct GameBananaMod {
     pub updated_at: Option<i64>,
     pub modified_at: Option<i64>,
     pub thumb: Option<String>,
+    /// Direct preview audio clip (`https://files.gamebanana.com/preview/sounds/...`)
+    /// carried on Sound listings so users can audition them in-app.
+    #[serde(default)]
+    pub audio_preview_url: Option<String>,
     pub url: String,
     /// GameBanana's content-rating flag (nudity, gore, ...). Hidden unless the
     /// user asks for mature content.
@@ -253,6 +272,14 @@ struct RawRecord {
 struct PreviewMedia {
     #[serde(rename = "_aImages", default)]
     images: Vec<PreviewImage>,
+    #[serde(rename = "_aMetadata", default)]
+    metadata: Option<PreviewMetadata>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct PreviewMetadata {
+    #[serde(rename = "_sAudioUrl", default)]
+    audio_url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -299,6 +326,8 @@ struct ProfilePage {
     name: String,
     #[serde(rename = "_sProfileUrl", default)]
     profile_url: String,
+    #[serde(rename = "_aSubmitter", default)]
+    submitter: Option<NamedRow>,
     #[serde(rename = "_aRootCategory", default)]
     root_category: Option<CategoryRow>,
     /// The immediate category, which tells a HUD apart from other GUI mods.
@@ -322,6 +351,7 @@ pub struct GameBananaProfile {
     pub id: u64,
     pub name: String,
     pub url: String,
+    pub author: Option<String>,
     pub updated_at: Option<i64>,
     /// `Mod`, `Hud`, or the Sounds slot a hit or kill sound upload is made for.
     pub route: GameBananaModRoute,
@@ -378,6 +408,7 @@ fn index_sort(sort: &str) -> Result<&'static str, String> {
 /// installability allow-list still has to be checked page by page when no one
 /// installable category is selected because the API rejects a multi-category
 /// filter.
+#[cfg(test)]
 pub fn search_mods(
     section: GameBananaSection,
     query: &str,
@@ -387,9 +418,41 @@ pub fn search_mods(
     include_mature: bool,
     refresh: bool,
 ) -> Result<GameBananaPage, String> {
-    let url = search_url(section, query, sort, category, page, include_mature)?;
+    search_mods_for_game(
+        TF2_GAME_ID,
+        section,
+        query,
+        sort,
+        category,
+        page,
+        include_mature,
+        refresh,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn search_mods_for_game(
+    game_id: u64,
+    section: GameBananaSection,
+    query: &str,
+    sort: &str,
+    category: Option<u64>,
+    page: u32,
+    include_mature: bool,
+    refresh: bool,
+) -> Result<GameBananaPage, String> {
+    let url = search_url_for_game(
+        game_id,
+        section,
+        query,
+        sort,
+        category,
+        page,
+        include_mature,
+    )?;
     let (response, cache): (IndexResponse, _) = fetch_json(&url, LIST_TTL, refresh)?;
-    Ok(page_from(
+    Ok(page_from_for_game(
+        game_id,
         section,
         response,
         category,
@@ -398,7 +461,28 @@ pub fn search_mods(
     ))
 }
 
+#[cfg(test)]
 fn search_url(
+    section: GameBananaSection,
+    query: &str,
+    sort: &str,
+    category: Option<u64>,
+    page: u32,
+    include_mature: bool,
+) -> Result<String, String> {
+    search_url_for_game(
+        TF2_GAME_ID,
+        section,
+        query,
+        sort,
+        category,
+        page,
+        include_mature,
+    )
+}
+
+fn search_url_for_game(
+    game_id: u64,
     section: GameBananaSection,
     query: &str,
     sort: &str,
@@ -410,7 +494,7 @@ fn search_url(
         return Err("GameBanana pages start at 1.".into());
     }
     let mut url = format!(
-        "{API}/{}/Index?_nPage={}&_nPerpage={PAGE_SIZE}&_aFilters[Generic_Game]={TF2_GAME_ID}&_sSort={}",
+        "{API}/{}/Index?_nPage={}&_nPerpage={PAGE_SIZE}&_aFilters[Generic_Game]={game_id}&_sSort={}",
         section.model(),
         page,
         index_sort(sort)?
@@ -435,7 +519,26 @@ fn search_url(
     Ok(url)
 }
 
+#[cfg(test)]
 fn page_from(
+    section: GameBananaSection,
+    response: IndexResponse,
+    category: Option<u64>,
+    include_mature: bool,
+    cache: GameBananaCacheInfo,
+) -> GameBananaPage {
+    page_from_for_game(
+        TF2_GAME_ID,
+        section,
+        response,
+        category,
+        include_mature,
+        cache,
+    )
+}
+
+fn page_from_for_game(
+    game_id: u64,
     section: GameBananaSection,
     response: IndexResponse,
     category: Option<u64>,
@@ -449,9 +552,9 @@ fn page_from(
         .records
         .iter()
         .filter(|record| record.model.is_empty() || record.model == section.model())
-        .map(|record| record_to_mod(section, record))
+        .map(|record| record_to_mod_for_game(game_id, section, record))
         .filter(|record| category.is_none_or_matches(record))
-        .filter(|record| is_browsable_category(&record.category))
+        .filter(|record| is_browsable_category_for(game_id, &record.category))
         .filter(|record| include_mature || !record.mature)
         .collect();
     let per_page = if response.metadata.per_page == 0 {
@@ -502,13 +605,18 @@ impl CategoryFilter for Option<u64> {
     }
 }
 
-fn record_to_mod(section: GameBananaSection, record: &RawRecord) -> GameBananaMod {
+fn record_to_mod_for_game(
+    game_id: u64,
+    section: GameBananaSection,
+    record: &RawRecord,
+) -> GameBananaMod {
     let category = record.root_category.as_ref();
     let sub_category = record.sub_category.as_ref();
     let category_id = category
         .and_then(|row| category_id_from_url(&row.profile_url, section))
         .unwrap_or(0);
-    let is_gui = section == GameBananaSection::Mod
+    let is_gui = game_id == TF2_GAME_ID
+        && section == GameBananaSection::Mod
         && (category_id == 1644
             || category.is_some_and(|row| row.name.eq_ignore_ascii_case("GUIs")));
     GameBananaMod {
@@ -527,8 +635,10 @@ fn record_to_mod(section: GameBananaSection, record: &RawRecord) -> GameBananaMo
         // custom packs; the installer still refuses a payload that is a HUD.
         route: if is_gui && sub_category.is_some_and(is_hud_category) {
             GameBananaModRoute::Hud
-        } else {
+        } else if game_id == TF2_GAME_ID {
             sound_slot_route(section, category_id).unwrap_or(GameBananaModRoute::Mod)
+        } else {
+            GameBananaModRoute::Mod
         },
         likes: record.likes,
         views: record.views,
@@ -537,6 +647,7 @@ fn record_to_mod(section: GameBananaSection, record: &RawRecord) -> GameBananaMo
         updated_at: valid_timestamp(record.updated),
         modified_at: valid_timestamp(record.modified),
         thumb: record.preview.as_ref().and_then(thumb_url),
+        audio_preview_url: record.preview.as_ref().and_then(audio_preview_url),
         url: validated_mod_page(&record.profile_url, record.id, section)
             .unwrap_or_else(|| section.page_url(record.id)),
         mature: record.has_content_ratings,
@@ -611,6 +722,67 @@ fn thumb_url(preview: &PreviewMedia) -> Option<String> {
     .then(|| url.to_string())
 }
 
+fn audio_preview_url(preview: &PreviewMedia) -> Option<String> {
+    let raw = preview.metadata.as_ref()?.audio_url.as_deref()?;
+    validated_audio_preview_url(raw)
+}
+
+pub fn validated_audio_preview_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains(['\\', '\0']) {
+        return None;
+    }
+    let parsed = reqwest::Url::parse(trimmed).ok()?;
+    if parsed.scheme() != "https"
+        || parsed.host_str() != Some("files.gamebanana.com")
+        || parsed.port().is_some()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
+        return None;
+    }
+    let lower_path = parsed.path().to_ascii_lowercase();
+    if ["%2e", "%2f", "%5c", "%00"]
+        .iter()
+        .any(|needle| lower_path.contains(needle))
+    {
+        return None;
+    }
+    let segments: Vec<&str> = parsed.path_segments()?.collect();
+    if segments.len() < 3 || segments[0] != "preview" || segments[1] != "sounds" {
+        return None;
+    }
+    if segments[2..].iter().any(|seg| {
+        seg.is_empty() || *seg == "." || *seg == ".." || seg.bytes().any(|b| b < 0x20 || b == 0x7f)
+    }) {
+        return None;
+    }
+    Some(parsed.to_string())
+}
+
+/// Download a GameBanana sound preview clip (`files.gamebanana.com/preview/sounds/...`)
+/// with a bounded in-memory cache so cards play directly inside the app.
+pub fn fetch_preview_audio(url: &str) -> Result<Vec<u8>, String> {
+    let validated = validated_audio_preview_url(url)
+        .ok_or_else(|| "That GameBanana sound preview URL is not supported.".to_string())?;
+    fetch_preview_audio_with(
+        preview_audio_cache(),
+        &validated,
+        PREVIEW_AUDIO_TTL,
+        Instant::now(),
+        || {
+            net::download_bytes_for_timeout(
+                &validated,
+                PREVIEW_AUDIO_MAX_BYTES,
+                RemoteSource::GameBananaDownload,
+                Some(Duration::from_secs(30)),
+            )
+        },
+    )
+}
+
 fn validated_mod_page(
     candidate: &str,
     expected_id: u64,
@@ -647,18 +819,27 @@ const EXCLUDED_CATEGORIES: [&str; 3] = ["decal tool", "prefabs", "serverside wea
 ///
 /// The endpoint refuses a request with no `_sSort`, so `a_to_z` is passed
 /// explicitly rather than left to a default that does not exist.
+#[cfg(test)]
 pub fn categories(
     section: GameBananaSection,
     refresh: bool,
 ) -> Result<Vec<GameBananaCategory>, String> {
+    categories_for_game(TF2_GAME_ID, section, refresh)
+}
+
+pub fn categories_for_game(
+    game_id: u64,
+    section: GameBananaSection,
+    refresh: bool,
+) -> Result<Vec<GameBananaCategory>, String> {
     let url = format!(
-        "{API}/{}/Categories?_idGameRow={TF2_GAME_ID}&_sSort=a_to_z",
+        "{API}/{}/Categories?_idGameRow={game_id}&_sSort=a_to_z",
         section.model()
     );
     let (raw, _): (Vec<RawCategory>, _) = fetch_json(&url, CATEGORY_TTL, refresh)?;
     Ok(raw
         .into_iter()
-        .filter(|category| is_browsable_category(&category.name))
+        .filter(|category| is_browsable_category_for(game_id, &category.name))
         .map(|category| GameBananaCategory {
             id: category.id,
             name: category.name,
@@ -671,8 +852,13 @@ pub fn is_excluded_category(name: &str) -> bool {
     EXCLUDED_CATEGORIES.contains(&lower.as_str())
 }
 
+fn is_browsable_category_for(game_id: u64, name: &str) -> bool {
+    !name.trim().is_empty() && (game_id != TF2_GAME_ID || !is_excluded_category(name))
+}
+
+#[cfg(test)]
 fn is_browsable_category(name: &str) -> bool {
-    !name.trim().is_empty() && !is_excluded_category(name)
+    is_browsable_category_for(TF2_GAME_ID, name)
 }
 
 fn is_gui_category(category: &CategoryRow) -> bool {
@@ -693,20 +879,38 @@ pub fn submission_profile(
     section: GameBananaSection,
     id: u64,
 ) -> Result<GameBananaProfile, String> {
+    submission_profile_for_game(TF2_GAME_ID, section, id)
+}
+
+pub fn submission_profile_for_game(
+    game_id: u64,
+    section: GameBananaSection,
+    id: u64,
+) -> Result<GameBananaProfile, String> {
     // ProfilePage exposes the immediate category (e.g. Training or HUDs),
     // not its root. Request the root explicitly so descendants cannot bypass
     // the same install policy applied to All and search results.
     let url = format!(
-        "{API}/{}/{id}?_csvProperties=_idRow,_sName,_sProfileUrl,_aRootCategory,_aCategory,_aGame,_tsDateUpdated",
+        "{API}/{}/{id}?_csvProperties=_idRow,_sName,_sProfileUrl,_aSubmitter,_aRootCategory,_aCategory,_aGame,_tsDateUpdated",
         section.model()
     );
     let page: ProfilePage =
         net::get_json_for(&net::api_client()?, &url, RemoteSource::GameBananaApi)
             .map_err(|err| format!("Could not read that GameBanana mod ({err})"))?;
-    profile_from(page, id, section)
+    profile_from_for_game(game_id, page, id, section)
 }
 
+#[cfg(test)]
 fn profile_from(
+    page: ProfilePage,
+    id: u64,
+    section: GameBananaSection,
+) -> Result<GameBananaProfile, String> {
+    profile_from_for_game(TF2_GAME_ID, page, id, section)
+}
+
+fn profile_from_for_game(
+    game_id: u64,
     page: ProfilePage,
     id: u64,
     section: GameBananaSection,
@@ -714,39 +918,54 @@ fn profile_from(
     if page.id != id {
         return Err("GameBanana returned a different mod than the one requested.".into());
     }
-    if page.game.as_ref().map(|game| game.id) != Some(TF2_GAME_ID) {
-        return Err("That GameBanana mod is not listed for Team Fortress 2.".into());
+    if page.game.as_ref().map(|game| game.id) != Some(game_id) {
+        let game_name = match game_id {
+            DEADLOCK_GAME_ID => "Deadlock",
+            _ => "Team Fortress 2",
+        };
+        return Err(format!(
+            "That GameBanana mod is not listed for {game_name}."
+        ));
     }
     let category = page
         .root_category
         .as_ref()
         .ok_or("Could not verify that mod's GameBanana category. Try again later.")?;
-    if !is_browsable_category(&category.name) {
+    if !is_browsable_category_for(game_id, &category.name) {
         return Err("That GameBanana category cannot be installed from Mods.".into());
     }
-    let is_hud = section == GameBananaSection::Mod
+    let is_hud = game_id == TF2_GAME_ID
+        && section == GameBananaSection::Mod
         && is_gui_category(category)
         && is_hud_category(
             page.category
                 .as_ref()
                 .ok_or("Could not verify that mod's GameBanana category. Try again later.")?,
         );
-    let route = match category_id_from_url(&category.profile_url, section) {
-        _ if is_hud => GameBananaModRoute::Hud,
-        Some(category_id) => {
-            sound_slot_route(section, category_id).unwrap_or(GameBananaModRoute::Mod)
+    let route = if game_id != TF2_GAME_ID {
+        GameBananaModRoute::Mod
+    } else {
+        match category_id_from_url(&category.profile_url, section) {
+            _ if is_hud => GameBananaModRoute::Hud,
+            Some(category_id) => {
+                sound_slot_route(section, category_id).unwrap_or(GameBananaModRoute::Mod)
+            }
+            // A sound whose category cannot be verified might be a hit or kill
+            // sound, so it is neither installed as a pack nor offered to Sounds.
+            None if section == GameBananaSection::Sound => {
+                return Err(
+                    "Could not verify that sound's GameBanana category. Try again later.".into(),
+                )
+            }
+            None => GameBananaModRoute::Mod,
         }
-        // A sound whose category cannot be verified might be a hit or kill
-        // sound, so it is neither installed as a pack nor offered to Sounds.
-        None if section == GameBananaSection::Sound => {
-            return Err(
-                "Could not verify that sound's GameBanana category. Try again later.".into(),
-            )
-        }
-        None => GameBananaModRoute::Mod,
     };
     Ok(GameBananaProfile {
         updated_at: valid_timestamp(page.updated),
+        author: page
+            .submitter
+            .map(|submitter| submitter.name.trim().to_string())
+            .filter(|name| !name.is_empty()),
         name: if page.name.is_empty() {
             format!("GameBanana {} {id}", section.model().to_ascii_lowercase())
         } else {
@@ -806,6 +1025,8 @@ pub struct GameBananaDownloadVariant {
 pub struct DownloadPick {
     pub url: String,
     pub file_name: String,
+    pub description: String,
+    pub size_bytes: Option<u64>,
 }
 
 /// The first four bytes of every VPK, v1 or v2: `0x55AA1234` little-endian.
@@ -862,10 +1083,28 @@ pub fn download_variants_in(
     id: u64,
     file_use: FileUse,
 ) -> Result<Vec<GameBananaDownloadVariant>, String> {
-    variants_from_files(download_files(section, id)?, file_use)
+    download_variants_for_game(TF2_GAME_ID, section, id, file_use)
 }
 
+pub fn download_variants_for_game(
+    game_id: u64,
+    section: GameBananaSection,
+    id: u64,
+    file_use: FileUse,
+) -> Result<Vec<GameBananaDownloadVariant>, String> {
+    variants_from_files_for_game(game_id, download_files(section, id)?, file_use)
+}
+
+#[cfg(test)]
 fn variants_from_files(
+    files: Vec<DownloadFile>,
+    file_use: FileUse,
+) -> Result<Vec<GameBananaDownloadVariant>, String> {
+    variants_from_files_for_game(TF2_GAME_ID, files, file_use)
+}
+
+fn variants_from_files_for_game(
+    game_id: u64,
     mut files: Vec<DownloadFile>,
     file_use: FileUse,
 ) -> Result<Vec<GameBananaDownloadVariant>, String> {
@@ -888,6 +1127,7 @@ fn variants_from_files(
     if files.is_empty() {
         return Err("That GameBanana page lists no trusted files.".into());
     }
+    let max_bytes = mod_max_bytes_for_game(game_id);
     Ok(files
         .into_iter()
         .map(|file| GameBananaDownloadVariant {
@@ -896,10 +1136,21 @@ fn variants_from_files(
             description: file.description.trim().chars().take(1000).collect(),
             size_bytes: file.size_bytes,
             added_at: (file.added > 0).then_some(file.added),
-            supported: file_is_supported(&file, file_use) && !is_split_part(&file),
+            supported: file_is_supported_with_limit(&file, file_use, max_bytes)
+                && !is_split_part(&file),
             split_part: is_split_part(&file),
         })
         .collect())
+}
+
+pub fn download_file_for_game(
+    game_id: u64,
+    section: GameBananaSection,
+    id: u64,
+    file_id: u64,
+    file_use: FileUse,
+) -> Result<DownloadPick, String> {
+    pick_file_by_id_for_game(game_id, download_files(section, id)?, file_id, file_use)
 }
 
 pub fn download_file_in(
@@ -908,7 +1159,7 @@ pub fn download_file_in(
     file_id: u64,
     file_use: FileUse,
 ) -> Result<DownloadPick, String> {
-    pick_file_by_id(download_files(section, id)?, file_id, file_use)
+    download_file_for_game(TF2_GAME_ID, section, id, file_id, file_use)
 }
 
 /// hud-db's GameBanana entries have no file-choice UI. Only a single listed
@@ -919,13 +1170,23 @@ pub fn download_url_for_page(page_url: &str) -> Result<String, String> {
     pick_hud_archive(download_files(GameBananaSection::Mod, id)?)
 }
 
+#[cfg(test)]
 fn pick_file_by_id(
     files: Vec<DownloadFile>,
     file_id: u64,
     file_use: FileUse,
 ) -> Result<DownloadPick, String> {
+    pick_file_by_id_for_game(TF2_GAME_ID, files, file_id, file_use)
+}
+
+fn pick_file_by_id_for_game(
+    game_id: u64,
+    files: Vec<DownloadFile>,
+    file_id: u64,
+    file_use: FileUse,
+) -> Result<DownloadPick, String> {
     // Recheck the page rather than accepting a stale or caller-supplied URL.
-    variants_from_files(files.clone(), file_use)?;
+    variants_from_files_for_game(game_id, files.clone(), file_use)?;
     let chosen = files
         .iter()
         .find(|file| file.id == file_id && validated_download_url(file).is_some())
@@ -933,10 +1194,19 @@ fn pick_file_by_id(
     if is_split_part(chosen) {
         return Err(SPLIT_PART_REFUSAL.into());
     }
-    if chosen.size_bytes.is_some_and(|size| size > MOD_MAX_BYTES) {
-        return Err(execs_core::mods::oversized_mod_message(chosen.size_bytes));
+    let max_bytes = mod_max_bytes_for_game(game_id);
+    if chosen.size_bytes.is_some_and(|size| size > max_bytes) {
+        let game = if game_id == DEADLOCK_GAME_ID {
+            execs_core::GameId::Deadlock
+        } else {
+            execs_core::GameId::Tf2
+        };
+        return Err(execs_core::mods::oversized_mod_message_for(
+            game,
+            chosen.size_bytes,
+        ));
     }
-    if !file_is_supported(chosen, file_use) {
+    if !file_is_supported_with_limit(chosen, file_use, max_bytes) {
         return Err(match file_use {
             FileUse::Pack => "That GameBanana file is not a VPK, ZIP, 7z or RAR.",
             FileUse::Sound => "That GameBanana file is not a ZIP, 7z, RAR, WAV, MP3 or Ogg file.",
@@ -947,11 +1217,13 @@ fn pick_file_by_id(
     Ok(DownloadPick {
         url: validated_download_url(chosen).expect("validated above"),
         file_name: chosen.file.clone(),
+        description: chosen.description.trim().chars().take(1000).collect(),
+        size_bytes: chosen.size_bytes,
     })
 }
 
 fn pick_hud_archive(files: Vec<DownloadFile>) -> Result<String, String> {
-    variants_from_files(files.clone(), FileUse::Pack)?;
+    variants_from_files_for_game(TF2_GAME_ID, files.clone(), FileUse::Pack)?;
     if files.len() > 1 {
         return Err(
             "That HUD offers multiple files. Choose one on the author's page, then import it in HUD."
@@ -1020,10 +1292,62 @@ fn is_split_part(file: &DownloadFile) -> bool {
     names_a_part(stem) || names_a_part(&file.description)
 }
 
+/// The Tauri event name emitted during GameBanana mod downloads and installs.
+pub const INSTALL_PROGRESS_EVENT: &str = "gamebanana-install-progress";
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GameBananaInstallProgress {
+    pub section: &'static str,
+    pub id: u64,
+    pub file_id: u64,
+    pub stage: &'static str,
+    pub downloaded_bytes: u64,
+    pub total_bytes: Option<u64>,
+}
+
+pub fn section_key(section: GameBananaSection) -> &'static str {
+    match section {
+        GameBananaSection::Mod => "mod",
+        GameBananaSection::Sound => "sound",
+    }
+}
+
 /// Downloads the chosen file. GameBanana can keep listing a file whose storage
 /// is gone, so a missing file gets its own message instead of a bare status.
 pub fn download_pick(pick: &DownloadPick) -> Result<Vec<u8>, String> {
     net::download_bytes_or_status(&pick.url, MOD_MAX_BYTES)?
+        .map_err(|status| download_failure(&pick.file_name, status))
+}
+
+/// Downloads the chosen file while reporting byte progress.
+pub fn download_pick_with_progress(
+    pick: &DownloadPick,
+    mut on_progress: impl FnMut(net::DownloadProgress),
+) -> Result<Vec<u8>, String> {
+    net::download_bytes_or_status_with_progress(&pick.url, MOD_MAX_BYTES, &mut on_progress)?
+        .map_err(|status| download_failure(&pick.file_name, status))
+}
+
+/// Streams the chosen file directly to `dest` under `max_bytes`.
+#[allow(dead_code)]
+pub fn download_pick_to_file(
+    pick: &DownloadPick,
+    dest: &Path,
+    max_bytes: u64,
+) -> Result<(), String> {
+    net::download_to_file_or_status(&pick.url, dest, max_bytes)?
+        .map_err(|status| download_failure(&pick.file_name, status))
+}
+
+/// Streams the chosen file directly to `dest` under `max_bytes` while reporting byte progress.
+pub fn download_pick_to_file_with_progress(
+    pick: &DownloadPick,
+    dest: &Path,
+    max_bytes: u64,
+    mut on_progress: impl FnMut(net::DownloadProgress),
+) -> Result<(), String> {
+    net::download_to_file_or_status_with_progress(&pick.url, dest, max_bytes, &mut on_progress)?
         .map_err(|status| download_failure(&pick.file_name, status))
 }
 
@@ -1040,14 +1364,14 @@ fn download_failure(file_name: &str, status: reqwest::StatusCode) -> String {
     }
 }
 
-fn file_is_supported(file: &DownloadFile, file_use: FileUse) -> bool {
+fn file_is_supported_with_limit(file: &DownloadFile, file_use: FileUse, max_bytes: u64) -> bool {
     let lower = file.file.to_ascii_lowercase();
     let kind = match file_use {
         FileUse::Pack => is_archive_file(&lower) || lower.ends_with(".vpk"),
         FileUse::Sound => is_archive_file(&lower) || is_audio_file(&lower),
         FileUse::Hud => is_archive_file(&lower),
     };
-    kind && file.size_bytes.is_none_or(|size| size <= MOD_MAX_BYTES)
+    kind && file.size_bytes.is_none_or(|size| size <= max_bytes)
 }
 
 /// A sound file the Sounds pane can prepare: WAV, MP3 or Ogg Vorbis.
@@ -1074,6 +1398,11 @@ struct CacheEntry {
     body: String,
 }
 
+struct AudioCacheEntry {
+    fetched: Instant,
+    bytes: Vec<u8>,
+}
+
 struct CachedBody {
     body: String,
     fresh_for_ms: u64,
@@ -1082,6 +1411,77 @@ struct CachedBody {
 fn cache() -> &'static Mutex<HashMap<String, CacheEntry>> {
     static CACHE: OnceLock<Mutex<HashMap<String, CacheEntry>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn preview_audio_cache() -> &'static Mutex<HashMap<String, AudioCacheEntry>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, AudioCacheEntry>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn fetch_preview_audio_with<F>(
+    store: &Mutex<HashMap<String, AudioCacheEntry>>,
+    url: &str,
+    ttl: Duration,
+    now: Instant,
+    fetch: F,
+) -> Result<Vec<u8>, String>
+where
+    F: FnOnce() -> Result<Vec<u8>, String>,
+{
+    if let Ok(map) = store.lock() {
+        if let Some(entry) = map.get(url) {
+            let elapsed = now
+                .checked_duration_since(entry.fetched)
+                .unwrap_or_default();
+            if elapsed < ttl {
+                return Ok(entry.bytes.clone());
+            }
+        }
+    }
+    let bytes = fetch()?;
+    if bytes.is_empty() {
+        return Err("GameBanana returned an empty audio preview.".into());
+    }
+    if let Ok(mut map) = store.lock() {
+        insert_audio_cached_at(&mut map, url, bytes.clone(), now);
+    }
+    Ok(bytes)
+}
+
+fn insert_audio_cached_at(
+    map: &mut HashMap<String, AudioCacheEntry>,
+    url: &str,
+    bytes: Vec<u8>,
+    now: Instant,
+) {
+    if map.get(url).is_some_and(|entry| entry.fetched > now) {
+        return;
+    }
+    map.remove(url);
+    while !map.is_empty()
+        && (map.len() >= PREVIEW_AUDIO_CACHE_MAX_ENTRIES
+            || map.values().map(|entry| entry.bytes.len()).sum::<usize>() + bytes.len()
+                > PREVIEW_AUDIO_CACHE_MAX_BYTES)
+    {
+        if let Some(oldest) = map
+            .iter()
+            .min_by_key(|(_, entry)| entry.fetched)
+            .map(|(key, _)| key.clone())
+        {
+            map.remove(&oldest);
+        } else {
+            break;
+        }
+    }
+    if bytes.len() <= PREVIEW_AUDIO_CACHE_MAX_BYTES {
+        map.insert(
+            url.to_string(),
+            AudioCacheEntry {
+                fetched: now,
+                bytes,
+            },
+        );
+    }
 }
 
 /// A GET whose body is remembered by URL for `ttl`. Paging back to a page the
@@ -1667,7 +2067,15 @@ mod tests {
             DownloadPick {
                 url: "https://gamebanana.com/dl/2".into(),
                 file_name: "middle.vpk".into(),
+                description: String::new(),
+                size_bytes: None,
             }
+        );
+        assert_eq!(
+            pick_file_by_id(files.clone(), 3, FileUse::Pack)
+                .unwrap()
+                .description,
+            "Class select remake"
         );
         assert!(pick_file_by_id(files.clone(), 1, FileUse::Pack).is_ok());
         assert!(pick_file_by_id(files, 999, FileUse::Pack).is_err());
@@ -1816,6 +2224,7 @@ mod tests {
                 file220: None,
                 file100: None,
             }],
+            metadata: None,
         };
         assert_eq!(thumb_url(&hostile), None);
     }
@@ -2076,6 +2485,7 @@ mod tests {
                     "_idRow": 7,
                     "_sName": "A sound",
                     "_sProfileUrl": "https://gamebanana.com/sounds/7",
+                    "_aSubmitter": { "_sName": "  SoundMaker  " },
                     "_aRootCategory": category,
                     "_aGame": { "_idRow": 297 }
                 }))
@@ -2088,6 +2498,7 @@ mod tests {
             "_sName": "Hitsound", "_sProfileUrl": "https://gamebanana.com/sounds/cats/381"
         }))
         .unwrap();
+        assert_eq!(hit.author.as_deref(), Some("SoundMaker"));
         assert_eq!(hit.route, GameBananaModRoute::HitSound);
         assert_eq!(hit.url, "https://gamebanana.com/sounds/7");
         assert!(hit.require_pack().unwrap_err().contains("Sounds"));
@@ -2138,6 +2549,65 @@ mod tests {
         assert!(pick_file_by_id(files, 3, FileUse::Sound)
             .unwrap_err()
             .contains("WAV"));
+    }
+
+    #[test]
+    fn deadlock_browsing_and_profiles_use_game_20948_without_tf2_routing() {
+        let url = search_url_for_game(
+            DEADLOCK_GAME_ID,
+            GameBananaSection::Mod,
+            "calico",
+            "new",
+            None,
+            1,
+            false,
+        )
+        .unwrap();
+        assert!(url.contains("Generic_Game]=20948"));
+
+        let response: IndexResponse = serde_json::from_value(serde_json::json!({
+            "_aRecords": [
+                { "_idRow": 10, "_sModelName": "Mod", "_sName": "HUD++",
+                  "_aRootCategory": { "_sName": "GUIs", "_sProfileUrl": "https://gamebanana.com/mods/cats/1644" },
+                  "_aSubCategory": { "_sName": "HUDs", "_sProfileUrl": "https://gamebanana.com/mods/cats/1649" } },
+                { "_idRow": 11, "_sModelName": "Mod", "_sName": "Prefab Pack",
+                  "_aRootCategory": { "_sName": "Prefabs" } }
+            ]
+        }))
+        .unwrap();
+        let page = page_from_for_game(
+            DEADLOCK_GAME_ID,
+            GameBananaSection::Mod,
+            response,
+            None,
+            false,
+            network_cache_info(),
+        );
+        assert_eq!(page.records.len(), 2);
+        assert_eq!(page.records[0].route, GameBananaModRoute::Mod);
+        assert_eq!(page.records[1].route, GameBananaModRoute::Mod);
+
+        let dl_page: ProfilePage = serde_json::from_value(serde_json::json!({
+            "_idRow": 99,
+            "_sName": "Deadlock Sound",
+            "_aGame": { "_idRow": 20948 },
+            "_aRootCategory": { "_sName": "Skins", "_sProfileUrl": "https://gamebanana.com/sounds/cats/381" }
+        }))
+        .unwrap();
+        let profile =
+            profile_from_for_game(DEADLOCK_GAME_ID, dl_page, 99, GameBananaSection::Sound).unwrap();
+        assert_eq!(profile.route, GameBananaModRoute::Mod);
+
+        let tf2_page: ProfilePage = serde_json::from_value(serde_json::json!({
+            "_idRow": 7,
+            "_sName": "TF2 Mod",
+            "_aGame": { "_idRow": 297 },
+            "_aRootCategory": { "_sName": "Skins" }
+        }))
+        .unwrap();
+        let err = profile_from_for_game(DEADLOCK_GAME_ID, tf2_page, 7, GameBananaSection::Mod)
+            .unwrap_err();
+        assert!(err.contains("Deadlock"), "{err}");
     }
 
     /// Hits the live API. Ignored so CI stays offline:
@@ -2236,5 +2706,156 @@ mod tests {
         assert_eq!(quake.route, GameBananaModRoute::HitSound);
         let files = download_variants_in(GameBananaSection::Sound, 21865, FileUse::Sound).unwrap();
         assert!(files.iter().any(|file| file.supported));
+    }
+
+    #[test]
+    fn deadlock_allows_larger_variants_up_to_four_gib_while_tf2_stays_at_512_mib() {
+        let size_710m = (710.8_f64 * 1024.0 * 1024.0) as u64;
+        let size_3_9g = 3_900u64 * 1024 * 1024;
+        let size_4_5g = (4.5_f64 * 1024.0 * 1024.0 * 1024.0) as u64;
+        let files: Vec<DownloadFile> = serde_json::from_value(serde_json::json!([
+            { "_idRow": 1, "_sFile": "respawn_dances_dir_92ee0.rar", "_sDownloadUrl": "https://gamebanana.com/dl/1", "_tsDateAdded": 30, "_nFilesize": size_710m },
+            { "_idRow": 2, "_sFile": "huge_pack.7z", "_sDownloadUrl": "https://gamebanana.com/dl/2", "_tsDateAdded": 20, "_nFilesize": size_3_9g },
+            { "_idRow": 3, "_sFile": "too_big.rar", "_sDownloadUrl": "https://gamebanana.com/dl/3", "_tsDateAdded": 10, "_nFilesize": size_4_5g }
+        ]))
+        .unwrap();
+
+        let tf2_variants =
+            variants_from_files_for_game(TF2_GAME_ID, files.clone(), FileUse::Pack).unwrap();
+        assert!(!tf2_variants[0].supported);
+        assert!(!tf2_variants[1].supported);
+        assert!(!tf2_variants[2].supported);
+        assert!(pick_file_by_id_for_game(TF2_GAME_ID, files.clone(), 1, FileUse::Pack).is_err());
+
+        let dl_variants =
+            variants_from_files_for_game(DEADLOCK_GAME_ID, files.clone(), FileUse::Pack).unwrap();
+        assert!(dl_variants[0].supported);
+        assert!(dl_variants[1].supported);
+        assert!(!dl_variants[2].supported);
+
+        let pick1 =
+            pick_file_by_id_for_game(DEADLOCK_GAME_ID, files.clone(), 1, FileUse::Pack).unwrap();
+        assert_eq!(pick1.size_bytes, Some(size_710m));
+        assert!(
+            pick_file_by_id_for_game(DEADLOCK_GAME_ID, files.clone(), 2, FileUse::Pack).is_ok()
+        );
+        let err = pick_file_by_id_for_game(DEADLOCK_GAME_ID, files, 3, FileUse::Pack).unwrap_err();
+        assert!(err.contains("up to 4 GB"), "{err}");
+        assert!(err.contains("Deadlock"), "{err}");
+    }
+
+    #[test]
+    fn parses_and_validates_gamebanana_sound_preview_audio_urls_and_cache() {
+        let json = serde_json::json!({
+            "_aMetadata": { "_nRecordCount": 2, "_nPerpage": 20, "_bIsComplete": true },
+            "_aRecords": [
+                {
+                    "_idRow": 83198,
+                    "_sModelName": "Sound",
+                    "_sName": "Drifter Flow",
+                    "_sProfileUrl": "https://gamebanana.com/sounds/83198",
+                    "_aPreviewMedia": {
+                        "_aMetadata": {
+                            "_sAudioUrl": "https://files.gamebanana.com/preview/sounds/drifter_flow_sample.mp3"
+                        }
+                    },
+                    "_aSubmitter": { "_sName": "Hopelessone" },
+                    "_aRootCategory": { "_sName": "Killsounds", "_sProfileUrl": "https://gamebanana.com/sounds/cats/5843" }
+                },
+                {
+                    "_idRow": 83199,
+                    "_sModelName": "Sound",
+                    "_sName": "Bad Preview Host",
+                    "_sProfileUrl": "https://gamebanana.com/sounds/83199",
+                    "_aPreviewMedia": {
+                        "_aMetadata": {
+                            "_sAudioUrl": "https://evil.example/preview/sounds/evil.mp3"
+                        }
+                    },
+                    "_aSubmitter": { "_sName": "Other" },
+                    "_aRootCategory": { "_sName": "Killsounds", "_sProfileUrl": "https://gamebanana.com/sounds/cats/5843" }
+                }
+            ]
+        });
+        let response: IndexResponse = serde_json::from_value(json).unwrap();
+        let page = page_from_for_game(
+            DEADLOCK_GAME_ID,
+            GameBananaSection::Sound,
+            response,
+            None,
+            true,
+            GameBananaCacheInfo {
+                source: GameBananaCacheSource::Network,
+                fresh_for_ms: 60_000,
+            },
+        );
+        assert_eq!(page.records.len(), 2);
+        assert_eq!(
+            page.records[0].audio_preview_url.as_deref(),
+            Some("https://files.gamebanana.com/preview/sounds/drifter_flow_sample.mp3")
+        );
+        assert_eq!(page.records[1].audio_preview_url, None);
+
+        assert!(validated_audio_preview_url(
+            "https://files.gamebanana.com/preview/sounds/e_s004.ogg"
+        )
+        .is_some());
+        assert!(validated_audio_preview_url(
+            "http://files.gamebanana.com/preview/sounds/e_s004.ogg"
+        )
+        .is_none());
+        assert!(
+            validated_audio_preview_url("https://files.gamebanana.com/mods/not_a_preview.zip")
+                .is_none()
+        );
+        assert!(validated_audio_preview_url(
+            "https://files.gamebanana.com/preview/sounds/../mods/secret.mp3"
+        )
+        .is_none());
+        assert!(validated_audio_preview_url(
+            "https://files.gamebanana.com/preview/sounds/%2e%2e/mods/secret.mp3"
+        )
+        .is_none());
+        assert!(validated_audio_preview_url(
+            "https://files.gamebanana.com/preview/sounds/%2E%2E%2fsecret.mp3"
+        )
+        .is_none());
+        assert!(validated_audio_preview_url(
+            "https://files.gamebanana.com/preview/sounds/foo%5cbar.mp3"
+        )
+        .is_none());
+        assert!(validated_audio_preview_url(
+            "https://files.gamebanana.com/preview/sounds/clip.mp3?token=1"
+        )
+        .is_none());
+
+        let store = Mutex::new(HashMap::new());
+        let now = Instant::now();
+        let mut calls = 0usize;
+        let first = fetch_preview_audio_with(
+            &store,
+            "https://files.gamebanana.com/preview/sounds/sample.mp3",
+            Duration::from_secs(60),
+            now,
+            || {
+                calls += 1;
+                Ok(b"ID3sample".to_vec())
+            },
+        )
+        .unwrap();
+        let second = fetch_preview_audio_with(
+            &store,
+            "https://files.gamebanana.com/preview/sounds/sample.mp3",
+            Duration::from_secs(60),
+            now + Duration::from_secs(5),
+            || {
+                calls += 1;
+                Ok(b"ID3fresh".to_vec())
+            },
+        )
+        .unwrap();
+        assert_eq!(calls, 1);
+        assert_eq!(first, b"ID3sample");
+        assert_eq!(second, b"ID3sample");
     }
 }

@@ -6,6 +6,7 @@ import type {
   GameBananaSection,
   GameBananaSort,
 } from "../lib/bridge";
+import type { GameId } from "../lib/game";
 import {
   GAMEBANANA_DEFAULT_SORT,
   GAMEBANANA_SEARCH_DEBOUNCE_MS,
@@ -68,9 +69,9 @@ export type GameBananaBrowserModel = {
 
 const defaultClock = () => Date.now();
 
-function identity(request: GameBananaRequest): RequestIdentity {
+function identity(request: GameBananaRequest, game: GameId): RequestIdentity {
   const normalized = { ...request, query: normalizeGameBananaQuery(request.query) };
-  return { ...normalized, key: gameBananaRequestKey(normalized) };
+  return { ...normalized, key: `${game}:${gameBananaRequestKey(normalized)}` };
 }
 
 function errorMessage(error: unknown): string {
@@ -80,14 +81,20 @@ function errorMessage(error: unknown): string {
 export function useGameBananaBrowser({
   api,
   active,
+  game = "tf2",
+  initialSection = "mod",
+  lockedSection,
   now = defaultClock,
 }: {
   api: Api;
   active: boolean;
+  game?: GameId;
+  initialSection?: GameBananaSection;
+  lockedSection?: GameBananaSection;
   /** Injectable monotonic-enough wall clock for deterministic cache tests. */
   now?: () => number;
 }): GameBananaBrowserModel {
-  const [section, setSectionValue] = useState<GameBananaSection>("mod");
+  const [section, setSectionValue] = useState<GameBananaSection>(lockedSection ?? initialSection);
   const [query, setQueryValue] = useState("");
   const [term, setTerm] = useState("");
   const [sort, setSortValue] = useState<GameBananaSort>(GAMEBANANA_DEFAULT_SORT);
@@ -104,10 +111,14 @@ export function useGameBananaBrowser({
   const requestSequence = useRef(0);
   const categorySequence = useRef(0);
   const categoryPending = useRef<number | null>(null);
-  // Each section keeps its own categories, so switching back costs nothing.
-  const categoriesBySection = useRef(new Map<GameBananaSection, GameBananaCategoriesResource>());
+  // Each section and game keeps its own categories, so switching back costs nothing.
+  const categoriesBySection = useRef(new Map<string, GameBananaCategoriesResource>());
   const sectionRef = useRef(section);
   sectionRef.current = section;
+  const lockedSectionRef = useRef(lockedSection);
+  lockedSectionRef.current = lockedSection;
+  const gameRef = useRef(game);
+  gameRef.current = game;
   const mounted = useRef(true);
   const categoriesRef = useRef(categories);
   const nowRef = useRef(now);
@@ -124,12 +135,12 @@ export function useGameBananaBrowser({
   }, []);
 
   const request = useMemo(
-    () => identity({ section, query: term, sort, category, page: pageNumber, includeMature }),
-    [section, term, sort, category, pageNumber, includeMature],
+    () => identity({ section, query: term, sort, category, page: pageNumber, includeMature }, game),
+    [section, term, sort, category, pageNumber, includeMature, game],
   );
   const desiredRequest = useMemo(
-    () => identity({ section, query, sort, category, page: pageNumber, includeMature }),
-    [section, query, sort, category, pageNumber, includeMature],
+    () => identity({ section, query, sort, category, page: pageNumber, includeMature }, game),
+    [section, query, sort, category, pageNumber, includeMature, game],
   );
 
   const loadRequest = useCallback(
@@ -150,15 +161,27 @@ export function useGameBananaBrowser({
       const fallback = cached?.snapshot ?? null;
       setResource({ status: "loading", request: next, fallback });
       try {
-        const result = await api.searchGameBananaMods(
-          next.query,
-          next.sort,
-          next.category,
-          next.page,
-          next.includeMature,
-          refreshNative,
-          next.section,
-        );
+        const result =
+          game === "tf2"
+            ? await api.searchGameBananaMods(
+                next.query,
+                next.sort,
+                next.category,
+                next.page,
+                next.includeMature,
+                refreshNative,
+                next.section,
+              )
+            : await api.searchGameBananaMods(
+                next.query,
+                next.sort,
+                next.category,
+                next.page,
+                next.includeMature,
+                refreshNative,
+                next.section,
+                game,
+              );
         if (!mounted.current || token !== requestSequence.current) return;
         const snapshot = writeGameBananaPageCache(
           cache.current,
@@ -182,7 +205,7 @@ export function useGameBananaBrowser({
         }
       }
     },
-    [api],
+    [api, game],
   );
 
   useEffect(() => {
@@ -200,9 +223,9 @@ export function useGameBananaBrowser({
   }, [query, term]);
 
   const publishCategories = useCallback(
-    (owner: GameBananaSection, next: GameBananaCategoriesResource) => {
-      categoriesBySection.current.set(owner, next);
-      if (owner !== sectionRef.current) return;
+    (ownerGame: GameId, ownerSection: GameBananaSection, next: GameBananaCategoriesResource) => {
+      categoriesBySection.current.set(`${ownerGame}:${ownerSection}`, next);
+      if (ownerGame !== gameRef.current || ownerSection !== sectionRef.current) return;
       categoriesRef.current = next;
       setCategoriesValue(next);
     },
@@ -211,17 +234,24 @@ export function useGameBananaBrowser({
 
   const loadCategories = useCallback(
     async (refresh: boolean) => {
-      const owner = sectionRef.current;
+      const ownerGame = gameRef.current;
+      const ownerSection = sectionRef.current;
       const token = ++categorySequence.current;
       categoryPending.current = token;
-      publishCategories(owner, { status: "loading", records: categoriesRef.current.records });
+      publishCategories(ownerGame, ownerSection, {
+        status: "loading",
+        records: categoriesRef.current.records,
+      });
       try {
-        const records = await api.gameBananaModCategories(refresh, owner);
+        const records =
+          ownerGame === "tf2"
+            ? await api.gameBananaModCategories(refresh, ownerSection)
+            : await api.gameBananaModCategories(refresh, ownerSection, ownerGame);
         if (!mounted.current || token !== categorySequence.current) return;
-        publishCategories(owner, { status: "ready", records });
+        publishCategories(ownerGame, ownerSection, { status: "ready", records });
       } catch (error) {
         if (!mounted.current || token !== categorySequence.current) return;
-        publishCategories(owner, {
+        publishCategories(ownerGame, ownerSection, {
           status: "error",
           records: categoriesRef.current.records,
           message: errorMessage(error),
@@ -233,12 +263,13 @@ export function useGameBananaBrowser({
     [api, publishCategories],
   );
 
-  // Intentionally depends on activation and section, not category status: a
+  // Intentionally depends on activation, game and section, not category status: a
   // failure stays visible until Retry, while a hide/reopen starts one new
   // attempt. Successful completion after hiding remains publishable because
   // hiding is not unmounting.
   useEffect(() => {
     void section;
+    void game;
     if (
       active &&
       (categoriesRef.current.status === "idle" ||
@@ -247,13 +278,17 @@ export function useGameBananaBrowser({
     ) {
       void loadCategories(categoriesRef.current.status === "error");
     }
-  }, [active, section, loadCategories]);
+  }, [active, game, section, loadCategories]);
 
   const setSection = useCallback((next: GameBananaSection) => {
+    if (lockedSectionRef.current) return;
     if (next === sectionRef.current) return;
     // Show what this section already has; the effect above loads the rest.
     sectionRef.current = next;
-    const known = categoriesBySection.current.get(next) ?? { status: "idle", records: [] };
+    const known = categoriesBySection.current.get(`${gameRef.current}:${next}`) ?? {
+      status: "idle",
+      records: [],
+    };
     categoriesRef.current = known;
     setCategoriesValue(known);
     categorySequence.current += 1;
@@ -262,6 +297,22 @@ export function useGameBananaBrowser({
     setCategoryValue(null);
     setPageNumber(1);
   }, []);
+
+  useEffect(() => {
+    if (!lockedSection || lockedSection === sectionRef.current) return;
+    sectionRef.current = lockedSection;
+    const known = categoriesBySection.current.get(`${gameRef.current}:${lockedSection}`) ?? {
+      status: "idle",
+      records: [],
+    };
+    categoriesRef.current = known;
+    setCategoriesValue(known);
+    categorySequence.current += 1;
+    categoryPending.current = null;
+    setSectionValue(lockedSection);
+    setCategoryValue(null);
+    setPageNumber(1);
+  }, [lockedSection]);
   const setQuery = useCallback((next: string) => {
     setQueryValue(next);
     setPageNumber(1);

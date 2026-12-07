@@ -6,7 +6,7 @@ Mods has three parts: **Browse** (GameBanana), **Custom packs** (what this profi
 
 Listings and files come from [GameBanana](https://gamebanana.com/games/297); every mod belongs to its author.
 
-- **Mods** and **Sounds** are GameBanana's two TF2 sections; each has its own categories.
+- **Mods** and **Sounds** are GameBanana's two TF2 sections; each has its own categories. Sound cards with an audio sample play inline inside execs, with a shared preview volume slider above the results.
 - **Popular**, **Likes** and **Views** use GameBanana's all-time counts. **Updated** and **New** use the dates GameBanana shows. With no category picked, totals are estimates, because execs hides categories it can't install (decal tools, prefabs, server weapons).
 - **Maps** install into the pack's `maps` folder, with their bot navigation and MvM missions. Play one with `map` and the map's name in the console, offline or on a server you host.
 - **HUDs** install as your profile's HUD, not as a custom pack. **Install HUD** lets you pick the author's file and tells you which HUD it replaces; afterwards the card shows Installed and **Open HUD** takes you to the HUD pane. Other GUI mods (menus, icons, fonts, loading screens) install like any mod. If a file you import or download from another category turns out to be a HUD, the file review offers **Install as HUD** for it; a HUD packed in a VPK has to be extracted and imported in the HUD pane. An outdated HUD (one made for an older TF2 interface version) is greyed out in the file review; get an updated copy from its author.
@@ -22,6 +22,7 @@ A part that would also replace TF2's hit or kill sound says so and isn't picked 
 
 ## Custom packs
 
+- **Inspect** opens a read-only viewer for the pack's 3D `.mdl` models (drag to orbit, scroll to zoom, switch `RED`/`BLU` skins, and toggle **Mod / Stock TF2** when a model replaces a stock TF2 asset), decoded `.vtf` textures, and playable `.wav`/`.mp3`/`.ogg` sounds.
 - **Turn a pack off** to keep it in the profile without TF2 loading it.
 - **Copy to another profile** copies the saved pack without downloading it again.
 - **Check for updates** compares GameBanana packs with their listing.
@@ -35,7 +36,7 @@ Valve's Casual servers use sv_pure, which normally blocks custom materials and p
 
 - **Preload on launch**: TF2 opens the offline itemtest map once at startup to load your content, then returns to the menu.
 - **Material bypass**: edits one line in `gameinfo.txt` so preloaded materials stay active. The original is backed up first.
-- **Casual selection**: the addons (Flat Textures, Developer Textures, No Burning Overlay, No Sentry Shield Overlay) and particle sources from your installed mods. Changes wait in a bar at the bottom of the page: **Apply changes** downloads the addons' verified author files, packs them into your preload addon and patches the particle files, and **Discard changes** goes back. Applying turns Preload on.
+- **Casual selection**: the addons (Flat Textures, Developer Textures, No Burning Overlay, No Sentry Shield Overlay — each with an inline before/after **Preview**) and particle sources from your installed mods. Changes wait in a bar at the bottom of the page: **Apply changes** downloads the addons' verified author files, packs them into your preload addon and patches the particle files, and **Discard changes** goes back. Applying turns Preload on.
 
 **Your packs on Casual** says what each custom pack in the profile can do on Casual servers.
 

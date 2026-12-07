@@ -19,6 +19,7 @@
         "height": 800,
         "minWidth": 960,
         "minHeight": 640,
+        "visible": false,
         "zoomHotkeysEnabled": true,
         "dragDropEnabled": false,
         "backgroundColor": {
@@ -53,8 +54,8 @@
     "copyright": "Copyright (c) 2026 rndaom. MIT License.",
     "licenseFile": "../../../LICENSE",
     "resources": { "notices/*": "notices/" },
-    "shortDescription": "Desktop companion for Team Fortress 2",
-    "longDescription": "Profiles for your Team Fortress 2 setup: mastercomfig, binds, HUD, crosshair, viewmodels, sounds. Switches while the game is closed.",
+    "shortDescription": "Desktop companion for Team Fortress 2 and Deadlock",
+    "longDescription": "Profiles for your Team Fortress 2 and Deadlock setups: configs, binds, HUDs, mods, sounds, and launch options. Switches while the game is closed.",
     "homepage": "https://github.com/rndaom/execs",
     "linux": {
       "deb": {

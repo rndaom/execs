@@ -11,10 +11,12 @@ pub mod comfig;
 pub mod content_index;
 pub mod crosshair;
 pub mod custom_folders;
+pub mod deadlock;
 pub mod disk_space;
 pub mod files_workspace;
 pub mod finder;
 pub mod first_run;
+pub mod game;
 pub mod game_resolution;
 pub mod hash;
 pub mod health;
@@ -35,6 +37,8 @@ pub use managed_cfg::ManagedCfgScope;
 pub mod mdl;
 pub mod mod_audit;
 pub mod mod_import;
+pub mod mod_inspect;
+pub mod model_mesh;
 pub mod mods;
 pub mod pcf;
 pub mod preloader;
@@ -95,15 +99,48 @@ pub use crosshair::{
     apply_crosshairs, extract_stock_crosshair_sprites, remove_crosshairs, stored_pack_crosshair,
     CrosshairAsset, CrosshairAssetFormat, StockCrosshairSprite,
 };
+pub use deadlock::{
+    adopt_deadlock_live_gameinfo, adopt_deadlock_steam_launch_options,
+    apply_deadlock_config_import, apply_deadlock_config_import_with_staged_vpks,
+    capture_deadlock_profile, clean_deadlock_video_dead_keys, cleanup_stale_deadlock_staging,
+    create_deadlock_download_scratch, create_deadlock_profile, deadlock_launch_sync_status,
+    delete_deadlock_cfg_file, delete_deadlock_profile, import_deadlock_hitsound_audio,
+    inspect_deadlock_config_import_for_profile, inspect_deadlock_hitsound_source,
+    inspect_deadlock_mod_download, inspect_deadlock_mod_file, inspect_deadlock_mod_payload,
+    inspect_deadlock_pack_archive, install_deadlock_mod_bytes, install_deadlock_staged_vpks,
+    load_deadlock_library, load_deadlock_profile_detail, read_deadlock_cfg_files,
+    rebuild_deadlock_perf_mods, remove_deadlock_mod, rename_deadlock_profile,
+    render_deadlock_hitsound_preview_wav, reorder_deadlock_mods,
+    reset_deadlock_profile_gameinfo_to_stock, save_deadlock_cfg_file,
+    set_deadlock_hitsounds_config, set_deadlock_hpbars_config, set_deadlock_launch_options,
+    set_deadlock_mod_enabled, set_deadlock_perf_config, switch_deadlock_profile,
+    DeadlockArchiveVpkEntry, DeadlockCfgFile, DeadlockConfigImportReview, DeadlockCriticalPulse,
+    DeadlockDamageTrailSpeed, DeadlockDownloadScratch, DeadlockHeroNameMode,
+    DeadlockHitsoundAssetInfo, DeadlockHitsoundConfig, DeadlockHitsoundSlot,
+    DeadlockHitsoundSlotKind, DeadlockHitsoundSource, DeadlockHitsoundWaveform,
+    DeadlockHpBarConfig, DeadlockHpBarShape, DeadlockHpBarTickStyle, DeadlockHpValueMode,
+    DeadlockImportedSetting, DeadlockLaunchSyncStatus, DeadlockLibrary, DeadlockModConflict,
+    DeadlockModRecord, DeadlockModSource, DeadlockModView, DeadlockParticlePruning,
+    DeadlockPerfConfig, DeadlockPerfModsConfig, DeadlockPerfOverrides, DeadlockPerfPreset,
+    DeadlockPerfStatus, DeadlockProfileDetail, DeadlockProfileSummary, DeadlockSetLaunchResult,
+    DeadlockStagedPackImport, DeadlockStagedSource, DeadlockStagedVpk, DeadlockVideoCleanupResult,
+    GameInfoCheck, GameInfoMode, EXECS_DEADLOCK_HITSOUNDS_MOD_ID, EXECS_DEADLOCK_HPBARS_MOD_ID,
+    EXECS_PERF_BRIGHTER_LIGHTING_MOD_ID, EXECS_PERF_LOW_DETAIL_MAP_MOD_ID,
+    EXECS_PERF_PARTICLES_MOD_ID, EXECS_PERF_SOUND_CAP_MOD_ID, HEALTH_BAR_TICKS_OFF,
+};
 pub use finder::{
-    discover_steam_roots, normalize_tf2_root, scan_tf2_installs, scan_tf2_installs_in, Tf2Install,
+    discover_steam_roots, normalize_deadlock_root, normalize_tf2_root,
+    read_deadlock_client_version, scan_deadlock_installs, scan_deadlock_installs_in,
+    scan_tf2_installs, scan_tf2_installs_in, DeadlockInstall, DeadlockRootError, Tf2Install,
     Tf2RootError,
 };
 pub use first_run::{classify_first_run, FirstRunClass, FirstRunKind};
+pub use game::GameId;
 pub use hitsound::{
-    apply_hitsounds, clamp_boost_db, extract_stock_hitsounds, inspect_wav, prepare_hitsound_wav,
-    prepare_hitsound_wav_boosted, preview_wav, remove_hitsounds, stored_hitsound, HitsoundChange,
-    HitsoundEntry, HitsoundKind, HitsoundRecord, HitsoundSource, WavInfo, EXECS_HITSOUNDS_PACK,
+    apply_hitsounds, clamp_boost_db, extract_stock_hitsounds, inspect_hitsound_waveform,
+    inspect_wav, prepare_hitsound_wav, prepare_hitsound_wav_boosted, prepare_hitsound_wav_shaped,
+    preview_wav, remove_hitsounds, stored_hitsound, HitsoundChange, HitsoundEntry, HitsoundKind,
+    HitsoundRecord, HitsoundSource, Tf2HitsoundWaveform, WavInfo, EXECS_HITSOUNDS_PACK,
     STOCK_HITSOUND_EFFECTS,
 };
 pub use hud::{
@@ -129,8 +166,9 @@ pub use mods::{
     ModContent, ModRecord, ModSource, ParticleSource,
 };
 pub use process_lock::{
-    is_tf2_running, os_description, refuse_if_running, refuse_if_running_among, write_lock_status,
-    WriteLock, WriteLockError,
+    is_deadlock_running, is_game_running, is_tf2_running, os_description,
+    refuse_if_deadlock_running, refuse_if_game_running, refuse_if_running, refuse_if_running_among,
+    write_lock_status, write_lock_status_for, WriteLock, WriteLockError,
 };
 pub use profile::{
     init_library, load_library, load_manifest, profile_mutation_status_to, profiles_dir,
@@ -140,9 +178,11 @@ pub use profile::{
     ViewmodelRecord, ViewmodelSource, ViewmodelSourceFingerprint, VIEWMODEL_BUILD_RECIPE_SCHEMA,
 };
 pub use settings::{
-    execs_data_dir, remember_tf2_root, remember_tf2_root_to, remembered_tf2_root,
-    remembered_tf2_root_from, settings_file, try_execs_data_dir, unavailable_tf2_root,
-    unavailable_tf2_root_from, Settings,
+    active_game_from, execs_data_dir, remember_deadlock_root, remember_deadlock_root_to,
+    remember_tf2_root, remember_tf2_root_to, remembered_deadlock_root,
+    remembered_deadlock_root_from, remembered_tf2_root, remembered_tf2_root_from,
+    set_active_game_to, settings_file, try_execs_data_dir, unavailable_deadlock_root,
+    unavailable_deadlock_root_from, unavailable_tf2_root, unavailable_tf2_root_from, Settings,
 };
 pub use surface::{inventory_live_surface, CfgLayer, LiveInventory};
 pub use switch::{switch_profile, switch_profile_with_progress, SwitchProgress, SwitchStep};

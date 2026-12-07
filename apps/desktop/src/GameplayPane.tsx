@@ -1,5 +1,8 @@
+import { Eye, EyeSlash } from "@phosphor-icons/react";
 import { useEffect, useMemo, useState } from "react";
 import { CopySettings, type CopySettingsSource } from "./components/CopySettings";
+import { Tf2FovPreview } from "./components/Tf2FovPreview";
+import { BeforeAfterPreview } from "./components/ui/BeforeAfterPreview";
 import { PaneHeader } from "./components/ui/PaneHeader";
 import { PaneSection } from "./components/ui/PaneSection";
 import { SliderRow } from "./components/ui/SliderRow";
@@ -22,6 +25,7 @@ import {
   serializeGameplayScope,
 } from "./lib/gameplay-ui";
 import { copySettingsBlocked } from "./lib/settings-ui";
+import { TF2_COMBAT_PREVIEWS, TF2_FOV_PREVIEW_SRC } from "./lib/tf2-previews";
 
 export type GameplayPaneProps = {
   /** The profile this draft belongs to; a switch discards it. */
@@ -56,6 +60,16 @@ export function GameplayPane({
   // write lock defers the save, it does not take the sliders away.
   const text = serializeGameplay(clampGameplay(draft));
   useAutosave({ dirty, locked: running, token, save: () => onSave(text) });
+  const [combatPreview, setCombatPreview] = useState<"damage" | "batching" | null>(null);
+
+  useEffect(() => {
+    void profileId;
+    setCombatPreview(null);
+  }, [profileId]);
+
+  function toggleCombatPreview(kind: "damage" | "batching") {
+    setCombatPreview((curr) => (curr === kind ? null : kind));
+  }
 
   function patch(update: Partial<GameplaySettings>) {
     setDraft((current) => ({ ...current, ...update }));
@@ -77,7 +91,7 @@ export function GameplayPane({
               ) : undefined
             }
           />
-          <div className="grid gap-6">
+          <div className="grid gap-4">
             <SliderRow
               id="gameplay-fov"
               testId="gameplay-fov"
@@ -93,24 +107,29 @@ export function GameplayPane({
               suffix="°"
               onChange={(fov_desired) => patch({ fov_desired })}
             />
+            <div className="flex flex-wrap items-center gap-2">
+              {([75, 85, 90] as const).map((fov) => {
+                const active = clampInt(draft.fov_desired, FOV_MIN, FOV_MAX) === fov;
+                return (
+                  <button
+                    key={fov}
+                    type="button"
+                    data-testid={`gameplay-fov-preset-${fov}`}
+                    onClick={() => patch({ fov_desired: fov })}
+                    className={`btn ${active ? "btn-primary" : "btn-ghost"}`}
+                  >
+                    {fov === 75 ? "75° Stock" : fov === 90 ? "90° Wide" : `${fov}°`}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
-        <aside
-          className="surface hero-preview mt-8 self-start p-5"
-          aria-label="Field of view values"
-        >
-          <h2 className="t-section">Field of view</h2>
-          <dl className="mt-4 grid gap-3">
-            <div className="flex items-baseline justify-between gap-3 border-b border-edge pb-3">
-              <dt className="t-meta">World</dt>
-              <dd className="tnum t-row">{draft.fov_desired}°</dd>
-            </div>
-            <div className="flex items-baseline justify-between gap-3">
-              <dt className="t-meta">Weapon</dt>
-              <dd className="tnum t-row">{draft.viewmodel_fov}°</dd>
-            </div>
-          </dl>
-        </aside>
+        <Tf2FovPreview
+          worldFov={draft.fov_desired}
+          weaponFov={draft.viewmodel_fov}
+          imageSrc={TF2_FOV_PREVIEW_SRC}
+        />
       </div>
 
       <PaneSection id="gameplay-mouse" title="Mouse" as="fieldset">
@@ -196,6 +215,43 @@ export function GameplayPane({
             checked={draft.hud_combattext_healing === 1}
             onChange={(next) => patch({ hud_combattext_healing: next ? 1 : 0 })}
           />
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            {(
+              [
+                ["damage", "Preview damage numbers"],
+                ["batching", "Preview combined numbers"],
+              ] as const
+            ).map(([kind, label]) => {
+              const open = combatPreview === kind;
+              return (
+                <button
+                  key={kind}
+                  type="button"
+                  data-testid={`gameplay-combat-preview-toggle-${kind}`}
+                  aria-expanded={open}
+                  onClick={() => toggleCombatPreview(kind)}
+                  className="btn btn-quiet px-2 py-1 text-[12px]"
+                >
+                  {open ? (
+                    <EyeSlash size={13} aria-hidden="true" />
+                  ) : (
+                    <Eye size={13} aria-hidden="true" />
+                  )}
+                  {open ? "Hide preview" : label}
+                </button>
+              );
+            })}
+          </div>
+          {combatPreview ? (
+            <div className="mt-3">
+              <BeforeAfterPreview
+                testId={`gameplay-combat-preview-${combatPreview}`}
+                beforeLabel={TF2_COMBAT_PREVIEWS[combatPreview].beforeLabel}
+                afterLabel={TF2_COMBAT_PREVIEWS[combatPreview].afterLabel}
+                media={TF2_COMBAT_PREVIEWS[combatPreview].media}
+              />
+            </div>
+          ) : null}
         </PaneSection>
       </div>
     </section>

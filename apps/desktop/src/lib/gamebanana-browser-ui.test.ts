@@ -12,6 +12,7 @@ import {
   gameBananaTotalLabel,
   gameBananaVariantFacts,
   normalizeGameBananaQuery,
+  oversizedModRoute,
   readGameBananaPageCache,
   relativeDate,
   writeGameBananaPageCache,
@@ -196,6 +197,17 @@ describe("GameBanana file chooser facts", () => {
     );
     const large = file({ supported: false, sizeBytes: 1.4 * 1024 ** 3, addedAt: null });
     expect(gameBananaVariantFacts(large, utc)).toBe("1.4 GB · Over execs' 512 MB mod limit");
+    expect(
+      gameBananaVariantFacts(
+        file({ sizeBytes: 710.8 * 1024 * 1024, addedAt: null }),
+        utc,
+        "deadlock",
+      ),
+    ).toBe("710.8 MB");
+    const deadlockLarge = file({ supported: false, sizeBytes: 4.5 * 1024 ** 3, addedAt: null });
+    expect(gameBananaVariantFacts(deadlockLarge, utc, "deadlock")).toBe(
+      "4.5 GB · Over execs' 4 GB mod limit",
+    );
   });
 
   it("preselects only a lone installable file with no split parts beside it", () => {
@@ -206,5 +218,16 @@ describe("GameBanana file chooser facts", () => {
       gameBananaDefaultVariant([file(), file({ id: 2, supported: false, splitPart: true })]),
     ).toBeNull();
     expect(gameBananaDefaultVariant([])).toBeNull();
+  });
+
+  it("uses game-specific manual install instructions for oversized mods", () => {
+    const tf2 = oversizedModRoute("tf2");
+    expect(tf2).toContain("TF2");
+    expect(tf2).toContain("tf/custom");
+    const deadlock = oversizedModRoute("deadlock");
+    expect(deadlock).toContain("Deadlock");
+    expect(deadlock).toContain("game/citadel/addons");
+    expect(deadlock).not.toContain("TF2");
+    expect(deadlock).not.toContain("tf/custom");
   });
 });

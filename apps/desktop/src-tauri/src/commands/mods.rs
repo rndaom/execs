@@ -132,7 +132,9 @@ pub async fn check_mod_updates() -> Result<Vec<ModUpdateStatus>, CommandError> {
 /// bypasses a still-fresh native cache entry without changing the canonical
 /// request URL.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn search_gamebanana_mods(
+    game: Option<execs_core::GameId>,
     section: Option<String>,
     query: String,
     sort: String,
@@ -141,11 +143,13 @@ pub async fn search_gamebanana_mods(
     include_mature: Option<bool>,
     refresh: Option<bool>,
 ) -> Result<GameBananaPage, CommandError> {
+    let game_id = game.unwrap_or_default().gamebanana_game_id();
     let include_mature = include_mature.unwrap_or(false);
     let refresh = refresh.unwrap_or(false);
     let section = GameBananaSection::parse(section.as_deref())?;
     blocking(move || {
-        Ok(gamebanana::search_mods(
+        Ok(gamebanana::search_mods_for_game(
+            game_id,
             section,
             &query,
             &sort,
@@ -160,11 +164,20 @@ pub async fn search_gamebanana_mods(
 
 #[tauri::command]
 pub async fn gamebanana_mod_categories(
+    game: Option<execs_core::GameId>,
     section: Option<String>,
     refresh: Option<bool>,
 ) -> Result<Vec<GameBananaCategory>, CommandError> {
+    let game_id = game.unwrap_or_default().gamebanana_game_id();
     let section = GameBananaSection::parse(section.as_deref())?;
-    blocking(move || Ok(gamebanana::categories(section, refresh.unwrap_or(false))?)).await
+    blocking(move || {
+        Ok(gamebanana::categories_for_game(
+            game_id,
+            section,
+            refresh.unwrap_or(false),
+        )?)
+    })
+    .await
 }
 
 /// Show the author's file names and descriptions before a specific file is
@@ -177,8 +190,13 @@ pub async fn gamebanana_download_variants(
     section: Option<String>,
     for_sounds: Option<bool>,
     for_hud: Option<bool>,
+    game: Option<String>,
 ) -> Result<Vec<GameBananaDownloadVariant>, CommandError> {
     let section = GameBananaSection::parse(section.as_deref())?;
+    let game_id = match game.as_deref() {
+        Some("deadlock") => gamebanana::DEADLOCK_GAME_ID,
+        _ => gamebanana::TF2_GAME_ID,
+    };
     let file_use = if for_sounds.unwrap_or(false) {
         FileUse::Sound
     } else if for_hud.unwrap_or(false) {
@@ -186,5 +204,18 @@ pub async fn gamebanana_download_variants(
     } else {
         FileUse::Pack
     };
-    blocking(move || Ok(gamebanana::download_variants_in(section, id, file_use)?)).await
+    blocking(move || {
+        Ok(gamebanana::download_variants_for_game(
+            game_id, section, id, file_use,
+        )?)
+    })
+    .await
+}
+
+/// Download a GameBanana sound preview clip (`files.gamebanana.com/preview/sounds/...`)
+/// so sound cards play directly inside the app without opening a browser tab.
+#[tauri::command]
+pub async fn gamebanana_preview_audio(url: String) -> Result<tauri::ipc::Response, CommandError> {
+    let bytes = blocking(move || Ok(gamebanana::fetch_preview_audio(&url)?)).await?;
+    Ok(tauri::ipc::Response::new(bytes))
 }

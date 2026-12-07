@@ -1,9 +1,11 @@
 import { useMemo } from "react";
 import { SliderRow } from "./components/ui/SliderRow";
 import { SwitchRow } from "./components/ui/Switch";
+import { ViewmodelPreviewStage } from "./components/ViewmodelPreviewStage";
 import { useAppStatus } from "./hooks/useAppStatus";
 import { useAutosave } from "./hooks/useAutosave";
 import { draftRecordKey, useSeededDraft } from "./hooks/useSeededDraft";
+import type { DecodedSourceModel } from "./lib/bridge";
 import { OFFICIAL_ADDON_DETAILS } from "./lib/comfig-ui";
 import {
   clampGameplay,
@@ -14,6 +16,7 @@ import {
   serializeGameplay,
   serializeGameplayScope,
 } from "./lib/gameplay-ui";
+import { TF2_VIEWMODEL_FRAMES } from "./lib/tf2-previews";
 
 export type ViewmodelSettingsProps = {
   profileId: string | null;
@@ -27,6 +30,8 @@ export type ViewmodelSettingsProps = {
   /** Official addon belongs to a Comfig profile. */
   canUseComfigAddons: boolean;
   onToggleTransparentViewmodels: () => void;
+  /** Optional stock TF2 3D model loader for the live 3D viewmodel preview. */
+  loadStockModel?: (modelPath: string) => Promise<DecodedSourceModel>;
   /** Resolves when the write settles. */
   onSave: (gameplayText: string) => Promise<unknown>;
 };
@@ -40,6 +45,7 @@ export function ViewmodelSettings({
   transparentViewmodels,
   canUseComfigAddons,
   onToggleTransparentViewmodels,
+  loadStockModel,
   onSave,
 }: ViewmodelSettingsProps) {
   const { running, busy } = useAppStatus();
@@ -66,6 +72,15 @@ export function ViewmodelSettings({
       {cfgReady ? null : (
         <p className="t-meta mb-3">Startup settings are still loading or need a retry.</p>
       )}
+      <ViewmodelPreviewStage
+        viewmodelFov={draft.viewmodel_fov}
+        draw={draft.r_drawviewmodel === 1}
+        minmode={draft.tf_use_min_viewmodels === 1}
+        flip={draft.cl_flipviewmodels === 1}
+        transparent={transparentViewmodels}
+        frames={TF2_VIEWMODEL_FRAMES}
+        loadStockModel={loadStockModel}
+      />
       <div className="pane-split">
         <div className="min-w-0">
           {/* The readout keeps an imported fraction until the slider moves. */}

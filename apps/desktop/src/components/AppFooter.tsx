@@ -3,13 +3,16 @@ import { useCopyFeedback } from "../hooks/useCopyFeedback";
 import type { Api } from "../lib/api";
 import { openExternal } from "../lib/bridge";
 import { copyButtonLabel } from "../lib/copy-ui";
+import type { GameId } from "../lib/game";
 import { appVersionCopy, releaseVersionCopy, updateCheckButtonLabel } from "../lib/updater-ui";
 import { Loading } from "./ui/Spinner";
 
 const ISSUES_URL = "https://github.com/rndaom/execs/issues/new/choose";
 
-const LONG_DISCLAIMER =
-  "execs is a fan project and is not affiliated with Valve Corporation or Steam. Team Fortress and Steam are trademarks of Valve Corporation.";
+function longDisclaimer(game: GameId): string {
+  const gameTitle = game === "deadlock" ? "Deadlock" : "Team Fortress";
+  return `execs is a fan project and is not affiliated with Valve Corporation or Steam. ${gameTitle} and Steam are trademarks of Valve Corporation.`;
+}
 const SHORT_DISCLAIMER = "Fan project — not affiliated with Valve or Steam.";
 
 const LINK_CLASS = "text-ink underline decoration-edge underline-offset-2 hover:text-ink";
@@ -18,11 +21,13 @@ const LINK_CLASS = "text-ink underline decoration-edge underline-offset-2 hover:
  * not-affiliated disclaimer. */
 export function AppFooter({
   api,
+  game = "tf2",
   update,
   pinned,
   onSettings,
 }: {
   api: Api;
+  game?: GameId;
   update: AppUpdateState;
   pinned: boolean;
   onSettings?: () => void;
@@ -109,7 +114,7 @@ export function AppFooter({
           pinned ? "hidden min-w-0 truncate text-[11px] text-ink-muted md:block" : "t-meta"
         }
       >
-        {pinned ? SHORT_DISCLAIMER : LONG_DISCLAIMER}
+        {pinned ? SHORT_DISCLAIMER : longDisclaimer(game)}
       </p>
     </div>
   );

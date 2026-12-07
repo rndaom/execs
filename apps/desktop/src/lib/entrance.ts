@@ -89,27 +89,57 @@ export function contentBlocks(root: Element | null): HTMLElement[] {
 /** Reveals the visible pane of the settings workspace. */
 export function revealPane(root: ParentNode | null, delay = 0) {
   const pane = root?.querySelector(".settings-pane") ?? null;
-  revealBlocks(contentBlocks(pane), { delay, step: 45, distance: 8 });
+  revealBlocks(contentBlocks(pane), { delay, step: 48, distance: 12, duration: 360 });
 }
 
 /**
  * Reveals whatever screen is showing: the header and sidebar of the ready
  * shell and its pane, or an onboarding frame's parts.
  */
-export function revealScreen(root: ParentNode | null, delay = 0) {
+export function revealScreen(
+  root: ParentNode | null,
+  delay = 0,
+  options?: { keepHeader?: boolean },
+) {
   if (!root) return;
-  const header = root.querySelector("[data-reveal='header']");
-  if (header) revealBlocks([header], { delay, distance: 0, duration: 360 });
+  const header = options?.keepHeader ? null : root.querySelector("[data-reveal='header']");
+  if (header) revealBlocks([header], { delay, distance: 0, duration: 340 });
   const nav = Array.from(
     root.querySelectorAll(".settings-nav-heading, .settings-nav-item, .settings-utility"),
   ).filter(shown);
   if (nav.length > 0) {
     // The whole list staggers; the per-block cap would bunch the lower items.
     nav.forEach((item, index) => {
-      revealBlocks([item], { delay: delay + 60 + index * 22, distance: -6, axis: "x" });
+      revealBlocks([item], {
+        delay: delay + 40 + index * 32,
+        distance: -16,
+        axis: "x",
+        duration: 340,
+      });
     });
   }
-  revealPane(root, delay + 140);
+  const indicator = root.querySelector<HTMLElement>(".settings-nav-indicator");
+  if (
+    indicator &&
+    !prefersReducedMotion() &&
+    typeof indicator.animate === "function" &&
+    shown(indicator)
+  ) {
+    const targetTransform = indicator.style.transform || "none";
+    indicator.animate(
+      [
+        { opacity: 0, transform: `${targetTransform} scaleY(0.35)` },
+        { opacity: 1, transform: targetTransform },
+      ],
+      {
+        duration: 260,
+        delay: delay + 60,
+        easing: EASE_OUT,
+        fill: "backwards",
+      },
+    );
+  }
+  revealPane(root, delay + 110);
   for (const group of Array.from(root.querySelectorAll("[data-reveal='group']"))) {
     revealGroup(group, delay);
   }

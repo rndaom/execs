@@ -5,6 +5,7 @@ pub mod app_settings;
 pub mod comfig;
 pub mod compare;
 pub mod crosshair;
+pub mod deadlock;
 pub mod diagnostics;
 pub mod files;
 pub mod finder;
@@ -17,6 +18,7 @@ pub mod launch;
 pub mod library;
 pub mod lifecycle;
 pub mod mod_import;
+pub mod model_viewer;
 pub mod mods;
 pub mod preloader;
 pub mod restore_points;
@@ -53,9 +55,10 @@ pub async fn open_embedded_page(app: AppHandle, page: String) -> Result<(), Comm
     let url: tauri::Url = url
         .parse()
         .map_err(|_| CommandError::unknown("Invalid URL."))?;
-    tauri::WebviewWindowBuilder::new(&app, label, tauri::WebviewUrl::External(url))
+    let window = tauri::WebviewWindowBuilder::new(&app, label, tauri::WebviewUrl::External(url))
         .title(title)
         .inner_size(1160.0, 820.0)
+        .decorations(!crate::should_disable_linux_decorations())
         .background_color(tauri::window::Color(18, 18, 18, 255))
         // The window has no IPC, but remote pages still need an exact
         // navigation boundary. Separate window requests are denied below.
@@ -66,6 +69,7 @@ pub async fn open_embedded_page(app: AppHandle, page: String) -> Result<(), Comm
         .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
         .build()
         .map_err(|err| CommandError::unknown(err.to_string()))?;
+    crate::configure_window_decorations(&window);
     Ok(())
 }
 

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use execs_core::mod_import::{ModImportChoice, ModImportReadme, PreparedModImport};
 use execs_core::mods::{ModBatchBudget, ModSource, MAX_MOD_BYTES};
 use execs_core::ProfileDetail;
-use tauri::AppHandle;
+use tauri::{AppHandle, Emitter};
 use tauri_plugin_dialog::DialogExt;
 
 use super::shared::{blocking, with_profile, ActiveContext};
@@ -184,6 +184,7 @@ pub async fn prepare_import_mod_folder(
 
 #[tauri::command]
 pub async fn prepare_gamebanana_mod(
+    app: AppHandle,
     pending: tauri::State<'_, PendingModImport>,
     id: u64,
     file_id: u64,
@@ -198,7 +199,31 @@ pub async fn prepare_gamebanana_mod(
         let profile = gamebanana::submission_profile(section, id)?;
         profile.require_pack()?;
         let pick = gamebanana::download_file_in(section, id, file_id, FileUse::Pack)?;
-        let bytes = gamebanana::download_pick(&pick)?;
+        let emit = |stage, downloaded_bytes, total_bytes| {
+            let _ = app.emit(
+                gamebanana::INSTALL_PROGRESS_EVENT,
+                gamebanana::GameBananaInstallProgress {
+                    section: gamebanana::section_key(section),
+                    id,
+                    file_id,
+                    stage,
+                    downloaded_bytes,
+                    total_bytes,
+                },
+            );
+        };
+        emit("downloading", 0, pick.size_bytes);
+        let mut last_total = pick.size_bytes;
+        let bytes = gamebanana::download_pick_with_progress(&pick, |progress| {
+            let total = progress.total.or(pick.size_bytes);
+            last_total = total;
+            emit("downloading", progress.downloaded, total);
+        })?;
+        emit(
+            "extracting",
+            last_total.unwrap_or(bytes.len() as u64),
+            last_total,
+        );
         let mut prepared = if gamebanana::is_bare_vpk(&pick.file_name, &bytes) {
             PreparedModImport::from_vpk(&format!("{}.vpk", profile.name), bytes)?
         } else {

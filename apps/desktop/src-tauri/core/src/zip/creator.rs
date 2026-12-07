@@ -311,7 +311,7 @@ pub(super) fn read_creator_zip(
                 "Symbolic links are not allowed in config ZIPs.",
             ));
         }
-        let raw = entry.name().replace('\\', "/");
+        let raw = entry.name().map_err(zip_invalid)?.replace('\\', "/");
         // Some Windows zippers emit a synthetic '/' root directory (including
         // bunstiecfgcustom.zip). It has no destination and is never extracted.
         if entry.is_dir() && matches!(raw.as_str(), "/" | "./" | "") {

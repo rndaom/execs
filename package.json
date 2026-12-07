@@ -13,5 +13,11 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.2.0"
+  },
+  "pnpm": {
+    "overrides": {
+      "terser": ">=5.51.3",
+      "undici": ">=8.12.2"
+    }
   }
 }

@@ -7,6 +7,7 @@ import type {
   StorageReport,
 } from "./app-settings-ui";
 import { editorPathFits, editorTextBytes, FILES_EDITOR_MAX_FILE_BYTES } from "./files-limits";
+import type { GameId } from "./game";
 import type { InstallHealth } from "./health-ui";
 import type { InventoryCraftRequest, InventoryCraftResult } from "./inventory-crafting";
 import type { RestorePoint, RestorePointList } from "./restore-points-ui";
@@ -177,6 +178,11 @@ export function getInventorySteamImage(image: string, size: 192 | 360): Promise<
 
 export type Tf2Install = {
   path: string;
+};
+
+export type DeadlockInstall = {
+  path: string;
+  clientVersion?: string | null;
 };
 
 export type WriteLock = {
@@ -351,6 +357,45 @@ export async function onTf2LockUnavailable(handler: () => void): Promise<Unliste
   return listen("tf2-lock-unavailable", handler);
 }
 
+export async function scanDeadlockInstalls(): Promise<DeadlockInstall[]> {
+  return call<DeadlockInstall[]>("scan_deadlock_installs");
+}
+
+export async function browseDeadlockRoot(): Promise<DeadlockInstall | null> {
+  return call<DeadlockInstall | null>("browse_deadlock_root");
+}
+
+export async function confirmDeadlockRoot(path: string): Promise<DeadlockInstall> {
+  return call<DeadlockInstall>("confirm_deadlock_root", { path });
+}
+
+export async function getDeadlockRoot(): Promise<DeadlockInstall | null> {
+  return call<DeadlockInstall | null>("get_deadlock_root");
+}
+
+/** The saved Deadlock folder when it no longer holds Deadlock, such as a disconnected drive. */
+export async function getMissingDeadlockRoot(): Promise<string | null> {
+  return call<string | null>("get_missing_deadlock_root");
+}
+
+export async function getDeadlockWriteLock(): Promise<WriteLock> {
+  return call<WriteLock>("deadlock_write_lock");
+}
+
+export async function onDeadlockRunning(handler: (running: boolean) => void): Promise<UnlistenFn> {
+  return listen<boolean>("deadlock-running", (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function onDeadlockLockUnavailable(handler: () => void): Promise<UnlistenFn> {
+  return listen("deadlock-lock-unavailable", handler);
+}
+
+export async function launchDeadlock(): Promise<void> {
+  return call<void>("launch_deadlock");
+}
+
 export async function getProfileLibrary(): Promise<ProfileLibrary> {
   return call<ProfileLibrary>("get_profile_library");
 }
@@ -452,6 +497,10 @@ export function getAppSettings(): Promise<AppSettingsPayload> {
 
 export function setAppPreferences(preferences: AppPreferences): Promise<AppSettingsPayload> {
   return call("set_app_preferences", { preferences });
+}
+
+export function setActiveGame(game: GameId): Promise<AppSettingsPayload> {
+  return call("set_active_game", { game });
 }
 
 export function getStorageUsage(): Promise<StorageReport> {
@@ -1304,6 +1353,10 @@ export type HitsoundEntry = {
   hash?: string | null;
   /** Gain baked into the file: 0, 6 or 12 dB. */
   boost?: number;
+  /** Optional start of the active slice in milliseconds when trimmed. */
+  trimStartMs?: number;
+  /** Optional end of the active slice in milliseconds when trimmed. */
+  trimEndMs?: number | null;
 };
 
 /** What the profile's sound pack holds; a missing slot plays the engine's own sound. */
@@ -1324,7 +1377,20 @@ export type HitsoundPick =
 export type HitsoundSlotChange =
   | { change: "keep" }
   | { change: "clear" }
-  | { change: "install"; pick: HitsoundPick; boost: number };
+  | {
+      change: "install";
+      pick: HitsoundPick;
+      boost: number;
+      trimStartMs?: number;
+      trimEndMs?: number | null;
+    };
+
+export type Tf2HitsoundWaveform = {
+  durationMs: number;
+  peaks: number[];
+  suggestedTrimStartMs: number;
+  suggestedTrimEndMs: number;
+};
 
 export type WavInfo = {
   formatTag: number;
@@ -1346,6 +1412,10 @@ export type PickedHitsound = {
 /** Raw WAV bytes for auditioning one pick in an audio element. */
 export async function hitsoundBytes(pick: HitsoundPick): Promise<ArrayBuffer> {
   return call<ArrayBuffer>("hitsound_bytes", { pick });
+}
+
+export async function inspectTf2HitsoundWaveform(pick: HitsoundPick): Promise<Tf2HitsoundWaveform> {
+  return call<Tf2HitsoundWaveform>("inspect_tf2_hitsound_waveform", { pick });
 }
 
 /** Stems of the stock hit/kill sounds found in the user's own sound VPK. */
@@ -1462,6 +1532,8 @@ export type GameBananaMod = {
   updatedAt: number | null;
   modifiedAt: number | null;
   thumb: string | null;
+  /** Direct preview audio clip on GameBanana Sound listings. */
+  audioPreviewUrl?: string | null;
   url: string;
   /** Flagged on GameBanana as mature content. */
   mature: boolean;
@@ -1626,8 +1698,10 @@ export async function searchGameBananaMods(
   includeMature = false,
   refresh = false,
   section: GameBananaSection = "mod",
+  game: GameId = "tf2",
 ): Promise<GameBananaPage> {
   return call<GameBananaPage>("search_gamebanana_mods", {
+    game,
     section,
     query,
     sort,
@@ -1641,8 +1715,9 @@ export async function searchGameBananaMods(
 export async function gameBananaModCategories(
   refresh = false,
   section: GameBananaSection = "mod",
+  game: GameId = "tf2",
 ): Promise<GameBananaCategory[]> {
-  return call<GameBananaCategory[]>("gamebanana_mod_categories", { refresh, section });
+  return call<GameBananaCategory[]>("gamebanana_mod_categories", { game, refresh, section });
 }
 
 /** What a GameBanana file will be used as, which decides the file types offered. */
@@ -1656,12 +1731,37 @@ export async function gameBananaDownloadVariants(
   id: number,
   section: GameBananaSection = "mod",
   fileUse: GameBananaFileUse = "pack",
+  game: GameId = "tf2",
 ): Promise<GameBananaDownloadVariant[]> {
   return call<GameBananaDownloadVariant[]>("gamebanana_download_variants", {
     id,
     section,
     forSounds: fileUse === "sound",
     forHud: fileUse === "hud",
+    game,
+  });
+}
+
+export async function gameBananaPreviewAudio(url: string): Promise<ArrayBuffer> {
+  return call<ArrayBuffer>("gamebanana_preview_audio", { url });
+}
+
+export type GameBananaInstallStage = "downloading" | "extracting" | "installing";
+
+export type GameBananaInstallProgress = {
+  section: GameBananaSection;
+  id: number;
+  fileId: number;
+  stage: GameBananaInstallStage;
+  downloadedBytes: number;
+  totalBytes: number | null;
+};
+
+export async function onGameBananaInstallProgress(
+  handler: (progress: GameBananaInstallProgress) => void,
+): Promise<UnlistenFn> {
+  return listen<GameBananaInstallProgress>("gamebanana-install-progress", (event) => {
+    handler(event.payload);
   });
 }
 
@@ -1916,4 +2016,587 @@ export async function installAppUpdate(onProgress: (step: AppUpdateStep) => void
   } finally {
     unlisten();
   }
+}
+
+// ---------------------------------------------------------------------------
+// Deadlock profiles, gameinfo.gi, mods, launch options, and cfg files
+// ---------------------------------------------------------------------------
+
+export type DeadlockGameInfoMode = "stock_managed" | "custom";
+
+export type DeadlockGameInfoCheck = {
+  mode: DeadlockGameInfoMode;
+  livePgiVersion: string | null;
+  profilePgiVersion: string | null;
+  pgiMismatch: boolean;
+  addonsEnabled: boolean;
+  liveIsCustom: boolean;
+};
+
+export type DeadlockModSource =
+  | { kind: "external" }
+  | { kind: "local"; fileName: string }
+  | {
+      kind: "gameBanana";
+      id: number;
+      section: string;
+      fileId: number;
+      fileName: string;
+      pageUrl: string;
+      author?: string | null;
+      version?: string | null;
+    }
+  | { kind: "hitsoundPack" }
+  | { kind: "hpBarPack" }
+  | { kind: "perfMod"; packId: string };
+
+export type DeadlockModView = {
+  id: string;
+  name: string;
+  author?: string | null;
+  version?: string | null;
+  builtForClient?: string | null;
+  source: DeadlockModSource;
+  enabled: boolean;
+  blobSha256: string;
+  bytes: number;
+  filesCount: number;
+  originalName: string;
+  installedAt: number;
+  slot?: number | null;
+  pakName?: string | null;
+  clientMismatch: boolean;
+  packOutdated?: boolean;
+  conflictCount: number;
+};
+
+export type DeadlockModConflict = {
+  winnerId: string;
+  winnerName: string;
+  winnerSlot: number;
+  loserId: string;
+  loserName: string;
+  loserSlot: number;
+  sharedCount: number;
+  samplePaths: string[];
+};
+
+export type DeadlockCfgFile = {
+  path: string;
+  text: string;
+  readOnly: boolean;
+};
+
+export type DeadlockProfileSummary = {
+  id: string;
+  name: string;
+  modCount: number;
+  enabledModCount: number;
+  gameinfoMode: DeadlockGameInfoMode;
+  createdAt: number;
+  updatedAt: number;
+};
+
+export type DeadlockLibrary = {
+  deadlockRoot: string;
+  activeProfileId: string | null;
+  profiles: DeadlockProfileSummary[];
+  clientVersion: string | null;
+  gameinfo: DeadlockGameInfoCheck;
+  liveAddonCount: number;
+};
+
+export type DeadlockPerfPreset = "stock" | "competitive" | "competitive_plus";
+
+export type DeadlockParticlePruning = "off" | "standard" | "reduced_tracers";
+
+export type DeadlockPerfModsConfig = {
+  soundUpdateCap: boolean;
+  particlePruning: DeadlockParticlePruning;
+  brighterLighting: boolean;
+  lowDetailMap: boolean;
+};
+
+export type DeadlockPerfOverrides = {
+  aspectRatio?: number;
+  skipUnchangedEntityCallbacks?: boolean;
+  clothSimulation?: boolean;
+  cacheHudLayers?: boolean;
+  colorCorrection?: boolean;
+  ragdollDuration?: number;
+  healthBarTickAmount?: number;
+  shadowQuality?: number;
+  upscaling?: number;
+  dlssSettingsMode?: number;
+  dlssPreset?: number;
+  fsrRcasSharpness?: number;
+  fsr2Sharpness?: number;
+  antialiasing?: number;
+  renderScale?: number;
+  textureMipBias?: number;
+  ssaoQuality?: number;
+  fogQuality?: number;
+  postBloom?: boolean;
+  effectsBloom?: boolean;
+  areaLights?: boolean;
+  depthOfField?: boolean;
+  lightSensitivityMode?: boolean;
+  fullscreenGamma?: number;
+  fpsMax?: number;
+  lowLatency?: number;
+  vsync?: boolean;
+  networkRate?: number;
+};
+
+export type DeadlockPerfConfig = {
+  preset: DeadlockPerfPreset;
+  overrides: DeadlockPerfOverrides;
+  mods?: DeadlockPerfModsConfig;
+  extraConvars?: Record<string, string>;
+};
+
+export type DeadlockPerfStatus = {
+  videoFileFound: boolean;
+  machineConvarsFound: boolean;
+  deadVideoKeys: string[];
+  gameinfoConvarCount: number;
+  videoKeyCount: number;
+  archiveConvarCount: number;
+  hasBaselineBackup: boolean;
+  note?: string | null;
+};
+
+export type DeadlockImportedSetting = {
+  settingId: string;
+  label: string;
+  targetFile: string;
+  currentValue: string;
+  importedValue: string;
+};
+
+export type DeadlockConfigImportReview = {
+  fileName: string;
+  fileKind: string;
+  matchedSettings: DeadlockImportedSetting[];
+  overridesPatch: DeadlockPerfOverrides;
+  extraConvars: Record<string, string>;
+  pgiSectionWarnings: string[];
+  blockedConvars: string[];
+  ignoredKeys: string[];
+  skippedHardwareKeys: string[];
+  skippedLineCount: number;
+  packStagingId?: string | null;
+  packVpks?: DeadlockArchiveVpkEntry[];
+};
+
+export type DeadlockHitsoundSource =
+  | { kind: "stock" }
+  | { kind: "custom"; sha256: string; name: string };
+
+export type DeadlockHitsoundSlot = {
+  source: DeadlockHitsoundSource;
+  trimStartMs: number;
+  trimEndMs?: number | null;
+  gainDb: number;
+  pitchPct: number;
+};
+
+export type DeadlockHitsoundConfig = {
+  body: DeadlockHitsoundSlot;
+  headshot: DeadlockHitsoundSlot;
+  kill: DeadlockHitsoundSlot;
+  death: DeadlockHitsoundSlot;
+  heavyMelee: DeadlockHitsoundSlot;
+  parry: DeadlockHitsoundSlot;
+  soulOrb: DeadlockHitsoundSlot;
+};
+
+export type DeadlockHitsoundWaveform = {
+  durationMs: number;
+  suggestedTrimStartMs: number;
+  suggestedTrimEndMs: number;
+  peaks: number[];
+};
+
+export type DeadlockHitsoundAssetInfo = {
+  sha256: string;
+  name: string;
+  waveform: DeadlockHitsoundWaveform;
+};
+
+export type DeadlockHpBarShape = "stock" | "flat" | "beveled" | "slanted" | "rounded";
+export type DeadlockHpBarTickStyle = "stock" | "full" | "subtle" | "hidden";
+export type DeadlockHpValueMode = "on_damage" | "always" | "hidden";
+export type DeadlockHeroNameMode = "player" | "hero" | "hidden";
+export type DeadlockDamageTrailSpeed = "stock" | "fast" | "instant";
+export type DeadlockCriticalPulse = "stock" | "steady" | "off";
+
+export type DeadlockHpBarConfig = {
+  enabled: boolean;
+  shape: DeadlockHpBarShape;
+  flatFill: boolean;
+  widthPct: number;
+  heightPct: number;
+  borderPx: number;
+  borderColor: string;
+  enemyColor: string;
+  allyColor: string;
+  neutralColor: string;
+  shieldColor: string;
+  damageDeltaColor: string;
+  healingColor: string;
+  missingBgColor: string;
+  tickAmount: number;
+  tickStyle: DeadlockHpBarTickStyle;
+  hpValueMode: DeadlockHpValueMode;
+  showAllyHpValue: boolean;
+  heroNameMode: DeadlockHeroNameMode;
+  damageWiggle: boolean;
+  damageTrailSpeed: DeadlockDamageTrailSpeed;
+  criticalPulse: DeadlockCriticalPulse;
+  showStaminaPips: boolean;
+};
+
+export type DeadlockProfileDetail = {
+  id: string;
+  name: string;
+  gameinfoMode: DeadlockGameInfoMode;
+  gameinfoPgi: string | null;
+  gameinfoCheck: DeadlockGameInfoCheck;
+  launchOptions: string;
+  mods: DeadlockModView[];
+  conflicts: DeadlockModConflict[];
+  cfgFiles: DeadlockCfgFile[];
+  clientVersion: string | null;
+  performance: DeadlockPerfConfig;
+  performanceStatus: DeadlockPerfStatus;
+  hitsounds: DeadlockHitsoundConfig;
+  hpBars: DeadlockHpBarConfig;
+};
+
+export type DeadlockVideoCleanupResult = {
+  removedKeys: string[];
+  detail: DeadlockProfileDetail;
+};
+
+export type DeadlockArchiveVpkEntry = {
+  archivePath: string;
+  title: string;
+  bytes: number;
+  filesCount: number;
+  builtForClient?: string;
+};
+
+export type DeadlockModInstallOutcome =
+  | { kind: "installed"; detail: DeadlockProfileDetail }
+  | {
+      kind: "chooseVpks";
+      stagingId: string;
+      archiveName: string;
+      displayName: string;
+      entries: DeadlockArchiveVpkEntry[];
+    };
+
+export type DeadlockLaunchSyncStatus = {
+  profileOptions: string;
+  steamOptions: string | null;
+  inSync: boolean;
+  steamRunning: boolean;
+};
+
+export type DeadlockSetLaunchResult = {
+  launchOptions: string;
+  steamWrite: SteamWriteStatus;
+};
+
+export async function getDeadlockLibrary(): Promise<DeadlockLibrary> {
+  return call<DeadlockLibrary>("get_deadlock_library");
+}
+
+export async function getDeadlockProfileDetail(): Promise<DeadlockProfileDetail | null> {
+  return call<DeadlockProfileDetail | null>("get_deadlock_profile_detail");
+}
+
+export async function captureDeadlockProfile(name: string): Promise<DeadlockLibrary> {
+  return call<DeadlockLibrary>("capture_deadlock_profile", { name });
+}
+
+export async function createDeadlockProfile(
+  name: string,
+  activate = true,
+): Promise<DeadlockLibrary> {
+  return call<DeadlockLibrary>("create_deadlock_profile", { name, activate });
+}
+
+export async function switchDeadlockProfile(id: string): Promise<DeadlockLibrary> {
+  return call<DeadlockLibrary>("switch_deadlock_profile", { id });
+}
+
+export async function renameDeadlockProfile(id: string, name: string): Promise<DeadlockLibrary> {
+  return call<DeadlockLibrary>("rename_deadlock_profile", { id, name });
+}
+
+export async function deleteDeadlockProfile(id: string): Promise<DeadlockLibrary> {
+  return call<DeadlockLibrary>("delete_deadlock_profile", { id });
+}
+
+export async function adoptDeadlockLiveGameinfo(): Promise<DeadlockProfileDetail> {
+  return call<DeadlockProfileDetail>("adopt_deadlock_live_gameinfo");
+}
+
+export async function resetDeadlockProfileGameinfoToStock(): Promise<DeadlockProfileDetail> {
+  return call<DeadlockProfileDetail>("reset_deadlock_profile_gameinfo_to_stock");
+}
+
+export async function installDeadlockGameBananaMod(
+  id: number,
+  fileId: number,
+  section: GameBananaSection = "mod",
+): Promise<DeadlockModInstallOutcome> {
+  return call<DeadlockModInstallOutcome>("install_deadlock_gamebanana_mod", {
+    id,
+    fileId,
+    section,
+  });
+}
+
+export async function importDeadlockModDialog(): Promise<DeadlockModInstallOutcome | null> {
+  return call<DeadlockModInstallOutcome | null>("import_deadlock_mod_dialog");
+}
+
+export async function confirmDeadlockStagedMod(
+  stagingId: string,
+  selectedPaths: string[],
+): Promise<DeadlockProfileDetail> {
+  return call<DeadlockProfileDetail>("confirm_deadlock_staged_mod", { stagingId, selectedPaths });
+}
+
+export async function cancelDeadlockStagedMod(stagingId: string): Promise<void> {
+  return call<void>("cancel_deadlock_staged_mod", { stagingId });
+}
+
+export async function setDeadlockModEnabled(
+  modId: string,
+  enabled: boolean,
+): Promise<DeadlockProfileDetail> {
+  return call<DeadlockProfileDetail>("set_deadlock_mod_enabled", { modId, enabled });
+}
+
+export async function reorderDeadlockMods(modIds: string[]): Promise<DeadlockProfileDetail> {
+  return call<DeadlockProfileDetail>("reorder_deadlock_mods", { modIds });
+}
+
+export async function removeDeadlockMod(modId: string): Promise<DeadlockProfileDetail> {
+  return call<DeadlockProfileDetail>("remove_deadlock_mod", { modId });
+}
+
+export async function getDeadlockLaunchSyncStatus(): Promise<DeadlockLaunchSyncStatus> {
+  return call<DeadlockLaunchSyncStatus>("get_deadlock_launch_sync_status");
+}
+
+export async function setDeadlockLaunchOptions(
+  options: string,
+  writeSteam: boolean,
+): Promise<DeadlockSetLaunchResult> {
+  return call<DeadlockSetLaunchResult>("set_deadlock_launch_options", { options, writeSteam });
+}
+
+export async function adoptDeadlockSteamLaunchOptions(): Promise<DeadlockSetLaunchResult> {
+  return call<DeadlockSetLaunchResult>("adopt_deadlock_steam_launch_options");
+}
+
+export async function getDeadlockCfgFiles(): Promise<DeadlockCfgFile[]> {
+  return call<DeadlockCfgFile[]>("get_deadlock_cfg_files");
+}
+
+export async function saveDeadlockCfgFile(path: string, text: string): Promise<DeadlockCfgFile[]> {
+  return call<DeadlockCfgFile[]>("save_deadlock_cfg_file", { path, text });
+}
+
+export async function deleteDeadlockCfgFile(path: string): Promise<DeadlockCfgFile[]> {
+  return call<DeadlockCfgFile[]>("delete_deadlock_cfg_file", { path });
+}
+
+export async function setDeadlockPerfConfig(
+  config: DeadlockPerfConfig,
+): Promise<DeadlockProfileDetail> {
+  return call<DeadlockProfileDetail>("set_deadlock_perf_config", { config });
+}
+
+export async function rebuildDeadlockPerfMods(): Promise<DeadlockProfileDetail> {
+  return call<DeadlockProfileDetail>("rebuild_deadlock_perf_mods");
+}
+
+export async function cleanDeadlockVideoDeadKeys(): Promise<DeadlockVideoCleanupResult> {
+  return call<DeadlockVideoCleanupResult>("clean_deadlock_video_dead_keys");
+}
+
+export async function importDeadlockConfigDialog(): Promise<DeadlockConfigImportReview | null> {
+  return call<DeadlockConfigImportReview | null>("import_deadlock_config_dialog");
+}
+
+export async function applyDeadlockConfigImport(
+  overrides: DeadlockPerfOverrides,
+  extraConvars: Record<string, string>,
+  packStagingId?: string | null,
+  selectedPackVpks?: string[],
+): Promise<DeadlockProfileDetail> {
+  return call<DeadlockProfileDetail>("apply_deadlock_config_import", {
+    overrides,
+    extraConvars,
+    ...(packStagingId ? { packStagingId } : {}),
+    ...(selectedPackVpks && selectedPackVpks.length > 0 ? { selectedPackVpks } : {}),
+  });
+}
+
+export async function pickDeadlockHitsoundDialog(): Promise<DeadlockHitsoundAssetInfo | null> {
+  return call<DeadlockHitsoundAssetInfo | null>("pick_deadlock_hitsound_dialog");
+}
+
+export async function importDeadlockHitsoundBytes(
+  fileName: string,
+  bytes: number[],
+): Promise<DeadlockHitsoundAssetInfo> {
+  return call<DeadlockHitsoundAssetInfo>("import_deadlock_hitsound_bytes", { fileName, bytes });
+}
+
+export async function previewComfigSound(hash: string): Promise<ArrayBuffer> {
+  return call<ArrayBuffer>("preview_comfig_sound", { hash });
+}
+
+export async function importDeadlockComfigSound(
+  hash: string,
+  name: string,
+): Promise<DeadlockHitsoundAssetInfo> {
+  return call<DeadlockHitsoundAssetInfo>("import_deadlock_comfig_sound", { hash, name });
+}
+
+export async function inspectDeadlockHitsoundSource(
+  source: DeadlockHitsoundSource,
+): Promise<DeadlockHitsoundWaveform | null> {
+  return call<DeadlockHitsoundWaveform | null>("inspect_deadlock_hitsound_source", { source });
+}
+
+export async function renderDeadlockHitsoundPreview(
+  slot: DeadlockHitsoundSlot,
+): Promise<ArrayBuffer> {
+  return call<ArrayBuffer>("render_deadlock_hitsound_preview", { slot });
+}
+
+export async function setDeadlockHitsoundsConfig(
+  config: DeadlockHitsoundConfig,
+): Promise<DeadlockProfileDetail> {
+  return call<DeadlockProfileDetail>("set_deadlock_hitsounds_config", { config });
+}
+
+export async function setDeadlockHpBarsConfig(
+  config: DeadlockHpBarConfig,
+): Promise<DeadlockProfileDetail> {
+  return call<DeadlockProfileDetail>("set_deadlock_hpbars_config", { config });
+}
+
+// ---------------------------------------------------------------------------
+// Source 1 3D model viewer & custom pack asset inspector
+// ---------------------------------------------------------------------------
+
+export type SourceSubmesh = {
+  bodypart: string;
+  materialSlot: number;
+  indexOffset: number;
+  indexCount: number;
+  isHand: boolean;
+};
+
+export type SourceMaterial = {
+  name: string;
+  width: number;
+  height: number;
+  rgbaB64: string | null;
+  color: [number, number, number];
+  alphaTest: boolean;
+  translucent: boolean;
+  doubleSided: boolean;
+};
+
+export type DecodedSourceModel = {
+  modelPath: string;
+  name: string;
+  vertexCount: number;
+  triangleCount: number;
+  boundsMin: [number, number, number];
+  boundsMax: [number, number, number];
+  positionsB64: string;
+  normalsB64: string;
+  uvsB64: string;
+  indicesB64: string;
+  skinFamilies: number[][];
+  submeshes: SourceSubmesh[];
+  materials: SourceMaterial[];
+};
+
+export type ModInspectModelEntry = {
+  path: string;
+  label: string;
+  hasStockCounterpart: boolean;
+};
+
+export type ModInspectAssetEntry = {
+  path: string;
+  label: string;
+  bytes: number;
+};
+
+export type ModInspectInventory = {
+  modId: string;
+  modName: string;
+  pack: string;
+  models: ModInspectModelEntry[];
+  textures: ModInspectAssetEntry[];
+  sounds: ModInspectAssetEntry[];
+  truncated: boolean;
+};
+
+export type ModInspectTexture = {
+  path: string;
+  width: number;
+  height: number;
+  frames: number;
+  rgbaB64: string;
+};
+
+export type ModInspectSound = {
+  path: string;
+  mime: string;
+  dataB64: string;
+  bytes: number;
+};
+
+export async function loadStockTf2Model(modelPath: string): Promise<DecodedSourceModel> {
+  return call<DecodedSourceModel>("load_stock_tf2_model", { modelPath });
+}
+
+export async function inspectProfileMod(modId: string): Promise<ModInspectInventory> {
+  return call<ModInspectInventory>("inspect_profile_mod", { modId });
+}
+
+export async function loadProfileModModel(
+  modId: string,
+  modelPath: string,
+  useStock = false,
+): Promise<DecodedSourceModel> {
+  return call<DecodedSourceModel>("load_profile_mod_model", { modId, modelPath, useStock });
+}
+
+export async function loadProfileModTexture(
+  modId: string,
+  texturePath: string,
+): Promise<ModInspectTexture> {
+  return call<ModInspectTexture>("load_profile_mod_texture", { modId, texturePath });
+}
+
+export async function loadProfileModSound(
+  modId: string,
+  soundPath: string,
+): Promise<ModInspectSound> {
+  return call<ModInspectSound>("load_profile_mod_sound", { modId, soundPath });
 }

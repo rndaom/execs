@@ -49,12 +49,28 @@ export function boostOf(entry: HitsoundEntry | null | undefined): BoostDb {
   return BOOST_STEPS.includes(value as BoostDb) ? (value as BoostDb) : 0;
 }
 
+export function trimStartOf(entry: HitsoundEntry | null | undefined): number {
+  const value = entry?.trimStartMs ?? 0;
+  return Number.isFinite(value) && value > 0 ? Math.round(value) : 0;
+}
+
+export function trimEndOf(entry: HitsoundEntry | null | undefined): number | undefined {
+  const value = entry?.trimEndMs;
+  return typeof value === "number" && Number.isFinite(value) && value > 0
+    ? Math.round(value)
+    : undefined;
+}
+
 export type SlotDraft = {
   enabled: boolean;
   choice: SoundChoice;
   /** 0–100, the cvar's 0–1 scaled. */
   volume: number;
   boost: BoostDb;
+  /** Non-destructive trim start in ms (0 = untrimmed start). */
+  trimStartMs?: number;
+  /** Non-destructive trim end in ms (`undefined` = untrimmed end). */
+  trimEndMs?: number;
   pitchMin: number;
   pitchMax: number;
 };
@@ -93,6 +109,8 @@ export function seedSoundsDraft(
       enabled: (kind === "hit" ? cvars.tf_dingalingaling : cvars.tf_dingalingaling_lasthit) === 1,
       choice,
       boost: boostOf(entry),
+      trimStartMs: trimStartOf(entry),
+      trimEndMs: trimEndOf(entry),
       volume: Math.round(
         (kind === "hit" ? cvars.tf_dingaling_volume : cvars.tf_dingaling_lasthit_volume) * 100,
       ),
@@ -139,6 +157,12 @@ export function slotChange(
   installed: HitsoundEntry | null,
 ): HitsoundSlotChange {
   const boost = slot.boost;
+  const trimStartMs = slot.trimStartMs ?? 0;
+  const trimEndMs = slot.trimEndMs;
+  const trimFields =
+    trimStartMs > 0 || trimEndMs !== undefined
+      ? { trimStartMs, ...(trimEndMs !== undefined ? { trimEndMs } : {}) }
+      : {};
   switch (slot.choice.kind) {
     case "community":
       return { change: "install", pick: { kind: "community", name: slot.choice.id }, boost };
@@ -147,18 +171,25 @@ export function slotChange(
         change: "install",
         pick: { kind: "file", token: slot.choice.picked.token, name: slot.choice.picked.name },
         boost,
+        ...trimFields,
       };
     case "comfig":
       return {
         change: "install",
         pick: { kind: "comfig", hash: slot.choice.hash, name: slot.choice.name },
         boost,
+        ...trimFields,
       };
-    case "installed":
-      // Same file, different loudness: the backend re-encodes from the source.
-      return boost === boostOf(installed)
+    case "installed": {
+      // Same file, different loudness or trim: the backend re-encodes from the source.
+      const unchanged =
+        boost === boostOf(installed) &&
+        trimStartMs === trimStartOf(installed) &&
+        trimEndMs === trimEndOf(installed);
+      return unchanged
         ? { change: "keep" }
-        : { change: "install", pick: { kind: "installed", slot: kind }, boost };
+        : { change: "install", pick: { kind: "installed", slot: kind }, boost, ...trimFields };
+    }
     case "stock":
       // A nonzero built-in effect leaves a saved custom WAV dormant. Keep it
       // when unrelated settings change; selecting the default file effect
@@ -289,6 +320,8 @@ export function serializeSoundsDraft(draft: SoundsDraft): string {
                   value.choice.entry.token,
                 ],
       value.volume,
+      value.trimStartMs ?? 0,
+      value.trimEndMs ?? null,
       value.pitchMin,
       value.pitchMax,
     ]);

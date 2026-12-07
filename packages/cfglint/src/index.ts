@@ -22,6 +22,7 @@ export type {
   Finding,
   FindingCategory,
   FindingTier,
+  LintGame,
   LintOptions,
   LintResult,
   LintTrust,

@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Api } from "../lib/api";
-import type { GameBananaMod, GameBananaPage } from "../lib/bridge";
+import type { GameBananaInstallProgress, GameBananaMod, GameBananaPage } from "../lib/bridge";
 import type { ModInstallResult } from "../lib/mods-ui";
 import { GameBananaBrowser } from "./GameBananaBrowser";
 
@@ -111,6 +111,7 @@ function api(): Api {
     searchGameBananaMods: search,
     gameBananaModCategories: vi.fn(async () => []),
     gameBananaDownloadVariants: variants,
+    onGameBananaInstallProgress: vi.fn(async () => () => {}),
   } as unknown as Api;
 }
 
@@ -473,5 +474,392 @@ describe("GameBananaBrowser presentation", () => {
     });
     await act(async () => Promise.resolve());
     expect(document.activeElement).toBe(input);
+  });
+
+  it("supports checkbox multi-select and Files… reopening for Deadlock listings", async () => {
+    const onInstall = vi.fn(async () => true as const);
+    const onInstallMany = vi.fn(async () => true as const);
+    await act(async () => {
+      root.render(
+        <GameBananaBrowser
+          api={api()}
+          active
+          game="deadlock"
+          installed={[
+            {
+              id: "dl-1",
+              name: "A very descriptive rocket trail",
+              source: { kind: "gamebanana", id: 11, url: "https://gamebanana.com/mods/11" },
+              pack: "pak01_dir.vpk",
+              files: 1,
+              bytes: 1_000,
+              installedAt: "2026-12-04T00:00:00Z",
+            },
+          ]}
+          installedFileIds={new Map([["mod:11", new Set([111])]])}
+          locked={false}
+          running={false}
+          onInstall={onInstall}
+          onInstallMany={onInstallMany}
+        />,
+      );
+    });
+    await act(async () => Promise.resolve());
+
+    const filesBtn = box.querySelector<HTMLButtonElement>('[data-testid="mods-gb-files-11"]');
+    expect(filesBtn?.textContent).toBe("Files…");
+    expect(box.querySelector('[data-testid="mods-gb-manage-11"]')).not.toBeNull();
+
+    await act(async () => filesBtn?.click());
+    await act(async () => Promise.resolve());
+
+    const first = box.querySelector<HTMLInputElement>('[data-testid="mods-gb-file-111"]');
+    const second = box.querySelector<HTMLInputElement>('[data-testid="mods-gb-file-112"]');
+    expect(first?.type).toBe("checkbox");
+    expect(first?.checked).toBe(false);
+    expect(second?.checked).toBe(true);
+    expect(box.querySelector('[data-testid="mods-gb-file-choice"]')?.textContent).toContain(
+      "Installed",
+    );
+
+    await act(async () => {
+      first?.click();
+    });
+    const submit = box.querySelector<HTMLButtonElement>('[data-testid="mods-gb-install-selected"]');
+    expect(submit?.textContent).toBe("Download and install (2)");
+    await act(async () => submit?.click());
+    await act(async () => Promise.resolve());
+    expect(onInstallMany).toHaveBeenCalledWith(11, [112, 111], "mod");
+  });
+
+  it("allows 710.8 MB files and shows Deadlock 4 GB instructions for files above 4 GB", async () => {
+    variants.mockResolvedValue([
+      {
+        id: 211,
+        fileName: "respawn_dances_dir_32ee0.rar",
+        description: "",
+        sizeBytes: 710.8 * 1024 * 1024,
+        addedAt: 1_764_201_600,
+        supported: true,
+        splitPart: false,
+      },
+      {
+        id: 212,
+        fileName: "huge_overhaul.rar",
+        description: "",
+        sizeBytes: 4.5 * 1024 * 1024 * 1024,
+        addedAt: 1_764_201_600,
+        supported: false,
+        splitPart: false,
+      },
+    ]);
+    await act(async () => {
+      root.render(
+        <GameBananaBrowser
+          api={api()}
+          active
+          game="deadlock"
+          installed={[]}
+          locked={false}
+          running={false}
+          onInstall={vi.fn(async () => true as const)}
+        />,
+      );
+    });
+    await act(async () => Promise.resolve());
+    await act(async () =>
+      box.querySelector<HTMLButtonElement>('[data-testid="mods-gb-install-11"]')?.click(),
+    );
+    await act(async () => Promise.resolve());
+
+    expect(variants).toHaveBeenCalledWith(11, "mod", "pack", "deadlock");
+    const playableOption = box.querySelector('[data-testid="mods-gb-file-211"]');
+    expect(playableOption).not.toBeNull();
+    expect(playableOption?.hasAttribute("aria-disabled")).toBe(false);
+    expect((box.querySelector('input[value="211"]') as HTMLInputElement | null)?.disabled).toBe(
+      false,
+    );
+
+    const notice = box.querySelector('[data-testid="mods-gb-oversized-notice"]')?.textContent ?? "";
+    expect(notice).toContain("execs installs mods up to 4 GB.");
+    expect(notice).toContain("Deadlock");
+    expect(notice).toContain("game/citadel/addons");
+    expect(notice).not.toContain("TF2");
+    expect(notice).not.toContain("tf/custom");
+  });
+
+  it("shows live downloading, extracting, and installing progress on the card", async () => {
+    let emitProgress: ((progress: GameBananaInstallProgress) => void) | null = null;
+    let resolveInstall: ((result: ModInstallResult) => void) | null = null;
+    const customApi = {
+      ...api(),
+      onGameBananaInstallProgress: vi.fn(
+        async (handler: (progress: GameBananaInstallProgress) => void) => {
+          emitProgress = handler;
+          return () => {
+            emitProgress = null;
+          };
+        },
+      ),
+    } as unknown as Api;
+    const onInstall = vi.fn(
+      () =>
+        new Promise<ModInstallResult>((resolve) => {
+          resolveInstall = resolve;
+        }),
+    );
+
+    await act(async () => {
+      root.render(
+        <GameBananaBrowser
+          api={customApi}
+          active
+          game="deadlock"
+          installed={[]}
+          locked={false}
+          running={false}
+          onInstall={onInstall}
+        />,
+      );
+    });
+    await act(async () => Promise.resolve());
+    await act(async () =>
+      box.querySelector<HTMLButtonElement>('[data-testid="mods-gb-install-11"]')?.click(),
+    );
+    await act(async () => Promise.resolve());
+    await act(async () => {
+      box.querySelector<HTMLInputElement>('[data-testid="mods-gb-file-111"]')?.click();
+    });
+    await act(async () =>
+      box.querySelector<HTMLButtonElement>('[data-testid="mods-gb-install-selected"]')?.click(),
+    );
+    await act(async () => Promise.resolve());
+
+    const overlay = () =>
+      box.querySelector('[data-testid="mods-gb-working-11"]')?.textContent ?? "";
+    const button = () =>
+      box.querySelector<HTMLButtonElement>('[data-testid="mods-gb-install-11"]')?.textContent ?? "";
+
+    expect(overlay()).toContain("Installing");
+    expect(button()).toBe("Installing…");
+
+    const totalBytes = Math.round(710.9 * 1024 * 1024);
+    const downloadedBytes = 450 * 1024 * 1024;
+    await act(async () => {
+      emitProgress?.({
+        section: "mod",
+        id: 11,
+        fileId: 111,
+        stage: "downloading",
+        downloadedBytes,
+        totalBytes,
+      });
+    });
+    expect(overlay()).toContain("Downloading");
+    expect(overlay()).toContain("450.0 MB / 710.9 MB");
+    expect(button()).toBe("Downloading 63%");
+
+    await act(async () => {
+      emitProgress?.({
+        section: "mod",
+        id: 11,
+        fileId: 111,
+        stage: "extracting",
+        downloadedBytes: totalBytes,
+        totalBytes,
+      });
+    });
+    expect(overlay()).toContain("Extracting");
+    expect(button()).toBe("Extracting…");
+
+    await act(async () => {
+      emitProgress?.({
+        section: "mod",
+        id: 11,
+        fileId: 111,
+        stage: "installing",
+        downloadedBytes: totalBytes,
+        totalBytes,
+      });
+    });
+    expect(overlay()).toContain("Installing");
+    expect(button()).toBe("Installing…");
+
+    await act(async () => {
+      resolveInstall?.(true);
+    });
+  });
+
+  it("shows the Mods | Sounds switcher for Deadlock and supports lockedSection='sound'", async () => {
+    const customApi = api();
+    await act(async () => {
+      root.render(
+        <GameBananaBrowser
+          api={customApi}
+          active
+          game="deadlock"
+          installed={[]}
+          locked={false}
+          running={false}
+          onInstall={vi.fn(async () => true)}
+        />,
+      );
+    });
+    await act(async () => Promise.resolve());
+
+    const soundsBtn = box.querySelector<HTMLButtonElement>('[data-testid="mods-gb-section-sound"]');
+    expect(soundsBtn).not.toBeNull();
+    await act(async () => soundsBtn?.click());
+    await act(async () => Promise.resolve());
+
+    expect(search).toHaveBeenLastCalledWith("", "new", null, 1, false, false, "sound", "deadlock");
+
+    // When lockedSection="sound" is passed, the switcher is hidden and sound section is queried immediately.
+    search.mockClear();
+    await act(async () => {
+      root.render(
+        <GameBananaBrowser
+          api={customApi}
+          active
+          game="deadlock"
+          lockedSection="sound"
+          installed={[]}
+          locked={false}
+          running={false}
+          onInstall={vi.fn(async () => true)}
+        />,
+      );
+    });
+    await act(async () => Promise.resolve());
+
+    expect(box.querySelector('[data-testid="mods-gb-section-sound"]')).toBeNull();
+    expect(box.querySelector('[data-testid="mods-gb-section-mod"]')).toBeNull();
+  });
+
+  it("plays GameBanana sound previews inline on the card without opening a browser", async () => {
+    const soundRecords: GameBananaMod[] = [
+      {
+        ...records[0],
+        id: 83198,
+        section: "sound",
+        name: "Drifter Flow",
+        category: "Killsounds",
+        categoryId: 5843,
+        thumb: null,
+        audioPreviewUrl: "https://files.gamebanana.com/preview/sounds/drifter_flow_sample.mp3",
+        url: "https://gamebanana.com/sounds/83198",
+      },
+      {
+        ...records[1],
+        id: 85733,
+        section: "sound",
+        name: "Silver Ult SFX",
+        category: "Abilities",
+        categoryId: 6270,
+        thumb: null,
+        audioPreviewUrl: "https://files.gamebanana.com/preview/sounds/silver_ult.ogg",
+        url: "https://gamebanana.com/sounds/85733",
+      },
+    ];
+    const previewAudio = vi.fn(async (url: string) =>
+      url.endsWith(".ogg")
+        ? new Uint8Array([0x4f, 0x67, 0x67, 0x53, 0, 1]).buffer
+        : new Uint8Array([0x49, 0x44, 0x33, 0x03, 0, 0]).buffer,
+    );
+    const createdAudios: FakeAudio[] = [];
+    class FakeAudio {
+      src: string;
+      preload = "";
+      volume = 1;
+      paused = true;
+      ended = false;
+      currentTime = 0;
+      duration = 12;
+      onloadedmetadata: (() => void) | null = null;
+      ontimeupdate: (() => void) | null = null;
+      onended: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      pause = vi.fn(() => {
+        this.paused = true;
+      });
+      play = vi.fn(async () => {
+        this.paused = false;
+      });
+      constructor(src: string) {
+        this.src = src;
+        createdAudios.push(this);
+      }
+    }
+    vi.stubGlobal("Audio", FakeAudio);
+    const createObjectUrlSpy = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:preview-1");
+    const revokeObjectUrlSpy = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+
+    const customApi = {
+      ...api(),
+      searchGameBananaMods: vi.fn(async () => ({
+        ...page(1),
+        records: soundRecords,
+        total: { kind: "exact" as const, value: 2 },
+        complete: true,
+      })),
+      gameBananaPreviewAudio: previewAudio,
+    } as unknown as Api;
+
+    await act(async () => {
+      root.render(
+        <GameBananaBrowser
+          api={customApi}
+          active
+          game="deadlock"
+          lockedSection="sound"
+          installed={[]}
+          locked={false}
+          running={false}
+          onInstall={vi.fn(async () => true)}
+        />,
+      );
+    });
+    await act(async () => Promise.resolve());
+
+    expect(box.querySelector('[data-testid="mods-gb-audio-volume-control"]')).not.toBeNull();
+    const firstBtn = box.querySelector<HTMLButtonElement>(
+      '[data-testid="mods-gb-audio-toggle-83198"]',
+    );
+    expect(firstBtn).not.toBeNull();
+    expect(box.textContent).not.toContain("No preview");
+
+    await act(async () => firstBtn?.click());
+    await act(async () => Promise.resolve());
+
+    expect(previewAudio).toHaveBeenCalledWith(
+      "https://files.gamebanana.com/preview/sounds/drifter_flow_sample.mp3",
+    );
+    expect(createdAudios).toHaveLength(1);
+    expect(createdAudios[0].play).toHaveBeenCalledTimes(1);
+    expect(createdAudios[0].volume).toBe(0.5);
+
+    // Clicking the second card pauses the first, shows a load error, and retries on a single click.
+    previewAudio.mockRejectedValueOnce(new Error("Temporary error"));
+    const secondBtn = box.querySelector<HTMLButtonElement>(
+      '[data-testid="mods-gb-audio-toggle-85733"]',
+    );
+    await act(async () => secondBtn?.click());
+    await act(async () => Promise.resolve());
+
+    expect(createdAudios[0].pause).toHaveBeenCalled();
+    expect(box.textContent).toContain("Temporary error");
+
+    await act(async () => secondBtn?.click());
+    await act(async () => Promise.resolve());
+
+    expect(previewAudio).toHaveBeenLastCalledWith(
+      "https://files.gamebanana.com/preview/sounds/silver_ult.ogg",
+    );
+    expect(createdAudios).toHaveLength(2);
+    expect(createdAudios[1].play).toHaveBeenCalledTimes(1);
+
+    await act(async () => root.unmount());
+    expect(createObjectUrlSpy).toHaveBeenCalledTimes(2);
+    expect(revokeObjectUrlSpy).toHaveBeenCalled();
   });
 });

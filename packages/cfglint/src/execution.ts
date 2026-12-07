@@ -1,11 +1,13 @@
 import { lookupCommand } from "./catalog.ts";
 import { lookupCvar } from "./corpus.ts";
+import { lookupDeadlockEntry } from "./deadlock-catalog.ts";
 import { BUILTIN_COMMANDS, MAX_ALIAS_DEPTH, MAX_EXEC_DEPTH, RCON_NAMES } from "./rules-data.ts";
-import type { Command, CvarValue } from "./types.ts";
+import type { Command, CvarValue, LintGame } from "./types.ts";
 
 type ExecutionContext = {
   files: Map<string, { commands: Command[] }>;
   entryPoints: string[];
+  game?: LintGame;
   /** Loader-defined aliases available before the first entry point. */
   startupAliases: Readonly<Record<string, string>>;
   resolveExec: (target: string) => string | null;
@@ -147,13 +149,23 @@ export function evaluateStartup(ctx: ExecutionContext): {
         );
         continue;
       }
-      const entry = lookupCvar(name);
       if (BUILTIN_COMMANDS.has(name)) continue;
-      if (entry && lookupCommand(name)?.kind !== "alias") {
-        if (entry.c === 0 && args.length > 0) {
-          effective.set(name, { value: args.join(" "), file: cmd.file, line: cmd.line });
+      if (ctx.game === "deadlock") {
+        const entry = lookupDeadlockEntry(name);
+        if (entry && !(entry.kind === "action" && aliases.has(name))) {
+          if (entry.kind === "cvar" && args.length > 0) {
+            effective.set(name, { value: args.join(" "), file: cmd.file, line: cmd.line });
+          }
+          continue;
         }
-        continue;
+      } else {
+        const entry = lookupCvar(name);
+        if (entry && lookupCommand(name)?.kind !== "alias") {
+          if (entry.c === 0 && args.length > 0) {
+            effective.set(name, { value: args.join(" "), file: cmd.file, line: cmd.line });
+          }
+          continue;
+        }
       }
       const alias = aliases.get(name);
       if (alias) {

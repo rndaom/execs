@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEADLOCK_DEFERRED_MESSAGE,
   DEFERRED_MESSAGE,
+  deferredMessageForGame,
   failureMessage,
   SAVED_MESSAGE,
   SAVING_MESSAGE,
@@ -85,6 +87,20 @@ describe("toastStep", () => {
     expect(toastStep(deferred, { type: "done" }).toast).toEqual({
       kind: "saved",
       message: SAVED_MESSAGE,
+    });
+  });
+
+  it("carries Deadlock wording for deferred drafts when specified", () => {
+    expect(deferredMessageForGame("tf2")).toBe(DEFERRED_MESSAGE);
+    expect(deferredMessageForGame("deadlock")).toBe(DEADLOCK_DEFERRED_MESSAGE);
+    const deferred = toastStep(toastInitial(), {
+      type: "defer",
+      source: "deadlock:launch",
+      message: deferredMessageForGame("deadlock"),
+    });
+    expect(deferred.toast).toEqual({
+      kind: "deferred",
+      message: "Draft kept until Deadlock closes",
     });
   });
 

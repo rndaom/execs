@@ -102,9 +102,19 @@ pub struct HitsoundEntry {
     /// comfig.app entry hash, kept for the same reason.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hash: Option<String>,
+    /// Start of the active audio slice in milliseconds when trimmed.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub trim_start_ms: u32,
+    /// End of the active audio slice in milliseconds when trimmed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trim_end_ms: Option<u32>,
 }
 
 fn is_zero(value: &u8) -> bool {
+    *value == 0
+}
+
+fn is_zero_u32(value: &u32) -> bool {
     *value == 0
 }
 
@@ -116,9 +126,23 @@ impl HitsoundEntry {
             boost: 0,
             token: None,
             hash: None,
+            trim_start_ms: 0,
+            trim_end_ms: None,
         }
     }
 }
+
+/// Waveform overview and `-36 dB` auto-trim suggestions for a TF2 hit/kill WAV.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Tf2HitsoundWaveform {
+    pub duration_ms: u32,
+    pub peaks: Vec<u8>,
+    pub suggested_trim_start_ms: u32,
+    pub suggested_trim_end_ms: u32,
+}
+
+const MIN_TRIM_MS: u32 = 20;
 
 /// The boost steps the pane offers. Anything else snaps to the nearest one.
 pub const BOOST_STEPS_DB: [u8; 3] = [0, 6, 12];
@@ -490,6 +514,37 @@ fn rebuild_wav(fmt: &[u8], data: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Decode any supported WAV (8/16/24/32-bit PCM, 32/64-bit IEEE float, or
+/// 4-bit MS-ADPCM) into a canonical 16-bit PCM WAV at a supported rate
+/// (11025, 22050, or 44100 Hz), mono or stereo.
+pub fn decode_wav_to_pcm16(bytes: &[u8]) -> Result<(Vec<u8>, WavInfo), String> {
+    if bytes.len() > HITSOUND_MAX_BYTES {
+        return Err(format!(
+            "That file is larger than the {} MB this app will accept for a hit sound.",
+            HITSOUND_MAX_BYTES / (1024 * 1024)
+        ));
+    }
+    let info = inspect_wav(bytes)?;
+    if info.data_bytes == 0 {
+        return Err("That WAV is empty.".into());
+    }
+    let pcm = if info.format_tag == WAVE_FORMAT_ADPCM {
+        if u64::from(info.duration_ms) > MAX_HITSOUND_SECONDS * 1000 {
+            let seconds = u64::from(info.duration_ms).div_ceil(1000);
+            return Err(format!(
+                "That WAV is about {seconds} seconds long. This app converts up to {MAX_HITSOUND_SECONDS} seconds."
+            ));
+        }
+        decode_ms_adpcm(bytes, &info)?
+    } else {
+        bytes.to_vec()
+    };
+    let pcm_info = inspect_wav(&pcm)?;
+    let converted = convert_to_pcm16(&pcm, &pcm_info, 1.0)?;
+    let converted_info = inspect_wav(&converted)?;
+    Ok((converted, converted_info))
+}
+
 /// Like [`prepare_hitsound_wav`], then louder by `boost_db` with a soft
 /// clip, re-encoded as 16-bit PCM. ADPCM input is decoded first. A boost of 0
 /// is exactly [`prepare_hitsound_wav`].
@@ -497,8 +552,67 @@ pub fn prepare_hitsound_wav_boosted(
     bytes: &[u8],
     boost_db: u8,
 ) -> Result<(Vec<u8>, WavInfo), String> {
+    prepare_hitsound_wav_shaped(bytes, boost_db, 0, None)
+}
+
+/// Inspect a TF2 hit/kill WAV to produce 64 normalized waveform peaks and
+/// `-36 dB` suggested silence auto-trim bounds.
+pub fn inspect_hitsound_waveform(bytes: &[u8]) -> Result<Tf2HitsoundWaveform, String> {
+    if bytes.len() > HITSOUND_MAX_BYTES {
+        return Err(format!(
+            "That file is larger than the {} MB this app will accept for a hit sound.",
+            HITSOUND_MAX_BYTES / (1024 * 1024)
+        ));
+    }
+    let info = inspect_wav(bytes)?;
+    if info.data_bytes == 0 {
+        return Err("That WAV is empty.".into());
+    }
+    let pcm = if info.format_tag == WAVE_FORMAT_ADPCM {
+        if u64::from(info.duration_ms) > MAX_HITSOUND_SECONDS * 1000 {
+            let seconds = u64::from(info.duration_ms).div_ceil(1000);
+            return Err(format!(
+                "That WAV is about {seconds} seconds long. This app converts up to {MAX_HITSOUND_SECONDS} seconds."
+            ));
+        }
+        decode_ms_adpcm(bytes, &info)?
+    } else {
+        bytes.to_vec()
+    };
+    let pcm_info = inspect_wav(&pcm)?;
+    let chunks = wav_chunks(&pcm)?;
+    let interleaved = decode_frames(chunks.data, &pcm_info)?;
+    let channels = usize::from(pcm_info.channels).max(1);
+    let frame_count = interleaved.len() / channels;
+    let mut mono = Vec::with_capacity(frame_count);
+    for frame in interleaved.chunks_exact(channels) {
+        let sum: f32 = frame.iter().copied().sum();
+        mono.push(sum / channels as f32);
+    }
+    let duration_ms = ((frame_count as u64 * 1000) / u64::from(pcm_info.sample_rate.max(1))) as u32;
+    let peaks = crate::deadlock::vsnd::compute_waveform_peaks(&mono, 64);
+    let (suggested_trim_start_ms, suggested_trim_end_ms) =
+        crate::deadlock::vsnd::auto_trim_bounds_ms(&mono, pcm_info.sample_rate);
+    Ok(Tf2HitsoundWaveform {
+        duration_ms,
+        peaks,
+        suggested_trim_start_ms,
+        suggested_trim_end_ms,
+    })
+}
+
+/// Like [`prepare_hitsound_wav_boosted`], additionally trimming the clip to
+/// `[trim_start_ms, trim_end_ms]` with short anti-click fades before soft-clip
+/// boost and resampling.
+pub fn prepare_hitsound_wav_shaped(
+    bytes: &[u8],
+    boost_db: u8,
+    trim_start_ms: u32,
+    trim_end_ms: Option<u32>,
+) -> Result<(Vec<u8>, WavInfo), String> {
     let boost_db = clamp_boost_db(boost_db);
-    if boost_db == 0 {
+    let trimmed = trim_start_ms > 0 || trim_end_ms.is_some();
+    if boost_db == 0 && !trimmed {
         return prepare_hitsound_wav(bytes);
     }
     if bytes.len() > HITSOUND_MAX_BYTES {
@@ -511,14 +625,18 @@ pub fn prepare_hitsound_wav_boosted(
     if info.data_bytes == 0 {
         return Err("That WAV is empty.".into());
     }
-    let gain = 10f32.powf(f32::from(boost_db) / 20.0);
+    let gain = if boost_db == 0 {
+        1.0
+    } else {
+        10f32.powf(f32::from(boost_db) / 20.0)
+    };
     let pcm = if info.format_tag == WAVE_FORMAT_ADPCM {
         decode_ms_adpcm(bytes, &info)?
     } else {
         bytes.to_vec()
     };
     let pcm_info = inspect_wav(&pcm)?;
-    let converted = convert_to_pcm16(&pcm, &pcm_info, gain)?;
+    let converted = convert_to_pcm16_shaped(&pcm, &pcm_info, gain, trim_start_ms, trim_end_ms)?;
     let converted_info = inspect_wav(&converted)?;
     Ok((converted, converted_info))
 }
@@ -526,11 +644,61 @@ pub fn prepare_hitsound_wav_boosted(
 /// `gain` above 1 pushes the signal into a soft clip (tanh), so a boost gets
 /// loud without the crackle a hard clip would add.
 fn convert_to_pcm16(bytes: &[u8], info: &WavInfo, gain: f32) -> Result<Vec<u8>, String> {
+    convert_to_pcm16_shaped(bytes, info, gain, 0, None)
+}
+
+fn convert_to_pcm16_shaped(
+    bytes: &[u8],
+    info: &WavInfo,
+    gain: f32,
+    trim_start_ms: u32,
+    trim_end_ms: Option<u32>,
+) -> Result<Vec<u8>, String> {
     let chunks = wav_chunks(bytes)?;
     let channels = usize::from(info.channels);
-    let mut samples = decode_frames(chunks.data, info)?;
-    if samples.is_empty() {
+    let all_samples = decode_frames(chunks.data, info)?;
+    if all_samples.is_empty() {
         return Err("That WAV is empty.".into());
+    }
+    let total_frames = all_samples.len() / channels.max(1);
+    let sr = u64::from(info.sample_rate.max(1));
+    let start_frame = (((u64::from(trim_start_ms) * sr) / 1000) as usize).min(total_frames);
+    let end_frame = match trim_end_ms {
+        Some(ms) => (((u64::from(ms) * sr) / 1000) as usize).min(total_frames),
+        None => total_frames,
+    };
+    let min_frames = (((u64::from(MIN_TRIM_MS) * sr) / 1000) as usize).max(1);
+    if end_frame <= start_frame {
+        return Err("Trim start must be earlier than trim end.".into());
+    }
+    let sliced_frames = end_frame - start_frame;
+    if (trim_start_ms > 0 || trim_end_ms.is_some())
+        && total_frames >= min_frames
+        && sliced_frames < min_frames
+    {
+        return Err(format!(
+            "Trimmed clip must be at least {MIN_TRIM_MS} ms long."
+        ));
+    }
+    let mut samples = all_samples[start_frame * channels..end_frame * channels].to_vec();
+    let trimmed = start_frame > 0 || end_frame < total_frames;
+    if trimmed {
+        // Short 1.5 ms fade-in and 4 ms fade-out prevent trim-edge clicks.
+        let fade_in = (((15 * sr) / 10_000) as usize).min(sliced_frames / 2);
+        let fade_out = (((4 * sr) / 1000) as usize).min(sliced_frames / 2);
+        for f in 0..fade_in {
+            let amp = (f + 1) as f32 / (fade_in + 1) as f32;
+            for c in 0..channels {
+                samples[f * channels + c] *= amp;
+            }
+        }
+        for f in 0..fade_out {
+            let idx = sliced_frames - 1 - f;
+            let amp = (f + 1) as f32 / (fade_out + 1) as f32;
+            for c in 0..channels {
+                samples[idx * channels + c] *= amp;
+            }
+        }
     }
     if gain > 1.0 {
         for sample in &mut samples {
@@ -2237,5 +2405,43 @@ mod tests {
         let (out, info) = prepare_hitsound_wav(&tagged).unwrap();
         assert_eq!(out, adpcm);
         assert_eq!(info.raw_format_tag, WAVE_FORMAT_ADPCM);
+    }
+
+    #[test]
+    fn inspects_waveform_and_trims_leading_trailing_silence() {
+        // 500 ms clip at 44.1 kHz: 150 ms silence, 200 ms tone, 150 ms silence.
+        let sr = 44_100u32;
+        let total = (sr / 2) as usize;
+        let mut samples = vec![0.0f32; total];
+        let start = (sr * 150 / 1000) as usize;
+        let end = (sr * 350 / 1000) as usize;
+        for (i, sample) in samples[start..end].iter_mut().enumerate() {
+            *sample = (2.0 * std::f32::consts::PI * 880.0 * i as f32 / sr as f32).sin() * 0.7;
+        }
+        let wav = encode_pcm16(&[samples], sr);
+
+        let wf = inspect_hitsound_waveform(&wav).unwrap();
+        assert_eq!(wf.duration_ms, 500);
+        assert_eq!(wf.peaks.len(), 64);
+        assert!(wf.suggested_trim_start_ms >= 140 && wf.suggested_trim_start_ms <= 155);
+        assert!(wf.suggested_trim_end_ms >= 350 && wf.suggested_trim_end_ms <= 370);
+
+        let (trimmed, info) = prepare_hitsound_wav_shaped(
+            &wav,
+            6,
+            wf.suggested_trim_start_ms,
+            Some(wf.suggested_trim_end_ms),
+        )
+        .unwrap();
+        assert!(wav_is_engine_ready(&info));
+        assert!(info.duration_ms >= 195 && info.duration_ms <= 230);
+        assert!(trimmed.len() < wav.len());
+    }
+
+    #[test]
+    fn rejects_invalid_or_tiny_trim_ranges() {
+        let wav = pcm_wav(44100, 1, 16, 4410); // 100 ms
+        assert!(prepare_hitsound_wav_shaped(&wav, 0, 80, Some(40)).is_err());
+        assert!(prepare_hitsound_wav_shaped(&wav, 0, 50, Some(55)).is_err());
     }
 }

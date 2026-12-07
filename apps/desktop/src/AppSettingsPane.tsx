@@ -22,10 +22,12 @@ import {
 } from "./lib/app-settings-ui";
 import { invokeErrorMessage } from "./lib/bridge";
 import { copyButtonLabel } from "./lib/copy-ui";
+import { GAME_LABELS, type GameId } from "./lib/game";
 import { releaseVersionCopy, updateProgressCopy } from "./lib/updater-ui";
 
 export type AppSettingsPaneProps = {
   api: Api;
+  game?: GameId;
   settings: AppPreferencesState;
   update: AppUpdateState;
   confirmedRoot: string | null;
@@ -72,6 +74,7 @@ function SettingsSection({
 /** App-wide controls stay outside profile/gameplay settings and their write lock. */
 export function AppSettingsPane({
   api,
+  game = "tf2",
   settings,
   update,
   confirmedRoot,
@@ -84,6 +87,7 @@ export function AppSettingsPane({
   onShowWelcome,
   uninstallBlockedReason = null,
 }: AppSettingsPaneProps) {
+  const gameLabels = GAME_LABELS[game];
   const installation = useCopyFeedback();
   const storage = useCopyFeedback();
   const diagnostics = useCopyFeedback();
@@ -220,9 +224,9 @@ export function AppSettingsPane({
           </p>
         </SettingsSection>
 
-        <SettingsSection id="app-installation" title="TF2 installation">
+        <SettingsSection id="app-installation" title={gameLabels.installSection}>
           <p className="t-body break-all text-ink-muted" data-testid="app-install-location">
-            {confirmedRoot ?? "No TF2 folder confirmed yet."}
+            {confirmedRoot ?? gameLabels.noInstall}
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
             <button
@@ -234,7 +238,7 @@ export function AppSettingsPane({
               onClick={onChangeInstall}
             >
               <FolderOpen size={16} aria-hidden="true" />
-              {confirmedRoot ? "Change install" : "Find TF2"}
+              {confirmedRoot ? "Change install" : gameLabels.findAction}
             </button>
             <button
               type="button"
@@ -278,16 +282,18 @@ export function AppSettingsPane({
             </button>
           </div>
           <StorageUsage
-            key={confirmedRoot}
+            key={`${game}:${confirmedRoot}`}
             api={api}
             ready={ready}
-            backupsEnabled={Boolean(confirmedRoot)}
+            backupsEnabled={game === "tf2" && Boolean(confirmedRoot)}
           />
         </SettingsSection>
 
-        <SettingsSection id="app-health" title="Health">
-          <InstallHealthPanel api={api} />
-        </SettingsSection>
+        {game === "tf2" ? (
+          <SettingsSection id="app-health" title="Health">
+            <InstallHealthPanel api={api} />
+          </SettingsSection>
+        ) : null}
 
         <SettingsSection id="app-support" title="Support">
           <div className="flex flex-wrap gap-2">
@@ -328,9 +334,9 @@ export function AppSettingsPane({
         <SettingsSection id="app-credits" title="Credits">
           <div className="space-y-3">
             <p className="t-meta">
-              Built with the TF2 community: mastercomfig, hud-db, TF2HUD.Editor, casual-pre-loader
-              and GameBanana. Previously built viewmodel packs used CompVMInstaller; previously
-              installed Venom Crosshairs, TF2Hitsounds and comfig.app sounds remain credited.
+              {game === "deadlock"
+                ? "Built with the Deadlock modding community, GameBanana, and comfig.app."
+                : "Built with the TF2 community: mastercomfig, hud-db, TF2HUD.Editor, casual-pre-loader and GameBanana. Previously built viewmodel packs used CompVMInstaller; previously installed Venom Crosshairs, TF2Hitsounds and comfig.app sounds remain credited."}
             </p>
             <p className="t-meta">
               Inter by Rasmus Andersson. Icons by Phosphor. execs is a fan project and is not
@@ -350,6 +356,7 @@ export function AppSettingsPane({
           <SettingsSection id="app-uninstall" title="Uninstall">
             <UninstallSection
               api={api}
+              game={game}
               blockedReason={!ready ? "Wait for execs to finish starting." : uninstallBlockedReason}
               onUninstall={onUninstall}
             />
@@ -357,7 +364,8 @@ export function AppSettingsPane({
         ) : null}
       </div>
       <p className="t-meta mt-6">
-        Not affiliated with Valve. Team Fortress and Steam are trademarks of Valve Corporation.
+        Not affiliated with Valve. {game === "deadlock" ? "Deadlock" : "Team Fortress"} and Steam
+        are trademarks of Valve Corporation.
       </p>
     </div>
   );

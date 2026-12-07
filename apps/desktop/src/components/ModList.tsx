@@ -1,4 +1,4 @@
-import { ArrowSquareOut, Package } from "@phosphor-icons/react";
+import { ArrowSquareOut, Cube, Package } from "@phosphor-icons/react";
 import { useEffect, useRef, useState } from "react";
 import type { ModRecord, ModUpdateStatus, ProfileSummary } from "../lib/bridge";
 import { openExternal } from "../lib/bridge";
@@ -29,6 +29,7 @@ export function ModList({
   casualNotes,
   onSetEnabled,
   onCopy,
+  onInspect,
   profiles = [],
   updates = [],
   checking = false,
@@ -54,6 +55,7 @@ export function ModList({
   casualNotes?: Record<string, string>;
   onSetEnabled?: (id: string, enabled: boolean) => void;
   onCopy?: (id: string, targetProfileId: string) => Promise<boolean>;
+  onInspect?: (mod: ModRecord) => void;
   profiles?: ProfileSummary[];
   updates?: ModUpdateStatus[];
   checking?: boolean;
@@ -200,6 +202,18 @@ export function ModList({
                     disabled={locked || selected}
                     onChange={(enabled) => onSetEnabled(mod.id, enabled)}
                   />
+                ) : null}
+                {onInspect ? (
+                  <button
+                    type="button"
+                    data-testid={`mods-inspect-${modDomId(mod.id)}`}
+                    className="btn btn-ghost"
+                    aria-label={`Inspect ${mod.name}`}
+                    onClick={() => onInspect(mod)}
+                  >
+                    <Cube size={14} aria-hidden="true" />
+                    Inspect
+                  </button>
                 ) : null}
                 {onCopy ? (
                   <button

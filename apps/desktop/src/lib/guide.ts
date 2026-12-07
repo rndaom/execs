@@ -7,7 +7,7 @@ const GUIDE_BASE = "https://github.com/rndaom/execs/blob";
  * instructions match it. Development builds have no tag yet and use main.
  */
 export function guideUrl(
-  page: SettingsTab | "app-settings",
+  page: SettingsTab | "app-settings" | "deadlock",
   version: string,
   development: boolean,
 ): string {

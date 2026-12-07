@@ -3,7 +3,7 @@ name = "execs-core"
 version = "0.3.0"
 edition = "2021"
 rust-version = "1.93"
-description = "TF2 finder, settings, write-lock, and profile library (no Tauri / WebKit)"
+description = "TF2 and Deadlock finder, settings, write-lock, and profile library (no Tauri / WebKit)"
 
 [dependencies]
 # Already in the graph through zip. VPK entry CRCs are checked over every stock
@@ -15,7 +15,7 @@ same-file = "1"
 sha2 = "0.10"
 sysinfo = "0.33"
 uuid = { version = "1", features = ["v4"] }
-zip = { version = "2", default-features = false, features = ["deflate", "deflate64"] }
+zip = { version = "9.0.5", default-features = false, features = ["deflate", "deflate64"] }
 # Dropbox-hosted HUDs in hud-db are 7z archives without exception. This is the
 # maintained fork; recent releases bound attacker-controlled header counts and
 # fixed malformed-archive panics in the abandoned original.

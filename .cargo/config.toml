@@ -2,3 +2,10 @@
 # Visual C++ Redistributable (the NSIS installer does not install it).
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
+
+# curl-sys 0.4.90+curl-8.21.0 defines the retired HAVE_POLL_FINE macro instead
+# of HAVE_POLL on Linux, making bundled libcurl fall back to select() and fail
+# with CURLE_BAD_FUNCTION_ARGUMENT (43) once a socket fd reaches FD_SETSIZE (1024).
+[env]
+CFLAGS_x86_64_unknown_linux_gnu = "-DHAVE_POLL"
+CFLAGS_aarch64_unknown_linux_gnu = "-DHAVE_POLL"
