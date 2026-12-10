@@ -63,8 +63,9 @@ use super::perf_mods::{
     EXECS_PERF_LOW_DETAIL_MAP_MOD_ID, EXECS_PERF_PARTICLES_MOD_ID, EXECS_PERF_SOUND_CAP_MOD_ID,
 };
 use super::vpk_meta::{
-    compute_mod_conflicts, inspect_vpk_bytes, inspect_vpk_file, parse_mods_txt_titles,
-    DeadlockModConflict, DeadlockVpkInfo,
+    check_mods_stock_layout_compatibility, compute_mod_conflicts, inspect_vpk_bytes,
+    inspect_vpk_file, parse_mods_txt_titles, DeadlockLayoutIssue, DeadlockModConflict,
+    DeadlockVpkInfo,
 };
 use super::{
     deadlock_blobs_dir, deadlock_gameinfo_stock_dir, deadlock_profiles_dir, deadlock_staging_dir,
@@ -159,6 +160,8 @@ pub struct DeadlockModView {
     #[serde(default, skip_serializing_if = "is_false")]
     pub pack_outdated: bool,
     pub conflict_count: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layout_issues: Vec<DeadlockLayoutIssue>,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -1217,19 +1220,32 @@ pub fn load_deadlock_profile_detail_with_steam_in(
     let client_version = read_deadlock_client_version(&root);
     let gameinfo_check = check_gameinfo_status(data_dir, &root, Some(&manifest));
 
+    let blobs_dir = deadlock_blobs_dir(data_dir);
     let mut enabled_inputs: Vec<(String, String, u8, Vec<String>)> = Vec::new();
+    let mut layout_inputs: Vec<(String, PathBuf, Vec<String>)> = Vec::new();
     let mut slot_by_id: BTreeMap<String, u8> = BTreeMap::new();
     let mut next_slot = 1u8;
     for record in &manifest.mods {
+        let paths = load_blob_entry_paths(data_dir, &record.blob_sha256).unwrap_or_default();
+        if paths
+            .iter()
+            .any(|p| super::vpk_meta::is_panorama_layout_path(p))
+        {
+            layout_inputs.push((
+                record.id.clone(),
+                blobs_dir.join(format!("{}.vpk", record.blob_sha256)),
+                paths.clone(),
+            ));
+        }
         if record.enabled {
             slot_by_id.insert(record.id.clone(), next_slot);
-            let paths = load_blob_entry_paths(data_dir, &record.blob_sha256).unwrap_or_default();
             enabled_inputs.push((record.id.clone(), record.name.clone(), next_slot, paths));
             next_slot = next_slot.saturating_add(1);
         }
     }
 
     let conflicts = compute_mod_conflicts(&enabled_inputs);
+    let mut layout_issues_by_id = check_mods_stock_layout_compatibility(&root, &layout_inputs);
     let mut conflict_counts: BTreeMap<String, usize> = BTreeMap::new();
     for c in &conflicts {
         *conflict_counts.entry(c.winner_id.clone()).or_default() += c.shared_count;
@@ -1253,6 +1269,7 @@ pub fn load_deadlock_profile_detail_with_steam_in(
                 && desired_perf_mod_pack(&manifest.performance.mods, &record.id)
                     .is_some_and(|pack| record.version.as_deref() != Some(pack.version()));
             let conflict_count = conflict_counts.get(&record.id).copied().unwrap_or(0);
+            let layout_issues = layout_issues_by_id.remove(&record.id).unwrap_or_default();
             DeadlockModView {
                 id: record.id.clone(),
                 name: record.name.clone(),
@@ -1271,6 +1288,7 @@ pub fn load_deadlock_profile_detail_with_steam_in(
                 client_mismatch,
                 pack_outdated,
                 conflict_count,
+                layout_issues,
             }
         })
         .collect();
@@ -3628,7 +3646,7 @@ where
             name: EXECS_DEADLOCK_HPBARS_TITLE.to_string(),
             author: Some("execs".to_string()),
             version: None,
-            built_for_client: None,
+            built_for_client: info.built_for_client,
             source: DeadlockModSource::HpBarPack,
             enabled: was_enabled,
             blob_sha256: sha,

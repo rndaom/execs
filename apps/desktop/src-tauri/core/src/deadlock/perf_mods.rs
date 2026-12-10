@@ -309,6 +309,7 @@ pub fn is_brighter_lighting_glow_particle(rel: &str) -> bool {
         || stem.starts_with("factory_pollution_glow")
         || stem.starts_with("base_glow")
         || stem.starts_with("campus_fireflies")
+        || stem.starts_with("broken_winter_glow")
 }
 
 fn build_brighter_lighting_files(
@@ -1066,6 +1067,9 @@ mod tests {
             "postprocessing/gamestate/blinded.vpost_c"
         ));
         assert!(is_brighter_lighting_vpost("postprocessing/caldera.vpost_c"));
+        assert!(is_brighter_lighting_glow_particle(
+            "particles/environmental/broken_winter_glow.vpcf_c"
+        ));
     }
 
     #[test]

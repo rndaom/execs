@@ -16,6 +16,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::finder::read_deadlock_client_version;
 use crate::profile::ProfileError;
 use crate::vpk::{read_vpk_dir_file_filtered_bounded, write_vpk_v2};
 
@@ -1072,20 +1073,21 @@ pub fn build_hp_bars_pack_bytes_for_root(
         ));
     };
 
+    let client_version = read_deadlock_client_version(root);
+    let mut addoninfo = String::from(concat!(
+        "\"AddonInfo\"\n",
+        "{\n",
+        "\t\"addonTitle\"\t\t\"execs HP Bars\"\n",
+        "\t\"addonAuthor\"\t\t\"execs\"\n",
+        "\t\"addonVersion\"\t\t\"1.0\"\n",
+    ));
+    if let Some(ver) = client_version.as_deref().filter(|v| !v.trim().is_empty()) {
+        addoninfo.push_str(&format!("\t\"builtforclient\"\t\t\"{}\"\n", ver.trim()));
+    }
+    addoninfo.push_str("}\n");
+
     let mut files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-    files.insert(
-        "addoninfo.txt".to_string(),
-        concat!(
-            "\"AddonInfo\"\n",
-            "{\n",
-            "\t\"addonTitle\"\t\t\"execs HP Bars\"\n",
-            "\t\"addonAuthor\"\t\t\"execs\"\n",
-            "\t\"addonVersion\"\t\t\"1.0\"\n",
-            "}\n",
-        )
-        .as_bytes()
-        .to_vec(),
-    );
+    files.insert("addoninfo.txt".to_string(), addoninfo.into_bytes());
     files.insert(
         "modinfo.json".to_string(),
         b"{\"title\":\"execs HP Bars\",\"author\":\"execs\",\"version\":\"1.0\"}\n".to_vec(),
@@ -1196,6 +1198,9 @@ mod tests {
     #[test]
     fn enabled_beveled_pack_bundles_vcss_and_both_vsvg_masks() {
         let dir = tempfile::tempdir().unwrap();
+        let citadel = dir.path().join("game/citadel");
+        std::fs::create_dir_all(&citadel).unwrap();
+        std::fs::write(citadel.join("steam.inf"), "ClientVersion=6905\n").unwrap();
         let cfg = DeadlockHpBarConfig {
             enabled: true,
             shape: DeadlockHpBarShape::Beveled,
@@ -1216,6 +1221,7 @@ mod tests {
             .expect("pack built");
         let info = inspect_vpk_bytes(&vpk_bytes).unwrap();
         assert_eq!(info.title.as_deref(), Some(EXECS_DEADLOCK_HPBARS_TITLE));
+        assert_eq!(info.built_for_client.as_deref(), Some("6905"));
         assert!(info.entry_paths.iter().any(|p| p == UNIT_STATUS_VCSS_PATH));
         assert!(info
             .entry_paths

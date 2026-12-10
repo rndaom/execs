@@ -1022,4 +1022,59 @@ describe("DeadlockWorkspace", () => {
     expect(cancelSpy).toHaveBeenCalledWith("stage-running-cancel");
     expect(document.querySelector('[data-testid="deadlock-vpk-choice"]')).toBeNull();
   });
+
+  it("flags enabled mods whose Panorama layouts are missing stock panels", async () => {
+    const api = createPreviewApi("deadlock-mods");
+    const baseGet = api.getDeadlockProfileDetail.bind(api);
+    vi.spyOn(api, "getDeadlockProfileDetail").mockImplementation(async () => {
+      const detail = await baseGet();
+      if (!detail) return detail;
+      return {
+        ...detail,
+        mods: detail.mods.map((mod, idx) =>
+          idx === 0
+            ? {
+                ...mod,
+                layoutIssues: [
+                  {
+                    layoutPath: "panorama/layout/citadel_hud_top_bar_player.vxml_c",
+                    missingIds: ["mod_christmas_broker"],
+                  },
+                ],
+              }
+            : mod,
+        ),
+      };
+    });
+
+    await act(async () =>
+      root.render(
+        <DeadlockWorkspace
+          api={api}
+          install={SAMPLE_INSTALL}
+          running={false}
+          busy={false}
+          error={null}
+          onDismissError={() => {}}
+          gameSwitcher={<div />}
+          appSettingsOpen={false}
+          initialTab="mods"
+          initialModsTask="installed"
+          onLaunch={() => {}}
+          onChangeInstall={() => {}}
+          onOpenAppSettings={() => {}}
+          onCloseAppSettings={() => {}}
+        />,
+      ),
+    );
+    await flushUi();
+
+    expect(box.querySelector('[data-testid="deadlock-outdated-layouts"]')?.textContent).toContain(
+      "disable or update it before launching",
+    );
+    expect(
+      box.querySelector('[data-testid="deadlock-mod-layout-issues-dl-mod-1"]')?.textContent,
+    ).toContain("mod_christmas_broker");
+    expect(box.querySelector("#deadlock-mods-task-installed")?.textContent).toContain("Outdated");
+  });
 });
