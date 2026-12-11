@@ -34,6 +34,10 @@ use crate::profile::ProfileError;
 
 const PROFILE_NAME_MAX: usize = 80;
 
+use super::crosshair::{
+    apply_crosshair_hero_settings, inspect_crosshair_status, resolve_crosshair_archive_convars,
+    validate_and_normalize_crosshair_config, DeadlockCrosshairConfig, DeadlockCrosshairStatus,
+};
 use super::gameinfo::{
     has_addons_search_path, is_custom_gameinfo_against, load_stock_snapshot, parse_pgi_version,
     patch_addons_search_path, patch_gameinfo_convars, snapshot_stock_gameinfo,
@@ -315,6 +319,8 @@ pub struct DeadlockProfileDetail {
     pub performance_status: DeadlockPerfStatus,
     pub hitsounds: DeadlockHitsoundConfig,
     pub hp_bars: DeadlockHpBarConfig,
+    pub crosshair: DeadlockCrosshairConfig,
+    pub crosshair_status: DeadlockCrosshairStatus,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -380,6 +386,8 @@ struct DeadlockManifest {
     hitsounds: DeadlockHitsoundConfig,
     #[serde(default)]
     hp_bars: DeadlockHpBarConfig,
+    #[serde(default)]
+    crosshair: DeadlockCrosshairConfig,
 }
 
 fn now_millis() -> i64 {
@@ -989,7 +997,10 @@ where
     let root = normalize_root(root)?;
     refuse_if_game_running_among(GameId::Deadlock, process_names)?;
 
-    let perf_targets = resolve_perf_targets(&target.performance)?;
+    let mut perf_targets = resolve_perf_targets(&target.performance)?;
+    for (key, value) in resolve_crosshair_archive_convars(&target.crosshair) {
+        perf_targets.archive.insert(key, value);
+    }
 
     let enabled_mods: Vec<&DeadlockModRecord> = target.mods.iter().filter(|m| m.enabled).collect();
     if enabled_mods.len() > MAX_ADDON_SLOTS {
@@ -1127,8 +1138,9 @@ where
             .map_err(|err| ProfileError::Io(err.to_string()))?;
     }
 
-    // Project video.txt and machine_convars.vcfg in-place.
+    // Project video.txt, machine_convars.vcfg, and citadel_hero_settings.lst in-place.
     apply_perf_user_files(data_dir, &root, steam_roots, &perf_targets)?;
+    apply_crosshair_hero_settings(data_dir, steam_roots, &target.crosshair)?;
 
     Ok(())
 }
@@ -1296,6 +1308,7 @@ pub fn load_deadlock_profile_detail_with_steam_in(
     let cfg_files = read_deadlock_cfg_files_in(data_dir, &root, profile_id, steam_roots)?;
     let performance_status =
         inspect_perf_status(data_dir, &root, steam_roots, &manifest.performance);
+    let crosshair_status = inspect_crosshair_status(data_dir, &root, steam_roots);
 
     Ok(DeadlockProfileDetail {
         id: manifest.id,
@@ -1312,6 +1325,8 @@ pub fn load_deadlock_profile_detail_with_steam_in(
         performance_status,
         hitsounds: manifest.hitsounds,
         hp_bars: manifest.hp_bars,
+        crosshair: manifest.crosshair,
+        crosshair_status,
     })
 }
 
@@ -1477,6 +1492,7 @@ where
             performance: captured_performance,
             hitsounds: DeadlockHitsoundConfig::default(),
             hp_bars: DeadlockHpBarConfig::default(),
+            crosshair: DeadlockCrosshairConfig::default(),
         };
         save_manifest(data_dir, &manifest)?;
 
@@ -1547,6 +1563,7 @@ where
         performance: DeadlockPerfConfig::default(),
         hitsounds: DeadlockHitsoundConfig::default(),
         hp_bars: DeadlockHpBarConfig::default(),
+        crosshair: DeadlockCrosshairConfig::default(),
     };
 
     let mut index = load_index(data_dir)?;
@@ -3683,6 +3700,89 @@ where
     save_manifest(data_dir, &manifest)?;
     touch_profile_updated(data_dir, profile_id)?;
     prune_unused_blobs(data_dir, &index);
+
+    load_deadlock_profile_detail_with_steam_in(data_dir, &root, profile_id, steam_roots)
+}
+
+pub fn set_deadlock_crosshair_config(
+    root: &Path,
+    profile_id: &str,
+    config: DeadlockCrosshairConfig,
+) -> Result<DeadlockProfileDetail, ProfileError> {
+    let data_dir = try_default_deadlock_data_dir()?;
+    set_deadlock_crosshair_config_with_checker(
+        &data_dir,
+        root,
+        profile_id,
+        config,
+        &discover_steam_roots(),
+        live_process_names,
+    )
+}
+
+pub fn set_deadlock_crosshair_config_in<I, S>(
+    data_dir: &Path,
+    root: &Path,
+    profile_id: &str,
+    config: DeadlockCrosshairConfig,
+    steam_roots: &[PathBuf],
+    process_names: I,
+) -> Result<DeadlockProfileDetail, ProfileError>
+where
+    I: IntoIterator<Item = S> + Clone,
+    S: AsRef<str>,
+{
+    set_deadlock_crosshair_config_with_checker(
+        data_dir,
+        root,
+        profile_id,
+        config,
+        steam_roots,
+        move || {
+            process_names
+                .clone()
+                .into_iter()
+                .map(|s| s.as_ref().to_string())
+                .collect()
+        },
+    )
+}
+
+fn set_deadlock_crosshair_config_with_checker<F>(
+    data_dir: &Path,
+    root: &Path,
+    profile_id: &str,
+    config: DeadlockCrosshairConfig,
+    steam_roots: &[PathBuf],
+    mut current_processes: F,
+) -> Result<DeadlockProfileDetail, ProfileError>
+where
+    F: FnMut() -> Vec<String>,
+{
+    let root = normalize_root(root)?;
+    refuse_if_game_running_among(GameId::Deadlock, current_processes())?;
+    let normalized = validate_and_normalize_crosshair_config(&config)?;
+
+    let previous_manifest = load_manifest(data_dir, profile_id)?;
+    let mut manifest = previous_manifest.clone();
+    manifest.crosshair = normalized;
+
+    let index = load_index(data_dir)?;
+    if index.active_profile_id.as_deref() == Some(profile_id) {
+        project_live_deadlock_with(
+            data_dir,
+            &root,
+            Some(&previous_manifest),
+            &manifest,
+            steam_roots,
+            current_processes(),
+        )?;
+    } else {
+        refuse_if_game_running_among(GameId::Deadlock, current_processes())?;
+    }
+
+    save_manifest(data_dir, &manifest)?;
+    touch_profile_updated(data_dir, profile_id)?;
 
     load_deadlock_profile_detail_with_steam_in(data_dir, &root, profile_id, steam_roots)
 }
@@ -6007,6 +6107,122 @@ mod tests {
         let after_running = load_deadlock_profile_detail_in(&data_dir, &root, &id).unwrap();
         assert!(after_running.mods.is_empty());
         assert_eq!(after_running.performance.overrides.fps_max, None);
+
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn crosshair_config_projects_to_hero_settings_and_machine_convars_and_reverts() {
+        let dir = crate::test_temp_dir();
+        let data_dir = dir.join("data");
+        let steam_root = dir.join("steam");
+        let root = setup_deadlock_fixture(&dir, "PGI_A", false);
+
+        let local_cfg = steam_root
+            .join("userdata")
+            .join("555001")
+            .join("1422450")
+            .join("local")
+            .join("cfg");
+        let remote_cfg = steam_root
+            .join("userdata")
+            .join("555001")
+            .join("1422450")
+            .join("remote")
+            .join("cfg");
+        let vdf_cfg = steam_root.join("userdata").join("555001").join("config");
+        fs::create_dir_all(&local_cfg).unwrap();
+        fs::create_dir_all(&remote_cfg).unwrap();
+        fs::create_dir_all(&vdf_cfg).unwrap();
+        fs::write(
+            vdf_cfg.join("localconfig.vdf"),
+            "\"UserLocalConfigStore\" { \"Software\" { \"Valve\" { \"Steam\" { \"apps\" { \"1422450\" { \"LaunchOptions\" \"\" } } } } } }\n",
+        )
+        .unwrap();
+        let orig_machine = "\"config\"\n{\n\t\"convars\"\n\t{\n\t\t\"citadel_crosshair_hit_marker_duration\"\t\t\"0.1\"\n\t}\n}\n";
+        let orig_hero = "<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d} format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->\n{\n\tbase = \n\t{\n\t\tcrosshair_pip_width = \"2\"\n\t\tcrosshair_pip_height = \"16\"\n\t\tmouse_sensitivity = \"1.6\"\n\t}\n\theroes = \n\t{\n\t}\n}\n";
+        fs::write(local_cfg.join("machine_convars.vcfg"), orig_machine).unwrap();
+        fs::write(remote_cfg.join("citadel_hero_settings.lst"), orig_hero).unwrap();
+
+        let lib = capture_deadlock_profile_in(
+            &data_dir,
+            &root,
+            std::slice::from_ref(&steam_root),
+            "Main",
+            Vec::<String>::new(),
+        )
+        .unwrap();
+        let id = lib.active_profile_id.unwrap();
+
+        // Refuses while Deadlock is running.
+        let running_err = set_deadlock_crosshair_config_in(
+            &data_dir,
+            &root,
+            &id,
+            DeadlockCrosshairConfig {
+                enabled: true,
+                color: "#00FF88".into(),
+                ..DeadlockCrosshairConfig::default()
+            },
+            std::slice::from_ref(&steam_root),
+            vec!["deadlock.exe"],
+        )
+        .unwrap_err();
+        assert_eq!(running_err, ProfileError::DeadlockRunning);
+
+        // Save custom crosshair + disabled hitmarker.
+        let detail = set_deadlock_crosshair_config_in(
+            &data_dir,
+            &root,
+            &id,
+            DeadlockCrosshairConfig {
+                enabled: true,
+                pip_gap_static: true,
+                pip_width: 3,
+                pip_height: 10,
+                pip_gap: 2,
+                pip_opacity_pct: 100,
+                color: "#00FF88".into(),
+                hit_marker_duration_ms: 0,
+                ..DeadlockCrosshairConfig::default()
+            },
+            std::slice::from_ref(&steam_root),
+            Vec::<String>::new(),
+        )
+        .unwrap();
+        assert!(detail.crosshair.enabled);
+        assert!(detail.crosshair_status.hero_settings_found);
+        assert!(detail.crosshair_status.machine_convars_found);
+        assert!(detail.crosshair_status.has_baseline_backup);
+
+        let patched_hero =
+            fs::read_to_string(remote_cfg.join("citadel_hero_settings.lst")).unwrap();
+        assert!(patched_hero.contains("crosshair_pip_width = \"3\""));
+        assert!(patched_hero.contains("crosshair_color_g = \"255\""));
+        assert!(patched_hero.contains("mouse_sensitivity = \"1.6\""));
+
+        let patched_machine = fs::read_to_string(local_cfg.join("machine_convars.vcfg")).unwrap();
+        assert!(patched_machine.contains("\"citadel_crosshair_hit_marker_duration\"\t\t\"0\""));
+
+        // Revert to Stock -> restores both files byte-exact.
+        let reverted = set_deadlock_crosshair_config_in(
+            &data_dir,
+            &root,
+            &id,
+            DeadlockCrosshairConfig::default(),
+            &[steam_root],
+            Vec::<String>::new(),
+        )
+        .unwrap();
+        assert!(!reverted.crosshair.enabled);
+        assert_eq!(
+            fs::read_to_string(remote_cfg.join("citadel_hero_settings.lst")).unwrap(),
+            orig_hero
+        );
+        assert_eq!(
+            fs::read_to_string(local_cfg.join("machine_convars.vcfg")).unwrap(),
+            orig_machine
+        );
 
         fs::remove_dir_all(dir).unwrap();
     }

@@ -9,7 +9,7 @@ use execs_core::hash::{read_small_file_bounded, read_small_text_bounded};
 use execs_core::hitsound::HITSOUND_MAX_BYTES;
 use execs_core::mods::DEADLOCK_MAX_MOD_BYTES;
 use execs_core::{
-    DeadlockArchiveVpkEntry, DeadlockCfgFile, DeadlockConfigImportReview,
+    DeadlockArchiveVpkEntry, DeadlockCfgFile, DeadlockConfigImportReview, DeadlockCrosshairConfig,
     DeadlockHitsoundAssetInfo, DeadlockHitsoundConfig, DeadlockHitsoundSlot,
     DeadlockHitsoundSource, DeadlockHitsoundWaveform, DeadlockHpBarConfig,
     DeadlockLaunchSyncStatus, DeadlockLibrary, DeadlockModSource, DeadlockPerfConfig,
@@ -1112,6 +1112,23 @@ pub async fn set_deadlock_hpbars_config(
     })
     .await?;
     execs_core::activity_log::record("done", "Saved Deadlock HP bars");
+    Ok(detail)
+}
+
+#[tauri::command]
+pub async fn set_deadlock_crosshair_config(
+    gate: tauri::State<'_, WriteGate>,
+    config: DeadlockCrosshairConfig,
+) -> Result<DeadlockProfileDetail, CommandError> {
+    let _guard = gate.lock_for_deadlock_write().await?;
+    let detail = blocking(move || {
+        let root = confirmed_deadlock_root()?;
+        let profile_id = active_deadlock_profile_id(&root)?;
+        execs_core::set_deadlock_crosshair_config(&root, &profile_id, config)
+            .map_err(map_deadlock_err)
+    })
+    .await?;
+    execs_core::activity_log::record("done", "Saved Deadlock crosshair");
     Ok(detail)
 }
 

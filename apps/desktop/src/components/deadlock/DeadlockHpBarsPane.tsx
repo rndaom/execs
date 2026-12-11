@@ -2,10 +2,17 @@ import { ArrowCounterClockwise, ArrowUp, Package } from "@phosphor-icons/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Api } from "../../lib/api";
 import type {
+  DeadlockCrosshairConfig,
   DeadlockHpBarConfig,
   DeadlockProfileDetail,
   GameBananaSection,
 } from "../../lib/bridge";
+import {
+  cloneDeadlockCrosshairConfig,
+  deadlockCrosshairConfigsEqual,
+  deadlockCrosshairSummary,
+  stockDeadlockCrosshairConfig,
+} from "../../lib/deadlock-crosshair-ui";
 import {
   classifyHpBarsOverlap,
   cloneHpBarConfig,
@@ -50,6 +57,7 @@ import { PaneSection } from "../ui/PaneSection";
 import { Segmented } from "../ui/Segmented";
 import { SliderRow } from "../ui/SliderRow";
 import { Switch } from "../ui/Switch";
+import { DeadlockCrosshairBuilder } from "./DeadlockCrosshairBuilder";
 import {
   type CombatDemoKind,
   type CombatDemoSignal,
@@ -172,12 +180,14 @@ function ColorSettingRow({
 }
 
 const NOOP_INSTALL = async (): Promise<ModInstallResult> => false;
+const NOOP_SAVE_CROSSHAIR = async (): Promise<void> => {};
 
 /**
  * Deadlock HUD pane:
- * - HP Bars: pairs one interactive "Live Combat Strip" stage with three focused
- *   control views (Style, Colors, Ticks & feedback) and compiles directly into
- *   a profile-managed `execs HP Bars` addon VPK.
+ * - HP Bars: pairs an interactive 3D Deadlock lane stage with a compact tabbed
+ *   inspector and compiles directly into a profile-managed `execs HP Bars` VPK.
+ * - Crosshair: live reticle builder that patches `citadel_hero_settings.lst`
+ *   and `machine_convars.vcfg` (`citadel_crosshair_hit_marker_duration`).
  * - HUD mods: browse and install Deadlock HUD mods from GameBanana's HUD
  *   category (`31713`) and its subcategories as `.vpk` addons.
  */
@@ -189,6 +199,7 @@ export function DeadlockHpBarsPane({
   busy,
   initialTask = "hpbars",
   onSaveHpBars,
+  onSaveCrosshair = NOOP_SAVE_CROSSHAIR,
   onInstallGameBanana = NOOP_INSTALL,
   onInstallGameBananaMany,
   onReorderMods,
@@ -202,6 +213,7 @@ export function DeadlockHpBarsPane({
   busy: boolean;
   initialTask?: DeadlockHudTask;
   onSaveHpBars: (config: DeadlockHpBarConfig) => Promise<void>;
+  onSaveCrosshair?: (config: DeadlockCrosshairConfig) => Promise<void>;
   onInstallGameBanana?: (
     id: number,
     fileId: number,
@@ -219,6 +231,9 @@ export function DeadlockHpBarsPane({
   const [hudTask, setHudTask] = useState<DeadlockHudTask>(initialTask);
   const [view, setView] = useState<DeadlockHpBarTab>("style");
   const [draft, setDraft] = useState<DeadlockHpBarConfig>(() => cloneHpBarConfig(detail.hpBars));
+  const [crosshairDraft, setCrosshairDraft] = useState<DeadlockCrosshairConfig>(() =>
+    cloneDeadlockCrosshairConfig(detail.crosshair),
+  );
   const [demoSignal, setDemoSignal] = useState<CombatDemoSignal | null>(null);
   const demoSeqRef = useRef(0);
 
@@ -228,17 +243,30 @@ export function DeadlockHpBarsPane({
 
   const profileId = detail.id;
   const savedJson = useMemo(() => JSON.stringify(detail.hpBars), [detail.hpBars]);
+  const savedCrosshairJson = useMemo(() => JSON.stringify(detail.crosshair), [detail.crosshair]);
 
   useEffect(() => {
     void profileId;
     setDraft(cloneHpBarConfig(JSON.parse(savedJson) as DeadlockHpBarConfig));
   }, [profileId, savedJson]);
 
+  useEffect(() => {
+    void profileId;
+    setCrosshairDraft(
+      cloneDeadlockCrosshairConfig(JSON.parse(savedCrosshairJson) as DeadlockCrosshairConfig),
+    );
+  }, [profileId, savedCrosshairJson]);
+
   const dirty = useMemo(() => !hpBarConfigsEqual(draft, detail.hpBars), [draft, detail.hpBars]);
+  const crosshairDirty = useMemo(
+    () => !deadlockCrosshairConfigsEqual(crosshairDraft, detail.crosshair),
+    [crosshairDraft, detail.crosshair],
+  );
+  const anyDirty = dirty || crosshairDirty;
 
   useEffect(() => {
-    onDirtyChange?.(dirty);
-  }, [dirty, onDirtyChange]);
+    onDirtyChange?.(anyDirty);
+  }, [anyDirty, onDirtyChange]);
 
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
 
@@ -251,7 +279,10 @@ export function DeadlockHpBarsPane({
   const locked = running || busy;
   const hpBarsMod = detail.mods.find((m) => m.id === EXECS_DEADLOCK_HPBARS_MOD_ID) ?? null;
   const matchedPresetId = matchingHpBarPresetId(draft);
-  const summary = deadlockHpBarsSummary(draft, hpBarsMod?.pakName);
+  const summary =
+    hudTask === "crosshair"
+      ? deadlockCrosshairSummary(crosshairDraft)
+      : deadlockHpBarsSummary(draft, hpBarsMod?.pakName);
   const installed = useMemo(() => detail.mods.map(deadlockModAsBrowseRecord), [detail.mods]);
   const installedFileIds = useMemo(() => deadlockInstalledFileIds(detail.mods), [detail.mods]);
 
@@ -301,6 +332,7 @@ export function DeadlockHpBarsPane({
   const hudTabs = useMemo(
     () => [
       { id: "hpbars" as const, label: "HP Bars" },
+      { id: "crosshair" as const, label: "Crosshair" },
       { id: "mods" as const, label: "HUD mods" },
     ],
     [],
@@ -347,6 +379,18 @@ export function DeadlockHpBarsPane({
                 data-testid="deadlock-hpbars-reset-stock"
                 disabled={locked}
                 onClick={handleResetStock}
+                className="btn btn-ghost"
+              >
+                <ArrowCounterClockwise size={14} aria-hidden="true" />
+                Reset to stock
+              </button>
+            ) : null}
+            {hudTask === "crosshair" && crosshairDraft.enabled ? (
+              <button
+                type="button"
+                data-testid="deadlock-crosshair-reset-stock"
+                disabled={locked}
+                onClick={() => setCrosshairDraft(stockDeadlockCrosshairConfig())}
                 className="btn btn-ghost"
               >
                 <ArrowCounterClockwise size={14} aria-hidden="true" />
@@ -903,6 +947,17 @@ export function DeadlockHpBarsPane({
               ) : null
             }
             onApply={() => void onSaveHpBars(draft)}
+          />
+        </div>
+
+        <div hidden={hudTask !== "crosshair"}>
+          <DeadlockCrosshairBuilder
+            detail={detail}
+            draft={crosshairDraft}
+            locked={locked}
+            running={running}
+            onDraftChange={setCrosshairDraft}
+            onSave={onSaveCrosshair}
           />
         </div>
 

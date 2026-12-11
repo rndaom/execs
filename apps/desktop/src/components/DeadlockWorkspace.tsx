@@ -14,6 +14,7 @@ import { AutosaveActivity, AutosaveDiscard, AutosavePending } from "../hooks/use
 import type { Api } from "../lib/api";
 import {
   type DeadlockConfigImportReview,
+  type DeadlockCrosshairConfig,
   type DeadlockHitsoundConfig,
   type DeadlockHpBarConfig,
   type DeadlockInstall,
@@ -966,6 +967,17 @@ export function DeadlockWorkspace({
     }
   }
 
+  async function handleSaveCrosshair(config: DeadlockCrosshairConfig): Promise<void> {
+    const nextDetail = await runAction(() => api.setDeadlockCrosshairConfig(config), {
+      source: "deadlock:crosshair-save",
+      success: config.enabled ? "Applied crosshair" : "Restored stock crosshair",
+    });
+    if (nextDetail) {
+      setDetail(nextDetail);
+      await refreshState();
+    }
+  }
+
   const trimmedSetup = setupName.trim();
   const canCreateFirst =
     trimmedSetup.length > 0 && trimmedSetup.length <= 80 && !running && !combinedBusy;
@@ -1087,6 +1099,7 @@ export function DeadlockWorkspace({
                 busy={combinedBusy}
                 initialTask={initialHudTask}
                 onSaveHpBars={handleSaveHpBars}
+                onSaveCrosshair={handleSaveCrosshair}
                 onInstallGameBanana={handleInstallGameBanana}
                 onInstallGameBananaMany={handleInstallGameBananaMany}
                 onReorderMods={handleReorderMods}
