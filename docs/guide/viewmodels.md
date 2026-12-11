@@ -4,7 +4,7 @@ Viewmodels has two tabs: **In game** and **Per weapon**.
 
 ## In game
 
-The live preview updates as you change any of these settings. Switch between **In-game capture** and **3D model** to inspect weapons across all nine classes directly from your local TF2 files (with `RED`/`BLU` skins, **All / Hands / Off** parts, and **First-person** or **Orbit** camera):
+The live preview updates as you change any of these settings:
 
 - **Viewmodel FOV**: your weapon's perspective, separate from world FOV.
 - **Draw viewmodel**, **Min viewmodels** (compact weapon placement) and **Left-handed viewmodels**. TF2 won't change left-handed while you are connected to a server.
