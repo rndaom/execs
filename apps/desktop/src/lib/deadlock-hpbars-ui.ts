@@ -1,6 +1,3 @@
-import aaAfter from "../assets/deadlock-previews/aa-after.webp";
-import fovWide from "../assets/deadlock-previews/fov-wide.webp";
-import postbloomBefore from "../assets/deadlock-previews/postbloom-before.webp";
 import type {
   DeadlockCriticalPulse,
   DeadlockDamageTrailSpeed,
@@ -27,8 +24,6 @@ export type CombatStageHpPool = 900 | 3200;
 export type CombatStageBackdrop = {
   id: CombatStageBackdropId;
   label: string;
-  imageSrc?: string;
-  objectPosition?: string;
   description: string;
 };
 
@@ -36,28 +31,22 @@ export const COMBAT_STAGE_BACKDROPS: readonly CombatStageBackdrop[] = [
   {
     id: "bright",
     label: "Bright lane",
-    imageSrc: aaAfter,
-    objectPosition: "55% 24%",
     description: "Daylight sky and pale jade masonry.",
   },
   {
     id: "dark",
     label: "Dark alley",
-    imageSrc: fovWide,
-    objectPosition: "50% 48%",
-    description: "Shadowed stone underpass and warm candlelight.",
+    description: "Shadowed stone underpass and warm streetlamps.",
   },
   {
     id: "busy",
     label: "Busy fight",
-    imageSrc: postbloomBefore,
-    objectPosition: "56% 52%",
-    description: "Neon signs, beams, and active teamfight clutter.",
+    description: "Twilight glow and active teamfight clutter.",
   },
   {
     id: "neutral",
     label: "Neutral",
-    description: "Flat calibration grid for edge and contrast checks.",
+    description: "Flat studio grid for edge and contrast checks.",
   },
 ];
 
