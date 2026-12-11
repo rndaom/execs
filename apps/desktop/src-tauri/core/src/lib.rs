@@ -37,8 +37,6 @@ pub use managed_cfg::ManagedCfgScope;
 pub mod mdl;
 pub mod mod_audit;
 pub mod mod_import;
-pub mod mod_inspect;
-pub mod model_mesh;
 pub mod mods;
 pub mod pcf;
 pub mod preloader;

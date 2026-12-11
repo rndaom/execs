@@ -3,7 +3,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { GameBananaBrowser } from "./components/GameBananaBrowser";
 import { ModContentAudit } from "./components/ModContentAudit";
 import { ModImport } from "./components/ModImport";
-import { ModInspectModal } from "./components/ModInspectModal";
 import { ModList } from "./components/ModList";
 import { Alert } from "./components/ui/Alert";
 import { ApplyBar } from "./components/ui/ApplyBar";
@@ -217,10 +216,6 @@ export function ModsPane({
     [...savedLibraryParticles, ...(catalog?.particleMods ?? [])],
     particleSources,
   );
-  const [inspectingMod, setInspectingMod] = useState<ModRecord | null>(null);
-  useEffect(() => {
-    if (!active) setInspectingMod(null);
-  }, [active]);
   const [task, setTask] = useState<ModsTask>("browse");
   const management = useModManagement(
     api,
@@ -593,7 +588,6 @@ export function ModsPane({
             onRemove={onRemoveMod}
             onSetEnabled={onSetModEnabled}
             onCopy={onCopyMod}
-            onInspect={setInspectingMod}
             profiles={management.profiles}
             updates={management.updates}
             checking={management.loading}
@@ -1028,7 +1022,6 @@ export function ModsPane({
           </button>
         </div>
       </Modal>
-      <ModInspectModal api={api} mod={inspectingMod} onClose={() => setInspectingMod(null)} />
     </div>
   );
 }
