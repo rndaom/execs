@@ -76,8 +76,9 @@ pub use profiles::{
     DeadlockVideoCleanupResult,
 };
 pub use vpk_meta::{
-    compute_mod_conflicts, inspect_vpk_bytes, inspect_vpk_file, parse_mods_txt_titles,
-    DeadlockModConflict, DeadlockVpkInfo,
+    check_mods_stock_layout_compatibility, compute_mod_conflicts, inspect_vpk_bytes,
+    inspect_vpk_file, parse_mods_txt_titles, DeadlockLayoutIssue, DeadlockModConflict,
+    DeadlockVpkInfo,
 };
 pub use vsnd::DeadlockHitsoundSlotKind;
 

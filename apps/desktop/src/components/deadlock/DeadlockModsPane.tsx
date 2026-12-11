@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import type { Api } from "../../lib/api";
 import {
   type DeadlockInstall,
+  type DeadlockLayoutIssue,
   type DeadlockLibrary,
   type DeadlockProfileDetail,
   type GameBananaSection,
@@ -28,6 +29,16 @@ import { PaneSection } from "../ui/PaneSection";
 import { Switch } from "../ui/Switch";
 
 export type { DeadlockStagedPrompt } from "./DeadlockStagedVpkModal";
+
+function formatLayoutIssueSummary(issues: readonly DeadlockLayoutIssue[]): string {
+  const first = issues[0];
+  if (!first) return "";
+  const file = first.layoutPath.replace(/^panorama\/layout\//i, "").replace(/\.vxml_c$/i, ".xml");
+  const missingFirst = first.missingIds[0] ?? "stock panel";
+  const totalMissing = issues.reduce((sum, item) => sum + item.missingIds.length, 0);
+  const extra = totalMissing > 1 ? ` (+${totalMissing - 1} more)` : "";
+  return `Outdated layout — missing ${missingFirst} in ${file}${extra}`;
+}
 
 /**
  * Deadlock Mods pane matching TF2's Mods workspace: compact header with Import mod…,
@@ -98,6 +109,9 @@ export function DeadlockModsPane({
   const confirmMod = confirmRemoveId
     ? (detail.mods.find((m) => m.id === confirmRemoveId) ?? null)
     : null;
+  const brokenEnabledMods = detail.mods.filter(
+    (m) => m.enabled && (m.layoutIssues?.length ?? 0) > 0,
+  );
 
   return (
     <div data-testid="deadlock-settings-mods" className="min-w-0 text-left">
@@ -122,7 +136,11 @@ export function DeadlockModsPane({
         <ClassTabs
           tabs={[
             { id: "browse", label: "Browse" },
-            { id: "installed", label: "Installed mods", meta: detail.mods.length },
+            {
+              id: "installed",
+              label: "Installed mods",
+              meta: brokenEnabledMods.length > 0 ? "Outdated" : detail.mods.length,
+            },
             {
               id: "setup",
               label: "Mod setup",
@@ -193,6 +211,14 @@ export function DeadlockModsPane({
         </div>
 
         <div hidden={task !== "installed"} className="max-w-[var(--content-max)]">
+          {brokenEnabledMods.length > 0 ? (
+            <Alert tone="warn" testId="deadlock-outdated-layouts" className="mb-4">
+              {brokenEnabledMods.length === 1
+                ? `${brokenEnabledMods[0].name} overrides a Deadlock layout missing panels from the current update — disable or update it before launching.`
+                : `${brokenEnabledMods.length} enabled mods override Deadlock layouts missing panels from the current update — disable or update them before launching.`}
+            </Alert>
+          ) : null}
+
           <PaneSection
             first
             title={<span className="sr-only">Installed mods</span>}
@@ -285,6 +311,14 @@ export function DeadlockModsPane({
                         <span className="t-meta mt-0.5 block">
                           {formatDeadlockModMeta(mod)} · {deadlockModSourceLabel(mod.source)}
                         </span>
+                        {mod.layoutIssues && mod.layoutIssues.length > 0 ? (
+                          <span
+                            data-testid={`deadlock-mod-layout-issues-${mod.id}`}
+                            className="t-meta mt-1 block text-warn"
+                          >
+                            {formatLayoutIssueSummary(mod.layoutIssues)}
+                          </span>
+                        ) : null}
                         {mod.clientMismatch && mod.builtForClient ? (
                           <span
                             data-testid={`deadlock-mod-mismatch-${mod.id}`}

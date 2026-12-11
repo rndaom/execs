@@ -2,18 +2,24 @@
 //! `addoninfo.txt`, `mods.txt`) and slot-priority conflict computation.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use crate::mods::DEADLOCK_MAX_MOD_BYTES;
 use crate::profile::ProfileError;
 use crate::vpk::{
-    inspect_single_vpk_file, read_vpk_dir_bytes_filtered, validate_vpk_dir_bytes_with_paths,
-    VpkArchive,
+    inspect_single_vpk_file, read_vpk_dir_bytes_filtered, read_vpk_dir_file_filtered_bounded,
+    validate_vpk_dir_bytes_with_paths, VpkArchive,
 };
 
+use super::citadel_dir;
+use super::kv3::{decode_kv3, Kv3Node, Kv3Value, Source2Resource};
+
 const MAX_CONFLICT_SAMPLE_PATHS: usize = 25;
+const MAX_LAYOUT_ENTRY_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_LAYOUT_TOTAL_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_MISSING_IDS_PER_LAYOUT: usize = 16;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DeadlockVpkInfo {
@@ -36,6 +42,13 @@ pub struct DeadlockModConflict {
     pub loser_slot: u8,
     pub shared_count: usize,
     pub sample_paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeadlockLayoutIssue {
+    pub layout_path: String,
+    pub missing_ids: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -287,10 +300,294 @@ pub fn compute_mod_conflicts(
         .collect()
 }
 
+pub fn is_panorama_layout_path(path: &str) -> bool {
+    let low = path.to_ascii_lowercase();
+    low.starts_with("panorama/layout/") && low.ends_with(".vxml_c")
+}
+
+fn collect_vxml_panel_ids(node: &Kv3Node, ids: &mut BTreeSet<String>, depth: usize) {
+    if depth > 64 {
+        return;
+    }
+    if node.get("eType").and_then(Kv3Node::as_str) == Some("PANEL_ATTRIBUTE")
+        && node.get("name").and_then(Kv3Node::as_str) == Some("id")
+    {
+        if let Some(id_val) = node
+            .get("child")
+            .and_then(|c| c.get("name"))
+            .and_then(Kv3Node::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            ids.insert(id_val.to_string());
+        }
+    }
+    if let Some(child) = node.get("child") {
+        collect_vxml_panel_ids(child, ids, depth + 1);
+    }
+    if let Some(Kv3Value::Array(children)) = node.get("vecChildren").map(|n| &n.value) {
+        for child in children {
+            collect_vxml_panel_ids(child, ids, depth + 1);
+        }
+    }
+}
+
+/// Extract all declared Panorama panel `id` attributes from a compiled `.vxml_c`
+/// resource's `LaCo` KV3 AST.
+pub fn extract_vxml_panel_ids(raw: &[u8]) -> Result<BTreeSet<String>, ProfileError> {
+    let res = Source2Resource::parse(raw)?;
+    let laco = res.block(b"LaCo").ok_or_else(|| {
+        ProfileError::Io("Panorama layout resource is missing LaCo block.".into())
+    })?;
+    let doc = decode_kv3(laco)?;
+    let root = doc
+        .root
+        .get("m_AST")
+        .and_then(|ast| ast.get("m_pRoot"))
+        .ok_or_else(|| ProfileError::Io("Panorama layout AST is missing m_pRoot.".into()))?;
+    let mut ids = BTreeSet::new();
+    collect_vxml_panel_ids(root, &mut ids, 0);
+    Ok(ids)
+}
+
+/// Compare overridden `panorama/layout/*.vxml_c` files in installed Deadlock
+/// mod blobs against live stock `game/citadel/pak01_dir.vpk` and report any
+/// stock panel IDs missing from a mod's copy (which cause Source 2 fatal errors
+/// on load after game updates).
+pub fn check_mods_stock_layout_compatibility(
+    deadlock_root: &Path,
+    mod_blobs: &[(String, PathBuf, Vec<String>)],
+) -> BTreeMap<String, Vec<DeadlockLayoutIssue>> {
+    let mut needed_layouts: BTreeSet<String> = BTreeSet::new();
+    let mut mod_layouts: Vec<(&str, &Path, BTreeSet<String>)> = Vec::new();
+    for (mod_id, blob_path, paths) in mod_blobs {
+        let layouts: BTreeSet<String> = paths
+            .iter()
+            .filter(|p| is_panorama_layout_path(p))
+            .map(|p| p.to_ascii_lowercase())
+            .collect();
+        if !layouts.is_empty() && blob_path.is_file() {
+            needed_layouts.extend(layouts.iter().cloned());
+            mod_layouts.push((mod_id.as_str(), blob_path.as_path(), layouts));
+        }
+    }
+    if needed_layouts.is_empty() {
+        return BTreeMap::new();
+    }
+
+    let stock_pak = citadel_dir(deadlock_root).join("pak01_dir.vpk");
+    if !stock_pak.is_file() {
+        return BTreeMap::new();
+    }
+
+    let Ok(stock_archive) = read_vpk_dir_file_filtered_bounded(
+        &stock_pak,
+        &|rel| needed_layouts.contains(&rel.to_ascii_lowercase()),
+        MAX_LAYOUT_ENTRY_BYTES,
+        MAX_LAYOUT_TOTAL_BYTES,
+    ) else {
+        return BTreeMap::new();
+    };
+
+    let mut stock_ids_by_layout: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (rel, bytes) in &stock_archive.files {
+        if let Ok(ids) = extract_vxml_panel_ids(bytes) {
+            if !ids.is_empty() {
+                stock_ids_by_layout.insert(rel.to_ascii_lowercase(), ids);
+            }
+        }
+    }
+    if stock_ids_by_layout.is_empty() {
+        return BTreeMap::new();
+    }
+
+    let mut results: BTreeMap<String, Vec<DeadlockLayoutIssue>> = BTreeMap::new();
+    for (mod_id, blob_path, layouts) in mod_layouts {
+        let stock_overridden: BTreeSet<String> = layouts
+            .into_iter()
+            .filter(|l| stock_ids_by_layout.contains_key(l))
+            .collect();
+        if stock_overridden.is_empty() {
+            continue;
+        }
+        let Ok(mod_archive) = read_vpk_dir_file_filtered_bounded(
+            blob_path,
+            &|rel| stock_overridden.contains(&rel.to_ascii_lowercase()),
+            MAX_LAYOUT_ENTRY_BYTES,
+            MAX_LAYOUT_TOTAL_BYTES,
+        ) else {
+            continue;
+        };
+
+        let mut mod_issues = Vec::new();
+        for (rel, mod_bytes) in &mod_archive.files {
+            let key = rel.to_ascii_lowercase();
+            let Some(stock_ids) = stock_ids_by_layout.get(&key) else {
+                continue;
+            };
+            let Ok(mod_ids) = extract_vxml_panel_ids(mod_bytes) else {
+                continue;
+            };
+            let missing_ids: Vec<String> = stock_ids
+                .difference(&mod_ids)
+                .take(MAX_MISSING_IDS_PER_LAYOUT)
+                .cloned()
+                .collect();
+            if !missing_ids.is_empty() {
+                mod_issues.push(DeadlockLayoutIssue {
+                    layout_path: key,
+                    missing_ids,
+                });
+            }
+        }
+        if !mod_issues.is_empty() {
+            mod_issues.sort_by(|a, b| a.layout_path.cmp(&b.layout_path));
+            results.insert(mod_id.to_string(), mod_issues);
+        }
+    }
+
+    results
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::deadlock::kv3::{
+        encode_kv3_v5, Kv3Document, Kv3Node, Kv3Value, Source2Block, Source2Resource,
+        KV3_FORMAT_GENERIC_GUID,
+    };
     use crate::vpk::write_vpk_v2;
+
+    fn sample_vxml_with_ids(ids: &[&str]) -> Vec<u8> {
+        let children: Vec<Kv3Node> = ids
+            .iter()
+            .map(|id| {
+                Kv3Node::object(vec![
+                    ("eType".into(), Kv3Node::string("PANEL")),
+                    ("name".into(), Kv3Node::string("Panel")),
+                    (
+                        "child".into(),
+                        Kv3Node::object(vec![
+                            ("eType".into(), Kv3Node::string("PANEL_ATTRIBUTE")),
+                            ("name".into(), Kv3Node::string("id")),
+                            (
+                                "child".into(),
+                                Kv3Node::object(vec![
+                                    ("eType".into(), Kv3Node::string("PANEL_ATTRIBUTE_VALUE")),
+                                    ("name".into(), Kv3Node::string(*id)),
+                                ]),
+                            ),
+                        ]),
+                    ),
+                ])
+            })
+            .collect();
+        let doc = Kv3Document {
+            format_guid: KV3_FORMAT_GENERIC_GUID,
+            root: Kv3Node::object(vec![(
+                "m_AST".into(),
+                Kv3Node::object(vec![(
+                    "m_pRoot".into(),
+                    Kv3Node::object(vec![
+                        ("eType".into(), Kv3Node::string("ROOT")),
+                        (
+                            "vecChildren".into(),
+                            Kv3Node::plain(Kv3Value::Array(children)),
+                        ),
+                    ]),
+                )]),
+            )]),
+        };
+        Source2Resource {
+            header_version: 12,
+            resource_version: 3,
+            blocks: vec![
+                Source2Block {
+                    kind: *b"DATA",
+                    data: vec![0; 6],
+                },
+                Source2Block {
+                    kind: *b"LaCo",
+                    data: encode_kv3_v5(&doc),
+                },
+            ],
+            streaming_tail: Vec::new(),
+        }
+        .serialize()
+    }
+
+    #[test]
+    fn detects_missing_stock_layout_panel_ids_and_ignores_matching_or_custom_layouts() {
+        let dir = crate::test_temp_dir();
+        let citadel = dir.join("game").join("citadel");
+        std::fs::create_dir_all(&citadel).unwrap();
+
+        let stock_vpk = write_vpk_v2(&BTreeMap::from([(
+            "panorama/layout/citadel_hud_top_bar_player.vxml_c".into(),
+            sample_vxml_with_ids(&["HeroBadge", "PlayerModsContainer", "mod_christmas_broker"]),
+        )]));
+        std::fs::write(citadel.join("pak01_dir.vpk"), &stock_vpk).unwrap();
+
+        let outdated_mod_path = dir.join("outdated.vpk");
+        std::fs::write(
+            &outdated_mod_path,
+            write_vpk_v2(&BTreeMap::from([
+                (
+                    "panorama/layout/citadel_hud_top_bar_player.vxml_c".into(),
+                    sample_vxml_with_ids(&["HeroBadge", "PlayerModsContainer"]),
+                ),
+                (
+                    "panorama/layout/custom_only_overlay.vxml_c".into(),
+                    sample_vxml_with_ids(&["CustomPanel"]),
+                ),
+            ])),
+        )
+        .unwrap();
+
+        let compatible_mod_path = dir.join("compatible.vpk");
+        std::fs::write(
+            &compatible_mod_path,
+            write_vpk_v2(&BTreeMap::from([(
+                "panorama/layout/citadel_hud_top_bar_player.vxml_c".into(),
+                sample_vxml_with_ids(&[
+                    "HeroBadge",
+                    "PlayerModsContainer",
+                    "mod_christmas_broker",
+                    "ExtraModPanel",
+                ]),
+            )])),
+        )
+        .unwrap();
+
+        let issues = check_mods_stock_layout_compatibility(
+            &dir,
+            &[
+                (
+                    "outdated".into(),
+                    outdated_mod_path,
+                    vec![
+                        "panorama/layout/citadel_hud_top_bar_player.vxml_c".into(),
+                        "panorama/layout/custom_only_overlay.vxml_c".into(),
+                    ],
+                ),
+                (
+                    "compatible".into(),
+                    compatible_mod_path,
+                    vec!["panorama/layout/citadel_hud_top_bar_player.vxml_c".into()],
+                ),
+            ],
+        );
+
+        assert_eq!(issues.len(), 1);
+        let mod_issues = issues.get("outdated").expect("outdated mod flagged");
+        assert_eq!(mod_issues.len(), 1);
+        assert_eq!(
+            mod_issues[0].layout_path,
+            "panorama/layout/citadel_hud_top_bar_player.vxml_c"
+        );
+        assert_eq!(mod_issues[0].missing_ids, vec!["mod_christmas_broker"]);
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn inspects_modinfo_and_addoninfo_excluding_meta_from_entries() {

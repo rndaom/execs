@@ -2050,6 +2050,11 @@ export type DeadlockModSource =
   | { kind: "hpBarPack" }
   | { kind: "perfMod"; packId: string };
 
+export type DeadlockLayoutIssue = {
+  layoutPath: string;
+  missingIds: string[];
+};
+
 export type DeadlockModView = {
   id: string;
   name: string;
@@ -2068,6 +2073,7 @@ export type DeadlockModView = {
   clientMismatch: boolean;
   packOutdated?: boolean;
   conflictCount: number;
+  layoutIssues?: DeadlockLayoutIssue[];
 };
 
 export type DeadlockModConflict = {
