@@ -205,9 +205,17 @@ const DEADLOCK_BROWSED: DeadlockInstall = {
 };
 
 const PREVIEW_DEADLOCK_CATEGORIES = [
-  { id: 30001, name: "Skins" },
-  { id: 30002, name: "GUIs" },
-  { id: 30003, name: "Audio" },
+  { id: 33295, name: "Skins" },
+  { id: 31713, name: "HUD" },
+  { id: 33154, name: "Model Replacement" },
+  { id: 46154, name: "Quality of Life/Fixes" },
+];
+
+const PREVIEW_DEADLOCK_HUD_SUBCATEGORIES = [
+  { id: 44745, name: "Character HUD" },
+  { id: 49794, name: "Cursors" },
+  { id: 44748, name: "Gameplay" },
+  { id: 44746, name: "Items HUD" },
 ];
 
 const PREVIEW_DEADLOCK_SOUND_CATEGORIES = [
@@ -309,9 +317,10 @@ const PREVIEW_DEADLOCK_RECORDS: GameBananaMod[] = [
     section: "mod",
     name: "HUD++",
     author: "HoppCX, jcStani",
-    category: "GUIs",
-    categoryId: 30002,
-    subCategory: "HUDs",
+    category: "HUD",
+    categoryId: 31713,
+    subCategory: "Gameplay",
+    subCategoryId: 44748,
     route: "mod",
     likes: 410,
     views: 19_200,
@@ -328,9 +337,10 @@ const PREVIEW_DEADLOCK_RECORDS: GameBananaMod[] = [
     section: "mod",
     name: "Clean Minimap Icons",
     author: "lane_clarity",
-    category: "GUIs",
-    categoryId: 30002,
-    subCategory: "Minimap",
+    category: "HUD",
+    categoryId: 31713,
+    subCategory: "Gameplay",
+    subCategoryId: 44748,
     route: "mod",
     likes: 285,
     views: 11_800,
@@ -343,12 +353,72 @@ const PREVIEW_DEADLOCK_RECORDS: GameBananaMod[] = [
     mature: false,
   },
   {
+    id: 900_005,
+    section: "mod",
+    name: "Minimal Hero Portraits",
+    author: "citadel_ui",
+    category: "HUD",
+    categoryId: 31713,
+    subCategory: "Character HUD",
+    subCategoryId: 44745,
+    route: "mod",
+    likes: 320,
+    views: 15_400,
+    downloads: 6_900,
+    addedAt: 1_760_200_000,
+    updatedAt: 1_761_150_000,
+    modifiedAt: 1_761_150_000,
+    thumb: null,
+    url: "https://gamebanana.com/mods/900005",
+    mature: false,
+  },
+  {
+    id: 900_006,
+    section: "mod",
+    name: "High-Clarity Shop Icons",
+    author: "tier_four",
+    category: "HUD",
+    categoryId: 31713,
+    subCategory: "Items HUD",
+    subCategoryId: 44746,
+    route: "mod",
+    likes: 215,
+    views: 9_800,
+    downloads: 4_300,
+    addedAt: 1_759_800_000,
+    updatedAt: 1_760_850_000,
+    modifiedAt: 1_760_850_000,
+    thumb: null,
+    url: "https://gamebanana.com/mods/900006",
+    mature: false,
+  },
+  {
+    id: 900_007,
+    section: "mod",
+    name: "Sharp Tactical Cursor",
+    author: "reticle_lab",
+    category: "HUD",
+    categoryId: 31713,
+    subCategory: "Cursors",
+    subCategoryId: 49794,
+    route: "mod",
+    likes: 118,
+    views: 5_200,
+    downloads: 1_950,
+    addedAt: 1_759_200_000,
+    updatedAt: 1_760_400_000,
+    modifiedAt: 1_760_400_000,
+    thumb: null,
+    url: "https://gamebanana.com/mods/900007",
+    mature: false,
+  },
+  {
     id: 900_003,
     section: "mod",
     name: "Shadow Haze Skin",
     author: "occult_atelier",
     category: "Skins",
-    categoryId: 30001,
+    categoryId: 33295,
     subCategory: "Haze",
     route: "mod",
     likes: 530,
@@ -366,8 +436,8 @@ const PREVIEW_DEADLOCK_RECORDS: GameBananaMod[] = [
     section: "mod",
     name: "Classic Footsteps",
     author: "acoustik",
-    category: "Audio",
-    categoryId: 30003,
+    category: "Quality of Life/Fixes",
+    categoryId: 46154,
     subCategory: "SFX",
     route: "mod",
     likes: 164,
@@ -2777,7 +2847,9 @@ export function createPreviewApi(state: PreviewState): Api {
         const hitsQuery = needle === "" || record.name.toLowerCase().includes(needle);
         return (
           hitsQuery &&
-          (category === null || record.categoryId === category) &&
+          (category === null ||
+            record.categoryId === category ||
+            record.subCategoryId === category) &&
           (includeMature || !record.mature)
         );
       });
@@ -2806,7 +2878,14 @@ export function createPreviewApi(state: PreviewState): Api {
       _refresh = false,
       section: GameBananaSection = "mod",
       game: GameId = "tf2",
+      parentCategory?: number,
     ) {
+      if (parentCategory !== undefined) {
+        if (game === "deadlock" && section === "mod" && parentCategory === 31713) {
+          return PREVIEW_DEADLOCK_HUD_SUBCATEGORIES;
+        }
+        return [];
+      }
       if (game === "deadlock") {
         return section === "sound"
           ? PREVIEW_DEADLOCK_SOUND_CATEGORIES

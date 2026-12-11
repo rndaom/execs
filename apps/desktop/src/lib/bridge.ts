@@ -1517,6 +1517,7 @@ export type GameBananaMod = {
   category: string;
   categoryId: number;
   subCategory: string | null;
+  subCategoryId?: number | null;
   /**
    * A HUD submission routes to the HUD pane, a hit or kill sound upload to the
    * Sounds pane; everything else installs as a mod.
@@ -1716,8 +1717,14 @@ export async function gameBananaModCategories(
   refresh = false,
   section: GameBananaSection = "mod",
   game: GameId = "tf2",
+  parentCategory?: number,
 ): Promise<GameBananaCategory[]> {
-  return call<GameBananaCategory[]>("gamebanana_mod_categories", { game, refresh, section });
+  return call<GameBananaCategory[]>("gamebanana_mod_categories", {
+    game,
+    refresh,
+    section,
+    ...(parentCategory !== undefined ? { parentCategory } : {}),
+  });
 }
 
 /** What a GameBanana file will be used as, which decides the file types offered. */

@@ -1,5 +1,5 @@
 import type { DeadlockInstall, FirstRunKind, ProfileLibrary, Tf2Install } from "./bridge";
-import type { DeadlockModsTask, DeadlockTab } from "./deadlock-ui";
+import type { DeadlockHudTask, DeadlockModsTask, DeadlockTab } from "./deadlock-ui";
 import type { GameId } from "./game";
 import {
   emptyLibrary,
@@ -59,6 +59,7 @@ export const PREVIEW_STATES = [
   "deadlock-ready",
   "deadlock-performance",
   "deadlock-hud",
+  "deadlock-hud-mods",
   "deadlock-sounds",
   "deadlock-mods",
   "deadlock-browse",
@@ -145,6 +146,7 @@ export function previewGame(state: PreviewState): GameId {
     case "deadlock-ready":
     case "deadlock-performance":
     case "deadlock-hud":
+    case "deadlock-hud-mods":
     case "deadlock-sounds":
     case "deadlock-mods":
     case "deadlock-browse":
@@ -165,6 +167,7 @@ export function previewDeadlockInstalls(state: PreviewState): DeadlockInstall[] 
     state === "deadlock-ready" ||
     state === "deadlock-performance" ||
     state === "deadlock-hud" ||
+    state === "deadlock-hud-mods" ||
     state === "deadlock-sounds" ||
     state === "deadlock-mods" ||
     state === "deadlock-browse" ||
@@ -183,6 +186,7 @@ export function previewDeadlockConfirmed(state: PreviewState): DeadlockInstall |
   return state === "deadlock-ready" ||
     state === "deadlock-performance" ||
     state === "deadlock-hud" ||
+    state === "deadlock-hud-mods" ||
     state === "deadlock-sounds" ||
     state === "deadlock-mods" ||
     state === "deadlock-browse" ||
@@ -197,6 +201,7 @@ export function previewDeadlockConfirmed(state: PreviewState): DeadlockInstall |
 export function previewDeadlockTab(state: PreviewState): DeadlockTab {
   switch (state) {
     case "deadlock-hud":
+    case "deadlock-hud-mods":
       return "hud";
     case "deadlock-sounds":
       return "sounds";
@@ -212,6 +217,10 @@ export function previewDeadlockTab(state: PreviewState): DeadlockTab {
     default:
       return "performance";
   }
+}
+
+export function previewDeadlockHudTask(state: PreviewState): DeadlockHudTask {
+  return state === "deadlock-hud-mods" ? "mods" : "hpbars";
 }
 
 export function previewDeadlockModsTask(state: PreviewState): DeadlockModsTask {

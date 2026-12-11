@@ -68,6 +68,9 @@ export function GameBananaBrowser({
   game = "tf2",
   initialSection,
   lockedSection,
+  rootCategory,
+  searchPlaceholder,
+  sourceUrl,
   previewData = false,
   onInstall,
   onInstallMany,
@@ -90,6 +93,12 @@ export function GameBananaBrowser({
   initialSection?: GameBananaSection;
   /** Locks the browser to one GameBanana section and hides the Mods/Sounds switcher. */
   lockedSection?: GameBananaSection;
+  /** Optional parent category id that scopes "All" results and loads its subcategories. */
+  rootCategory?: number;
+  /** Optional override for the search box placeholder. */
+  searchPlaceholder?: string;
+  /** Optional override for the GameBanana attribution link at the bottom of the browser. */
+  sourceUrl?: string;
   previewData?: boolean;
   /** Resolves after both the install and profile reload complete. */
   onInstall: (id: number, fileId: number, section: GameBananaSection) => Promise<ModInstallResult>;
@@ -116,7 +125,14 @@ export function GameBananaBrowser({
   onOpenHud?: () => void;
   onManageInstalled?: () => void;
 }) {
-  const browser = useGameBananaBrowser({ api, active, game, initialSection, lockedSection });
+  const browser = useGameBananaBrowser({
+    api,
+    active,
+    game,
+    initialSection,
+    lockedSection,
+    rootCategory,
+  });
   const audioPreview = useGameBananaAudioPreview({ api, active });
   const [moreOpen, setMoreOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -342,7 +358,10 @@ export function GameBananaBrowser({
               }
             }}
             placeholder={
-              lockedSection === "sound" ? "Search sound mods on GameBanana…" : "Search GameBanana…"
+              searchPlaceholder ??
+              (lockedSection === "sound"
+                ? "Search sound mods on GameBanana…"
+                : "Search GameBanana…")
             }
             className="field w-full py-2 pr-3 pl-9 text-[13px] text-ink placeholder:text-ink-faint focus:outline-none"
           />
@@ -824,11 +843,12 @@ export function GameBananaBrowser({
           className="text-ink-muted underline decoration-edge-strong underline-offset-2 hover:text-ink"
           onClick={() =>
             void openExternal(
-              game === "deadlock"
-                ? browser.section === "sound"
-                  ? "https://gamebanana.com/sounds/games/20948"
-                  : "https://gamebanana.com/games/20948"
-                : "https://gamebanana.com/games/297",
+              sourceUrl ??
+                (game === "deadlock"
+                  ? browser.section === "sound"
+                    ? "https://gamebanana.com/sounds/games/20948"
+                    : "https://gamebanana.com/games/20948"
+                  : "https://gamebanana.com/games/297"),
             )
           }
         >

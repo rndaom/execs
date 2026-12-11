@@ -309,4 +309,73 @@ describe("DeadlockHpBarsPane", () => {
     const afterRemove = await api.removeDeadlockMod(EXECS_DEADLOCK_HPBARS_MOD_ID);
     expect(afterRemove.hpBars.enabled).toBe(false);
   });
+
+  it("lazy-loads Deadlock HUD mods in the HUD mods sub-tab while preserving an unsaved HP Bars draft", async () => {
+    const api = createPreviewApi("deadlock-hud");
+    const searchSpy = vi.spyOn(api, "searchGameBananaMods");
+    const categoriesSpy = vi.spyOn(api, "gameBananaModCategories");
+    const detail = await api.getDeadlockProfileDetail();
+    if (!detail) throw new Error("expected Deadlock profile detail");
+
+    await act(async () =>
+      root.render(
+        <DeadlockHpBarsPane
+          api={api}
+          detail={detail}
+          active={true}
+          running={false}
+          busy={false}
+          onSaveHpBars={vi.fn(async () => {})}
+          onInstallGameBanana={vi.fn(async () => true)}
+          onInstallGameBananaMany={vi.fn(async () => true)}
+        />,
+      ),
+    );
+    await flushUi();
+
+    // Opening on HP Bars must not query GameBanana yet.
+    expect(searchSpy).not.toHaveBeenCalled();
+    expect(categoriesSpy).not.toHaveBeenCalled();
+
+    // Make an unsaved HP Bars edit, then switch to HUD mods.
+    await act(async () => {
+      box
+        .querySelector<HTMLInputElement>('[data-testid="deadlock-hpbar-preset-high-contrast"]')
+        ?.click();
+    });
+    expect(box.querySelector('[data-testid="deadlock-hpbars-reset-stock"]')).not.toBeNull();
+
+    const hudModsTab = box.querySelector<HTMLButtonElement>("#deadlock-hud-tab-mods");
+    if (!hudModsTab) throw new Error("expected HUD mods sub-tab");
+    await act(async () => hudModsTab.click());
+    await flushUi();
+
+    // Reset to stock hides on HUD mods, and GameBanana queries Deadlock's HUD category (31713).
+    expect(box.querySelector('[data-testid="deadlock-hpbars-reset-stock"]')).toBeNull();
+    expect(categoriesSpy).toHaveBeenCalledWith(false, "mod", "deadlock", 31713);
+    expect(searchSpy).toHaveBeenCalledWith("", "new", 31713, 1, false, false, "mod", "deadlock");
+    expect(box.textContent).toContain("HUD++");
+    expect(box.textContent).toContain("Minimal Hero Portraits");
+    expect(box.textContent).not.toContain("Shadow Haze Skin");
+
+    // Filter by Character HUD subcategory (44745).
+    const charBtn = box.querySelector<HTMLButtonElement>('[data-testid="mods-gb-category-44745"]');
+    if (!charBtn) throw new Error("expected Character HUD subcategory filter");
+    await act(async () => charBtn.click());
+    await flushUi();
+    expect(box.textContent).toContain("Minimal Hero Portraits");
+    expect(box.textContent).not.toContain("High-Clarity Shop Icons");
+
+    // Switching back to HP Bars preserves the unsaved preset selection.
+    const hpBarsTab = box.querySelector<HTMLButtonElement>("#deadlock-hud-tab-hpbars");
+    await act(async () => hpBarsTab?.click());
+    await flushUi();
+    expect(
+      box.querySelector<HTMLInputElement>('[data-testid="deadlock-hpbar-preset-high-contrast"]')
+        ?.checked,
+    ).toBe(true);
+    expect(
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-hpbars-apply"]')?.disabled,
+    ).toBe(false);
+  });
 });

@@ -116,6 +116,8 @@ pub struct GameBananaMod {
     pub category: String,
     pub category_id: u64,
     pub sub_category: Option<String>,
+    #[serde(default)]
+    pub sub_category_id: Option<u64>,
     pub route: GameBananaModRoute,
     /// GameBanana omits metrics from some listing modes. Missing source data is
     /// kept missing rather than being presented as a zero.
@@ -600,7 +602,7 @@ impl CategoryFilter for Option<u64> {
     fn is_none_or_matches(&self, record: &GameBananaMod) -> bool {
         match self {
             None => true,
-            Some(id) => record.category_id == *id,
+            Some(id) => record.category_id == *id || record.sub_category_id == Some(*id),
         }
     }
 }
@@ -615,6 +617,8 @@ fn record_to_mod_for_game(
     let category_id = category
         .and_then(|row| category_id_from_url(&row.profile_url, section))
         .unwrap_or(0);
+    let sub_category_id =
+        sub_category.and_then(|row| category_id_from_url(&row.profile_url, section));
     let is_gui = game_id == TF2_GAME_ID
         && section == GameBananaSection::Mod
         && (category_id == 1644
@@ -631,6 +635,7 @@ fn record_to_mod_for_game(
         category: category.map(|row| row.name.clone()).unwrap_or_default(),
         category_id,
         sub_category: sub_category.map(|row| row.name.clone()),
+        sub_category_id,
         // Other GUI mods (menus, icons, fonts, scoreboards) are ordinary
         // custom packs; the installer still refuses a payload that is a HUD.
         route: if is_gui && sub_category.is_some_and(is_hud_category) {
@@ -824,18 +829,34 @@ pub fn categories(
     section: GameBananaSection,
     refresh: bool,
 ) -> Result<Vec<GameBananaCategory>, String> {
-    categories_for_game(TF2_GAME_ID, section, refresh)
+    categories_for_game(TF2_GAME_ID, section, None, refresh)
+}
+
+fn categories_url_for_game(
+    game_id: u64,
+    section: GameBananaSection,
+    parent_category: Option<u64>,
+) -> Result<String, String> {
+    match parent_category {
+        None => Ok(format!(
+            "{API}/{}/Categories?_idGameRow={game_id}&_sSort=a_to_z",
+            section.model()
+        )),
+        Some(0) => Err("GameBanana category id must be positive.".into()),
+        Some(parent_id) => Ok(format!(
+            "{API}/{}/Categories?_idCategoryRow={parent_id}&_sSort=a_to_z",
+            section.model()
+        )),
+    }
 }
 
 pub fn categories_for_game(
     game_id: u64,
     section: GameBananaSection,
+    parent_category: Option<u64>,
     refresh: bool,
 ) -> Result<Vec<GameBananaCategory>, String> {
-    let url = format!(
-        "{API}/{}/Categories?_idGameRow={game_id}&_sSort=a_to_z",
-        section.model()
-    );
+    let url = categories_url_for_game(game_id, section, parent_category)?;
     let (raw, _): (Vec<RawCategory>, _) = fetch_json(&url, CATEGORY_TTL, refresh)?;
     Ok(raw
         .into_iter()
@@ -2608,6 +2629,75 @@ mod tests {
         let err = profile_from_for_game(DEADLOCK_GAME_ID, tf2_page, 7, GameBananaSection::Mod)
             .unwrap_err();
         assert!(err.contains("Deadlock"), "{err}");
+    }
+
+    #[test]
+    fn deadlock_hud_subcategories_use_parent_category_endpoint_and_match_sub_category_filter() {
+        let root_url =
+            categories_url_for_game(DEADLOCK_GAME_ID, GameBananaSection::Mod, None).unwrap();
+        assert!(root_url.contains("_idGameRow=20948"));
+        assert!(root_url.contains("_sSort=a_to_z"));
+
+        let sub_url =
+            categories_url_for_game(DEADLOCK_GAME_ID, GameBananaSection::Mod, Some(31713)).unwrap();
+        assert!(sub_url.contains("_idCategoryRow=31713"));
+        assert!(sub_url.contains("_sSort=a_to_z"));
+
+        assert!(
+            categories_url_for_game(DEADLOCK_GAME_ID, GameBananaSection::Mod, Some(0)).is_err()
+        );
+
+        let make_response = || -> IndexResponse {
+            serde_json::from_value(serde_json::json!({
+                "_aMetadata": { "_nRecordCount": 2, "_nPerpage": 20, "_bIsComplete": true },
+                "_aRecords": [
+                    {
+                        "_idRow": 100,
+                        "_sModelName": "Mod",
+                        "_sName": "Character Portraits",
+                        "_aRootCategory": { "_sName": "HUD", "_sProfileUrl": "https://gamebanana.com/mods/cats/31713" },
+                        "_aSubCategory": { "_sName": "Character HUD", "_sProfileUrl": "https://gamebanana.com/mods/cats/44745" }
+                    },
+                    {
+                        "_idRow": 101,
+                        "_sModelName": "Mod",
+                        "_sName": "Items Icons",
+                        "_aRootCategory": { "_sName": "HUD", "_sProfileUrl": "https://gamebanana.com/mods/cats/31713" },
+                        "_aSubCategory": { "_sName": "Items HUD", "_sProfileUrl": "https://gamebanana.com/mods/cats/44746" }
+                    },
+                    {
+                        "_idRow": 102,
+                        "_sModelName": "Mod",
+                        "_sName": "Haze Skin",
+                        "_aRootCategory": { "_sName": "Skins", "_sProfileUrl": "https://gamebanana.com/mods/cats/33295" }
+                    }
+                ]
+            }))
+            .unwrap()
+        };
+
+        let all_hud = page_from_for_game(
+            DEADLOCK_GAME_ID,
+            GameBananaSection::Mod,
+            make_response(),
+            Some(31713),
+            false,
+            network_cache_info(),
+        );
+        assert_eq!(all_hud.records.len(), 2);
+        assert_eq!(all_hud.records[0].sub_category_id, Some(44745));
+        assert_eq!(all_hud.records[1].sub_category_id, Some(44746));
+
+        let char_hud = page_from_for_game(
+            DEADLOCK_GAME_ID,
+            GameBananaSection::Mod,
+            make_response(),
+            Some(44745),
+            false,
+            network_cache_info(),
+        );
+        assert_eq!(char_hud.records.len(), 1);
+        assert_eq!(char_hud.records[0].id, 100);
     }
 
     /// Hits the live API. Ignored so CI stays offline:

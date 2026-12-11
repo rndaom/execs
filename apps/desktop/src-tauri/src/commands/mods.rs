@@ -167,6 +167,7 @@ pub async fn gamebanana_mod_categories(
     game: Option<execs_core::GameId>,
     section: Option<String>,
     refresh: Option<bool>,
+    parent_category: Option<u64>,
 ) -> Result<Vec<GameBananaCategory>, CommandError> {
     let game_id = game.unwrap_or_default().gamebanana_game_id();
     let section = GameBananaSection::parse(section.as_deref())?;
@@ -174,6 +175,7 @@ pub async fn gamebanana_mod_categories(
         Ok(gamebanana::categories_for_game(
             game_id,
             section,
+            parent_category,
             refresh.unwrap_or(false),
         )?)
     })

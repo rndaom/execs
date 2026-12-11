@@ -1,6 +1,11 @@
-import { ArrowCounterClockwise, ArrowUp } from "@phosphor-icons/react";
+import { ArrowCounterClockwise, ArrowUp, Package } from "@phosphor-icons/react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { DeadlockHpBarConfig, DeadlockProfileDetail } from "../../lib/bridge";
+import type { Api } from "../../lib/api";
+import type {
+  DeadlockHpBarConfig,
+  DeadlockProfileDetail,
+  GameBananaSection,
+} from "../../lib/bridge";
 import {
   classifyHpBarsOverlap,
   cloneHpBarConfig,
@@ -27,7 +32,14 @@ import {
   normalizeHexInput,
   stockHpBarConfig,
 } from "../../lib/deadlock-hpbars-ui";
-import type { DeadlockHudTask } from "../../lib/deadlock-ui";
+import {
+  DEADLOCK_HUD_CATEGORY_ID,
+  type DeadlockHudTask,
+  deadlockInstalledFileIds,
+  deadlockModAsBrowseRecord,
+} from "../../lib/deadlock-ui";
+import type { ModInstallResult } from "../../lib/mods-ui";
+import { GameBananaBrowser } from "../GameBananaBrowser";
 import { Alert } from "../ui/Alert";
 import { ApplyBar } from "../ui/ApplyBar";
 import { ChoiceChips } from "../ui/ChoiceChips";
@@ -159,35 +171,60 @@ function ColorSettingRow({
   );
 }
 
+const NOOP_INSTALL = async (): Promise<ModInstallResult> => false;
+
 /**
- * Deadlock HP Bars builder pane: pairs one interactive "Live Combat Strip"
- * stage with three focused control views (Style, Colors, Ticks & feedback) and
- * compiles directly into a profile-managed `execs HP Bars` addon VPK.
+ * Deadlock HUD pane:
+ * - HP Bars: pairs one interactive "Live Combat Strip" stage with three focused
+ *   control views (Style, Colors, Ticks & feedback) and compiles directly into
+ *   a profile-managed `execs HP Bars` addon VPK.
+ * - HUD mods: browse and install Deadlock HUD mods from GameBanana's HUD
+ *   category (`31713`) and its subcategories as `.vpk` addons.
  */
 export function DeadlockHpBarsPane({
+  api,
   detail,
   active,
   running,
   busy,
+  initialTask = "hpbars",
   onSaveHpBars,
+  onInstallGameBanana = NOOP_INSTALL,
+  onInstallGameBananaMany,
   onReorderMods,
   onOpenInstalledMods,
   onDirtyChange,
 }: {
+  api?: Api;
   detail: DeadlockProfileDetail;
   active: boolean;
   running: boolean;
   busy: boolean;
+  initialTask?: DeadlockHudTask;
   onSaveHpBars: (config: DeadlockHpBarConfig) => Promise<void>;
+  onInstallGameBanana?: (
+    id: number,
+    fileId: number,
+    section: GameBananaSection,
+  ) => Promise<ModInstallResult>;
+  onInstallGameBananaMany?: (
+    id: number,
+    fileIds: number[],
+    section: GameBananaSection,
+  ) => Promise<ModInstallResult>;
   onReorderMods?: (modIds: string[]) => Promise<void>;
   onOpenInstalledMods?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
 }) {
-  const [hudTask, setHudTask] = useState<DeadlockHudTask>("hpbars");
+  const [hudTask, setHudTask] = useState<DeadlockHudTask>(initialTask);
   const [view, setView] = useState<DeadlockHpBarTab>("style");
   const [draft, setDraft] = useState<DeadlockHpBarConfig>(() => cloneHpBarConfig(detail.hpBars));
   const [demoSignal, setDemoSignal] = useState<CombatDemoSignal | null>(null);
   const demoSeqRef = useRef(0);
+
+  useEffect(() => {
+    setHudTask(initialTask);
+  }, [initialTask]);
 
   const profileId = detail.id;
   const savedJson = useMemo(() => JSON.stringify(detail.hpBars), [detail.hpBars]);
@@ -206,15 +243,17 @@ export function DeadlockHpBarsPane({
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
 
   useEffect(() => {
-    if (!active) {
+    if (!active || hudTask !== "hpbars") {
       setDemoSignal(null);
     }
-  }, [active]);
+  }, [active, hudTask]);
 
   const locked = running || busy;
   const hpBarsMod = detail.mods.find((m) => m.id === EXECS_DEADLOCK_HPBARS_MOD_ID) ?? null;
   const matchedPresetId = matchingHpBarPresetId(draft);
   const summary = deadlockHpBarsSummary(draft, hpBarsMod?.pakName);
+  const installed = useMemo(() => detail.mods.map(deadlockModAsBrowseRecord), [detail.mods]);
+  const installedFileIds = useMemo(() => deadlockInstalledFileIds(detail.mods), [detail.mods]);
 
   const overlapState = useMemo(() => classifyHpBarsOverlap(detail.conflicts), [detail.conflicts]);
 
@@ -259,7 +298,13 @@ export function DeadlockHpBarsPane({
     void onReorderMods(nextIds);
   }
 
-  const hudTabs = useMemo(() => [{ id: "hpbars" as const, label: "HP Bars" }], []);
+  const hudTabs = useMemo(
+    () => [
+      { id: "hpbars" as const, label: "HP Bars" },
+      { id: "mods" as const, label: "HUD mods" },
+    ],
+    [],
+  );
 
   const sectionOptions = useMemo(
     () => [
@@ -278,79 +323,84 @@ export function DeadlockHpBarsPane({
       : "";
 
   return (
-    <div data-testid="deadlock-hud-pane">
+    <div data-testid="deadlock-hud-pane" className="min-w-0 text-left">
       <PaneHeader
+        compact
         title="HUD"
         lede={summary}
         actions={
-          draft.enabled ? (
-            <button
-              type="button"
-              data-testid="deadlock-hpbars-reset-stock"
-              disabled={locked}
-              onClick={handleResetStock}
-              className="btn btn-ghost"
-            >
-              <ArrowCounterClockwise size={14} aria-hidden="true" />
-              Reset to stock
-            </button>
-          ) : null
+          <>
+            {hpBarsMod && onOpenInstalledMods ? (
+              <button
+                type="button"
+                data-testid="deadlock-hud-open-mods"
+                onClick={onOpenInstalledMods}
+                className="btn btn-ghost"
+              >
+                <Package size={14} aria-hidden="true" />
+                Show in Mods
+              </button>
+            ) : null}
+            {hudTask === "hpbars" && draft.enabled ? (
+              <button
+                type="button"
+                data-testid="deadlock-hpbars-reset-stock"
+                disabled={locked}
+                onClick={handleResetStock}
+                className="btn btn-ghost"
+              >
+                <ArrowCounterClockwise size={14} aria-hidden="true" />
+                Reset to stock
+              </button>
+            ) : null}
+          </>
         }
       />
 
-      <div className="mb-5">
+      <div className="pane-views">
         <ClassTabs
           tabs={hudTabs}
           selected={hudTask}
           onSelect={setHudTask}
           label="HUD views"
           idPrefix="deadlock-hud-tab"
+          panelId="deadlock-hud-panel"
         />
       </div>
 
-      <div data-testid="deadlock-hpbars-pane">
-        {hpBarsMod && !hpBarsMod.enabled ? (
-          <Alert tone="warn" className="mb-4" testId="deadlock-hpbars-disabled-warning">
-            <span>
-              execs HP Bars is disabled in Installed mods, so its styles and ConVars are inactive.{" "}
-              {onOpenInstalledMods ? (
-                <button
-                  type="button"
-                  onClick={onOpenInstalledMods}
-                  className="text-link inline align-baseline"
-                >
-                  Open Mods
-                </button>
-              ) : null}
-            </span>
-          </Alert>
-        ) : null}
-
-        {overlapState?.kind === "overriding" ? (
-          <Alert tone="info" className="mb-4" testId="deadlock-hpbars-override-note">
-            <span>
-              Your custom HP bars override only {overridingNames}&apos;s overhead bars — the rest
-              keeps working.{" "}
-              {onOpenInstalledMods ? (
-                <button
-                  type="button"
-                  data-testid="deadlock-hpbars-open-mods"
-                  onClick={onOpenInstalledMods}
-                  className="text-link inline align-baseline"
-                >
-                  Show in Mods
-                </button>
-              ) : null}
-            </span>
-          </Alert>
-        ) : null}
-
-        {overlapState?.kind === "hidden" ? (
-          <Alert tone="warn" className="mb-4" testId="deadlock-hpbars-conflict-warning">
-            <span className="flex flex-wrap items-center justify-between gap-3">
+      <div
+        id="deadlock-hud-panel"
+        role="tabpanel"
+        aria-labelledby={`deadlock-hud-tab-${hudTask}`}
+        className="mt-4"
+      >
+        <div
+          data-testid="deadlock-hpbars-pane"
+          hidden={hudTask !== "hpbars"}
+          className="max-w-[var(--pane-max)]"
+        >
+          {hpBarsMod && !hpBarsMod.enabled ? (
+            <Alert tone="warn" className="mb-4" testId="deadlock-hpbars-disabled-warning">
               <span>
-                {overlapState.winnerName} (pak{String(overlapState.winnerSlot).padStart(2, "0")})
-                loads ahead of execs HP Bars and hides your custom bars.{" "}
+                execs HP Bars is disabled in Installed mods, so its styles and ConVars are inactive.{" "}
+                {onOpenInstalledMods ? (
+                  <button
+                    type="button"
+                    onClick={onOpenInstalledMods}
+                    className="text-link inline align-baseline"
+                  >
+                    Open Mods
+                  </button>
+                ) : null}
+              </span>
+            </Alert>
+          ) : null}
+
+          {overlapState?.kind === "overriding" ? (
+            <Alert tone="info" className="mb-4" testId="deadlock-hpbars-override-note">
+              <span>
+                Your custom HP bars override only {overridingNames}&apos;s overhead bars — the rest
+                keeps working.{" "}
                 {onOpenInstalledMods ? (
                   <button
                     type="button"
@@ -362,479 +412,528 @@ export function DeadlockHpBarsPane({
                   </button>
                 ) : null}
               </span>
-              {onReorderMods ? (
-                <button
-                  type="button"
-                  data-testid="deadlock-hpbars-move-above"
-                  disabled={locked}
-                  onClick={() => handleMoveAboveWinner(overlapState.winnerId)}
-                  className="btn btn-ghost"
-                >
-                  <ArrowUp size={13} aria-hidden="true" />
-                  Move above {overlapState.winnerName}
-                </button>
-              ) : null}
-            </span>
-          </Alert>
-        ) : null}
+            </Alert>
+          ) : null}
 
-        {/* Single interactive Live Combat Strip stage */}
-        <HpBarCombatStage config={draft} demoSignal={demoSignal} />
-
-        <div className="mt-6">
-          <Segmented
-            label="HP bar builder sections"
-            value={view}
-            options={sectionOptions}
-            onChange={setView}
-          />
-        </div>
-
-        {view === "style" ? (
-          <div className="mt-6 space-y-7">
-            <PaneSection id="deadlock-hpbars-presets" title="Starter presets">
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-                {DEADLOCK_HPBAR_PRESETS.map((preset) => (
-                  <OptionTile
-                    key={preset.id}
-                    id={`deadlock-hpbar-preset-${preset.id}`}
-                    name="deadlock-hpbar-preset"
-                    value={preset.id}
-                    testId={`deadlock-hpbar-preset-${preset.id}`}
-                    title={preset.label}
-                    description={preset.detail}
-                    selected={matchedPresetId === preset.id}
+          {overlapState?.kind === "hidden" ? (
+            <Alert tone="warn" className="mb-4" testId="deadlock-hpbars-conflict-warning">
+              <span className="flex flex-wrap items-center justify-between gap-3">
+                <span>
+                  {overlapState.winnerName} (pak{String(overlapState.winnerSlot).padStart(2, "0")})
+                  loads ahead of execs HP Bars and hides your custom bars.{" "}
+                  {onOpenInstalledMods ? (
+                    <button
+                      type="button"
+                      data-testid="deadlock-hpbars-open-mods"
+                      onClick={onOpenInstalledMods}
+                      className="text-link inline align-baseline"
+                    >
+                      Show in Mods
+                    </button>
+                  ) : null}
+                </span>
+                {onReorderMods ? (
+                  <button
+                    type="button"
+                    data-testid="deadlock-hpbars-move-above"
                     disabled={locked}
-                    onSelect={() => applyPreset(preset.id)}
+                    onClick={() => handleMoveAboveWinner(overlapState.winnerId)}
+                    className="btn btn-ghost"
                   >
-                    <div className="hpbar-preset-swatch" aria-hidden="true">
-                      <HpBarVisual
-                        config={preset.config}
-                        team="enemy"
-                        hp={660}
-                        trailHp={790}
-                        maxHp={900}
-                        shield={120}
-                        compact
-                      />
-                    </div>
-                  </OptionTile>
-                ))}
-              </div>
-            </PaneSection>
+                    <ArrowUp size={13} aria-hidden="true" />
+                    Move above {overlapState.winnerName}
+                  </button>
+                ) : null}
+              </span>
+            </Alert>
+          ) : null}
 
-            <PaneSection id="deadlock-hpbars-geometry" title="Shape & frame">
-              <div className="perf-row">
-                <div className="flex flex-wrap items-center justify-between gap-4">
-                  <div className="min-w-0 flex-1">
-                    <span className="t-row">Bar shape</span>
-                    <p className="t-meta mt-0.5">
-                      Flat and rounded use clean CSS; beveled and slanted compile custom vector
-                      masks.
-                    </p>
-                  </div>
-                  <Segmented
-                    label="Bar shape"
-                    value={draft.shape}
-                    options={HPBAR_SHAPE_OPTIONS.map((o) => ({ id: o.value, label: o.label }))}
-                    disabled={locked}
-                    onChange={(shape) => patchDraft({ shape })}
-                  />
-                </div>
-              </div>
+          {/* Single interactive Live Combat Strip stage */}
+          <HpBarCombatStage config={draft} demoSignal={demoSignal} />
 
-              <div className="perf-row">
-                <div className="flex flex-wrap items-center justify-between gap-4">
-                  <div className="min-w-0 flex-1">
-                    <span className="t-row">Fill finish</span>
-                    <p className="t-meta mt-0.5">
-                      Solid flat removes Valve&apos;s mottled health bar texture for sharper
-                      contrast.
-                    </p>
-                  </div>
-                  <Segmented
-                    label="Fill finish"
-                    value={draft.flatFill ? "flat" : "stock"}
-                    options={[
-                      { id: "flat", label: "Solid flat" },
-                      { id: "stock", label: "Stock texture" },
-                    ]}
-                    disabled={locked}
-                    onChange={(mode) => patchDraft({ flatFill: mode === "flat" })}
-                  />
-                </div>
-              </div>
-
-              <div className="perf-row">
-                <SliderRow
-                  id="deadlock-hpbar-width"
-                  testId="deadlock-hpbar-width"
-                  label="Width"
-                  value={draft.widthPct}
-                  min={DEADLOCK_HPBAR_MIN_WIDTH_PCT}
-                  max={DEADLOCK_HPBAR_MAX_WIDTH_PCT}
-                  step={2}
-                  suffix="%"
-                  disabled={locked}
-                  onChange={(widthPct) => patchDraft({ widthPct })}
-                />
-              </div>
-
-              <div className="perf-row">
-                <SliderRow
-                  id="deadlock-hpbar-height"
-                  testId="deadlock-hpbar-height"
-                  label="Height"
-                  value={draft.heightPct}
-                  min={DEADLOCK_HPBAR_MIN_HEIGHT_PCT}
-                  max={DEADLOCK_HPBAR_MAX_HEIGHT_PCT}
-                  step={2}
-                  suffix="%"
-                  disabled={locked}
-                  onChange={(heightPct) => patchDraft({ heightPct })}
-                />
-              </div>
-
-              <div className="perf-row">
-                <div className="flex flex-wrap items-center justify-between gap-4">
-                  <div className="min-w-0 flex-1">
-                    <span className="t-row">Outline thickness</span>
-                  </div>
-                  <Segmented
-                    label="Outline thickness"
-                    value={String(draft.borderPx)}
-                    options={[
-                      { id: "0", label: "None" },
-                      { id: "1", label: "1 px" },
-                      { id: "2", label: "2 px" },
-                      { id: "3", label: "3 px" },
-                    ]}
-                    disabled={locked}
-                    onChange={(v) => patchDraft({ borderPx: Number(v) })}
-                  />
-                </div>
-              </div>
-
-              {draft.borderPx > 0 ? (
-                <ColorSettingRow
-                  id="deadlock-hpbar-border-color"
-                  label="Outline color"
-                  value={draft.borderColor}
-                  swatches={["#070709", "#100F12", "#262328", "#F2EFEB"]}
-                  disabled={locked}
-                  onChange={(hex) => setColor("borderColor", hex)}
-                />
-              ) : null}
-            </PaneSection>
+          <div className="mt-6">
+            <Segmented
+              label="HP bar builder sections"
+              value={view}
+              options={sectionOptions}
+              onChange={setView}
+            />
           </div>
-        ) : null}
 
-        {view === "colors" ? (
-          <div className="mt-6 space-y-7">
-            <PaneSection id="deadlock-hpbars-palettes" title="Quick palettes">
-              <ChoiceChips
-                label="Color palettes"
-                value={
-                  HPBAR_COLOR_PALETTES.find(
-                    (p) =>
-                      p.colors.enemyColor.toUpperCase() === draft.enemyColor.toUpperCase() &&
-                      p.colors.allyColor.toUpperCase() === draft.allyColor.toUpperCase() &&
-                      p.colors.neutralColor.toUpperCase() === draft.neutralColor.toUpperCase() &&
-                      p.colors.shieldColor.toUpperCase() === draft.shieldColor.toUpperCase() &&
-                      p.colors.damageDeltaColor.toUpperCase() ===
-                        draft.damageDeltaColor.toUpperCase() &&
-                      p.colors.healingColor.toUpperCase() === draft.healingColor.toUpperCase() &&
-                      p.colors.missingBgColor.toUpperCase() === draft.missingBgColor.toUpperCase(),
-                  )?.id ?? ""
-                }
-                options={HPBAR_COLOR_PALETTES.map((p) => ({ id: p.id, label: p.label }))}
-                disabled={locked}
-                onChange={(id) => {
-                  const palette = HPBAR_COLOR_PALETTES.find((p) => p.id === id);
-                  if (palette) patchDraft({ ...palette.colors }, "hit");
-                }}
-              />
-            </PaneSection>
-
-            <PaneSection id="deadlock-hpbars-team-colors" title="Team fills">
-              <ColorSettingRow
-                id="deadlock-hpbar-enemy-color"
-                label="Enemy"
-                value={draft.enemyColor}
-                swatches={["#FD4949", "#FF3B4E", "#E85D04", "#FF3B6B", "#FF59D6"]}
-                disabled={locked}
-                onChange={(hex) => setColor("enemyColor", hex)}
-              />
-              <ColorSettingRow
-                id="deadlock-hpbar-ally-color"
-                label="Ally"
-                value={draft.allyColor}
-                swatches={["#FFEFD7", "#6CD99A", "#38B6FF", "#3CE0D0", "#95E06C"]}
-                disabled={locked}
-                onChange={(hex) => setColor("allyColor", hex, "ally")}
-              />
-              <ColorSettingRow
-                id="deadlock-hpbar-neutral-color"
-                label="Neutral & troopers"
-                value={draft.neutralColor}
-                swatches={["#5BEFB5", "#63F5C8", "#C77DFF", "#F2E9E4", "#E7B659"]}
-                disabled={locked}
-                onChange={(hex) => setColor("neutralColor", hex, "neutral")}
-              />
-            </PaneSection>
-
-            <PaneSection id="deadlock-hpbars-layer-colors" title="Combat layers">
-              <ColorSettingRow
-                id="deadlock-hpbar-shield-color"
-                label="Shield & barrier"
-                value={draft.shieldColor}
-                swatches={["#FCB43D", "#FFD15C", "#74C0FC", "#E29AFD", "#FFFFFF"]}
-                disabled={locked}
-                onChange={(hex) => setColor("shieldColor", hex, "shield")}
-              />
-              <ColorSettingRow
-                id="deadlock-hpbar-delta-color"
-                label="Damage flash"
-                description="Trailing chunk shown right after a hit lands."
-                value={draft.damageDeltaColor}
-                swatches={["#FFE55B", "#FFFFFF", "#FF9F1C", "#FF6B6B"]}
-                disabled={locked}
-                onChange={(hex) => setColor("damageDeltaColor", hex, "hit")}
-              />
-              <ColorSettingRow
-                id="deadlock-hpbar-healing-color"
-                label="Healing"
-                value={draft.healingColor}
-                swatches={["#5FFF80", "#9BF6FF", "#7BF1A8", "#B7F556"]}
-                disabled={locked}
-                onChange={(hex) => setColor("healingColor", hex, "heal")}
-              />
-              <ColorSettingRow
-                id="deadlock-hpbar-missing-color"
-                label="Empty bar backdrop"
-                value={draft.missingBgColor}
-                swatches={["#0B0A0D", "#181518", "#2B181A", "#242228"]}
-                disabled={locked}
-                onChange={(hex) => setColor("missingBgColor", hex)}
-              />
-            </PaneSection>
-          </div>
-        ) : null}
-
-        {view === "feedback" ? (
-          <div className="mt-6 space-y-7">
-            <PaneSection id="deadlock-hpbars-ticks" title="Ticks & readouts">
-              <div className="perf-row">
-                <div className="flex flex-wrap items-center justify-between gap-4">
-                  <div className="min-w-0 flex-1">
-                    <span className="t-row">Tick spacing (HP)</span>
-                    <p className="t-meta mt-0.5">
-                      Health per small notch. Toggle 900 / 3,200 HP on the stage to check late-game
-                      density.
-                    </p>
-                  </div>
-                  <Segmented
-                    label="Tick spacing"
-                    value={String(draft.tickAmount)}
-                    options={HPBAR_TICK_AMOUNT_OPTIONS.map((o) => ({
-                      id: String(o.value),
-                      label: o.label,
-                    }))}
-                    disabled={locked}
-                    onChange={(v) => {
-                      const amount = Number(v);
-                      patchDraft({
-                        tickAmount: amount,
-                        tickStyle:
-                          amount === 0
-                            ? "hidden"
-                            : draft.tickStyle === "hidden"
-                              ? "full"
-                              : draft.tickStyle,
-                      });
-                    }}
-                  />
+          {view === "style" ? (
+            <div className="mt-6 space-y-7">
+              <PaneSection id="deadlock-hpbars-presets" title="Starter presets">
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                  {DEADLOCK_HPBAR_PRESETS.map((preset) => (
+                    <OptionTile
+                      key={preset.id}
+                      id={`deadlock-hpbar-preset-${preset.id}`}
+                      name="deadlock-hpbar-preset"
+                      value={preset.id}
+                      testId={`deadlock-hpbar-preset-${preset.id}`}
+                      title={preset.label}
+                      description={preset.detail}
+                      selected={matchedPresetId === preset.id}
+                      disabled={locked}
+                      onSelect={() => applyPreset(preset.id)}
+                    >
+                      <div className="hpbar-preset-swatch" aria-hidden="true">
+                        <HpBarVisual
+                          config={preset.config}
+                          team="enemy"
+                          hp={660}
+                          trailHp={790}
+                          maxHp={900}
+                          shield={120}
+                          compact
+                        />
+                      </div>
+                    </OptionTile>
+                  ))}
                 </div>
-              </div>
+              </PaneSection>
 
-              {draft.tickAmount > 0 ? (
+              <PaneSection id="deadlock-hpbars-geometry" title="Shape & frame">
                 <div className="perf-row">
                   <div className="flex flex-wrap items-center justify-between gap-4">
                     <div className="min-w-0 flex-1">
-                      <span className="t-row">Tick line style</span>
+                      <span className="t-row">Bar shape</span>
+                      <p className="t-meta mt-0.5">
+                        Flat and rounded use clean CSS; beveled and slanted compile custom vector
+                        masks.
+                      </p>
                     </div>
                     <Segmented
-                      label="Tick line style"
-                      value={draft.tickStyle}
-                      options={HPBAR_TICK_STYLE_OPTIONS.map((o) => ({
+                      label="Bar shape"
+                      value={draft.shape}
+                      options={HPBAR_SHAPE_OPTIONS.map((o) => ({ id: o.value, label: o.label }))}
+                      disabled={locked}
+                      onChange={(shape) => patchDraft({ shape })}
+                    />
+                  </div>
+                </div>
+
+                <div className="perf-row">
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div className="min-w-0 flex-1">
+                      <span className="t-row">Fill finish</span>
+                      <p className="t-meta mt-0.5">
+                        Solid flat removes Valve&apos;s mottled health bar texture for sharper
+                        contrast.
+                      </p>
+                    </div>
+                    <Segmented
+                      label="Fill finish"
+                      value={draft.flatFill ? "flat" : "stock"}
+                      options={[
+                        { id: "flat", label: "Solid flat" },
+                        { id: "stock", label: "Stock texture" },
+                      ]}
+                      disabled={locked}
+                      onChange={(mode) => patchDraft({ flatFill: mode === "flat" })}
+                    />
+                  </div>
+                </div>
+
+                <div className="perf-row">
+                  <SliderRow
+                    id="deadlock-hpbar-width"
+                    testId="deadlock-hpbar-width"
+                    label="Width"
+                    value={draft.widthPct}
+                    min={DEADLOCK_HPBAR_MIN_WIDTH_PCT}
+                    max={DEADLOCK_HPBAR_MAX_WIDTH_PCT}
+                    step={2}
+                    suffix="%"
+                    disabled={locked}
+                    onChange={(widthPct) => patchDraft({ widthPct })}
+                  />
+                </div>
+
+                <div className="perf-row">
+                  <SliderRow
+                    id="deadlock-hpbar-height"
+                    testId="deadlock-hpbar-height"
+                    label="Height"
+                    value={draft.heightPct}
+                    min={DEADLOCK_HPBAR_MIN_HEIGHT_PCT}
+                    max={DEADLOCK_HPBAR_MAX_HEIGHT_PCT}
+                    step={2}
+                    suffix="%"
+                    disabled={locked}
+                    onChange={(heightPct) => patchDraft({ heightPct })}
+                  />
+                </div>
+
+                <div className="perf-row">
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div className="min-w-0 flex-1">
+                      <span className="t-row">Outline thickness</span>
+                    </div>
+                    <Segmented
+                      label="Outline thickness"
+                      value={String(draft.borderPx)}
+                      options={[
+                        { id: "0", label: "None" },
+                        { id: "1", label: "1 px" },
+                        { id: "2", label: "2 px" },
+                        { id: "3", label: "3 px" },
+                      ]}
+                      disabled={locked}
+                      onChange={(v) => patchDraft({ borderPx: Number(v) })}
+                    />
+                  </div>
+                </div>
+
+                {draft.borderPx > 0 ? (
+                  <ColorSettingRow
+                    id="deadlock-hpbar-border-color"
+                    label="Outline color"
+                    value={draft.borderColor}
+                    swatches={["#070709", "#100F12", "#262328", "#F2EFEB"]}
+                    disabled={locked}
+                    onChange={(hex) => setColor("borderColor", hex)}
+                  />
+                ) : null}
+              </PaneSection>
+            </div>
+          ) : null}
+
+          {view === "colors" ? (
+            <div className="mt-6 space-y-7">
+              <PaneSection id="deadlock-hpbars-palettes" title="Quick palettes">
+                <ChoiceChips
+                  label="Color palettes"
+                  value={
+                    HPBAR_COLOR_PALETTES.find(
+                      (p) =>
+                        p.colors.enemyColor.toUpperCase() === draft.enemyColor.toUpperCase() &&
+                        p.colors.allyColor.toUpperCase() === draft.allyColor.toUpperCase() &&
+                        p.colors.neutralColor.toUpperCase() === draft.neutralColor.toUpperCase() &&
+                        p.colors.shieldColor.toUpperCase() === draft.shieldColor.toUpperCase() &&
+                        p.colors.damageDeltaColor.toUpperCase() ===
+                          draft.damageDeltaColor.toUpperCase() &&
+                        p.colors.healingColor.toUpperCase() === draft.healingColor.toUpperCase() &&
+                        p.colors.missingBgColor.toUpperCase() ===
+                          draft.missingBgColor.toUpperCase(),
+                    )?.id ?? ""
+                  }
+                  options={HPBAR_COLOR_PALETTES.map((p) => ({ id: p.id, label: p.label }))}
+                  disabled={locked}
+                  onChange={(id) => {
+                    const palette = HPBAR_COLOR_PALETTES.find((p) => p.id === id);
+                    if (palette) patchDraft({ ...palette.colors }, "hit");
+                  }}
+                />
+              </PaneSection>
+
+              <PaneSection id="deadlock-hpbars-team-colors" title="Team fills">
+                <ColorSettingRow
+                  id="deadlock-hpbar-enemy-color"
+                  label="Enemy"
+                  value={draft.enemyColor}
+                  swatches={["#FD4949", "#FF3B4E", "#E85D04", "#FF3B6B", "#FF59D6"]}
+                  disabled={locked}
+                  onChange={(hex) => setColor("enemyColor", hex)}
+                />
+                <ColorSettingRow
+                  id="deadlock-hpbar-ally-color"
+                  label="Ally"
+                  value={draft.allyColor}
+                  swatches={["#FFEFD7", "#6CD99A", "#38B6FF", "#3CE0D0", "#95E06C"]}
+                  disabled={locked}
+                  onChange={(hex) => setColor("allyColor", hex, "ally")}
+                />
+                <ColorSettingRow
+                  id="deadlock-hpbar-neutral-color"
+                  label="Neutral & troopers"
+                  value={draft.neutralColor}
+                  swatches={["#5BEFB5", "#63F5C8", "#C77DFF", "#F2E9E4", "#E7B659"]}
+                  disabled={locked}
+                  onChange={(hex) => setColor("neutralColor", hex, "neutral")}
+                />
+              </PaneSection>
+
+              <PaneSection id="deadlock-hpbars-layer-colors" title="Combat layers">
+                <ColorSettingRow
+                  id="deadlock-hpbar-shield-color"
+                  label="Shield & barrier"
+                  value={draft.shieldColor}
+                  swatches={["#FCB43D", "#FFD15C", "#74C0FC", "#E29AFD", "#FFFFFF"]}
+                  disabled={locked}
+                  onChange={(hex) => setColor("shieldColor", hex, "shield")}
+                />
+                <ColorSettingRow
+                  id="deadlock-hpbar-delta-color"
+                  label="Damage flash"
+                  description="Trailing chunk shown right after a hit lands."
+                  value={draft.damageDeltaColor}
+                  swatches={["#FFE55B", "#FFFFFF", "#FF9F1C", "#FF6B6B"]}
+                  disabled={locked}
+                  onChange={(hex) => setColor("damageDeltaColor", hex, "hit")}
+                />
+                <ColorSettingRow
+                  id="deadlock-hpbar-healing-color"
+                  label="Healing"
+                  value={draft.healingColor}
+                  swatches={["#5FFF80", "#9BF6FF", "#7BF1A8", "#B7F556"]}
+                  disabled={locked}
+                  onChange={(hex) => setColor("healingColor", hex, "heal")}
+                />
+                <ColorSettingRow
+                  id="deadlock-hpbar-missing-color"
+                  label="Empty bar backdrop"
+                  value={draft.missingBgColor}
+                  swatches={["#0B0A0D", "#181518", "#2B181A", "#242228"]}
+                  disabled={locked}
+                  onChange={(hex) => setColor("missingBgColor", hex)}
+                />
+              </PaneSection>
+            </div>
+          ) : null}
+
+          {view === "feedback" ? (
+            <div className="mt-6 space-y-7">
+              <PaneSection id="deadlock-hpbars-ticks" title="Ticks & readouts">
+                <div className="perf-row">
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div className="min-w-0 flex-1">
+                      <span className="t-row">Tick spacing (HP)</span>
+                      <p className="t-meta mt-0.5">
+                        Health per small notch. Toggle 900 / 3,200 HP on the stage to check
+                        late-game density.
+                      </p>
+                    </div>
+                    <Segmented
+                      label="Tick spacing"
+                      value={String(draft.tickAmount)}
+                      options={HPBAR_TICK_AMOUNT_OPTIONS.map((o) => ({
+                        id: String(o.value),
+                        label: o.label,
+                      }))}
+                      disabled={locked}
+                      onChange={(v) => {
+                        const amount = Number(v);
+                        patchDraft({
+                          tickAmount: amount,
+                          tickStyle:
+                            amount === 0
+                              ? "hidden"
+                              : draft.tickStyle === "hidden"
+                                ? "full"
+                                : draft.tickStyle,
+                        });
+                      }}
+                    />
+                  </div>
+                </div>
+
+                {draft.tickAmount > 0 ? (
+                  <div className="perf-row">
+                    <div className="flex flex-wrap items-center justify-between gap-4">
+                      <div className="min-w-0 flex-1">
+                        <span className="t-row">Tick line style</span>
+                      </div>
+                      <Segmented
+                        label="Tick line style"
+                        value={draft.tickStyle}
+                        options={HPBAR_TICK_STYLE_OPTIONS.map((o) => ({
+                          id: o.value,
+                          label: o.label,
+                        }))}
+                        disabled={locked}
+                        onChange={(tickStyle) => patchDraft({ tickStyle })}
+                      />
+                    </div>
+                  </div>
+                ) : null}
+
+                <div className="perf-row">
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div className="min-w-0 flex-1">
+                      <span className="t-row">HP numbers</span>
+                      <p className="t-meta mt-0.5">
+                        Show remaining numeric HP beside enemy and neutral bars.
+                      </p>
+                    </div>
+                    <Segmented
+                      label="HP numbers"
+                      value={draft.hpValueMode}
+                      options={HPBAR_VALUE_MODE_OPTIONS.map((o) => ({
                         id: o.value,
                         label: o.label,
                       }))}
                       disabled={locked}
-                      onChange={(tickStyle) => patchDraft({ tickStyle })}
+                      onChange={(hpValueMode) =>
+                        patchDraft({ hpValueMode }, hpValueMode === "on_damage" ? "hit" : undefined)
+                      }
                     />
                   </div>
                 </div>
-              ) : null}
 
-              <div className="perf-row">
-                <div className="flex flex-wrap items-center justify-between gap-4">
-                  <div className="min-w-0 flex-1">
-                    <span className="t-row">HP numbers</span>
-                    <p className="t-meta mt-0.5">
-                      Show remaining numeric HP beside enemy and neutral bars.
-                    </p>
+                {draft.hpValueMode !== "hidden" ? (
+                  <div className="perf-row">
+                    <div className="flex flex-wrap items-center justify-between gap-4">
+                      <div className="min-w-0 flex-1">
+                        <span className="t-row">Show ally HP numbers</span>
+                      </div>
+                      <Switch
+                        checked={draft.showAllyHpValue}
+                        disabled={locked}
+                        label="Show ally HP numbers"
+                        testId="deadlock-hpbar-ally-value"
+                        onChange={(showAllyHpValue) => patchDraft({ showAllyHpValue }, "ally")}
+                      />
+                    </div>
                   </div>
-                  <Segmented
-                    label="HP numbers"
-                    value={draft.hpValueMode}
-                    options={HPBAR_VALUE_MODE_OPTIONS.map((o) => ({ id: o.value, label: o.label }))}
-                    disabled={locked}
-                    onChange={(hpValueMode) =>
-                      patchDraft({ hpValueMode }, hpValueMode === "on_damage" ? "hit" : undefined)
-                    }
-                  />
-                </div>
-              </div>
+                ) : null}
 
-              {draft.hpValueMode !== "hidden" ? (
                 <div className="perf-row">
                   <div className="flex flex-wrap items-center justify-between gap-4">
                     <div className="min-w-0 flex-1">
-                      <span className="t-row">Show ally HP numbers</span>
+                      <span className="t-row">Hero nameplates</span>
                     </div>
-                    <Switch
-                      checked={draft.showAllyHpValue}
+                    <Segmented
+                      label="Hero nameplates"
+                      value={draft.heroNameMode}
+                      options={HPBAR_NAME_MODE_OPTIONS.map((o) => ({
+                        id: o.value,
+                        label: o.label,
+                      }))}
                       disabled={locked}
-                      label="Show ally HP numbers"
-                      testId="deadlock-hpbar-ally-value"
-                      onChange={(showAllyHpValue) => patchDraft({ showAllyHpValue }, "ally")}
+                      onChange={(heroNameMode) => patchDraft({ heroNameMode })}
                     />
                   </div>
                 </div>
-              ) : null}
+              </PaneSection>
 
-              <div className="perf-row">
-                <div className="flex flex-wrap items-center justify-between gap-4">
-                  <div className="min-w-0 flex-1">
-                    <span className="t-row">Hero nameplates</span>
+              <PaneSection id="deadlock-hpbars-motion" title="Combat feedback">
+                <div className="perf-row">
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div className="min-w-0 flex-1">
+                      <span className="t-row">Hit wiggle</span>
+                      <p className="t-meta mt-0.5">
+                        Turn off to keep bars completely steady during sustained fire.
+                      </p>
+                    </div>
+                    <Switch
+                      checked={draft.damageWiggle}
+                      disabled={locked}
+                      label="Hit wiggle"
+                      testId="deadlock-hpbar-wiggle"
+                      onChange={(damageWiggle) => patchDraft({ damageWiggle }, "hit")}
+                    />
                   </div>
-                  <Segmented
-                    label="Hero nameplates"
-                    value={draft.heroNameMode}
-                    options={HPBAR_NAME_MODE_OPTIONS.map((o) => ({ id: o.value, label: o.label }))}
-                    disabled={locked}
-                    onChange={(heroNameMode) => patchDraft({ heroNameMode })}
-                  />
                 </div>
-              </div>
-            </PaneSection>
 
-            <PaneSection id="deadlock-hpbars-motion" title="Combat feedback">
-              <div className="perf-row">
-                <div className="flex flex-wrap items-center justify-between gap-4">
-                  <div className="min-w-0 flex-1">
-                    <span className="t-row">Hit wiggle</span>
-                    <p className="t-meta mt-0.5">
-                      Turn off to keep bars completely steady during sustained fire.
-                    </p>
+                <div className="perf-row">
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div className="min-w-0 flex-1">
+                      <span className="t-row">Damage trail speed</span>
+                      <p className="t-meta mt-0.5">
+                        How fast the recent-damage chunk catches up to current HP.
+                      </p>
+                    </div>
+                    <Segmented
+                      label="Damage trail speed"
+                      value={draft.damageTrailSpeed}
+                      options={HPBAR_TRAIL_SPEED_OPTIONS.map((o) => ({
+                        id: o.value,
+                        label: o.label,
+                      }))}
+                      disabled={locked}
+                      onChange={(damageTrailSpeed) => patchDraft({ damageTrailSpeed }, "hit")}
+                    />
                   </div>
-                  <Switch
-                    checked={draft.damageWiggle}
-                    disabled={locked}
-                    label="Hit wiggle"
-                    testId="deadlock-hpbar-wiggle"
-                    onChange={(damageWiggle) => patchDraft({ damageWiggle }, "hit")}
-                  />
                 </div>
-              </div>
 
-              <div className="perf-row">
-                <div className="flex flex-wrap items-center justify-between gap-4">
-                  <div className="min-w-0 flex-1">
-                    <span className="t-row">Damage trail speed</span>
-                    <p className="t-meta mt-0.5">
-                      How fast the recent-damage chunk catches up to current HP.
-                    </p>
+                <div className="perf-row">
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div className="min-w-0 flex-1">
+                      <span className="t-row">Critical low-HP flash</span>
+                      <p className="t-meta mt-0.5">
+                        Steady keeps the red outline without Deadlock&apos;s pulsing scale throb.
+                      </p>
+                    </div>
+                    <Segmented
+                      label="Critical low-HP flash"
+                      value={draft.criticalPulse}
+                      options={HPBAR_CRITICAL_PULSE_OPTIONS.map((o) => ({
+                        id: o.value,
+                        label: o.label,
+                      }))}
+                      disabled={locked}
+                      onChange={(criticalPulse) => patchDraft({ criticalPulse }, "critical")}
+                    />
                   </div>
-                  <Segmented
-                    label="Damage trail speed"
-                    value={draft.damageTrailSpeed}
-                    options={HPBAR_TRAIL_SPEED_OPTIONS.map((o) => ({
-                      id: o.value,
-                      label: o.label,
-                    }))}
-                    disabled={locked}
-                    onChange={(damageTrailSpeed) => patchDraft({ damageTrailSpeed }, "hit")}
-                  />
                 </div>
-              </div>
 
-              <div className="perf-row">
-                <div className="flex flex-wrap items-center justify-between gap-4">
-                  <div className="min-w-0 flex-1">
-                    <span className="t-row">Critical low-HP flash</span>
-                    <p className="t-meta mt-0.5">
-                      Steady keeps the red outline without Deadlock&apos;s pulsing scale throb.
-                    </p>
+                <div className="perf-row">
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div className="min-w-0 flex-1">
+                      <span className="t-row">Stamina pips</span>
+                      <p className="t-meta mt-0.5">
+                        Show small stamina pips above heroes when they dash.
+                      </p>
+                    </div>
+                    <Switch
+                      checked={draft.showStaminaPips}
+                      disabled={locked}
+                      label="Stamina pips"
+                      testId="deadlock-hpbar-stamina"
+                      onChange={(showStaminaPips) => patchDraft({ showStaminaPips })}
+                    />
                   </div>
-                  <Segmented
-                    label="Critical low-HP flash"
-                    value={draft.criticalPulse}
-                    options={HPBAR_CRITICAL_PULSE_OPTIONS.map((o) => ({
-                      id: o.value,
-                      label: o.label,
-                    }))}
-                    disabled={locked}
-                    onChange={(criticalPulse) => patchDraft({ criticalPulse }, "critical")}
-                  />
                 </div>
-              </div>
+              </PaneSection>
+            </div>
+          ) : null}
 
-              <div className="perf-row">
-                <div className="flex flex-wrap items-center justify-between gap-4">
-                  <div className="min-w-0 flex-1">
-                    <span className="t-row">Stamina pips</span>
-                    <p className="t-meta mt-0.5">
-                      Show small stamina pips above heroes when they dash.
-                    </p>
-                  </div>
-                  <Switch
-                    checked={draft.showStaminaPips}
-                    disabled={locked}
-                    label="Stamina pips"
-                    testId="deadlock-hpbar-stamina"
-                    onChange={(showStaminaPips) => patchDraft({ showStaminaPips })}
-                  />
-                </div>
-              </div>
-            </PaneSection>
-          </div>
-        ) : null}
+          <ApplyBar
+            status={hpBarApplyStatus(draft, detail.hpBars)}
+            actionLabel={dirty && !draft.enabled ? "Restore stock" : "Apply HP bars"}
+            lockedLabel="Close Deadlock to apply"
+            running={running}
+            locked={locked}
+            dirty={dirty}
+            testId="deadlock-hpbars-apply"
+            extra={
+              dirty ? (
+                <button
+                  type="button"
+                  data-testid="deadlock-hpbars-discard"
+                  disabled={locked}
+                  onClick={() => setDraft(cloneHpBarConfig(detail.hpBars))}
+                  className="btn btn-quiet"
+                >
+                  Discard
+                </button>
+              ) : null
+            }
+            onApply={() => void onSaveHpBars(draft)}
+          />
+        </div>
 
-        <ApplyBar
-          status={hpBarApplyStatus(draft, detail.hpBars)}
-          actionLabel={dirty && !draft.enabled ? "Restore stock" : "Apply HP bars"}
-          lockedLabel="Close Deadlock to apply"
-          running={running}
-          locked={locked}
-          dirty={dirty}
-          testId="deadlock-hpbars-apply"
-          extra={
-            dirty ? (
-              <button
-                type="button"
-                data-testid="deadlock-hpbars-discard"
-                disabled={locked}
-                onClick={() => setDraft(cloneHpBarConfig(detail.hpBars))}
-                className="btn btn-quiet"
-              >
-                Discard
-              </button>
-            ) : null
-          }
-          onApply={() => void onSaveHpBars(draft)}
-        />
+        <div data-testid="deadlock-hud-mods-pane" hidden={hudTask !== "mods"}>
+          {api ? (
+            <GameBananaBrowser
+              api={api}
+              game="deadlock"
+              lockedSection="mod"
+              rootCategory={DEADLOCK_HUD_CATEGORY_ID}
+              searchPlaceholder="Search HUD mods on GameBanana…"
+              sourceUrl={`https://gamebanana.com/mods/cats/${DEADLOCK_HUD_CATEGORY_ID}`}
+              active={active && hudTask === "mods"}
+              installed={installed}
+              installedFileIds={installedFileIds}
+              locked={locked}
+              running={running}
+              onInstall={onInstallGameBanana}
+              onInstallMany={onInstallGameBananaMany}
+              onManageInstalled={onOpenInstalledMods}
+            />
+          ) : null}
+        </div>
       </div>
     </div>
   );

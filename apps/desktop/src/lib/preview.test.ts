@@ -3,6 +3,7 @@ import {
   previewConfirmed,
   previewCreating,
   previewDeadlockConfirmed,
+  previewDeadlockHudTask,
   previewDeadlockInstalls,
   previewDeadlockLocked,
   previewDeadlockModsTask,
@@ -144,6 +145,8 @@ describe("preview query", () => {
       "deadlock-one",
       "deadlock-ready",
       "deadlock-performance",
+      "deadlock-hud",
+      "deadlock-hud-mods",
       "deadlock-mods",
       "deadlock-browse",
       "deadlock-launch",
@@ -177,6 +180,10 @@ describe("preview query", () => {
     expect(previewDeadlockLocked("deadlock-locked")).toBe(true);
     expect(previewDeadlockTab("deadlock-ready")).toBe("performance");
     expect(previewDeadlockTab("deadlock-performance")).toBe("performance");
+    expect(previewDeadlockTab("deadlock-hud")).toBe("hud");
+    expect(previewDeadlockTab("deadlock-hud-mods")).toBe("hud");
+    expect(previewDeadlockHudTask("deadlock-hud")).toBe("hpbars");
+    expect(previewDeadlockHudTask("deadlock-hud-mods")).toBe("mods");
     expect(previewDeadlockTab("deadlock-browse")).toBe("mods");
     expect(previewDeadlockTab("deadlock-mods")).toBe("mods");
     expect(previewDeadlockTab("deadlock-files")).toBe("files");
