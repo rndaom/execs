@@ -23,7 +23,7 @@ export const DEADLOCK_TABS = [
 ] as const;
 export type DeadlockTab = (typeof DEADLOCK_TABS)[number];
 export type DeadlockHudTask = "hpbars" | "crosshair" | "mods";
-export type DeadlockModsTask = "browse" | "installed" | "setup";
+export type DeadlockModsTask = "browse" | "installed" | "import" | "setup";
 
 /** GameBanana's root HUD category for Deadlock (`https://gamebanana.com/mods/cats/31713`). */
 export const DEADLOCK_HUD_CATEGORY_ID = 31713;

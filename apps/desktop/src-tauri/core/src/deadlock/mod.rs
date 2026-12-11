@@ -7,6 +7,7 @@ pub mod gameinfo;
 pub mod gameplay;
 pub mod hitsounds;
 pub mod hpbars;
+pub mod importers;
 pub mod kv;
 pub mod kv3;
 pub mod perf;
@@ -52,6 +53,16 @@ pub use hpbars::{
     DeadlockHpBarTickStyle, DeadlockHpValueMode, EXECS_DEADLOCK_HPBARS_FILE_NAME,
     EXECS_DEADLOCK_HPBARS_MOD_ID, EXECS_DEADLOCK_HPBARS_TITLE, UNIT_STATUS_VCSS_PATH,
 };
+pub use importers::{
+    decode_mp1_share_code_json, detect_deadlock_external_managers,
+    detect_deadlock_external_managers_in, inspect_deadlock_setup_path_in,
+    inspect_deadlock_share_code, inspect_dmm_directory, inspect_grimoire_directory,
+    inspect_mod_interchange_json, inspect_mp1_json, DeadlockExternalManagerKind,
+    DeadlockImportCfgEntry, DeadlockImportGameBananaRef, DeadlockImportModEntry,
+    DeadlockImportModStatus, DeadlockImportProfileOption, DeadlockImportSourceKind,
+    DeadlockSetupImportReview, DeadlockSetupImportSelection, DeadlockSetupImportTarget,
+    DeadlockStagedSetupImport, DetectedDeadlockManager, StagedImportModPayload,
+};
 pub use perf::{
     inspect_deadlock_config_import, resolve_perf_targets, DeadlockConfigImportReview,
     DeadlockImportedSetting, DeadlockParticlePruning, DeadlockPerfConfig, DeadlockPerfModsConfig,
@@ -65,8 +76,9 @@ pub use profiles::{
     adopt_deadlock_live_gameinfo, adopt_deadlock_live_gameinfo_in,
     adopt_deadlock_steam_launch_options, adopt_deadlock_steam_launch_options_in,
     apply_deadlock_config_import, apply_deadlock_config_import_in,
-    apply_deadlock_config_import_with_staged_vpks, capture_deadlock_profile,
-    capture_deadlock_profile_in, clean_deadlock_video_dead_keys, clean_deadlock_video_dead_keys_in,
+    apply_deadlock_config_import_with_staged_vpks, apply_deadlock_setup_import,
+    apply_deadlock_setup_import_in, capture_deadlock_profile, capture_deadlock_profile_in,
+    clean_deadlock_video_dead_keys, clean_deadlock_video_dead_keys_in,
     cleanup_stale_deadlock_staging, cleanup_stale_deadlock_staging_in,
     create_deadlock_download_scratch, create_deadlock_download_scratch_in, create_deadlock_profile,
     create_deadlock_profile_in, deadlock_launch_sync_status, deadlock_launch_sync_status_in,
@@ -93,8 +105,8 @@ pub use profiles::{
     switch_deadlock_profile, switch_deadlock_profile_in, DeadlockArchiveVpkEntry, DeadlockCfgFile,
     DeadlockDownloadScratch, DeadlockLaunchSyncStatus, DeadlockLibrary, DeadlockModRecord,
     DeadlockModSource, DeadlockModView, DeadlockProfileDetail, DeadlockProfileSummary,
-    DeadlockSetLaunchResult, DeadlockStagedPackImport, DeadlockStagedSource, DeadlockStagedVpk,
-    DeadlockVideoCleanupResult,
+    DeadlockSetLaunchResult, DeadlockSetupImportCommit, DeadlockSetupImportResult,
+    DeadlockStagedPackImport, DeadlockStagedSource, DeadlockStagedVpk, DeadlockVideoCleanupResult,
 };
 pub use vpk_meta::{
     check_mods_stock_layout_compatibility, compute_mod_conflicts, inspect_vpk_bytes,

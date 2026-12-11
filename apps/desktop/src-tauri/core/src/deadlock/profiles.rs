@@ -67,6 +67,7 @@ use super::hpbars::{
     validate_and_normalize_hp_bars_config, DeadlockHpBarConfig, EXECS_DEADLOCK_HPBARS_FILE_NAME,
     EXECS_DEADLOCK_HPBARS_MOD_ID, EXECS_DEADLOCK_HPBARS_TITLE,
 };
+use super::importers::{DeadlockImportCfgEntry, DeadlockSetupImportTarget, StagedImportModPayload};
 use super::perf::{
     apply_perf_user_files, clean_video_dead_keys_in, inspect_deadlock_config_import,
     inspect_perf_status, merge_import_review_into, merge_perf_import, resolve_perf_targets,
@@ -4428,6 +4429,397 @@ where
     load_deadlock_profile_detail_with_steam_in(data_dir, &root, profile_id, steam_roots)
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeadlockSetupImportResult {
+    pub library: DeadlockLibrary,
+    pub detail: DeadlockProfileDetail,
+    pub imported_mods: usize,
+    pub downloaded_mods: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_mods: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub applied_sections: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct DeadlockSetupImportCommit {
+    pub target: DeadlockSetupImportTarget,
+    pub mods: Vec<(StagedImportModPayload, bool)>,
+    pub downloaded_mods: usize,
+    pub skipped_mods: Vec<String>,
+    pub crosshair: Option<DeadlockCrosshairConfig>,
+    pub perf_patch: Option<(DeadlockPerfOverrides, BTreeMap<String, String>)>,
+    pub gameplay: Option<DeadlockGameplayConfig>,
+    pub binds: Option<DeadlockBindsConfig>,
+    pub cfg_files: Vec<DeadlockImportCfgEntry>,
+}
+
+fn merge_gameplay_configs(
+    base: &DeadlockGameplayConfig,
+    incoming: &DeadlockGameplayConfig,
+) -> DeadlockGameplayConfig {
+    DeadlockGameplayConfig {
+        mouse_sensitivity: incoming.mouse_sensitivity.or(base.mouse_sensitivity),
+        mouse_sensitivity_y_scale: incoming
+            .mouse_sensitivity_y_scale
+            .or(base.mouse_sensitivity_y_scale),
+        mouse_zoom_sensitivity_ratio: incoming
+            .mouse_zoom_sensitivity_ratio
+            .or(base.mouse_zoom_sensitivity_ratio),
+        invert_y: incoming.invert_y.or(base.invert_y),
+        camera_fov: incoming.camera_fov.or(base.camera_fov),
+        reduce_camera_shake: incoming.reduce_camera_shake.or(base.reduce_camera_shake),
+        light_sensitivity_mode: incoming
+            .light_sensitivity_mode
+            .or(base.light_sensitivity_mode),
+        zoom_is_toggle: incoming.zoom_is_toggle.or(base.zoom_is_toggle),
+        crouch_is_toggle: incoming.crouch_is_toggle.or(base.crouch_is_toggle),
+        cancel_with_ability_key: incoming
+            .cancel_with_ability_key
+            .or(base.cancel_with_ability_key),
+        auto_fire: incoming.auto_fire.or(base.auto_fire),
+        auto_mantle_forward: incoming.auto_mantle_forward.or(base.auto_mantle_forward),
+        auto_mantle_backward: incoming.auto_mantle_backward.or(base.auto_mantle_backward),
+        auto_mantle_in_air: incoming.auto_mantle_in_air.or(base.auto_mantle_in_air),
+        alt_cast_hold_ms: incoming.alt_cast_hold_ms.or(base.alt_cast_hold_ms),
+        alt_cast_double_tap_ms: incoming
+            .alt_cast_double_tap_ms
+            .or(base.alt_cast_double_tap_ms),
+        damage_text_mode: incoming.damage_text_mode.or(base.damage_text_mode),
+        hero_name_mode: incoming.hero_name_mode.or(base.hero_name_mode),
+        show_health_value: incoming.show_health_value.or(base.show_health_value),
+        show_ally_health_value: incoming
+            .show_ally_health_value
+            .or(base.show_ally_health_value),
+        show_unit_distance: incoming.show_unit_distance.or(base.show_unit_distance),
+        speedometer_enabled: incoming.speedometer_enabled.or(base.speedometer_enabled),
+        quickbuy_enabled: incoming.quickbuy_enabled.or(base.quickbuy_enabled),
+        quickbuy_auto_buy: incoming.quickbuy_auto_buy.or(base.quickbuy_auto_buy),
+        auto_queue_build: incoming.auto_queue_build.or(base.auto_queue_build),
+        shop_focus_search: incoming.shop_focus_search.or(base.shop_focus_search),
+        telemetry_fps_show: incoming.telemetry_fps_show.or(base.telemetry_fps_show),
+        telemetry_ping_show: incoming.telemetry_ping_show.or(base.telemetry_ping_show),
+        telemetry_net_show: incoming.telemetry_net_show.or(base.telemetry_net_show),
+        telemetry_net_detailed: incoming
+            .telemetry_net_detailed
+            .or(base.telemetry_net_detailed),
+        clamp_hud_ultrawide: incoming.clamp_hud_ultrawide.or(base.clamp_hud_ultrawide),
+        streaming_mode: incoming.streaming_mode.or(base.streaming_mode),
+        mute_unfocused: incoming.mute_unfocused.or(base.mute_unfocused),
+        console_enabled: incoming.console_enabled.or(base.console_enabled),
+    }
+}
+
+fn merge_binds_configs(
+    base: &DeadlockBindsConfig,
+    incoming: &DeadlockBindsConfig,
+) -> DeadlockBindsConfig {
+    let mut actions = base.actions.clone();
+    for (k, v) in &incoming.actions {
+        actions.insert(k.clone(), v.clone());
+    }
+    let mut console_binds = base.console_binds.clone();
+    for (k, v) in &incoming.console_binds {
+        console_binds.insert(k.clone(), v.clone());
+    }
+    DeadlockBindsConfig {
+        actions,
+        ability_quick_cast_1: incoming.ability_quick_cast_1.or(base.ability_quick_cast_1),
+        ability_quick_cast_2: incoming.ability_quick_cast_2.or(base.ability_quick_cast_2),
+        ability_quick_cast_3: incoming.ability_quick_cast_3.or(base.ability_quick_cast_3),
+        ability_quick_cast_4: incoming.ability_quick_cast_4.or(base.ability_quick_cast_4),
+        item_quick_cast: incoming.item_quick_cast.or(base.item_quick_cast),
+        alt_cast_mode: incoming.alt_cast_mode.or(base.alt_cast_mode),
+        console_binds,
+    }
+}
+
+pub fn apply_deadlock_setup_import(
+    root: &Path,
+    commit: DeadlockSetupImportCommit,
+) -> Result<DeadlockSetupImportResult, ProfileError> {
+    let data_dir = try_default_deadlock_data_dir()?;
+    apply_deadlock_setup_import_in(
+        &data_dir,
+        root,
+        commit,
+        &discover_steam_roots(),
+        live_process_names(),
+    )
+}
+
+pub fn apply_deadlock_setup_import_in<I, S>(
+    data_dir: &Path,
+    root: &Path,
+    commit: DeadlockSetupImportCommit,
+    steam_roots: &[PathBuf],
+    process_names: I,
+) -> Result<DeadlockSetupImportResult, ProfileError>
+where
+    I: IntoIterator<Item = S> + Clone,
+    S: AsRef<str>,
+{
+    let root = normalize_root(root)?;
+    refuse_if_game_running_among(GameId::Deadlock, process_names.clone())?;
+    ensure_store_dirs(data_dir)?;
+
+    let mut index = load_index(data_dir)?;
+    index.version = SCHEMA_VERSION;
+    index.deadlock_root = root.to_string_lossy().to_string();
+
+    let (is_new, activate_target, profile_id, previous_active, mut manifest) = match commit.target {
+        DeadlockSetupImportTarget::CreateNew { name, activate } => {
+            let profile_name = validate_profile_name(&name)?;
+            let live_gi = read_live_gameinfo(&root)?;
+            let _ = snapshot_stock_gameinfo(&deadlock_gameinfo_stock_dir(data_dir), &live_gi)?;
+            let pgi = parse_pgi_version(&live_gi);
+            let id = Uuid::new_v4().to_string();
+            let prev = if activate {
+                index
+                    .active_profile_id
+                    .as_deref()
+                    .and_then(|aid| load_manifest(data_dir, aid).ok())
+            } else {
+                None
+            };
+            let fresh = DeadlockManifest {
+                version: SCHEMA_VERSION,
+                id: id.clone(),
+                name: profile_name.clone(),
+                gameinfo_mode: GameInfoMode::StockManaged,
+                gameinfo_pgi: pgi,
+                has_custom_gameinfo: false,
+                launch_options: String::new(),
+                mods: Vec::new(),
+                cfg_files: Vec::new(),
+                performance: DeadlockPerfConfig::default(),
+                hitsounds: DeadlockHitsoundConfig::default(),
+                hp_bars: DeadlockHpBarConfig::default(),
+                crosshair: DeadlockCrosshairConfig::default(),
+                gameplay: DeadlockGameplayConfig::default(),
+                binds: DeadlockBindsConfig::default(),
+            };
+            let ts = now_millis();
+            index.profiles.push(DeadlockProfileMeta {
+                id: id.clone(),
+                name: profile_name,
+                created_at: ts,
+                updated_at: ts,
+            });
+            (true, activate, id, prev, fresh)
+        }
+        DeadlockSetupImportTarget::ActiveProfile => {
+            let active_id = index.active_profile_id.clone().ok_or_else(|| {
+                ProfileError::Io("Save or create a Deadlock profile first.".into())
+            })?;
+            let current = load_manifest(data_dir, &active_id)?;
+            (false, true, active_id, Some(current.clone()), current)
+        }
+    };
+
+    let mut applied_sections = Vec::new();
+
+    // Validate total enabled mod count and disk space before copying blobs.
+    let incoming_enabled_vpks: usize = commit
+        .mods
+        .iter()
+        .filter(|(_, enabled)| *enabled)
+        .map(|(m, _)| m.vpks.len())
+        .sum();
+    let existing_enabled = manifest.mods.iter().filter(|m| m.enabled).count();
+    if existing_enabled + incoming_enabled_vpks > MAX_ADDON_SLOTS {
+        return Err(ProfileError::Io(format!(
+            "Importing these mods would exceed Deadlock's {MAX_ADDON_SLOTS}-addon limit."
+        )));
+    }
+    let total_vpk_bytes: u64 = commit
+        .mods
+        .iter()
+        .flat_map(|(m, _)| m.vpks.iter())
+        .fold(0u64, |acc, v| acc.saturating_add(v.entry.bytes));
+    if total_vpk_bytes > 0 {
+        crate::disk_space::ensure_space(&deadlock_blobs_dir(data_dir), total_vpk_bytes)?;
+    }
+
+    // Install staged mods into blobs while preserving order and enabled state.
+    let installed_at = now_millis() / 1000;
+    let mut imported_mods = 0usize;
+    for (payload, enabled) in &commit.mods {
+        for item in &payload.vpks {
+            let sha = match &item.payload {
+                DeadlockStagedSource::Bytes(bytes) => {
+                    store_blob_and_index(data_dir, bytes, &item.info.entry_paths)?
+                }
+                DeadlockStagedSource::File { path, .. } => {
+                    store_blob_file_and_index(data_dir, path, &item.info.entry_paths)?
+                }
+            };
+            if let Some(existing) = manifest.mods.iter_mut().find(|m| m.blob_sha256 == sha) {
+                existing.enabled = *enabled;
+                continue;
+            }
+            let title = if payload.vpks.len() == 1 && !payload.display_name.trim().is_empty() {
+                payload.display_name.clone()
+            } else {
+                item.entry.title.clone()
+            };
+            let original_name = Path::new(&item.entry.archive_path)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("mod.vpk")
+                .to_string();
+            let author = item.info.author.clone().or_else(|| payload.author.clone());
+            manifest.mods.push(DeadlockModRecord {
+                id: Uuid::new_v4().to_string(),
+                name: title,
+                author,
+                version: item.info.version.clone(),
+                built_for_client: item.info.built_for_client.clone(),
+                source: payload.source.clone(),
+                enabled: *enabled,
+                blob_sha256: sha,
+                bytes: item.entry.bytes,
+                files_count: item.entry.files_count,
+                original_name,
+                installed_at,
+            });
+            imported_mods += 1;
+        }
+    }
+    if imported_mods > 0 {
+        applied_sections.push(format!("Mods ({imported_mods})"));
+    }
+
+    if let Some(ch) = commit.crosshair {
+        let validated = validate_and_normalize_crosshair_config(&ch)?;
+        manifest.crosshair = validated;
+        applied_sections.push("Crosshair".to_string());
+    }
+
+    if let Some((overrides_patch, extra_convars)) = commit.perf_patch {
+        let mut merged =
+            merge_perf_import(&manifest.performance, &overrides_patch, &extra_convars)?;
+        validate_perf_config(&merged)?;
+        merged.extra_convars = merged
+            .extra_convars
+            .into_iter()
+            .map(|(k, v)| (k.to_ascii_lowercase(), v))
+            .collect();
+        manifest.performance = merged;
+        applied_sections.push("Performance".to_string());
+    }
+
+    if let Some(gp) = commit.gameplay {
+        let merged = merge_gameplay_configs(&manifest.gameplay, &gp);
+        manifest.gameplay = validate_and_normalize_gameplay_config(&merged)?;
+        applied_sections.push("Gameplay".to_string());
+    }
+
+    if let Some(binds) = commit.binds {
+        let merged = merge_binds_configs(&manifest.binds, &binds);
+        manifest.binds = validate_and_normalize_binds_config(&merged)?;
+        applied_sections.push("Binds".to_string());
+    }
+
+    // Validate `.cfg` entries before writing anything.
+    let mut validated_cfgs = Vec::new();
+    for entry in &commit.cfg_files {
+        let norm = normalize_deadlock_cfg_path(&entry.path)?;
+        if entry.text.len() > MAX_IMPORTED_CFG_BYTES {
+            return Err(ProfileError::Io(format!(
+                "Config file '{norm}' exceeds the maximum allowed size."
+            )));
+        }
+        validated_cfgs.push((norm, entry.text.as_bytes()));
+    }
+    let existing_cfg_count = manifest.cfg_files.len();
+    if existing_cfg_count + validated_cfgs.len() > MAX_CFG_FILES_PER_PROFILE {
+        return Err(ProfileError::Io(format!(
+            "Importing these config files would exceed the {MAX_CFG_FILES_PER_PROFILE}-file limit."
+        )));
+    }
+
+    let prof_dir = profile_dir(data_dir, &profile_id)?;
+    let mut projected_live = false;
+    let commit_res: Result<(), ProfileError> = (|| {
+        if !validated_cfgs.is_empty() {
+            let cfg_root = prof_dir.join("cfg");
+            fs::create_dir_all(&cfg_root).map_err(|err| ProfileError::Io(err.to_string()))?;
+            for (rel, bytes) in &validated_cfgs {
+                let dst = cfg_root.join(rel);
+                if let Some(parent) = dst.parent() {
+                    fs::create_dir_all(parent).map_err(|err| ProfileError::Io(err.to_string()))?;
+                }
+                write_atomic_within(&cfg_root, &dst, bytes)
+                    .map_err(|err| ProfileError::Io(err.to_string()))?;
+                if !manifest
+                    .cfg_files
+                    .iter()
+                    .any(|p| p.eq_ignore_ascii_case(rel))
+                {
+                    manifest.cfg_files.push(rel.clone());
+                }
+            }
+            manifest.cfg_files.sort();
+            applied_sections.push(format!("Config files ({})", validated_cfgs.len()));
+        }
+
+        save_manifest(data_dir, &manifest)?;
+        if activate_target {
+            project_live_deadlock_with(
+                data_dir,
+                &root,
+                previous_active.as_ref(),
+                &manifest,
+                steam_roots,
+                process_names.clone(),
+            )?;
+            projected_live = true;
+            index.active_profile_id = Some(profile_id.clone());
+        }
+        if !is_new {
+            if let Some(meta) = index.profiles.iter_mut().find(|p| p.id == profile_id) {
+                meta.updated_at = now_millis();
+            }
+        }
+        save_index(data_dir, &index)?;
+        Ok(())
+    })();
+
+    if let Err(err) = commit_res {
+        if projected_live {
+            if let Some(prev_manifest) = previous_active.as_ref() {
+                let _ = project_live_deadlock_with(
+                    data_dir,
+                    &root,
+                    Some(&manifest),
+                    prev_manifest,
+                    steam_roots,
+                    process_names,
+                );
+            }
+        }
+        if is_new && prof_dir.exists() {
+            let _ = remove_tree_within(&deadlock_profiles_dir(data_dir), &prof_dir);
+        }
+        return Err(err);
+    }
+
+    prune_unused_blobs(data_dir, &index);
+    let library = load_deadlock_library_in(data_dir, &root)?;
+    let detail =
+        load_deadlock_profile_detail_with_steam_in(data_dir, &root, &profile_id, steam_roots)?;
+    Ok(DeadlockSetupImportResult {
+        library,
+        detail,
+        imported_mods,
+        downloaded_mods: commit.downloaded_mods,
+        skipped_mods: commit.skipped_mods,
+        applied_sections,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -6666,5 +7058,108 @@ mod tests {
         );
 
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn apply_setup_import_creates_profile_with_mods_crosshair_gameplay_binds_and_cfg() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let data_dir = dir.join("data");
+        let root = setup_deadlock_fixture(dir, "6895", false);
+
+        let pack_dir = dir.join("community-pack");
+        fs::create_dir_all(&pack_dir).unwrap();
+        let mut files_a = BTreeMap::new();
+        files_a.insert("materials/a.txt".to_string(), b"aaa".to_vec());
+        let mut files_b = BTreeMap::new();
+        files_b.insert("materials/b.txt".to_string(), b"bbb".to_vec());
+        let vpk_a = write_vpk_v2(&files_a);
+        let vpk_b = write_vpk_v2(&files_b);
+        fs::write(pack_dir.join("pak01_dir.vpk"), &vpk_a).unwrap();
+        fs::write(pack_dir.join("pak02_dir.vpk"), &vpk_b).unwrap();
+        fs::write(
+            pack_dir.join("mods.txt"),
+            "pak01_dir.vpk = First Mod\npak02_dir.vpk = Second Mod\n",
+        )
+        .unwrap();
+        fs::write(
+            pack_dir.join("citadel_hero_settings.lst"),
+            "<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d} format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->\n{\n\tbase = \n\t{\n\t\tmouse_sensitivity = 1.75\n\t\tcrosshair_pip_width = 4\n\t\tcrosshair_color_r = 0\n\t\tcrosshair_color_g = 255\n\t\tcrosshair_color_b = 0\n\t}\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            pack_dir.join("citadelkeys_personal.lst"),
+            "\"KeyBindings\"\n{\n\t\"Name\"\t\t\"DEFAULT\"\n\t\"Version\"\t\t\"1\"\n\t\"Keys\"\n\t{\n\t\t\"Ability1\"\n\t\t{\n\t\t\t\"Key\"\t\t\"E\"\n\t\t\t\"Key2\"\t\t\"NONE\"\n\t\t}\n\t}\n}\n",
+        )
+        .unwrap();
+        fs::write(pack_dir.join("autoexec.cfg"), "fps_max 240\n").unwrap();
+
+        let staged = super::super::importers::inspect_deadlock_setup_path_in(
+            &data_dir,
+            Some(&root),
+            &pack_dir,
+        )
+        .unwrap();
+
+        let mods: Vec<_> = staged
+            .review
+            .mods
+            .iter()
+            .enumerate()
+            .map(|(idx, entry)| {
+                (
+                    staged.staged_mods.get(&entry.key).unwrap().clone(),
+                    idx == 0, // enable first mod, keep second disabled
+                )
+            })
+            .collect();
+
+        let result = apply_deadlock_setup_import_in(
+            &data_dir,
+            &root,
+            DeadlockSetupImportCommit {
+                target: DeadlockSetupImportTarget::CreateNew {
+                    name: "Imported Pack".to_string(),
+                    activate: true,
+                },
+                mods,
+                downloaded_mods: 0,
+                skipped_mods: Vec::new(),
+                crosshair: staged.review.crosshair.clone(),
+                perf_patch: staged
+                    .review
+                    .perf_review
+                    .as_ref()
+                    .map(|r| (r.overrides_patch.clone(), r.extra_convars.clone())),
+                gameplay: staged.review.gameplay.clone(),
+                binds: staged.review.binds.clone(),
+                cfg_files: staged.review.cfg_files.clone(),
+            },
+            &[],
+            Vec::<String>::new(),
+        )
+        .unwrap();
+
+        assert_eq!(result.detail.name, "Imported Pack");
+        assert_eq!(
+            result.library.active_profile_id.as_deref(),
+            Some(result.detail.id.as_str())
+        );
+        assert_eq!(result.imported_mods, 2);
+        assert_eq!(result.detail.mods.len(), 2);
+        assert_eq!(result.detail.mods[0].name, "First Mod");
+        assert!(result.detail.mods[0].enabled);
+        assert_eq!(result.detail.mods[1].name, "Second Mod");
+        assert!(!result.detail.mods[1].enabled);
+        assert!(result.detail.crosshair.enabled);
+        assert_eq!(result.detail.crosshair.color, "#00FF00");
+        assert_eq!(result.detail.gameplay.mouse_sensitivity, Some(1.75));
+        assert_eq!(
+            result.detail.binds.actions.get("Ability1").unwrap().key,
+            "E"
+        );
+        assert!(root.join("game/citadel/addons/pak01_dir.vpk").is_file());
+        assert!(!root.join("game/citadel/addons/pak02_dir.vpk").exists());
+        assert!(root.join("game/citadel/cfg/autoexec.cfg").is_file());
     }
 }

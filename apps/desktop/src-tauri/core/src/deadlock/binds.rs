@@ -1068,6 +1068,61 @@ fn parse_mode_key(map: &BTreeMap<String, DeadlockActionBind>, name: &str, max: u
     (val <= max).then_some(val)
 }
 
+/// Parse a `citadelkeys_personal.lst` document into a `DeadlockBindsConfig`.
+pub(crate) fn parse_binds_from_keybinds_text(
+    text: &str,
+) -> Result<DeadlockBindsConfig, ProfileError> {
+    let raw_actions = parse_keybinds_file_actions(text)?;
+    let ability_quick_cast_1 = parse_mode_key(&raw_actions, "AbilityQuickCastMode1", 3);
+    let ability_quick_cast_2 = parse_mode_key(&raw_actions, "AbilityQuickCastMode2", 3);
+    let ability_quick_cast_3 = parse_mode_key(&raw_actions, "AbilityQuickCastMode3", 3);
+    let ability_quick_cast_4 = parse_mode_key(&raw_actions, "AbilityQuickCastMode4", 3);
+    let item_quick_cast = parse_mode_key(&raw_actions, "ItemQuickCastMode", 3);
+    let alt_cast_mode = parse_mode_key(&raw_actions, "AltCastMode", 2);
+
+    let mut actions = BTreeMap::new();
+    for (k, v) in raw_actions {
+        if !RESERVED_MODE_ACTIONS
+            .iter()
+            .any(|reserved| reserved.eq_ignore_ascii_case(&k))
+        {
+            actions.insert(k, v);
+        }
+    }
+
+    Ok(DeadlockBindsConfig {
+        actions,
+        ability_quick_cast_1,
+        ability_quick_cast_2,
+        ability_quick_cast_3,
+        ability_quick_cast_4,
+        item_quick_cast,
+        alt_cast_mode,
+        console_binds: BTreeMap::new(),
+    })
+}
+
+/// Parse a `config { bindings { ... } }` VCFG document into a console-bind map.
+pub(crate) fn parse_console_binds_vcfg_text(text: &str) -> BTreeMap<String, String> {
+    let Ok(span) = scan_kv(text) else {
+        return BTreeMap::new();
+    };
+    let Some(block) = span.path(&["config", "bindings"]) else {
+        return BTreeMap::new();
+    };
+    let mut map = BTreeMap::new();
+    for child in block.children.as_deref().unwrap_or(&[]) {
+        if !child.is_block() {
+            if let Some(cmd) = &child.value {
+                if let Ok(key) = normalize_key_token("Key", &child.key, false) {
+                    map.insert(key, cmd.clone());
+                }
+            }
+        }
+    }
+    map
+}
+
 /// Inspect live Deadlock keybind files and read current bindings (read-only).
 pub fn inspect_binds_status(
     data_dir: &Path,

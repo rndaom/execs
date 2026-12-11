@@ -912,14 +912,182 @@ pub fn read_hero_settings_base_values(steam_roots: &[PathBuf]) -> Option<BTreeMa
     }
     validate_file_within(&base, &path).ok()?;
     let text = read_small_text_bounded(&path, MAX_HERO_SETTINGS_BYTES).ok()?;
-    let parsed = scan_hero_settings_base(&text).ok()?;
-    Some(
-        parsed
-            .entries
-            .into_iter()
-            .map(|e| (e.key.to_ascii_lowercase(), e.value))
-            .collect(),
-    )
+    parse_hero_settings_base_map(&text).ok()
+}
+
+/// Parse all key/value pairs inside `base = { ... }` of a `citadel_hero_settings.lst`
+/// document, lowercasing keys for case-insensitive lookup.
+pub(crate) fn parse_hero_settings_base_map(
+    text: &str,
+) -> Result<BTreeMap<String, String>, ProfileError> {
+    let parsed = scan_hero_settings_base(text)?;
+    Ok(parsed
+        .entries
+        .into_iter()
+        .map(|e| (e.key.to_ascii_lowercase(), e.value))
+        .collect())
+}
+
+/// Parse a `DeadlockCrosshairConfig` from either `citadel_hero_settings.lst`
+/// keys (`crosshair_*`) or Source 2 convar names (`citadel_crosshair_*`).
+/// Returns `None` when no recognized crosshair keys are present.
+pub(crate) fn parse_crosshair_from_map(
+    values: &BTreeMap<String, String>,
+) -> Option<DeadlockCrosshairConfig> {
+    let norm: BTreeMap<String, &str> = values
+        .iter()
+        .map(|(k, v)| {
+            let lower = k.trim().to_ascii_lowercase();
+            let stripped = lower.strip_prefix("citadel_").unwrap_or(&lower).to_string();
+            (stripped, v.trim())
+        })
+        .collect();
+
+    let mut cfg = DeadlockCrosshairConfig {
+        enabled: true,
+        ..DeadlockCrosshairConfig::default()
+    };
+    let mut matched = false;
+
+    let parse_bool = |key: &str| -> Option<bool> {
+        let raw = *norm.get(key)?;
+        match raw.to_ascii_lowercase().as_str() {
+            "1" | "true" | "yes" => Some(true),
+            "0" | "false" | "no" => Some(false),
+            _ => None,
+        }
+    };
+    let parse_i32 = |key: &str| -> Option<i32> {
+        let raw = *norm.get(key)?;
+        raw.parse::<f32>()
+            .ok()
+            .filter(|v| v.is_finite())
+            .map(|v| v.round() as i32)
+    };
+    let parse_opacity_pct = |key: &str| -> Option<u8> {
+        let raw = *norm.get(key)?;
+        let val = raw.parse::<f32>().ok().filter(|v| v.is_finite())?;
+        let pct = if (0.0..=1.0).contains(&val) {
+            (val * 100.0).round()
+        } else {
+            val.round()
+        };
+        Some(pct.clamp(0.0, f32::from(MAX_OPACITY_PCT)) as u8)
+    };
+    let parse_u8 = |key: &str, max: u8| -> Option<u8> {
+        let raw = *norm.get(key)?;
+        let val = raw.parse::<f32>().ok().filter(|v| v.is_finite())?;
+        Some(val.round().clamp(0.0, f32::from(max)) as u8)
+    };
+
+    if let Some(v) = parse_bool("crosshair_themed") {
+        cfg.themed = v;
+        matched = true;
+    }
+    if let Some(v) = parse_bool("crosshair_pip_gap_static") {
+        cfg.pip_gap_static = v;
+        matched = true;
+    }
+    if let Some(v) = parse_bool("crosshair_pip_gap_collapse") {
+        cfg.pip_gap_collapse = v;
+        matched = true;
+    }
+    if let Some(v) = parse_i32("crosshair_pip_width") {
+        cfg.pip_width = v.clamp(MIN_PIP_WIDTH, MAX_PIP_WIDTH);
+        matched = true;
+    }
+    if let Some(v) = parse_i32("crosshair_pip_height") {
+        cfg.pip_height = v.clamp(MIN_PIP_HEIGHT, MAX_PIP_HEIGHT);
+        matched = true;
+    }
+    if let Some(v) = parse_i32("crosshair_pip_gap") {
+        cfg.pip_gap = v.clamp(MIN_PIP_GAP, MAX_PIP_GAP);
+        matched = true;
+    }
+    if let Some(v) = parse_opacity_pct("crosshair_pip_opacity") {
+        cfg.pip_opacity_pct = v;
+        matched = true;
+    }
+    if let Some(v) = parse_u8("crosshair_pip_outline_border", MAX_OUTLINE_BORDER) {
+        cfg.pip_outline_border = v;
+        matched = true;
+    } else if let Some(b) = parse_bool("crosshair_pip_border") {
+        cfg.pip_outline_border = u8::from(b);
+        matched = true;
+    }
+    if let Some(v) = parse_u8("crosshair_pip_outline_gap", MAX_OUTLINE_GAP) {
+        cfg.pip_outline_gap = v;
+        matched = true;
+    }
+    if let Some(v) = parse_opacity_pct("crosshair_pip_outline_opacity") {
+        cfg.pip_outline_opacity_pct = v;
+        matched = true;
+    }
+    if let Some(v) = parse_u8("crosshair_dot_size", MAX_DOT_SIZE) {
+        cfg.dot_size = v;
+        matched = true;
+    }
+    if let Some(v) = parse_opacity_pct("crosshair_dot_opacity") {
+        cfg.dot_opacity_pct = v;
+        matched = true;
+    }
+    if let Some(v) = parse_u8("crosshair_dot_outline_border", MAX_OUTLINE_BORDER) {
+        cfg.dot_outline_border = v;
+        matched = true;
+    }
+    if let Some(v) = parse_u8("crosshair_dot_outline_gap", MAX_OUTLINE_GAP) {
+        cfg.dot_outline_gap = v;
+        matched = true;
+    }
+    if let Some(v) = parse_opacity_pct("crosshair_dot_outline_opacity") {
+        cfg.dot_outline_opacity_pct = v;
+        matched = true;
+    }
+
+    let r = parse_u8("crosshair_color_r", 255);
+    let g = parse_u8("crosshair_color_g", 255);
+    let b = parse_u8("crosshair_color_b", 255);
+    if r.is_some() || g.is_some() || b.is_some() {
+        cfg.color = format!(
+            "#{:02X}{:02X}{:02X}",
+            r.unwrap_or(255),
+            g.unwrap_or(255),
+            b.unwrap_or(255)
+        );
+        matched = true;
+    }
+
+    let or = parse_u8("crosshair_outline_color_r", 255);
+    let og = parse_u8("crosshair_outline_color_g", 255);
+    let ob = parse_u8("crosshair_outline_color_b", 255);
+    if or.is_some() || og.is_some() || ob.is_some() {
+        cfg.outline_color = format!(
+            "#{:02X}{:02X}{:02X}",
+            or.unwrap_or(0),
+            og.unwrap_or(0),
+            ob.unwrap_or(0)
+        );
+        matched = true;
+    }
+
+    if let Some(raw) = norm.get("crosshair_hit_marker_duration") {
+        if let Ok(secs) = raw.parse::<f32>() {
+            if secs.is_finite() {
+                let ms = if secs <= 5.0 {
+                    (secs * 1000.0).round()
+                } else {
+                    secs.round()
+                };
+                cfg.hit_marker_duration_ms = ms.clamp(0.0, f32::from(MAX_HITMARKER_MS)) as u16;
+                matched = true;
+            }
+        }
+    }
+
+    if !matched {
+        return None;
+    }
+    validate_and_normalize_crosshair_config(&cfg).ok()
 }
 
 /// Inspect whether Deadlock's crosshair target files are present on disk.

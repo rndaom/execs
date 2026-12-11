@@ -4,7 +4,7 @@ execs manages Deadlock profiles separately from Team Fortress 2, using `<data di
 
 ## Profiles
 
-Use the **Profile** menu next to the game switcher in the header to capture your current setup (`Save current as…`), start a blank profile (`New profile`), switch between profiles, rename them, or delete them. Unsaved changes in Deadlock panes prompt before switching profiles, switching games, changing installs, or closing the window.
+Use the **Profile** menu next to the game switcher in the header to capture your current setup (`Save current as…`), start a blank profile (`New profile`), import a setup from another mod manager or community pack (`Import setup…`), switch between profiles, rename them, or delete them. Unsaved changes in Deadlock panes prompt before switching profiles, switching games, changing installs, or closing the window.
 
 ## Performance
 
@@ -60,10 +60,14 @@ The **Sounds** pane gives you two ways to change Deadlock audio on your active p
 
 ## Mods and slot priority
 
-The **Mods** pane organizes everything under three views — **Browse**, **Installed mods**, and **Mod setup**:
+The **Mods** pane organizes everything under four views — **Browse**, **Installed mods**, **Import**, and **Mod setup**:
 
 - **Browse:** Search and install Deadlock mods and sound mods up to 4 GB directly from GameBanana (`20948`), using the `Mods | Sounds` switch to jump between visual/gameplay mods and sound mods. Select multiple uploaded files at once when a listing offers color variants, optional voice lines, or add-ons, and use **Files…** on an already-installed card to download additional files from the same page. If an archive holds multiple `.vpk` mods, execs lets you choose which ones to install.
 - **Installed mods:** Deadlock loads enabled addon VPKs in profile order from `game/citadel/addons/pak01_dir.vpk` through `pak99_dir.vpk`; execs leaves any existing `mods.txt` untouched and reads `mods.txt` only when capturing an existing setup or importing a pack archive to pick up mod titles. Use **Import mod…** in the header for local `.vpk`, `.zip`, `.7z`, or `.rar` files up to 4 GB. Lower slot numbers override higher slot numbers (`pak01` overrides `pak02`); when two enabled mods modify the same internal asset path, **Installed mods** reports the overlap with the winning and losing slot numbers. If an addon's `addoninfo.txt` declares a different `builtforclient` build number from your installed `steam.inf`, it is flagged as a build mismatch, and if an addon overrides a Panorama HUD layout (`panorama/layout/*.vxml_c`) that is missing panel IDs added in your installed Deadlock build, **Installed mods** warns you which layout and panel IDs are missing so you can disable or update the mod before launching.
+- **Import:** Bring existing setups into a new or active Deadlock profile without touching external mod managers' own files:
+  - **Mod managers on this PC:** Automatically detects local **Deadlock Mod Manager** (`dev.stormix.deadlock-mod-manager` or `addons/.dmm.json`) and **Grimoire** (`profiles.json`, `mod-metadata.json`, or `game/citadel/grimoire`) setups and lets you pick which source profile, mods, load order, and crosshair to import.
+  - **Files, archives, and community setups:** Open a `mod-interchange.json` bundle (JSON file, folder, or `.zip`), a `.modprofile.json` file, or a community folder / `.zip` / `.7z` / `.rar` pack containing `.vpk` addons (`mods.txt` titles and `pakNN` ordering), performance configs (`video.txt`, `gameinfo.gi`, `machine_convars.vcfg`), crosshair and sensitivity (`citadel_hero_settings.lst`), gameplay settings (`user_convars*.vcfg`), keybinds (`citadelkeys_personal.lst`, `user_keys*.vcfg`), and user `.cfg` files.
+  - **Portable share code:** Paste a Grimoire / portable `mp1:` share code (or raw interchange JSON) to inspect its mod list, resolve each GameBanana upload (showing exact matches, latest-upload upgrades, and unavailable listings), preview any included crosshair or `autoexec.cfg` commands before opting in, and download selected mods cleanly into your profile.
 - **Mod setup (`gameinfo.gi`):** **Stock (managed)** tracks Deadlock's own `game/citadel/gameinfo.gi` and toggles only the `Game citadel/addons` entry under `SearchPaths` depending on whether your profile has enabled mods, snapshotting clean stock `gameinfo.gi` files per `PGIVersion`. **Custom (captured)** keeps a custom `gameinfo.gi`; if a Deadlock patch bumps `PGIVersion`, execs stops profile switches with custom `gameinfo.gi` until you either **Adopt live gameinfo.gi** or **Reset to stock + addons** (which refuses without deleting your saved copy if no clean stock backup exists and the live `gameinfo.gi` is custom — verify Deadlock's files in Steam first). **Install** details (folder path, client build, write lock) also live here.
 
 ## User configs and game settings (Files)

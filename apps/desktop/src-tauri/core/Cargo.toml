@@ -9,6 +9,9 @@ description = "TF2 and Deadlock finder, settings, write-lock, and profile librar
 # Already in the graph through zip. VPK entry CRCs are checked over every stock
 # particle file on each preloader apply or profile switch.
 crc32fast = "1"
+# Already in the graph through zip. Used for bounded gzip decoding of portable
+# Deadlock `mp1:` profile share codes.
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 same-file = "1"

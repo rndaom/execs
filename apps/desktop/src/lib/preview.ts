@@ -66,6 +66,7 @@ export const PREVIEW_STATES = [
   "deadlock-sounds",
   "deadlock-mods",
   "deadlock-browse",
+  "deadlock-import",
   "deadlock-launch",
   "deadlock-files",
   "deadlock-gameinfo-mismatch",
@@ -156,6 +157,7 @@ export function previewGame(state: PreviewState): GameId {
     case "deadlock-sounds":
     case "deadlock-mods":
     case "deadlock-browse":
+    case "deadlock-import":
     case "deadlock-launch":
     case "deadlock-files":
     case "deadlock-gameinfo-mismatch":
@@ -180,6 +182,7 @@ export function previewDeadlockInstalls(state: PreviewState): DeadlockInstall[] 
     state === "deadlock-sounds" ||
     state === "deadlock-mods" ||
     state === "deadlock-browse" ||
+    state === "deadlock-import" ||
     state === "deadlock-launch" ||
     state === "deadlock-files" ||
     state === "deadlock-gameinfo-mismatch" ||
@@ -202,6 +205,7 @@ export function previewDeadlockConfirmed(state: PreviewState): DeadlockInstall |
     state === "deadlock-sounds" ||
     state === "deadlock-mods" ||
     state === "deadlock-browse" ||
+    state === "deadlock-import" ||
     state === "deadlock-launch" ||
     state === "deadlock-files" ||
     state === "deadlock-gameinfo-mismatch" ||
@@ -224,6 +228,7 @@ export function previewDeadlockTab(state: PreviewState): DeadlockTab {
       return "sounds";
     case "deadlock-mods":
     case "deadlock-browse":
+    case "deadlock-import":
     case "deadlock-gameinfo-mismatch":
     case "deadlock-locked":
       return "mods";
@@ -247,6 +252,8 @@ export function previewDeadlockModsTask(state: PreviewState): DeadlockModsTask {
     case "deadlock-mods":
     case "deadlock-locked":
       return "installed";
+    case "deadlock-import":
+      return "import";
     case "deadlock-gameinfo-mismatch":
       return "setup";
     default:

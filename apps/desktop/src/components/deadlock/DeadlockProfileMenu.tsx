@@ -1,4 +1,4 @@
-import { DotsThree, FolderOpen, Plus } from "@phosphor-icons/react";
+import { DotsThree, DownloadSimple, FolderOpen, Plus } from "@phosphor-icons/react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { DeadlockLibrary } from "../../lib/bridge";
 import { Caret } from "../ui/Caret";
@@ -19,6 +19,7 @@ export function DeadlockProfileMenu({
   onCreate,
   onRename,
   onDelete,
+  onImportSetup,
   onChangeInstall,
 }: {
   library: DeadlockLibrary | null;
@@ -30,6 +31,7 @@ export function DeadlockProfileMenu({
   onCreate: (name: string) => Promise<boolean>;
   onRename: (id: string, name: string) => Promise<boolean>;
   onDelete: (id: string) => Promise<boolean>;
+  onImportSetup?: () => void;
   onChangeInstall: () => void;
 }) {
   const detailsRef = useRef<HTMLDetailsElement | null>(null);
@@ -374,6 +376,21 @@ export function DeadlockProfileMenu({
         ) : null}
 
         <div className="border-t border-edge pt-1">
+          {onImportSetup ? (
+            <button
+              type="button"
+              data-testid="deadlock-menu-import-setup"
+              disabled={busy}
+              onClick={() => {
+                if (detailsRef.current) detailsRef.current.open = false;
+                onImportSetup();
+              }}
+              className="menu-row w-full"
+            >
+              <DownloadSimple size={15} aria-hidden="true" />
+              Import setup…
+            </button>
+          ) : null}
           <button
             type="button"
             disabled={busy || running}

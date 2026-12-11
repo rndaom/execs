@@ -6,6 +6,7 @@ import {
   type DeadlockLayoutIssue,
   type DeadlockLibrary,
   type DeadlockProfileDetail,
+  type DeadlockSetupImportResult,
   type GameBananaSection,
   openExternal,
 } from "../../lib/bridge";
@@ -27,6 +28,7 @@ import { Modal } from "../ui/Modal";
 import { PaneHeader } from "../ui/PaneHeader";
 import { PaneSection } from "../ui/PaneSection";
 import { Switch } from "../ui/Switch";
+import { DeadlockImportersPanel } from "./DeadlockImportersPanel";
 
 export type { DeadlockStagedPrompt } from "./DeadlockStagedVpkModal";
 
@@ -65,6 +67,7 @@ export function DeadlockModsPane({
   onAdoptLiveGameinfo,
   onResetGameinfoToStock,
   onChangeInstall,
+  onSetupImported,
 }: {
   api: Api;
   active: boolean;
@@ -93,6 +96,7 @@ export function DeadlockModsPane({
   onAdoptLiveGameinfo: () => Promise<void>;
   onResetGameinfoToStock: () => Promise<void>;
   onChangeInstall: () => void;
+  onSetupImported: (result: DeadlockSetupImportResult) => void;
 }) {
   const [uncontrolledTask, setUncontrolledTask] = useState<DeadlockModsTask>(initialTask);
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
@@ -150,6 +154,10 @@ export function DeadlockModsPane({
               id: "installed",
               label: "Installed mods",
               meta: brokenEnabledMods.length > 0 ? "Outdated" : detail.mods.length,
+            },
+            {
+              id: "import",
+              label: "Import",
             },
             {
               id: "setup",
@@ -409,6 +417,17 @@ export function DeadlockModsPane({
               </ul>
             )}
           </PaneSection>
+        </div>
+
+        <div hidden={currentTask !== "import"}>
+          <DeadlockImportersPanel
+            api={api}
+            active={active && currentTask === "import"}
+            hasActiveProfile={library?.activeProfileId != null}
+            running={running}
+            busy={busy}
+            onImported={onSetupImported}
+          />
         </div>
 
         <div hidden={currentTask !== "setup"} className="max-w-[var(--pane-max)]">

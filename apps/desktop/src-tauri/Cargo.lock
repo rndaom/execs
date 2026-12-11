@@ -1144,6 +1144,7 @@ name = "execs-core"
 version = "0.3.0"
 dependencies = [
  "crc32fast",
+ "flate2",
  "libc",
  "same-file",
  "serde",
