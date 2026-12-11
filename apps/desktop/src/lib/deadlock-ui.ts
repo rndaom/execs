@@ -13,6 +13,7 @@ import type { LintBundleResult } from "./files-ui";
 
 export const DEADLOCK_TABS = [
   "performance",
+  "binds",
   "gameplay",
   "hud",
   "sounds",
@@ -28,13 +29,14 @@ export type DeadlockModsTask = "browse" | "installed" | "setup";
 export const DEADLOCK_HUD_CATEGORY_ID = 31713;
 
 export const DEADLOCK_TAB_GROUPS: readonly (readonly DeadlockTab[])[] = [
-  ["performance", "gameplay"],
+  ["performance", "binds", "gameplay"],
   ["hud", "sounds"],
   ["mods", "files", "launch"],
 ];
 
 export const DEADLOCK_TAB_LABELS: Record<DeadlockTab, string> = {
   performance: "Performance",
+  binds: "Binds",
   gameplay: "Gameplay",
   hud: "HUD",
   sounds: "Sounds",

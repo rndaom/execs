@@ -34,6 +34,11 @@ use crate::profile::ProfileError;
 
 const PROFILE_NAME_MAX: usize = 80;
 
+use super::binds::{
+    apply_deadlock_keybinds_file, apply_deadlock_user_keys, inspect_binds_status,
+    resolve_binds_archive_convars, validate_and_normalize_binds_config, DeadlockBindsConfig,
+    DeadlockBindsStatus,
+};
 use super::crosshair::{
     apply_hero_settings_entries, inspect_crosshair_status, resolve_crosshair_archive_convars,
     resolve_crosshair_hero_settings_entries, validate_and_normalize_crosshair_config,
@@ -329,6 +334,8 @@ pub struct DeadlockProfileDetail {
     pub crosshair_status: DeadlockCrosshairStatus,
     pub gameplay: DeadlockGameplayConfig,
     pub gameplay_status: DeadlockGameplayStatus,
+    pub binds: DeadlockBindsConfig,
+    pub binds_status: DeadlockBindsStatus,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -398,6 +405,8 @@ struct DeadlockManifest {
     crosshair: DeadlockCrosshairConfig,
     #[serde(default)]
     gameplay: DeadlockGameplayConfig,
+    #[serde(default)]
+    binds: DeadlockBindsConfig,
 }
 
 fn now_millis() -> i64 {
@@ -1014,6 +1023,9 @@ where
     for (key, value) in resolve_gameplay_archive_convars(&target.gameplay) {
         perf_targets.archive.insert(key, value);
     }
+    for (key, value) in resolve_binds_archive_convars(&target.binds) {
+        perf_targets.archive.insert(key, value);
+    }
 
     let enabled_mods: Vec<&DeadlockModRecord> = target.mods.iter().filter(|m| m.enabled).collect();
     if enabled_mods.len() > MAX_ADDON_SLOTS {
@@ -1151,12 +1163,14 @@ where
             .map_err(|err| ProfileError::Io(err.to_string()))?;
     }
 
-    // Project video.txt, machine_convars.vcfg, citadel_hero_settings.lst, and user_convars in-place.
+    // Project video.txt, machine_convars.vcfg, citadel_hero_settings.lst, user_convars, and binds in-place.
     apply_perf_user_files(data_dir, &root, steam_roots, &perf_targets)?;
     let mut hero_entries = resolve_crosshair_hero_settings_entries(&target.crosshair);
     hero_entries.extend(resolve_gameplay_hero_settings_entries(&target.gameplay));
     apply_hero_settings_entries(data_dir, steam_roots, &hero_entries)?;
     apply_gameplay_user_convars(data_dir, &root, steam_roots, &target.gameplay)?;
+    apply_deadlock_keybinds_file(data_dir, steam_roots, &target.binds)?;
+    apply_deadlock_user_keys(data_dir, &root, steam_roots, &target.binds)?;
 
     Ok(())
 }
@@ -1326,6 +1340,7 @@ pub fn load_deadlock_profile_detail_with_steam_in(
         inspect_perf_status(data_dir, &root, steam_roots, &manifest.performance);
     let crosshair_status = inspect_crosshair_status(data_dir, &root, steam_roots);
     let gameplay_status = inspect_gameplay_status(data_dir, &root, steam_roots, &manifest.gameplay);
+    let binds_status = inspect_binds_status(data_dir, &root, steam_roots, &manifest.binds);
 
     Ok(DeadlockProfileDetail {
         id: manifest.id,
@@ -1346,6 +1361,8 @@ pub fn load_deadlock_profile_detail_with_steam_in(
         crosshair_status,
         gameplay: manifest.gameplay,
         gameplay_status,
+        binds: manifest.binds,
+        binds_status,
     })
 }
 
@@ -1513,6 +1530,7 @@ where
             hp_bars: DeadlockHpBarConfig::default(),
             crosshair: DeadlockCrosshairConfig::default(),
             gameplay: DeadlockGameplayConfig::default(),
+            binds: DeadlockBindsConfig::default(),
         };
         save_manifest(data_dir, &manifest)?;
 
@@ -1585,6 +1603,7 @@ where
         hp_bars: DeadlockHpBarConfig::default(),
         crosshair: DeadlockCrosshairConfig::default(),
         gameplay: DeadlockGameplayConfig::default(),
+        binds: DeadlockBindsConfig::default(),
     };
 
     let mut index = load_index(data_dir)?;
@@ -3870,6 +3889,89 @@ where
     let previous_manifest = load_manifest(data_dir, profile_id)?;
     let mut manifest = previous_manifest.clone();
     manifest.gameplay = normalized;
+
+    let index = load_index(data_dir)?;
+    if index.active_profile_id.as_deref() == Some(profile_id) {
+        project_live_deadlock_with(
+            data_dir,
+            &root,
+            Some(&previous_manifest),
+            &manifest,
+            steam_roots,
+            current_processes(),
+        )?;
+    } else {
+        refuse_if_game_running_among(GameId::Deadlock, current_processes())?;
+    }
+
+    save_manifest(data_dir, &manifest)?;
+    touch_profile_updated(data_dir, profile_id)?;
+
+    load_deadlock_profile_detail_with_steam_in(data_dir, &root, profile_id, steam_roots)
+}
+
+pub fn set_deadlock_binds_config(
+    root: &Path,
+    profile_id: &str,
+    config: DeadlockBindsConfig,
+) -> Result<DeadlockProfileDetail, ProfileError> {
+    let data_dir = try_default_deadlock_data_dir()?;
+    set_deadlock_binds_config_with_checker(
+        &data_dir,
+        root,
+        profile_id,
+        config,
+        &discover_steam_roots(),
+        live_process_names,
+    )
+}
+
+pub fn set_deadlock_binds_config_in<I, S>(
+    data_dir: &Path,
+    root: &Path,
+    profile_id: &str,
+    config: DeadlockBindsConfig,
+    steam_roots: &[PathBuf],
+    process_names: I,
+) -> Result<DeadlockProfileDetail, ProfileError>
+where
+    I: IntoIterator<Item = S> + Clone,
+    S: AsRef<str>,
+{
+    set_deadlock_binds_config_with_checker(
+        data_dir,
+        root,
+        profile_id,
+        config,
+        steam_roots,
+        move || {
+            process_names
+                .clone()
+                .into_iter()
+                .map(|s| s.as_ref().to_string())
+                .collect()
+        },
+    )
+}
+
+fn set_deadlock_binds_config_with_checker<F>(
+    data_dir: &Path,
+    root: &Path,
+    profile_id: &str,
+    config: DeadlockBindsConfig,
+    steam_roots: &[PathBuf],
+    mut current_processes: F,
+) -> Result<DeadlockProfileDetail, ProfileError>
+where
+    F: FnMut() -> Vec<String>,
+{
+    let root = normalize_root(root)?;
+    refuse_if_game_running_among(GameId::Deadlock, current_processes())?;
+    let normalized = validate_and_normalize_binds_config(&config)?;
+
+    let previous_manifest = load_manifest(data_dir, profile_id)?;
+    let mut manifest = previous_manifest.clone();
+    manifest.binds = normalized;
 
     let index = load_index(data_dir)?;
     if index.active_profile_id.as_deref() == Some(profile_id) {
@@ -6444,6 +6546,119 @@ mod tests {
         assert_eq!(
             fs::read_to_string(remote_dir.join("user_convars.vcfg")).unwrap(),
             orig_remote_uc
+        );
+        assert_eq!(
+            fs::read_to_string(local_cfg.join("machine_convars.vcfg")).unwrap(),
+            orig_machine
+        );
+
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn binds_config_projects_to_keybinds_user_keys_and_machine_convars_and_reverts() {
+        let dir = crate::test_temp_dir();
+        let root = setup_deadlock_fixture(&dir, "PGI-1", false);
+        let data_dir = dir.join("data");
+
+        let steam_root = dir.join("Steam");
+        let app_dir = steam_root.join("userdata").join("12345").join(DEADLOCK_APP);
+        let vdf_dir = steam_root.join("userdata").join("12345").join("config");
+        let local_cfg = app_dir.join("local").join("cfg");
+        let remote_dir = app_dir.join("remote");
+        let remote_cfg = remote_dir.join("cfg");
+        fs::create_dir_all(&vdf_dir).unwrap();
+        fs::create_dir_all(&local_cfg).unwrap();
+        fs::create_dir_all(&remote_cfg).unwrap();
+        fs::write(
+            vdf_dir.join("localconfig.vdf"),
+            "\"UserLocalConfigStore\" { \"Software\" { \"Valve\" { \"Steam\" { \"apps\" { \"1422450\" { \"LaunchOptions\" \"\" } } } } } }\n",
+        )
+        .unwrap();
+
+        let orig_kb = "\"KeyBindings\"\n{\n\t\"Name\"\t\t\"DEFAULT\"\n\t\"Version\"\t\t\"1\"\n\t\"Keys\"\n\t{\n\t\t\"Ability1\"\n\t\t{\n\t\t\t\"Key\"\t\t\"1\"\n\t\t\t\"Key2\"\t\t\"NONE\"\n\t\t}\n\t\t\"AbilityQuickCastMode1\"\n\t\t{\n\t\t\t\"Key\"\t\t\"0\"\n\t\t}\n\t}\n}\n";
+        let orig_local_uk = "\"config\"\r\n{\r\n\t\"bindings\"\r\n\t{\r\n\t\t\"F7\"\t\t\"toggleconsole\"\r\n\t}\r\n}\r\n";
+        let orig_remote_uk =
+            "\"config\"\n{\n\t\"bindings\"\n\t{\n\t\t\"F7\"\t\t\"toggleconsole\"\n\t}\n}\n";
+        let orig_machine = "\"config\"\n{\n\t\"convars\"\n\t{\n\t\t\"cl_citadel_quickcast_ability1\"\t\t\"0\"\n\t}\n}\n";
+        fs::write(remote_cfg.join("citadelkeys_personal.lst"), orig_kb).unwrap();
+        fs::write(local_cfg.join("user_keys_0_slot0.vcfg"), orig_local_uk).unwrap();
+        fs::write(remote_dir.join("user_keys.vcfg"), orig_remote_uk).unwrap();
+        fs::write(local_cfg.join("machine_convars.vcfg"), orig_machine).unwrap();
+
+        let lib = create_deadlock_profile_in(&data_dir, &root, "Main", true, Vec::<String>::new())
+            .unwrap();
+        let id = lib.active_profile_id.unwrap();
+
+        let mut actions = BTreeMap::new();
+        actions.insert(
+            "Ability1".to_string(),
+            super::super::binds::DeadlockActionBind {
+                key: "Q".to_string(),
+                modifier: None,
+                key2: Some("MOUSE5".to_string()),
+                modifier2: None,
+            },
+        );
+        let mut console_binds = BTreeMap::new();
+        console_binds.insert("F8".to_string(), "disconnect".to_string());
+
+        let detail = set_deadlock_binds_config_in(
+            &data_dir,
+            &root,
+            &id,
+            DeadlockBindsConfig {
+                actions,
+                ability_quick_cast_1: Some(3),
+                console_binds,
+                ..Default::default()
+            },
+            std::slice::from_ref(&steam_root),
+            Vec::<String>::new(),
+        )
+        .unwrap();
+        assert_eq!(detail.binds_status.managed_count, 3);
+        assert!(detail.binds_status.keybinds_file_found);
+        assert!(detail.binds_status.user_keys_found);
+        assert!(detail.binds_status.remote_user_keys_found);
+        assert!(detail.binds_status.has_baseline_backup);
+
+        let kb_after = fs::read_to_string(remote_cfg.join("citadelkeys_personal.lst")).unwrap();
+        assert!(kb_after.contains("\"Key\"\t\t\"Q\""));
+        assert!(kb_after.contains("\"Key2\"\t\t\"MOUSE5\""));
+        assert!(kb_after.contains("\"Key\"\t\t\"3\""));
+        assert!(fs::read_to_string(local_cfg.join("user_keys_0_slot0.vcfg"))
+            .unwrap()
+            .contains("\"F8\"\t\t\"disconnect\""));
+        assert!(fs::read_to_string(remote_dir.join("user_keys.vcfg"))
+            .unwrap()
+            .contains("\"F8\"\t\t\"disconnect\""));
+        assert!(fs::read_to_string(local_cfg.join("machine_convars.vcfg"))
+            .unwrap()
+            .contains("\"cl_citadel_quickcast_ability1\"\t\t\"3\""));
+
+        // Revert to Stock restores all files byte-exact.
+        let reverted = set_deadlock_binds_config_in(
+            &data_dir,
+            &root,
+            &id,
+            DeadlockBindsConfig::default(),
+            std::slice::from_ref(&steam_root),
+            Vec::<String>::new(),
+        )
+        .unwrap();
+        assert_eq!(reverted.binds_status.managed_count, 0);
+        assert_eq!(
+            fs::read_to_string(remote_cfg.join("citadelkeys_personal.lst")).unwrap(),
+            orig_kb
+        );
+        assert_eq!(
+            fs::read_to_string(local_cfg.join("user_keys_0_slot0.vcfg")).unwrap(),
+            orig_local_uk
+        );
+        assert_eq!(
+            fs::read_to_string(remote_dir.join("user_keys.vcfg")).unwrap(),
+            orig_remote_uk
         );
         assert_eq!(
             fs::read_to_string(local_cfg.join("machine_convars.vcfg")).unwrap(),

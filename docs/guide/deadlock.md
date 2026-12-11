@@ -16,6 +16,15 @@ The **Performance** pane configures Deadlock presets, locally built performance 
 - **Engine & pacing:** Tune CPU ConVars (`cloth_update`, unchanged entity callbacks, Panorama HUD layer caching, `0s`–`5s` ragdoll duration, health bar ticks including **Off**) and `machine_convars.vcfg` frame-rate / latency / network settings.
 - **Import & cleanup:** Remove ignored dead `setting.*` lines from `video.txt` and safely import community `gameinfo.gi`, `video.txt`, `.cfg`, or `.zip` pack archives (such as CompLock packs, installing selected `.vpk` addons as normal profile mods while reviewing safe config overrides). execs edits existing files in place, preserves GPU/display keys and matchmaking-checked `gameinfo.gi` sections, and keeps `.orig` backups so later in-game menu changes survive.
 
+## Binds
+
+The **Binds** pane stores per-profile Deadlock keybinds, casting modes, and custom console binds while Deadlock is closed. Actions you have not overridden show the live key currently saved in Deadlock and stay untouched until you rebind them.
+
+- **Quick cast & alternate cast:** Set per-slot casting modes (**Default**, **Quick**, **Instant**, **Confirm**) for **Ability 1–4** and **Active items**, plus your **Alternate cast mode** (**Alt-cast button**, **Double tap**, **Press & hold**). execs flags when **Press & hold** conflicts with **Quick** cast (cast on release).
+- **In-game keybinds:** Filter by category (**Movement**, **Combat**, **Abilities**, **Items & shop**, **Comms & pings**, **Spectator & UI**) or search by name. Click any primary key cap — or **+ Alt** for a secondary bind — to record keyboard keys, modifier chords (`Alt + 1`, `Shift + Enter`), mouse buttons (`Mouse 1`–`Mouse 5`), or scroll wheel (`Esc` cancels). Same-context conflicts ask whether to replace or keep the current key.
+- **Custom console binds:** Bind any single-line Source 2 console command (`disconnect`, `toggleconsole`, `say_team …`) to a key, validated with Deadlock `.cfg` lint checks.
+- **Safe patching and revert:** In-game binds and casting modes patch Steam Cloud's `remote/cfg/citadelkeys_personal.lst` (with quick-cast modes mirrored to `machine_convars.vcfg`), and custom console binds patch `local/cfg/user_keys_0_slot0.vcfg` and `remote/user_keys.vcfg` identically. Each managed bind shows an orange change dot and reset button; **Reset all** restores your `.orig` backups cleanly while keeping later in-game rebinds.
+
 ## Gameplay
 
 The **Gameplay** pane stores per-profile overrides for Deadlock's mouse, camera, control, combat, shop, and telemetry settings while Deadlock is closed. Settings you have not overridden show the live value currently saved in Deadlock and stay untouched until you change them.

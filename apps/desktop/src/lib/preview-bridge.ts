@@ -12,6 +12,7 @@ import {
   type AbsorbDelta,
   BridgeError,
   type ComfigState,
+  type DeadlockBindsConfig,
   type DeadlockCfgFile,
   type DeadlockConfigImportReview,
   type DeadlockCrosshairConfig,
@@ -56,6 +57,11 @@ import {
 } from "./bridge";
 import { PREVIEW_COMFIG_STATE } from "./comfig-ui";
 import { previewCrosshairRecord } from "./crosshair-ui";
+import {
+  cloneDeadlockBindsConfig,
+  countManagedDeadlockBinds,
+  emptyDeadlockBindsConfig,
+} from "./deadlock-binds-ui";
 import {
   cloneDeadlockCrosshairConfig,
   stockDeadlockCrosshairConfig,
@@ -505,6 +511,7 @@ export function createPreviewApi(state: PreviewState): Api {
     hpBars: DeadlockHpBarConfig;
     crosshair: DeadlockCrosshairConfig;
     gameplay: DeadlockGameplayConfig;
+    binds: DeadlockBindsConfig;
     deadVideoKeys: string[];
   }[] = [
     {
@@ -646,6 +653,18 @@ export function createPreviewApi(state: PreviewState): Api {
         damageTextMode: 1,
         telemetryFpsShow: 2,
       },
+      binds: {
+        actions: {
+          AbilityMelee: { key: "MOUSE4" },
+          Ability1: { key: "1", key2: "MOUSE5" },
+        },
+        abilityQuickCast1: 3,
+        abilityQuickCast2: 3,
+        abilityQuickCast3: 3,
+        abilityQuickCast4: 3,
+        altCastMode: 2,
+        consoleBinds: { F8: "disconnect" },
+      },
       deadVideoKeys: [
         "setting.mem_level",
         "setting.r_citadel_motion_blur",
@@ -682,6 +701,7 @@ export function createPreviewApi(state: PreviewState): Api {
       hpBars: stockHpBarConfig(),
       crosshair: stockDeadlockCrosshairConfig(),
       gameplay: emptyDeadlockGameplayConfig(),
+      binds: emptyDeadlockBindsConfig(),
       deadVideoKeys: [],
     },
   ];
@@ -838,6 +858,44 @@ export function createPreviewApi(state: PreviewState): Api {
           telemetryPingShow: 1,
           telemetryNetShow: 1,
           muteUnfocused: true,
+        },
+      },
+      binds: cloneDeadlockBindsConfig(profile.binds),
+      bindsStatus: {
+        keybindsFileFound: true,
+        userKeysFound: true,
+        remoteUserKeysFound: true,
+        hasBaselineBackup: countManagedDeadlockBinds(profile.binds) > 0,
+        managedCount: countManagedDeadlockBinds(profile.binds),
+        live: {
+          actions: {
+            AbilityMelee: { key: "MOUSE4" },
+            Ability1: { key: "1" },
+            Ability2: { key: "2" },
+            Ability3: { key: "3" },
+            Ability4: { key: "4" },
+            AbilityUpgrade1: { key: "1", modifier: "ALT" },
+            AbilityUpgrade2: { key: "2", modifier: "ALT" },
+            AbilityUpgrade3: { key: "3", modifier: "ALT" },
+            AbilityUpgrade4: { key: "4", modifier: "ALT" },
+            Item1: { key: "Z" },
+            Item2: { key: "X" },
+            Item3: { key: "ALT" },
+            Item4: { key: "V" },
+            Mantle: { key: "SPACE" },
+            Roll: { key: "SHIFT" },
+            Crouch: { key: "C" },
+            OpenHeroSheet: { key: "B" },
+            PurchaseQuickbuy: { key: "G" },
+            PushToTalk: { key: "T" },
+          },
+          abilityQuickCast1: 3,
+          abilityQuickCast2: 3,
+          abilityQuickCast3: 3,
+          abilityQuickCast4: 3,
+          itemQuickCast: 0,
+          altCastMode: 2,
+          consoleBinds: { F7: "toggleconsole" },
         },
       },
     };
@@ -1198,6 +1256,7 @@ export function createPreviewApi(state: PreviewState): Api {
           gameplay: active
             ? cloneDeadlockGameplayConfig(active.gameplay)
             : emptyDeadlockGameplayConfig(),
+          binds: active ? cloneDeadlockBindsConfig(active.binds) : emptyDeadlockBindsConfig(),
           deadVideoKeys: active ? [...active.deadVideoKeys] : [],
         },
       ];
@@ -1229,6 +1288,7 @@ export function createPreviewApi(state: PreviewState): Api {
           hpBars: stockHpBarConfig(),
           crosshair: stockDeadlockCrosshairConfig(),
           gameplay: emptyDeadlockGameplayConfig(),
+          binds: emptyDeadlockBindsConfig(),
           deadVideoKeys: [],
         },
       ];
@@ -1818,6 +1878,13 @@ export function createPreviewApi(state: PreviewState): Api {
       refuseIfDeadlockRunningInPreview();
       const { profile } = requireActiveDeadlockProfile();
       profile.gameplay = cloneDeadlockGameplayConfig(config);
+      profile.updatedAt = Date.now();
+      return recomputeDeadlockProfile(profile, deadlockConfirmed?.clientVersion);
+    },
+    async setDeadlockBindsConfig(config: DeadlockBindsConfig) {
+      refuseIfDeadlockRunningInPreview();
+      const { profile } = requireActiveDeadlockProfile();
+      profile.binds = cloneDeadlockBindsConfig(config);
       profile.updatedAt = Date.now();
       return recomputeDeadlockProfile(profile, deadlockConfirmed?.clientVersion);
     },
