@@ -1,0 +1,173 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { DeadlockBindsConfig, DeadlockProfileDetail } from "../../lib/bridge";
+import { emptyDeadlockBindsConfig } from "../../lib/deadlock-binds-ui";
+import { createPreviewApi } from "../../lib/preview-bridge";
+import { DeadlockBindsPane } from "./DeadlockBindsPane";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let box: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  box = document.createElement("div");
+  document.body.appendChild(box);
+  root = createRoot(box);
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  box.remove();
+});
+
+async function makeDetail(
+  binds: DeadlockBindsConfig = emptyDeadlockBindsConfig(),
+): Promise<DeadlockProfileDetail> {
+  const api = createPreviewApi("deadlock-binds");
+  const base = await api.getDeadlockProfileDetail();
+  if (!base) throw new Error("expected preview Deadlock profile detail");
+  return {
+    ...base,
+    binds,
+    bindsStatus: {
+      ...base.bindsStatus,
+      managedCount: Object.keys(binds.actions).length + Object.keys(binds.consoleBinds).length,
+      hasBaselineBackup:
+        Object.keys(binds.actions).length + Object.keys(binds.consoleBinds).length > 0,
+    },
+  };
+}
+
+function setInputValue(input: HTMLInputElement, value: string) {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+  setter?.call(input, value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+describe("DeadlockBindsPane", () => {
+  it("records a primary keybind with modifier chord and saves overrides", async () => {
+    const detail = await makeDetail();
+    const onSave = vi.fn<(config: DeadlockBindsConfig) => Promise<void>>(async () => {});
+    const onDirty = vi.fn();
+
+    await act(async () =>
+      root.render(
+        <DeadlockBindsPane
+          detail={detail}
+          active
+          running={false}
+          busy={false}
+          onSaveBinds={onSave}
+          onDirtyChange={onDirty}
+        />,
+      ),
+    );
+
+    await act(async () => {
+      box
+        .querySelector<HTMLButtonElement>('[data-testid="deadlock-bind-primary-DownDash"]')
+        ?.click();
+    });
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "k", code: "KeyK", shiftKey: true, bubbles: true }),
+      );
+    });
+
+    expect(onDirty).toHaveBeenLastCalledWith(true);
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-binds-apply"]')?.click();
+    });
+
+    expect(onSave).toHaveBeenCalledWith({
+      actions: {
+        DownDash: { key: "K", modifier: "SHIFT" },
+      },
+      consoleBinds: {},
+    });
+  });
+
+  it("shows a conflict confirmation when binding an already-used key and lets user confirm", async () => {
+    const detail = await makeDetail();
+    const onSave = vi.fn<(config: DeadlockBindsConfig) => Promise<void>>(async () => {});
+
+    await act(async () =>
+      root.render(
+        <DeadlockBindsPane
+          detail={detail}
+          active
+          running={false}
+          busy={false}
+          onSaveBinds={onSave}
+        />,
+      ),
+    );
+
+    // Record 'R' on Ability1 (conflicts with Reload).
+    await act(async () => {
+      box
+        .querySelector<HTMLButtonElement>('[data-testid="deadlock-bind-primary-Ability1"]')
+        ?.click();
+    });
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "r", code: "KeyR", bubbles: true }));
+    });
+
+    expect(box.querySelector('[data-testid="deadlock-bind-conflict-Ability1"]')).not.toBeNull();
+    await act(async () => {
+      box
+        .querySelector<HTMLButtonElement>('[data-testid="deadlock-bind-conflict-use-Ability1"]')
+        ?.click();
+    });
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-binds-apply"]')?.click();
+    });
+
+    expect(onSave).toHaveBeenCalledWith({
+      actions: { Ability1: { key: "R" } },
+      consoleBinds: {},
+    });
+  });
+
+  it("records a custom console bind and supports Reset all", async () => {
+    const detail = await makeDetail();
+    const onSave = vi.fn<(config: DeadlockBindsConfig) => Promise<void>>(async () => {});
+
+    await act(async () =>
+      root.render(
+        <DeadlockBindsPane
+          detail={detail}
+          active
+          running={false}
+          busy={false}
+          onSaveBinds={onSave}
+        />,
+      ),
+    );
+
+    const cmdInput = box.querySelector<HTMLInputElement>(
+      '[data-testid="deadlock-bind-custom-command"]',
+    );
+    if (!cmdInput) throw new Error("missing custom command input");
+    await act(async () => {
+      setInputValue(cmdInput, "disconnect");
+    });
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-bind-custom-record"]')?.click();
+    });
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "F8", code: "F8", bubbles: true }));
+    });
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-binds-apply"]')?.click();
+    });
+
+    expect(onSave).toHaveBeenCalledWith({
+      actions: {},
+      consoleBinds: { F8: "disconnect" },
+    });
+  });
+});

@@ -1,6 +1,7 @@
 //! Deadlock profile library, `gameinfo.gi` handling, addon VPK metadata,
 //! launch options, and user `.cfg` projection.
 
+pub mod binds;
 pub mod crosshair;
 pub mod gameinfo;
 pub mod gameplay;
@@ -20,6 +21,11 @@ use crate::game::GameId;
 use crate::profile::ProfileError;
 use crate::settings::{execs_data_dir, try_execs_data_dir};
 
+pub use binds::{
+    apply_deadlock_keybinds_file, apply_deadlock_user_keys, inspect_binds_status,
+    resolve_binds_archive_convars, validate_and_normalize_binds_config, DeadlockActionBind,
+    DeadlockBindsConfig, DeadlockBindsStatus,
+};
 pub use crosshair::{
     apply_crosshair_hero_settings, apply_hero_settings_entries, inspect_crosshair_status,
     read_hero_settings_base_values, resolve_crosshair_archive_convars,
@@ -78,9 +84,9 @@ pub use profiles::{
     rename_deadlock_profile, rename_deadlock_profile_in, render_deadlock_hitsound_preview_wav,
     render_deadlock_hitsound_preview_wav_in, reorder_deadlock_mods, reorder_deadlock_mods_in,
     reset_deadlock_profile_gameinfo_to_stock, reset_deadlock_profile_gameinfo_to_stock_in,
-    save_deadlock_cfg_file, save_deadlock_cfg_file_in, set_deadlock_crosshair_config,
-    set_deadlock_crosshair_config_in, set_deadlock_gameplay_config,
-    set_deadlock_gameplay_config_in, set_deadlock_hitsounds_config,
+    save_deadlock_cfg_file, save_deadlock_cfg_file_in, set_deadlock_binds_config,
+    set_deadlock_binds_config_in, set_deadlock_crosshair_config, set_deadlock_crosshair_config_in,
+    set_deadlock_gameplay_config, set_deadlock_gameplay_config_in, set_deadlock_hitsounds_config,
     set_deadlock_hitsounds_config_in, set_deadlock_hpbars_config, set_deadlock_hpbars_config_in,
     set_deadlock_launch_options, set_deadlock_launch_options_in, set_deadlock_mod_enabled,
     set_deadlock_mod_enabled_in, set_deadlock_perf_config, set_deadlock_perf_config_in,

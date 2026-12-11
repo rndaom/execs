@@ -2345,6 +2345,33 @@ export type DeadlockGameplayStatus = {
   live: DeadlockGameplayConfig;
 };
 
+export type DeadlockActionBind = {
+  key: string;
+  modifier?: string;
+  key2?: string;
+  modifier2?: string;
+};
+
+export type DeadlockBindsConfig = {
+  actions: Record<string, DeadlockActionBind>;
+  abilityQuickCast1?: number;
+  abilityQuickCast2?: number;
+  abilityQuickCast3?: number;
+  abilityQuickCast4?: number;
+  itemQuickCast?: number;
+  altCastMode?: number;
+  consoleBinds: Record<string, string>;
+};
+
+export type DeadlockBindsStatus = {
+  keybindsFileFound: boolean;
+  userKeysFound: boolean;
+  remoteUserKeysFound: boolean;
+  hasBaselineBackup: boolean;
+  managedCount: number;
+  live: DeadlockBindsConfig;
+};
+
 export type DeadlockProfileDetail = {
   id: string;
   name: string;
@@ -2364,6 +2391,8 @@ export type DeadlockProfileDetail = {
   crosshairStatus: DeadlockCrosshairStatus;
   gameplay: DeadlockGameplayConfig;
   gameplayStatus: DeadlockGameplayStatus;
+  binds: DeadlockBindsConfig;
+  bindsStatus: DeadlockBindsStatus;
 };
 
 export type DeadlockVideoCleanupResult = {
@@ -2597,6 +2626,12 @@ export async function setDeadlockGameplayConfig(
   config: DeadlockGameplayConfig,
 ): Promise<DeadlockProfileDetail> {
   return call<DeadlockProfileDetail>("set_deadlock_gameplay_config", { config });
+}
+
+export async function setDeadlockBindsConfig(
+  config: DeadlockBindsConfig,
+): Promise<DeadlockProfileDetail> {
+  return call<DeadlockProfileDetail>("set_deadlock_binds_config", { config });
 }
 
 // ---------------------------------------------------------------------------
