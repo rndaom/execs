@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { EditorView } from "@codemirror/view";
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -1076,5 +1077,158 @@ describe("DeadlockWorkspace", () => {
       box.querySelector('[data-testid="deadlock-mod-layout-issues-dl-mod-1"]')?.textContent,
     ).toContain("mod_christmas_broker");
     expect(box.querySelector("#deadlock-mods-task-installed")?.textContent).toContain("Outdated");
+  });
+
+  it("reopens Mods -> Installed mods on every Show in Mods click even after visiting Browse or Mod setup", async () => {
+    const api = createPreviewApi("deadlock-sounds");
+    const baseGetDetail = api.getDeadlockProfileDetail.bind(api);
+    vi.spyOn(api, "getDeadlockProfileDetail").mockImplementation(async () => {
+      const detail = await baseGetDetail();
+      if (!detail) return null;
+      return {
+        ...detail,
+        mods: [
+          ...detail.mods,
+          {
+            ...detail.mods[0],
+            id: "execs-deadlock-hitsounds",
+            name: "execs Custom Sounds",
+            slot: 2,
+            pakName: "pak02_dir.vpk",
+          },
+        ],
+      };
+    });
+
+    await act(async () =>
+      root.render(
+        <DeadlockWorkspace
+          api={api}
+          install={SAMPLE_INSTALL}
+          running={false}
+          busy={false}
+          error={null}
+          onDismissError={() => {}}
+          gameSwitcher={<div />}
+          appSettingsOpen={false}
+          initialTab="sounds"
+          initialModsTask="browse"
+          onLaunch={() => {}}
+          onChangeInstall={() => {}}
+          onOpenAppSettings={() => {}}
+          onCloseAppSettings={() => {}}
+        />,
+      ),
+    );
+    await flushUi();
+
+    const showInMods = () =>
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-sounds-open-mods"]');
+    const modsTab = (task: "browse" | "installed" | "setup") =>
+      box.querySelector<HTMLButtonElement>(`#deadlock-mods-task-${task}`);
+
+    // First click opens Mods -> Installed mods.
+    expect(showInMods()).not.toBeNull();
+    await act(async () => showInMods()?.click());
+    await flushUi();
+    expect(modsTab("installed")?.getAttribute("aria-selected")).toBe("true");
+
+    // Switching to Browse, returning to Sounds, and clicking Show in Mods again must reopen Installed mods.
+    await act(async () => modsTab("browse")?.click());
+    await flushUi();
+    expect(modsTab("browse")?.getAttribute("aria-selected")).toBe("true");
+
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-tab-sounds"]')?.click();
+    });
+    await flushUi();
+    await act(async () => showInMods()?.click());
+    await flushUi();
+    expect(modsTab("installed")?.getAttribute("aria-selected")).toBe("true");
+
+    // Same after visiting Mod setup.
+    await act(async () => modsTab("setup")?.click());
+    await flushUi();
+    expect(modsTab("setup")?.getAttribute("aria-selected")).toBe("true");
+
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-tab-sounds"]')?.click();
+    });
+    await flushUi();
+    await act(async () => showInMods()?.click());
+    await flushUi();
+    expect(modsTab("installed")?.getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("clears an unsaved cfg draft on delete so recreating the same filename opens fresh and clean", async () => {
+    const api = createPreviewApi("deadlock-files");
+    await act(async () =>
+      root.render(
+        <DeadlockWorkspace
+          api={api}
+          install={SAMPLE_INSTALL}
+          running={false}
+          busy={false}
+          error={null}
+          onDismissError={() => {}}
+          gameSwitcher={<div />}
+          appSettingsOpen={false}
+          initialTab="files"
+          onLaunch={() => {}}
+          onChangeInstall={() => {}}
+          onOpenAppSettings={() => {}}
+          onCloseAppSettings={() => {}}
+        />,
+      ),
+    );
+    await flushUi();
+
+    const editorEl = box.querySelector<HTMLElement>(".cm-editor");
+    if (!editorEl) throw new Error("expected CodeMirror editor");
+    const view = EditorView.findFromDOM(editorEl);
+    if (!view) throw new Error("expected EditorView instance");
+
+    // Edit autoexec.cfg without saving so it has an unsaved draft.
+    await act(async () => {
+      view.dispatch({
+        changes: { from: 0, to: view.state.doc.length, insert: "// stale unsaved draft\n" },
+      });
+    });
+    await flushUi();
+    expect(
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-file-save"]')?.disabled,
+    ).toBe(false);
+
+    // Delete autoexec.cfg through the confirmation modal.
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-file-delete"]')?.click();
+    });
+    await flushUi();
+    const confirmDelete = document.querySelector<HTMLButtonElement>(
+      '[data-testid="deadlock-file-confirm-delete"]',
+    );
+    if (!confirmDelete) throw new Error("expected delete confirmation button");
+    await act(async () => confirmDelete.click());
+    await flushUi();
+    expect(box.querySelector('[data-testid="deadlock-file-autoexec.cfg"]')).toBeNull();
+
+    // Recreate autoexec.cfg and confirm the old draft does not resurface.
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-files-new"]')?.click();
+    });
+    await flushUi();
+    const form = box.querySelector<HTMLFormElement>('[data-testid="deadlock-files-new-form"]');
+    if (!form) throw new Error("expected New cfg form");
+    await act(async () => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await flushUi();
+
+    const recreatedEl = box.querySelector<HTMLElement>(".cm-editor");
+    const recreatedView = recreatedEl ? EditorView.findFromDOM(recreatedEl) : null;
+    expect(recreatedView?.state.doc.toString()).toBe("// autoexec.cfg\n");
+    expect(
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-file-save"]')?.disabled,
+    ).toBe(true);
   });
 });

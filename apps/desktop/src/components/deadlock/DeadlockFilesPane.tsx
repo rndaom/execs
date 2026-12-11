@@ -1,5 +1,5 @@
 import { FileCode, FilePlus, MagnifyingGlass, WarningCircle, X } from "@phosphor-icons/react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { DeadlockCfgFile, DeadlockProfileDetail } from "../../lib/bridge";
 import {
   DEADLOCK_COMPLETION_CATALOG,
@@ -44,6 +44,24 @@ export function DeadlockFilesPane({
     { id: number; line?: number; from?: number; to?: number } | undefined
   >(undefined);
   const profileId = detail.id;
+  const profileIdRef = useRef(profileId);
+  profileIdRef.current = profileId;
+
+  function dropDraftPath(path: string) {
+    const lower = path.toLowerCase();
+    setDrafts((curr) => {
+      let changed = false;
+      const next: Record<string, string> = {};
+      for (const [key, value] of Object.entries(curr)) {
+        if (key.toLowerCase() === lower) {
+          changed = true;
+        } else {
+          next[key] = value;
+        }
+      }
+      return changed ? next : curr;
+    });
+  }
 
   useEffect(() => {
     void profileId;
@@ -156,12 +174,26 @@ export function DeadlockFilesPane({
 
   async function handleCreateNew() {
     if (locked || newPathProblem) return;
+    const activeProfile = profileId;
     const nextPath = normalizeNewDeadlockCfgName(newPathInput);
     const saved = await onSaveFile(nextPath, `// ${nextPath}\n`);
-    if (saved) {
+    if (saved && profileIdRef.current === activeProfile) {
+      dropDraftPath(nextPath);
       setPanel(null);
       setNewPathInput("custom.cfg");
       setSelectedPath(nextPath);
+    }
+  }
+
+  async function handleConfirmDelete() {
+    if (!confirmDeletePath || locked) return;
+    const activeProfile = profileId;
+    const target = confirmDeletePath;
+    setConfirmDeletePath(null);
+    const deleted = await onDeleteFile(target);
+    if (deleted && profileIdRef.current === activeProfile) {
+      dropDraftPath(target);
+      setSelectedPath((curr) => (curr?.toLowerCase() === target.toLowerCase() ? null : curr));
     }
   }
 
@@ -538,12 +570,7 @@ export function DeadlockFilesPane({
             data-testid="deadlock-file-confirm-delete"
             className="btn btn-danger"
             disabled={locked || !confirmDeletePath}
-            onClick={() => {
-              if (!confirmDeletePath) return;
-              const target = confirmDeletePath;
-              setConfirmDeletePath(null);
-              void onDeleteFile(target);
-            }}
+            onClick={() => void handleConfirmDelete()}
           >
             Delete file
           </button>
