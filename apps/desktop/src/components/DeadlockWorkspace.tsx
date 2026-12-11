@@ -31,6 +31,7 @@ import {
 import {
   DEADLOCK_TAB_GROUPS,
   DEADLOCK_TAB_LABELS,
+  type DeadlockHudTask,
   type DeadlockModsTask,
   type DeadlockTab,
   deadlockLaunchSyncWarning,
@@ -202,6 +203,7 @@ export function DeadlockWorkspace({
   appSettingsContent,
   appVersion = "",
   initialTab = "performance",
+  initialHudTask = "hpbars",
   initialModsTask = "browse",
   settingsDraftStore,
   requestExit,
@@ -222,6 +224,7 @@ export function DeadlockWorkspace({
   appSettingsContent?: ReactNode;
   appVersion?: string;
   initialTab?: DeadlockTab;
+  initialHudTask?: DeadlockHudTask;
   initialModsTask?: DeadlockModsTask;
   settingsDraftStore?: SettingsDraftStore;
   requestExit?: (next: () => void | Promise<void>) => void;
@@ -1077,11 +1080,15 @@ export function DeadlockWorkspace({
             <div hidden={tab !== "hud"}>
               <DeadlockHpBarsPane
                 key={paneResetGen.hud}
+                api={api}
                 detail={detail}
                 active={!appSettingsOpen && tab === "hud"}
                 running={running}
                 busy={combinedBusy}
+                initialTask={initialHudTask}
                 onSaveHpBars={handleSaveHpBars}
+                onInstallGameBanana={handleInstallGameBanana}
+                onInstallGameBananaMany={handleInstallGameBananaMany}
                 onReorderMods={handleReorderMods}
                 onOpenInstalledMods={() => {
                   setModsTask("installed");

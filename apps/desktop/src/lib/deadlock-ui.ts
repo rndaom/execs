@@ -13,8 +13,11 @@ import type { LintBundleResult } from "./files-ui";
 
 export const DEADLOCK_TABS = ["performance", "hud", "sounds", "mods", "files", "launch"] as const;
 export type DeadlockTab = (typeof DEADLOCK_TABS)[number];
-export type DeadlockHudTask = "hpbars";
+export type DeadlockHudTask = "hpbars" | "mods";
 export type DeadlockModsTask = "browse" | "installed" | "setup";
+
+/** GameBanana's root HUD category for Deadlock (`https://gamebanana.com/mods/cats/31713`). */
+export const DEADLOCK_HUD_CATEGORY_ID = 31713;
 
 export const DEADLOCK_TAB_GROUPS: readonly (readonly DeadlockTab[])[] = [
   ["performance", "hud", "sounds", "mods", "files", "launch"],

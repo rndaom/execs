@@ -736,6 +736,80 @@ describe("GameBananaBrowser presentation", () => {
     expect(box.querySelector('[data-testid="mods-gb-section-mod"]')).toBeNull();
   });
 
+  it("scopes All and subcategory pills to rootCategory when set", async () => {
+    const search = vi.fn(async () => ({
+      ...page(1),
+      records: [
+        {
+          ...records[0],
+          id: 900_001,
+          name: "HUD++",
+          category: "HUD",
+          categoryId: 31713,
+          subCategory: "Gameplay",
+          subCategoryId: 44748,
+          route: "mod" as const,
+          url: "https://gamebanana.com/mods/900001",
+        },
+      ],
+      total: { kind: "exact" as const, value: 1 },
+      complete: true,
+    }));
+    const categories = vi.fn(async () => [
+      { id: 44745, name: "Character HUD" },
+      { id: 44748, name: "Gameplay" },
+    ]);
+    const customApi = {
+      ...api(),
+      searchGameBananaMods: search,
+      gameBananaModCategories: categories,
+    } as unknown as Api;
+
+    await act(async () => {
+      root.render(
+        <GameBananaBrowser
+          api={customApi}
+          active
+          game="deadlock"
+          lockedSection="mod"
+          rootCategory={31713}
+          searchPlaceholder="Search HUD mods on GameBanana…"
+          installed={[]}
+          locked={false}
+          running={false}
+          onInstall={vi.fn(async () => true)}
+        />,
+      );
+    });
+    await act(async () => Promise.resolve());
+
+    expect(categories).toHaveBeenCalledWith(false, "mod", "deadlock", 31713);
+    expect(search).toHaveBeenLastCalledWith("", "new", 31713, 1, false, false, "mod", "deadlock");
+    expect(box.querySelector<HTMLInputElement>('[data-testid="mods-gb-search"]')?.placeholder).toBe(
+      "Search HUD mods on GameBanana…",
+    );
+
+    const charHudBtn = box.querySelector<HTMLButtonElement>(
+      '[data-testid="mods-gb-category-44745"]',
+    );
+    expect(charHudBtn).not.toBeNull();
+    await act(async () => charHudBtn?.click());
+    await act(async () => Promise.resolve());
+    expect(search).toHaveBeenLastCalledWith("", "new", 44745, 1, false, false, "mod", "deadlock");
+
+    // Returning to All restores the cached rootCategory scope (31713), never null.
+    const allBtn = box.querySelector<HTMLInputElement>('[data-testid="mods-gb-category-all"]');
+    await act(async () => allBtn?.click());
+    await act(async () => Promise.resolve());
+    expect(search).toHaveBeenCalledTimes(2);
+    expect(allBtn?.checked).toBe(true);
+
+    const refreshBtn = box.querySelector<HTMLButtonElement>('[data-testid="mods-gb-refresh"]');
+    await act(async () => refreshBtn?.click());
+    await act(async () => Promise.resolve());
+    expect(search).toHaveBeenLastCalledWith("", "new", 31713, 1, false, true, "mod", "deadlock");
+  });
+
   it("plays GameBanana sound previews inline on the card without opening a browser", async () => {
     const soundRecords: GameBananaMod[] = [
       {

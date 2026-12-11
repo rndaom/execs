@@ -65,6 +65,7 @@ import { previewSwitchStep } from "./lib/library-ui";
 import {
   type PreviewState,
   previewCreating,
+  previewDeadlockHudTask,
   previewDeadlockModsTask,
   previewDeadlockTab,
   previewGame,
@@ -1264,6 +1265,7 @@ export function App({
                       appSettingsContent={appSettingsOpen ? renderAppPreferences() : null}
                       appVersion={update.version}
                       initialTab={preview ? previewDeadlockTab(preview) : undefined}
+                      initialHudTask={preview ? previewDeadlockHudTask(preview) : undefined}
                       initialModsTask={preview ? previewDeadlockModsTask(preview) : undefined}
                       settingsDraftStore={settingsDraftStore}
                       requestExit={filesExit.request}

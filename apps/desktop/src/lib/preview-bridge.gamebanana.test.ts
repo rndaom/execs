@@ -39,4 +39,40 @@ describe("GameBanana preview bridge", () => {
     );
     expect(known).toEqual([...known].sort((a, b) => b - a));
   });
+
+  it("serves Deadlock HUD subcategories and matches both root HUD and subcategory ids", async () => {
+    const api = createPreviewApi("deadlock-hud-mods");
+    const subcats = await api.gameBananaModCategories(false, "mod", "deadlock", 31713);
+    expect(subcats.map((c) => c.name)).toEqual([
+      "Character HUD",
+      "Cursors",
+      "Gameplay",
+      "Items HUD",
+    ]);
+
+    const allHud = await api.searchGameBananaMods(
+      "",
+      "new",
+      31713,
+      1,
+      false,
+      false,
+      "mod",
+      "deadlock",
+    );
+    expect(allHud.records.length).toBeGreaterThanOrEqual(4);
+    expect(allHud.records.every((r) => r.categoryId === 31713)).toBe(true);
+
+    const charHud = await api.searchGameBananaMods(
+      "",
+      "new",
+      44745,
+      1,
+      false,
+      false,
+      "mod",
+      "deadlock",
+    );
+    expect(charHud.records.map((r) => r.name)).toEqual(["Minimal Hero Portraits"]);
+  });
 });

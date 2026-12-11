@@ -84,6 +84,7 @@ export function useGameBananaBrowser({
   game = "tf2",
   initialSection = "mod",
   lockedSection,
+  rootCategory,
   now = defaultClock,
 }: {
   api: Api;
@@ -91,6 +92,8 @@ export function useGameBananaBrowser({
   game?: GameId;
   initialSection?: GameBananaSection;
   lockedSection?: GameBananaSection;
+  /** Optional parent category id that scopes "All" results and loads its subcategories. */
+  rootCategory?: number;
   /** Injectable monotonic-enough wall clock for deterministic cache tests. */
   now?: () => number;
 }): GameBananaBrowserModel {
@@ -117,6 +120,7 @@ export function useGameBananaBrowser({
   sectionRef.current = section;
   const lockedSectionRef = useRef(lockedSection);
   lockedSectionRef.current = lockedSection;
+  const rootCategoryRef = useRef(rootCategory);
   const gameRef = useRef(game);
   gameRef.current = game;
   const mounted = useRef(true);
@@ -134,13 +138,30 @@ export function useGameBananaBrowser({
     };
   }, []);
 
+  const effectiveCategory = category ?? rootCategory ?? null;
+
   const request = useMemo(
-    () => identity({ section, query: term, sort, category, page: pageNumber, includeMature }, game),
-    [section, term, sort, category, pageNumber, includeMature, game],
+    () =>
+      identity(
+        {
+          section,
+          query: term,
+          sort,
+          category: effectiveCategory,
+          page: pageNumber,
+          includeMature,
+        },
+        game,
+      ),
+    [section, term, sort, effectiveCategory, pageNumber, includeMature, game],
   );
   const desiredRequest = useMemo(
-    () => identity({ section, query, sort, category, page: pageNumber, includeMature }, game),
-    [section, query, sort, category, pageNumber, includeMature, game],
+    () =>
+      identity(
+        { section, query, sort, category: effectiveCategory, page: pageNumber, includeMature },
+        game,
+      ),
+    [section, query, sort, effectiveCategory, pageNumber, includeMature, game],
   );
 
   const loadRequest = useCallback(
@@ -223,9 +244,23 @@ export function useGameBananaBrowser({
   }, [query, term]);
 
   const publishCategories = useCallback(
-    (ownerGame: GameId, ownerSection: GameBananaSection, next: GameBananaCategoriesResource) => {
-      categoriesBySection.current.set(`${ownerGame}:${ownerSection}`, next);
-      if (ownerGame !== gameRef.current || ownerSection !== sectionRef.current) return;
+    (
+      ownerGame: GameId,
+      ownerSection: GameBananaSection,
+      ownerRootCategory: number | undefined,
+      next: GameBananaCategoriesResource,
+    ) => {
+      categoriesBySection.current.set(
+        `${ownerGame}:${ownerSection}:${ownerRootCategory ?? "root"}`,
+        next,
+      );
+      if (
+        ownerGame !== gameRef.current ||
+        ownerSection !== sectionRef.current ||
+        ownerRootCategory !== rootCategoryRef.current
+      ) {
+        return;
+      }
       categoriesRef.current = next;
       setCategoriesValue(next);
     },
@@ -236,22 +271,25 @@ export function useGameBananaBrowser({
     async (refresh: boolean) => {
       const ownerGame = gameRef.current;
       const ownerSection = sectionRef.current;
+      const ownerRootCategory = rootCategoryRef.current;
       const token = ++categorySequence.current;
       categoryPending.current = token;
-      publishCategories(ownerGame, ownerSection, {
+      publishCategories(ownerGame, ownerSection, ownerRootCategory, {
         status: "loading",
         records: categoriesRef.current.records,
       });
       try {
         const records =
-          ownerGame === "tf2"
-            ? await api.gameBananaModCategories(refresh, ownerSection)
-            : await api.gameBananaModCategories(refresh, ownerSection, ownerGame);
+          ownerRootCategory !== undefined
+            ? await api.gameBananaModCategories(refresh, ownerSection, ownerGame, ownerRootCategory)
+            : ownerGame === "tf2"
+              ? await api.gameBananaModCategories(refresh, ownerSection)
+              : await api.gameBananaModCategories(refresh, ownerSection, ownerGame);
         if (!mounted.current || token !== categorySequence.current) return;
-        publishCategories(ownerGame, ownerSection, { status: "ready", records });
+        publishCategories(ownerGame, ownerSection, ownerRootCategory, { status: "ready", records });
       } catch (error) {
         if (!mounted.current || token !== categorySequence.current) return;
-        publishCategories(ownerGame, ownerSection, {
+        publishCategories(ownerGame, ownerSection, ownerRootCategory, {
           status: "error",
           records: categoriesRef.current.records,
           message: errorMessage(error),
@@ -263,45 +301,12 @@ export function useGameBananaBrowser({
     [api, publishCategories],
   );
 
-  // Intentionally depends on activation, game and section, not category status: a
-  // failure stays visible until Retry, while a hide/reopen starts one new
-  // attempt. Successful completion after hiding remains publishable because
-  // hiding is not unmounting.
-  useEffect(() => {
-    void section;
-    void game;
-    if (
-      active &&
-      (categoriesRef.current.status === "idle" ||
-        categoriesRef.current.status === "error" ||
-        (categoriesRef.current.status === "loading" && categoryPending.current === null))
-    ) {
-      void loadCategories(categoriesRef.current.status === "error");
-    }
-  }, [active, game, section, loadCategories]);
-
-  const setSection = useCallback((next: GameBananaSection) => {
-    if (lockedSectionRef.current) return;
-    if (next === sectionRef.current) return;
-    // Show what this section already has; the effect above loads the rest.
-    sectionRef.current = next;
-    const known = categoriesBySection.current.get(`${gameRef.current}:${next}`) ?? {
-      status: "idle",
-      records: [],
-    };
-    categoriesRef.current = known;
-    setCategoriesValue(known);
-    categorySequence.current += 1;
-    categoryPending.current = null;
-    setSectionValue(next);
-    setCategoryValue(null);
-    setPageNumber(1);
-  }, []);
-
   useEffect(() => {
     if (!lockedSection || lockedSection === sectionRef.current) return;
     sectionRef.current = lockedSection;
-    const known = categoriesBySection.current.get(`${gameRef.current}:${lockedSection}`) ?? {
+    const known = categoriesBySection.current.get(
+      `${gameRef.current}:${lockedSection}:${rootCategoryRef.current ?? "root"}`,
+    ) ?? {
       status: "idle",
       records: [],
     };
@@ -313,6 +318,61 @@ export function useGameBananaBrowser({
     setCategoryValue(null);
     setPageNumber(1);
   }, [lockedSection]);
+
+  useEffect(() => {
+    if (rootCategory === rootCategoryRef.current) return;
+    rootCategoryRef.current = rootCategory;
+    const known = categoriesBySection.current.get(
+      `${gameRef.current}:${sectionRef.current}:${rootCategory ?? "root"}`,
+    ) ?? {
+      status: "idle",
+      records: [],
+    };
+    categoriesRef.current = known;
+    setCategoriesValue(known);
+    categorySequence.current += 1;
+    categoryPending.current = null;
+    setCategoryValue(null);
+    setPageNumber(1);
+  }, [rootCategory]);
+
+  // Intentionally depends on activation, game, section and rootCategory, not
+  // category status: a failure stays visible until Retry, while a hide/reopen
+  // starts one new attempt. Successful completion after hiding remains
+  // publishable because hiding is not unmounting.
+  useEffect(() => {
+    void section;
+    void game;
+    void rootCategory;
+    if (
+      active &&
+      (categoriesRef.current.status === "idle" ||
+        categoriesRef.current.status === "error" ||
+        (categoriesRef.current.status === "loading" && categoryPending.current === null))
+    ) {
+      void loadCategories(categoriesRef.current.status === "error");
+    }
+  }, [active, game, section, rootCategory, loadCategories]);
+
+  const setSection = useCallback((next: GameBananaSection) => {
+    if (lockedSectionRef.current) return;
+    if (next === sectionRef.current) return;
+    // Show what this section already has; the effect above loads the rest.
+    sectionRef.current = next;
+    const known = categoriesBySection.current.get(
+      `${gameRef.current}:${next}:${rootCategoryRef.current ?? "root"}`,
+    ) ?? {
+      status: "idle",
+      records: [],
+    };
+    categoriesRef.current = known;
+    setCategoriesValue(known);
+    categorySequence.current += 1;
+    categoryPending.current = null;
+    setSectionValue(next);
+    setCategoryValue(null);
+    setPageNumber(1);
+  }, []);
   const setQuery = useCallback((next: string) => {
     setQueryValue(next);
     setPageNumber(1);
