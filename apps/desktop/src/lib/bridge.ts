@@ -2633,3 +2633,160 @@ export async function setDeadlockBindsConfig(
 ): Promise<DeadlockProfileDetail> {
   return call<DeadlockProfileDetail>("set_deadlock_binds_config", { config });
 }
+
+export type DeadlockExternalManagerKind = "deadlockModManager" | "grimoire";
+
+export type DetectedDeadlockManager = {
+  kind: DeadlockExternalManagerKind;
+  name: string;
+  rootPath: string;
+  summary: string;
+  profileCount: number;
+  modCount: number;
+};
+
+export type DeadlockImportSourceKind =
+  | "deadlockModManager"
+  | "grimoire"
+  | "modInterchange"
+  | "portableProfile"
+  | "communitySetup";
+
+export type DeadlockImportModStatus =
+  | "local"
+  | "gameBananaExact"
+  | "gameBananaUpgraded"
+  | "gameBananaPending"
+  | "missing"
+  | "unresolvable";
+
+export type DeadlockImportGameBananaRef = {
+  submissionId: number;
+  section: string;
+  fileId?: number | null;
+  resolvedFileId?: number | null;
+  resolvedFileName?: string | null;
+  vpkStem?: string | null;
+  pageUrl: string;
+};
+
+export type DeadlockImportModEntry = {
+  key: string;
+  name: string;
+  author?: string | null;
+  category?: string | null;
+  enabled: boolean;
+  order: number;
+  status: DeadlockImportModStatus;
+  fileName?: string | null;
+  bytes?: number | null;
+  note?: string | null;
+  gamebanana?: DeadlockImportGameBananaRef | null;
+};
+
+export type DeadlockImportProfileOption = {
+  key: string;
+  name: string;
+  active: boolean;
+  modKeys: string[];
+  modEnabled: Record<string, boolean>;
+  crosshair?: DeadlockCrosshairConfig | null;
+  autoexecCommands?: string[];
+};
+
+export type DeadlockImportCfgEntry = {
+  path: string;
+  text: string;
+  lineCount: number;
+};
+
+export type DeadlockSetupImportReview = {
+  stagingId: string;
+  sourceKind: DeadlockImportSourceKind;
+  sourceLabel: string;
+  suggestedProfileName: string;
+  profiles?: DeadlockImportProfileOption[];
+  selectedProfileKey?: string | null;
+  mods: DeadlockImportModEntry[];
+  crosshair?: DeadlockCrosshairConfig | null;
+  perfReview?: DeadlockConfigImportReview | null;
+  gameplay?: DeadlockGameplayConfig | null;
+  binds?: DeadlockBindsConfig | null;
+  cfgFiles?: DeadlockImportCfgEntry[];
+  warnings?: string[];
+};
+
+export type DeadlockSetupImportTarget =
+  | { kind: "createNew"; name: string; activate: boolean }
+  | { kind: "activeProfile" };
+
+export type DeadlockSetupImportSelection = {
+  stagingId: string;
+  target: DeadlockSetupImportTarget;
+  selectedModKeys: string[];
+  enabledModKeys: string[];
+  importCrosshair: boolean;
+  crosshairOverride?: DeadlockCrosshairConfig | null;
+  importPerf: boolean;
+  importGameplay: boolean;
+  importBinds: boolean;
+  selectedCfgPaths: string[];
+  autoexecCommandsOverride?: string[] | null;
+};
+
+export type DeadlockSetupImportResult = {
+  library: DeadlockLibrary;
+  detail: DeadlockProfileDetail;
+  importedMods: number;
+  downloadedMods: number;
+  skippedMods?: string[];
+  appliedSections?: string[];
+};
+
+export type DeadlockSetupImportProgress = {
+  current: number;
+  total: number;
+  modName: string;
+  stage: "downloading" | "extracting";
+};
+
+const DEADLOCK_SETUP_IMPORT_PROGRESS_EVENT = "deadlock-setup-import-progress";
+
+export async function detectDeadlockExternalManagers(): Promise<DetectedDeadlockManager[]> {
+  return call<DetectedDeadlockManager[]>("detect_deadlock_external_managers");
+}
+
+export async function inspectDeadlockManagerImport(
+  kind: DeadlockExternalManagerKind,
+  path: string,
+): Promise<DeadlockSetupImportReview> {
+  return call<DeadlockSetupImportReview>("inspect_deadlock_manager_import", { kind, path });
+}
+
+export async function pickDeadlockSetupImportDialog(
+  mode: "file" | "folder",
+): Promise<DeadlockSetupImportReview | null> {
+  return call<DeadlockSetupImportReview | null>("pick_deadlock_setup_import_dialog", { mode });
+}
+
+export async function inspectDeadlockShareCode(code: string): Promise<DeadlockSetupImportReview> {
+  return call<DeadlockSetupImportReview>("inspect_deadlock_share_code", { code });
+}
+
+export async function discardDeadlockSetupImport(stagingId: string): Promise<void> {
+  await call<void>("discard_deadlock_setup_import", { stagingId });
+}
+
+export async function applyDeadlockSetupImport(
+  selection: DeadlockSetupImportSelection,
+): Promise<DeadlockSetupImportResult> {
+  return call<DeadlockSetupImportResult>("apply_deadlock_setup_import", { selection });
+}
+
+export async function onDeadlockSetupImportProgress(
+  handler: (progress: DeadlockSetupImportProgress) => void,
+): Promise<() => void> {
+  return listen<DeadlockSetupImportProgress>(DEADLOCK_SETUP_IMPORT_PROGRESS_EVENT, (event) => {
+    handler(event.payload);
+  });
+}

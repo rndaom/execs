@@ -772,6 +772,12 @@ pub fn run() {
             commands::deadlock::set_deadlock_crosshair_config,
             commands::deadlock::set_deadlock_gameplay_config,
             commands::deadlock::set_deadlock_binds_config,
+            commands::deadlock::detect_deadlock_external_managers,
+            commands::deadlock::inspect_deadlock_manager_import,
+            commands::deadlock::pick_deadlock_setup_import_dialog,
+            commands::deadlock::inspect_deadlock_share_code,
+            commands::deadlock::discard_deadlock_setup_import,
+            commands::deadlock::apply_deadlock_setup_import,
             commands::finder::launch_deadlock,
             commands::app_settings::run_automatic_tidy_up,
             commands::app_settings::tidy_up_again,
@@ -933,6 +939,7 @@ pub fn run() {
             app.manage(commands::mod_import::PendingModImport::default());
             execs_core::cleanup_stale_deadlock_staging();
             app.manage(commands::deadlock::PendingDeadlockModInstall::default());
+            app.manage(commands::deadlock::PendingDeadlockSetupImport::default());
             app.manage(HitsoundCacheGate::default());
             if let Some(token) = restored_launch {
                 spawn_launch_monitor(token, data_dir);

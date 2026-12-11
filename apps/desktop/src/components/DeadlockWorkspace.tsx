@@ -28,6 +28,7 @@ import {
   type DeadlockPerfConfig,
   type DeadlockPerfOverrides,
   type DeadlockProfileDetail,
+  type DeadlockSetupImportResult,
   type GameBananaSection,
   invokeErrorMessage,
   openExternal,
@@ -1060,6 +1061,32 @@ export function DeadlockWorkspace({
     }
   }
 
+  function handleSetupImported(result: DeadlockSetupImportResult) {
+    setLibrary(result.library);
+    if (result.library.activeProfileId === result.detail.id) {
+      setDetail(result.detail);
+      setPaneResetGen((prev) => ({
+        performance: prev.performance + 1,
+        binds: prev.binds + 1,
+        gameplay: prev.gameplay + 1,
+        hud: prev.hud + 1,
+        sounds: prev.sounds + 1,
+        files: prev.files + 1,
+      }));
+    } else {
+      void refreshState();
+    }
+    const sections = result.appliedSections?.join(", ");
+    const skipped = result.skippedMods?.length ?? 0;
+    const summary = sections
+      ? `Imported into ${result.detail.name}: ${sections}`
+      : `Imported into ${result.detail.name}`;
+    toast.finishSave(
+      skipped > 0 ? `${summary} (${skipped} mod(s) skipped)` : summary,
+      "deadlock:setup-import",
+    );
+  }
+
   const trimmedSetup = setupName.trim();
   const canCreateFirst =
     trimmedSetup.length > 0 && trimmedSetup.length <= 80 && !running && !combinedBusy;
@@ -1095,6 +1122,10 @@ export function DeadlockWorkspace({
             onCreate={handleCreateProfile}
             onRename={handleRenameProfile}
             onDelete={handleDeleteProfile}
+            onImportSetup={() => {
+              setModsTask("import");
+              openTab("mods");
+            }}
             onChangeInstall={() => guardExit(onChangeInstall)}
           />
         }
@@ -1256,6 +1287,7 @@ export function DeadlockWorkspace({
                 onAdoptLiveGameinfo={handleAdoptLiveGameinfo}
                 onResetGameinfoToStock={handleResetGameinfoToStock}
                 onChangeInstall={() => guardExit(onChangeInstall)}
+                onSetupImported={handleSetupImported}
               />
             </div>
 

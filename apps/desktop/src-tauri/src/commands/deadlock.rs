@@ -10,11 +10,14 @@ use execs_core::hitsound::HITSOUND_MAX_BYTES;
 use execs_core::mods::DEADLOCK_MAX_MOD_BYTES;
 use execs_core::{
     DeadlockArchiveVpkEntry, DeadlockBindsConfig, DeadlockCfgFile, DeadlockConfigImportReview,
-    DeadlockCrosshairConfig, DeadlockGameplayConfig, DeadlockHitsoundAssetInfo,
-    DeadlockHitsoundConfig, DeadlockHitsoundSlot, DeadlockHitsoundSource, DeadlockHitsoundWaveform,
-    DeadlockHpBarConfig, DeadlockLaunchSyncStatus, DeadlockLibrary, DeadlockModSource,
+    DeadlockCrosshairConfig, DeadlockExternalManagerKind, DeadlockGameplayConfig,
+    DeadlockHitsoundAssetInfo, DeadlockHitsoundConfig, DeadlockHitsoundSlot,
+    DeadlockHitsoundSource, DeadlockHitsoundWaveform, DeadlockHpBarConfig, DeadlockImportCfgEntry,
+    DeadlockImportModStatus, DeadlockLaunchSyncStatus, DeadlockLibrary, DeadlockModSource,
     DeadlockPerfConfig, DeadlockPerfOverrides, DeadlockProfileDetail, DeadlockSetLaunchResult,
-    DeadlockStagedVpk, DeadlockVideoCleanupResult, ProfileError,
+    DeadlockSetupImportCommit, DeadlockSetupImportResult, DeadlockSetupImportReview,
+    DeadlockSetupImportSelection, DeadlockStagedSetupImport, DeadlockStagedVpk,
+    DeadlockVideoCleanupResult, DetectedDeadlockManager, ProfileError, StagedImportModPayload,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
@@ -26,9 +29,184 @@ use crate::gamebanana::{self, FileUse, GameBananaSection};
 use crate::WriteGate;
 
 const MAX_STAGED_ARCHIVES: usize = 4;
+const MAX_STAGED_SETUPS: usize = 4;
+const MAX_REMOTE_MOD_RESOLUTIONS: usize = 64;
+const DEADLOCK_SETUP_IMPORT_PROGRESS_EVENT: &str = "deadlock-setup-import-progress";
 
 #[derive(Default)]
 pub struct PendingDeadlockModInstall(Mutex<VecDeque<(String, StagedDeadlockArchive)>>);
+
+#[derive(Default)]
+pub struct PendingDeadlockSetupImport(Mutex<VecDeque<(String, StagedDeadlockSetup)>>);
+
+struct StagedDeadlockSetup {
+    root: PathBuf,
+    staged: DeadlockStagedSetupImport,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DeadlockSetupImportProgress {
+    current: usize,
+    total: usize,
+    mod_name: String,
+    stage: &'static str,
+}
+
+fn push_staged_setup(
+    pending: &PendingDeadlockSetupImport,
+    root: PathBuf,
+    mut staged: DeadlockStagedSetupImport,
+) -> DeadlockSetupImportReview {
+    let staging_id = execs_core::hash::random_token();
+    staged.review.staging_id = staging_id.clone();
+    let review = staged.review.clone();
+    let mut queue = pending
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    while queue.len() >= MAX_STAGED_SETUPS {
+        queue.pop_front();
+    }
+    queue.push_back((staging_id, StagedDeadlockSetup { root, staged }));
+    review
+}
+
+fn take_staged_setup(
+    pending: &PendingDeadlockSetupImport,
+    staging_id: &str,
+) -> Option<StagedDeadlockSetup> {
+    let mut queue = pending
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let idx = queue.iter().position(|(id, _)| id == staging_id)?;
+    queue.remove(idx).map(|(_, item)| item)
+}
+
+fn restore_staged_setup(
+    pending: &PendingDeadlockSetupImport,
+    staging_id: String,
+    staged: StagedDeadlockSetup,
+) {
+    let mut queue = pending
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    while queue.len() >= MAX_STAGED_SETUPS {
+        queue.pop_front();
+    }
+    queue.push_back((staging_id, staged));
+}
+
+fn resolve_pending_gamebanana_mods(review: &mut DeadlockSetupImportReview) {
+    let mut resolved_count = 0usize;
+    for entry in &mut review.mods {
+        if entry.status != DeadlockImportModStatus::GameBananaPending {
+            continue;
+        }
+        let Some(ref mut gb) = entry.gamebanana else {
+            entry.status = DeadlockImportModStatus::Unresolvable;
+            entry.enabled = false;
+            continue;
+        };
+        if resolved_count >= MAX_REMOTE_MOD_RESOLUTIONS {
+            entry.status = DeadlockImportModStatus::Unresolvable;
+            entry.enabled = false;
+            entry.note = Some("Exceeded the 64-mod online lookup limit for one import.".into());
+            continue;
+        }
+        resolved_count += 1;
+
+        let section =
+            GameBananaSection::parse(Some(gb.section.as_str())).unwrap_or(GameBananaSection::Mod);
+        let profile = match gamebanana::submission_profile_for_game(
+            gamebanana::DEADLOCK_GAME_ID,
+            section,
+            gb.submission_id,
+        ) {
+            Ok(p) => p,
+            Err(err) => {
+                entry.status = DeadlockImportModStatus::Unresolvable;
+                entry.enabled = false;
+                entry.note = Some(err);
+                continue;
+            }
+        };
+
+        if entry.name.starts_with("GameBanana #") || entry.name.trim().is_empty() {
+            entry.name = profile.name.clone();
+        }
+        if entry.author.is_none() {
+            entry.author = profile.author.clone();
+        }
+        gb.page_url = profile.url.clone();
+
+        let variants = match gamebanana::download_variants_for_game(
+            gamebanana::DEADLOCK_GAME_ID,
+            section,
+            gb.submission_id,
+            FileUse::Pack,
+        ) {
+            Ok(v) => v,
+            Err(err) => {
+                entry.status = DeadlockImportModStatus::Unresolvable;
+                entry.enabled = false;
+                entry.note = Some(err);
+                continue;
+            }
+        };
+
+        let supported: Vec<_> = variants.into_iter().filter(|v| v.supported).collect();
+        if supported.is_empty() {
+            entry.status = DeadlockImportModStatus::Unresolvable;
+            entry.enabled = false;
+            entry.note = Some("No supported archive or .vpk upload found on GameBanana.".into());
+            continue;
+        }
+
+        if let Some(wanted_id) = gb.file_id {
+            if let Some(exact) = supported.iter().find(|v| v.id == wanted_id) {
+                entry.status = DeadlockImportModStatus::GameBananaExact;
+                entry.file_name = Some(exact.file_name.clone());
+                entry.bytes = exact.size_bytes;
+                gb.resolved_file_id = Some(exact.id);
+                gb.resolved_file_name = Some(exact.file_name.clone());
+                continue;
+            }
+        }
+
+        let newest = &supported[0];
+        entry.status = if gb.file_id.is_some() {
+            DeadlockImportModStatus::GameBananaUpgraded
+        } else {
+            DeadlockImportModStatus::GameBananaExact
+        };
+        entry.file_name = Some(newest.file_name.clone());
+        entry.bytes = newest.size_bytes;
+        if gb.file_id.is_some() {
+            entry.note = Some(format!(
+                "Original upload unavailable; matched latest file '{}'.",
+                newest.file_name
+            ));
+        }
+        gb.resolved_file_id = Some(newest.id);
+        gb.resolved_file_name = Some(newest.file_name.clone());
+    }
+}
+
+fn vpk_archive_stem(archive_path: &str) -> String {
+    let fname = Path::new(archive_path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(archive_path)
+        .to_ascii_lowercase();
+    fname
+        .strip_suffix("_dir.vpk")
+        .or_else(|| fname.strip_suffix(".vpk"))
+        .unwrap_or(&fname)
+        .to_string()
+}
 
 struct StagedDeadlockArchive {
     root: PathBuf,
@@ -1163,6 +1341,421 @@ pub async fn set_deadlock_binds_config(
     .await?;
     execs_core::activity_log::record("done", "Saved Deadlock keybinds");
     Ok(detail)
+}
+
+#[tauri::command]
+pub async fn detect_deadlock_external_managers(
+) -> Result<Vec<DetectedDeadlockManager>, CommandError> {
+    blocking(|| {
+        let root = confirmed_deadlock_root()?;
+        Ok(execs_core::detect_deadlock_external_managers(&root))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn inspect_deadlock_manager_import(
+    pending: tauri::State<'_, PendingDeadlockSetupImport>,
+    kind: DeadlockExternalManagerKind,
+    path: String,
+) -> Result<DeadlockSetupImportReview, CommandError> {
+    let (root, mut staged) = blocking(move || {
+        let root = confirmed_deadlock_root()?;
+        let dir = PathBuf::from(&path);
+        let staged = match kind {
+            DeadlockExternalManagerKind::DeadlockModManager => {
+                execs_core::inspect_dmm_directory(&dir, Some(&root)).map_err(map_deadlock_err)?
+            }
+            DeadlockExternalManagerKind::Grimoire => {
+                execs_core::inspect_grimoire_directory(&dir, Some(&root))
+                    .map_err(map_deadlock_err)?
+            }
+        };
+        Ok((root, staged))
+    })
+    .await?;
+
+    staged = blocking(move || {
+        resolve_pending_gamebanana_mods(&mut staged.review);
+        Ok(staged)
+    })
+    .await?;
+
+    Ok(push_staged_setup(pending.inner(), root, staged))
+}
+
+#[tauri::command]
+pub async fn pick_deadlock_setup_import_dialog(
+    app: AppHandle,
+    pending: tauri::State<'_, PendingDeadlockSetupImport>,
+    mode: String,
+) -> Result<Option<DeadlockSetupImportReview>, CommandError> {
+    let is_folder = mode.eq_ignore_ascii_case("folder");
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        if is_folder {
+            app.dialog()
+                .file()
+                .set_title("Choose Deadlock mod manager, interchange, or setup folder")
+                .blocking_pick_folder()
+        } else {
+            app.dialog()
+                .file()
+                .set_title("Import Deadlock setup, interchange bundle, or profile")
+                .add_filter(
+                    "Deadlock setups & bundles",
+                    &[
+                        "json", "zip", "7z", "rar", "vpk", "cfg", "gi", "txt", "lst", "vcfg",
+                    ],
+                )
+                .blocking_pick_file()
+        }
+    })
+    .await
+    .map_err(|err| CommandError::unknown(err.to_string()))?;
+
+    let Some(picked) = picked else {
+        return Ok(None);
+    };
+    let path = picked
+        .into_path()
+        .map_err(|err| CommandError::unknown(err.to_string()))?;
+
+    let (root, mut staged) = blocking(move || {
+        let root = confirmed_deadlock_root()?;
+        let data_dir =
+            execs_core::deadlock::try_default_deadlock_data_dir().map_err(map_deadlock_err)?;
+        let staged = execs_core::inspect_deadlock_setup_path_in(&data_dir, Some(&root), &path)
+            .map_err(map_deadlock_err)?;
+        Ok((root, staged))
+    })
+    .await?;
+
+    staged = blocking(move || {
+        resolve_pending_gamebanana_mods(&mut staged.review);
+        Ok(staged)
+    })
+    .await?;
+
+    Ok(Some(push_staged_setup(pending.inner(), root, staged)))
+}
+
+#[tauri::command]
+pub async fn inspect_deadlock_share_code(
+    pending: tauri::State<'_, PendingDeadlockSetupImport>,
+    code: String,
+) -> Result<DeadlockSetupImportReview, CommandError> {
+    let (root, mut staged) = blocking(move || {
+        let root = confirmed_deadlock_root()?;
+        let staged = execs_core::inspect_deadlock_share_code(&code).map_err(map_deadlock_err)?;
+        Ok((root, staged))
+    })
+    .await?;
+
+    staged = blocking(move || {
+        resolve_pending_gamebanana_mods(&mut staged.review);
+        Ok(staged)
+    })
+    .await?;
+
+    Ok(push_staged_setup(pending.inner(), root, staged))
+}
+
+#[tauri::command]
+pub async fn discard_deadlock_setup_import(
+    pending: tauri::State<'_, PendingDeadlockSetupImport>,
+    staging_id: String,
+) -> Result<(), CommandError> {
+    let _ = take_staged_setup(pending.inner(), &staging_id);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn apply_deadlock_setup_import(
+    app: AppHandle,
+    gate: tauri::State<'_, WriteGate>,
+    pending: tauri::State<'_, PendingDeadlockSetupImport>,
+    selection: DeadlockSetupImportSelection,
+) -> Result<DeadlockSetupImportResult, CommandError> {
+    // Preflight before consuming staged state so closing Deadlock allows a clean retry.
+    let started_root = blocking(|| {
+        execs_core::refuse_if_deadlock_running()?;
+        confirmed_deadlock_root()
+    })
+    .await?;
+
+    let Some(staged_entry) = take_staged_setup(pending.inner(), &selection.staging_id) else {
+        return Err(CommandError::new(
+            "ImportReviewExpired",
+            "That import review expired. Inspect the source again.",
+        ));
+    };
+    if staged_entry.root != started_root {
+        restore_staged_setup(pending.inner(), selection.staging_id.clone(), staged_entry);
+        return Err(CommandError::new(
+            "InstallChanged",
+            "The confirmed Deadlock install changed. Inspect the source again.",
+        ));
+    }
+
+    let enabled_set: std::collections::BTreeSet<String> =
+        selection.enabled_mod_keys.iter().cloned().collect();
+
+    // Identify which selected mods are already staged locally vs need GameBanana download.
+    let remote_keys: Vec<String> = selection
+        .selected_mod_keys
+        .iter()
+        .filter(|k| {
+            !staged_entry.staged.staged_mods.contains_key(*k)
+                && staged_entry.staged.review.mods.iter().any(|m| {
+                    &m.key == *k
+                        && matches!(
+                            m.status,
+                            DeadlockImportModStatus::GameBananaExact
+                                | DeadlockImportModStatus::GameBananaUpgraded
+                        )
+                        && m.gamebanana
+                            .as_ref()
+                            .and_then(|gb| gb.resolved_file_id)
+                            .is_some()
+                })
+        })
+        .cloned()
+        .collect();
+
+    // Download remote GameBanana mods (outside the write lock so network I/O does not hold it).
+    let remote_total = remote_keys.len();
+    let review_mods_snapshot = staged_entry.staged.review.mods.clone();
+    let (downloaded_map, skipped_mods) = if remote_total > 0 {
+        blocking({
+            let app = app.clone();
+            move || {
+                let mut downloaded: BTreeMap<String, StagedImportModPayload> = BTreeMap::new();
+                let mut skipped: Vec<String> = Vec::new();
+                for (idx, mod_key) in remote_keys.iter().enumerate() {
+                    let Some(meta) = review_mods_snapshot.iter().find(|m| &m.key == mod_key) else {
+                        continue;
+                    };
+                    let Some(ref gb) = meta.gamebanana else {
+                        continue;
+                    };
+                    let Some(file_id) = gb.resolved_file_id else {
+                        continue;
+                    };
+                    let _ = app.emit(
+                        DEADLOCK_SETUP_IMPORT_PROGRESS_EVENT,
+                        DeadlockSetupImportProgress {
+                            current: idx + 1,
+                            total: remote_total,
+                            mod_name: meta.name.clone(),
+                            stage: "downloading",
+                        },
+                    );
+                    let section = GameBananaSection::parse(Some(gb.section.as_str()))
+                        .unwrap_or(GameBananaSection::Mod);
+                    let dl_res: Result<StagedImportModPayload, String> = (|| {
+                        let pick = gamebanana::download_file_for_game(
+                            gamebanana::DEADLOCK_GAME_ID,
+                            section,
+                            gb.submission_id,
+                            file_id,
+                            FileUse::Pack,
+                        )?;
+                        let scratch = execs_core::create_deadlock_download_scratch()
+                            .map_err(|err| err.message().to_string())?;
+                        if let Some(size) = pick.size_bytes {
+                            execs_core::disk_space::ensure_space(scratch.path(), size)
+                                .map_err(|err| err.message().to_string())?;
+                        }
+                        gamebanana::download_pick_to_file_with_progress(
+                            &pick,
+                            scratch.path(),
+                            DEADLOCK_MAX_MOD_BYTES,
+                            |_| {},
+                        )?;
+                        let _ = app.emit(
+                            DEADLOCK_SETUP_IMPORT_PROGRESS_EVENT,
+                            DeadlockSetupImportProgress {
+                                current: idx + 1,
+                                total: remote_total,
+                                mod_name: meta.name.clone(),
+                                stage: "extracting",
+                            },
+                        );
+                        let mut vpks = execs_core::inspect_deadlock_mod_download(
+                            scratch,
+                            &pick.file_name,
+                            Some(&meta.name),
+                            None,
+                        )
+                        .map_err(|err| err.message().to_string())?;
+                        if vpks.len() > 1 {
+                            if let Some(ref stem) = gb.vpk_stem {
+                                let wanted = stem.to_ascii_lowercase();
+                                let matched: Vec<_> = vpks
+                                    .iter()
+                                    .filter(|v| vpk_archive_stem(&v.entry.archive_path) == wanted)
+                                    .cloned()
+                                    .collect();
+                                if !matched.is_empty() {
+                                    vpks = matched;
+                                }
+                            }
+                        }
+                        Ok(StagedImportModPayload {
+                            mod_key: mod_key.clone(),
+                            display_name: meta.name.clone(),
+                            author: meta.author.clone(),
+                            source: DeadlockModSource::GameBanana {
+                                id: gb.submission_id,
+                                section: gb.section.clone(),
+                                file_id,
+                                file_name: pick.file_name,
+                                page_url: gb.page_url.clone(),
+                                author: meta.author.clone(),
+                                version: None,
+                            },
+                            vpks,
+                        })
+                    })();
+
+                    match dl_res {
+                        Ok(payload) => {
+                            downloaded.insert(mod_key.clone(), payload);
+                        }
+                        Err(reason) => {
+                            skipped.push(format!("{}: {reason}", meta.name));
+                        }
+                    }
+                }
+                Ok((downloaded, skipped))
+            }
+        })
+        .await?
+    } else {
+        (BTreeMap::new(), Vec::new())
+    };
+
+    let downloaded_mods = downloaded_map.len();
+    let mut ordered_mods = Vec::new();
+    for mod_key in &selection.selected_mod_keys {
+        let enabled = enabled_set.contains(mod_key);
+        if let Some(local_payload) = staged_entry.staged.staged_mods.get(mod_key) {
+            ordered_mods.push((local_payload.clone(), enabled));
+        } else if let Some(remote_payload) = downloaded_map.get(mod_key) {
+            ordered_mods.push((remote_payload.clone(), enabled));
+        }
+    }
+
+    let crosshair = if selection.import_crosshair {
+        selection
+            .crosshair_override
+            .clone()
+            .or_else(|| staged_entry.staged.review.crosshair.clone())
+    } else {
+        None
+    };
+
+    let perf_patch = if selection.import_perf {
+        staged_entry
+            .staged
+            .review
+            .perf_review
+            .as_ref()
+            .map(|r| (r.overrides_patch.clone(), r.extra_convars.clone()))
+    } else {
+        None
+    };
+
+    let gameplay = if selection.import_gameplay {
+        staged_entry.staged.review.gameplay.clone()
+    } else {
+        None
+    };
+
+    let binds = if selection.import_binds {
+        staged_entry.staged.review.binds.clone()
+    } else {
+        None
+    };
+
+    let selected_cfg_set: std::collections::BTreeSet<String> = selection
+        .selected_cfg_paths
+        .iter()
+        .map(|p| p.to_ascii_lowercase())
+        .collect();
+    let mut cfg_files: Vec<DeadlockImportCfgEntry> = staged_entry
+        .staged
+        .review
+        .cfg_files
+        .iter()
+        .filter(|c| selected_cfg_set.contains(&c.path.to_ascii_lowercase()))
+        .cloned()
+        .collect();
+    if let Some(ref custom_autoexec) = selection.autoexec_commands_override {
+        if selected_cfg_set.contains("autoexec.cfg") {
+            let lines: Vec<String> = custom_autoexec
+                .iter()
+                .map(|l| l.trim().to_string())
+                .filter(|l| !l.is_empty())
+                .collect();
+            if !lines.is_empty() {
+                cfg_files.retain(|c| !c.path.eq_ignore_ascii_case("autoexec.cfg"));
+                let line_count = lines.len();
+                cfg_files.push(DeadlockImportCfgEntry {
+                    path: "autoexec.cfg".to_string(),
+                    text: format!("{}\n", lines.join("\n")),
+                    line_count,
+                });
+            }
+        }
+    }
+
+    let commit = DeadlockSetupImportCommit {
+        target: selection.target.clone(),
+        mods: ordered_mods,
+        downloaded_mods,
+        skipped_mods,
+        crosshair,
+        perf_patch,
+        gameplay,
+        binds,
+        cfg_files,
+    };
+
+    let _guard = gate.lock_for_deadlock_write().await?;
+    let staging_id = selection.staging_id.clone();
+    let (res, restore_if_failed) = blocking(move || {
+        let root = confirmed_deadlock_root()?;
+        if root != started_root {
+            return Ok((
+                Err(CommandError::new(
+                    "InstallChanged",
+                    "The confirmed Deadlock install changed. Try again.",
+                )),
+                Some(staged_entry),
+            ));
+        }
+        let apply_res =
+            execs_core::apply_deadlock_setup_import(&root, commit).map_err(map_deadlock_err);
+        let leftover = if apply_res.is_err() {
+            Some(staged_entry)
+        } else {
+            None
+        };
+        Ok((apply_res, leftover))
+    })
+    .await?;
+
+    if let Some(leftover) = restore_if_failed {
+        restore_staged_setup(pending.inner(), staging_id, leftover);
+    }
+
+    let result = res?;
+    execs_core::activity_log::record(
+        "done",
+        &format!("Imported Deadlock setup into '{}'", result.detail.name),
+    );
+    Ok(result)
 }
 
 #[cfg(test)]

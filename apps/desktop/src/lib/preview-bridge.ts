@@ -16,6 +16,7 @@ import {
   type DeadlockCfgFile,
   type DeadlockConfigImportReview,
   type DeadlockCrosshairConfig,
+  type DeadlockExternalManagerKind,
   type DeadlockGameInfoCheck,
   type DeadlockGameplayConfig,
   type DeadlockHitsoundAssetInfo,
@@ -33,6 +34,11 @@ import {
   type DeadlockPerfStatus,
   type DeadlockProfileDetail,
   type DeadlockProfileSummary,
+  type DeadlockSetupImportProgress,
+  type DeadlockSetupImportResult,
+  type DeadlockSetupImportReview,
+  type DeadlockSetupImportSelection,
+  type DetectedDeadlockManager,
   type FilesSource,
   type GameBananaDownloadVariant,
   type GameBananaFileUse,
@@ -1887,6 +1893,349 @@ export function createPreviewApi(state: PreviewState): Api {
       profile.binds = cloneDeadlockBindsConfig(config);
       profile.updatedAt = Date.now();
       return recomputeDeadlockProfile(profile, deadlockConfirmed?.clientVersion);
+    },
+    async detectDeadlockExternalManagers(): Promise<DetectedDeadlockManager[]> {
+      return [
+        {
+          kind: "deadlockModManager",
+          name: "Deadlock Mod Manager",
+          rootPath: "/home/user/.local/share/dev.stormix.deadlock-mod-manager",
+          summary: "3 mods · 2 profiles",
+          profileCount: 2,
+          modCount: 3,
+        },
+        {
+          kind: "grimoire",
+          name: "Grimoire",
+          rootPath: "/home/user/.config/grimoire",
+          summary: "2 mods · 1 profile",
+          profileCount: 1,
+          modCount: 2,
+        },
+      ];
+    },
+    async inspectDeadlockManagerImport(
+      kind: DeadlockExternalManagerKind,
+      path: string,
+    ): Promise<DeadlockSetupImportReview> {
+      const isGrimoire = kind === "grimoire";
+      return {
+        stagingId: `preview-stage-${kind}`,
+        sourceKind: isGrimoire ? "grimoire" : "deadlockModManager",
+        sourceLabel: `${isGrimoire ? "Grimoire" : "Deadlock Mod Manager"} (${path})`,
+        suggestedProfileName: isGrimoire ? "Grimoire Ranked" : "DMM Main",
+        profiles: isGrimoire
+          ? [
+              {
+                key: "grimoire-ranked",
+                name: "Grimoire Ranked",
+                active: true,
+                modKeys: ["hud-clean", "audio-crisp"],
+                modEnabled: { "hud-clean": true, "audio-crisp": true },
+                autoexecCommands: ["fps_max 240", "con_enable 1"],
+              },
+            ]
+          : [
+              {
+                key: "dmm-main",
+                name: "DMM Main",
+                active: true,
+                modKeys: ["hud-clean", "audio-crisp", "skin-haze"],
+                modEnabled: { "hud-clean": true, "audio-crisp": true, "skin-haze": false },
+              },
+              {
+                key: "dmm-scrims",
+                name: "DMM Scrims",
+                active: false,
+                modKeys: ["hud-clean"],
+                modEnabled: { "hud-clean": true },
+              },
+            ],
+        selectedProfileKey: isGrimoire ? "grimoire-ranked" : "dmm-main",
+        mods: [
+          {
+            key: "hud-clean",
+            name: "Clean Lane HUD",
+            author: "LaneCraft",
+            category: "UI",
+            enabled: true,
+            order: 0,
+            status: "local",
+            fileName: "pak01_dir.vpk",
+            bytes: 3_420_000,
+          },
+          {
+            key: "audio-crisp",
+            name: "Crisp Parry Audio",
+            author: "SoundLab",
+            category: "Audio",
+            enabled: true,
+            order: 1,
+            status: "local",
+            fileName: "pak02_dir.vpk",
+            bytes: 1_180_000,
+          },
+          ...(isGrimoire
+            ? []
+            : [
+                {
+                  key: "skin-haze",
+                  name: "Noir Haze Retexture",
+                  author: "ShadeMod",
+                  category: "Skins",
+                  enabled: false,
+                  order: 2,
+                  status: "gameBananaExact" as const,
+                  fileName: "noir_haze_v2.zip",
+                  bytes: 8_940_000,
+                  gamebanana: {
+                    submissionId: 551900,
+                    section: "mod",
+                    fileId: 882211,
+                    resolvedFileId: 882211,
+                    resolvedFileName: "noir_haze_v2.zip",
+                    pageUrl: "https://gamebanana.com/mods/551900",
+                  },
+                },
+              ]),
+        ],
+        crosshair: {
+          ...stockDeadlockCrosshairConfig(),
+          enabled: true,
+          pipWidth: 2,
+          pipHeight: 10,
+          pipGap: 2,
+          color: "#00FF80",
+        },
+        cfgFiles: isGrimoire
+          ? [
+              {
+                path: "autoexec.cfg",
+                text: "fps_max 240\ncon_enable 1\n",
+                lineCount: 2,
+              },
+            ]
+          : [],
+        warnings: [],
+      };
+    },
+    async pickDeadlockSetupImportDialog(
+      mode: "file" | "folder",
+    ): Promise<DeadlockSetupImportReview | null> {
+      return {
+        stagingId: `preview-stage-${mode}`,
+        sourceKind: mode === "folder" ? "communitySetup" : "modInterchange",
+        sourceLabel:
+          mode === "folder" ? "community-ranked-pack" : "mod-interchange.json (Grimoire)",
+        suggestedProfileName: mode === "folder" ? "Community Ranked" : "Imported Setup",
+        mods: [
+          {
+            key: "pack-1",
+            name: "Low Clutter Particles",
+            enabled: true,
+            order: 0,
+            status: "local",
+            fileName: "pak01_dir.vpk",
+            bytes: 2_610_000,
+          },
+          {
+            key: "pack-2",
+            name: "Clear Soul Orb Audio",
+            enabled: true,
+            order: 1,
+            status: "local",
+            fileName: "pak02_dir.vpk",
+            bytes: 890_000,
+          },
+        ],
+        crosshair: {
+          ...stockDeadlockCrosshairConfig(),
+          enabled: true,
+          pipWidth: 3,
+          pipHeight: 12,
+          color: "#00FFFF",
+        },
+        gameplay: {
+          ...emptyDeadlockGameplayConfig(),
+          mouseSensitivity: 1.45,
+          cameraFov: 96,
+        },
+        binds: {
+          ...emptyDeadlockBindsConfig(),
+          actions: { Ability1: { key: "Q" } },
+        },
+        cfgFiles: [
+          {
+            path: "autoexec.cfg",
+            text: "fps_max 240\n",
+            lineCount: 1,
+          },
+        ],
+        warnings: [],
+      };
+    },
+    async inspectDeadlockShareCode(code: string): Promise<DeadlockSetupImportReview> {
+      const trimmed = code.trim();
+      if (!trimmed.toLowerCase().startsWith("mp1:") && !trimmed.startsWith("{")) {
+        throw new BridgeError("Share code must start with 'mp1:'.", "InvalidShareCode");
+      }
+      return {
+        stagingId: "preview-stage-mp1",
+        sourceKind: "portableProfile",
+        sourceLabel: "Portable mp1 share code",
+        suggestedProfileName: "Grimoire Share",
+        mods: [
+          {
+            key: "mp1-0",
+            name: "Clean Lane HUD",
+            author: "LaneCraft",
+            category: "UI",
+            enabled: true,
+            order: 0,
+            status: "gameBananaExact",
+            fileName: "clean_lane_hud.zip",
+            bytes: 3_120_000,
+            gamebanana: {
+              submissionId: 551234,
+              section: "mod",
+              fileId: 998877,
+              resolvedFileId: 998877,
+              resolvedFileName: "clean_lane_hud.zip",
+              pageUrl: "https://gamebanana.com/mods/551234",
+            },
+          },
+          {
+            key: "mp1-1",
+            name: "Crisp Hit Sounds",
+            category: "Audio",
+            enabled: true,
+            order: 1,
+            status: "gameBananaUpgraded",
+            fileName: "crisp_hits_v3.zip",
+            bytes: 1_050_000,
+            note: "Original upload unavailable; matched latest file 'crisp_hits_v3.zip'.",
+            gamebanana: {
+              submissionId: 551299,
+              section: "sound",
+              fileId: 112200,
+              resolvedFileId: 112299,
+              resolvedFileName: "crisp_hits_v3.zip",
+              pageUrl: "https://gamebanana.com/sounds/551299",
+            },
+          },
+        ],
+        crosshair: {
+          ...stockDeadlockCrosshairConfig(),
+          enabled: true,
+          pipGap: 2,
+          pipHeight: 10,
+          color: "#00FF80",
+        },
+        cfgFiles: [
+          {
+            path: "autoexec.cfg",
+            text: "fps_max 240\ncon_enable 1\n",
+            lineCount: 2,
+          },
+        ],
+        warnings: [],
+      };
+    },
+    async discardDeadlockSetupImport(_stagingId: string): Promise<void> {},
+    async applyDeadlockSetupImport(
+      selection: DeadlockSetupImportSelection,
+    ): Promise<DeadlockSetupImportResult> {
+      refuseIfDeadlockRunningInPreview();
+      let targetProfile: (typeof deadlockProfiles)[number];
+      if (selection.target.kind === "createNew") {
+        const now = Date.now();
+        const id = `dl-import-${now}`;
+        targetProfile = {
+          id,
+          name: selection.target.name,
+          gameinfoMode: "stock_managed",
+          gameinfoPgi: deadlockLivePgiVersion,
+          addonsEnabled: selection.enabledModKeys.length > 0,
+          launchOptions: "",
+          mods: [],
+          cfgFiles: [],
+          performance: {
+            preset: "stock",
+            overrides: {},
+            extraConvars: {},
+            mods: {
+              soundUpdateCap: false,
+              particlePruning: "off",
+              brighterLighting: false,
+              lowDetailMap: false,
+            },
+          },
+          hitsounds: emptyHitsoundConfig(),
+          hpBars: stockHpBarConfig(),
+          crosshair: stockDeadlockCrosshairConfig(),
+          gameplay: emptyDeadlockGameplayConfig(),
+          binds: emptyDeadlockBindsConfig(),
+          deadVideoKeys: [],
+          createdAt: now,
+          updatedAt: now,
+        };
+        deadlockProfiles.push(targetProfile);
+        if (selection.target.activate) {
+          activeDeadlockProfileId = id;
+        }
+      } else {
+        targetProfile = requireActiveDeadlockProfile().profile;
+      }
+
+      const enabledSet = new Set(selection.enabledModKeys);
+      for (const [idx, key] of selection.selectedModKeys.entries()) {
+        targetProfile.mods.push({
+          id: `imp-${key}-${idx}`,
+          name: key,
+          source: { kind: "local", fileName: `${key}.vpk` },
+          enabled: enabledSet.has(key),
+          blobSha256: `sha-${key}`,
+          bytes: 1_500_000,
+          filesCount: 12,
+          originalName: `${key}.vpk`,
+          installedAt: Math.floor(Date.now() / 1000),
+          slot: null,
+          pakName: null,
+          clientMismatch: false,
+          conflictCount: 0,
+        });
+      }
+      if (selection.importCrosshair && selection.crosshairOverride) {
+        targetProfile.crosshair = cloneDeadlockCrosshairConfig(selection.crosshairOverride);
+      }
+      targetProfile.addonsEnabled = targetProfile.mods.some((m) => m.enabled);
+      targetProfile.updatedAt = Date.now();
+
+      const appliedSections: string[] = [];
+      if (selection.selectedModKeys.length > 0) {
+        appliedSections.push(`Mods (${selection.selectedModKeys.length})`);
+      }
+      if (selection.importCrosshair) appliedSections.push("Crosshair");
+      if (selection.importPerf) appliedSections.push("Performance");
+      if (selection.importGameplay) appliedSections.push("Gameplay");
+      if (selection.importBinds) appliedSections.push("Binds");
+      if (selection.selectedCfgPaths.length > 0) {
+        appliedSections.push(`Config files (${selection.selectedCfgPaths.length})`);
+      }
+
+      return {
+        library: buildDeadlockLibrary(),
+        detail: recomputeDeadlockProfile(targetProfile, deadlockConfirmed?.clientVersion),
+        importedMods: selection.selectedModKeys.length,
+        downloadedMods: 0,
+        skippedMods: [],
+        appliedSections,
+      };
+    },
+    async onDeadlockSetupImportProgress(
+      _handler: (progress: DeadlockSetupImportProgress) => void,
+    ): Promise<() => void> {
+      return () => {};
     },
 
     // --- library ------------------------------------------------------------

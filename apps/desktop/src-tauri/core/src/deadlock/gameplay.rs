@@ -869,26 +869,33 @@ fn parse_seconds_to_ms(raw: Option<&String>, min: u16, max: u16) -> Option<u16> 
     }
 }
 
-/// Inspect live Deadlock gameplay files and read current values (read-only).
-pub fn inspect_gameplay_status(
-    data_dir: &Path,
-    root: &Path,
-    steam_roots: &[PathBuf],
-    config: &DeadlockGameplayConfig,
-) -> DeadlockGameplayStatus {
-    let (local_uc, remote_uc) = resolve_deadlock_user_convars_files(root, steam_roots);
-    let machine_loc = resolve_deadlock_user_cfg_file(root, steam_roots, "machine_convars.vcfg");
-    let hero_settings_found = resolve_deadlock_hero_settings_file(steam_roots).is_some();
-
-    let hero_vals = read_hero_settings_base_values(steam_roots).unwrap_or_default();
-    let user_vals = if local_uc.is_some() {
-        read_convars_map(local_uc.as_ref())
-    } else {
-        read_convars_map(remote_uc.as_ref())
+/// Parse a `config { convars { ... } }` VCFG document into a lowercased map.
+pub(crate) fn parse_convars_vcfg_text(text: &str) -> BTreeMap<String, String> {
+    let Ok(span) = scan_kv(text) else {
+        return BTreeMap::new();
     };
-    let machine_vals = read_convars_map(machine_loc.as_ref());
+    let Some(block) = span.path(&["config", "convars"]) else {
+        return BTreeMap::new();
+    };
+    let mut map = BTreeMap::new();
+    for child in block.children.as_deref().unwrap_or(&[]) {
+        if !child.is_block() {
+            if let Some(val) = &child.value {
+                map.insert(child.key.to_ascii_lowercase(), val.clone());
+            }
+        }
+    }
+    map
+}
 
-    let live = DeadlockGameplayConfig {
+/// Extract a `DeadlockGameplayConfig` from lowercased `citadel_hero_settings.lst`
+/// base entries, `user_convars*.vcfg` entries, and `machine_convars.vcfg` entries.
+pub(crate) fn parse_gameplay_from_maps(
+    hero_vals: &BTreeMap<String, String>,
+    user_vals: &BTreeMap<String, String>,
+    machine_vals: &BTreeMap<String, String>,
+) -> DeadlockGameplayConfig {
+    DeadlockGameplayConfig {
         mouse_sensitivity: parse_f32_clamped(
             hero_vals
                 .get("mouse_sensitivity")
@@ -936,40 +943,104 @@ pub fn inspect_gameplay_status(
             MAX_ALT_CAST_MS,
         ),
         damage_text_mode: parse_u8_clamped(
-            machine_vals.get("citadel_damage_text_cumulative_mode"),
+            machine_vals
+                .get("citadel_damage_text_cumulative_mode")
+                .or_else(|| user_vals.get("citadel_damage_text_cumulative_mode")),
             0,
             2,
         ),
         hero_name_mode: parse_u8_clamped(user_vals.get("citadel_unit_status_hero_name_mode"), 0, 2),
-        show_health_value: parse_bool(machine_vals.get("citadel_unit_status_show_health_value")),
+        show_health_value: parse_bool(
+            machine_vals
+                .get("citadel_unit_status_show_health_value")
+                .or_else(|| user_vals.get("citadel_unit_status_show_health_value")),
+        ),
         show_ally_health_value: parse_bool(
             user_vals.get("citadel_unit_status_show_ally_health_value"),
         ),
         show_unit_distance: parse_bool(
-            machine_vals.get("citadel_hud_unit_indicators_v2_show_distance"),
+            machine_vals
+                .get("citadel_hud_unit_indicators_v2_show_distance")
+                .or_else(|| user_vals.get("citadel_hud_unit_indicators_v2_show_distance")),
         ),
         speedometer_enabled: parse_bool(user_vals.get("speedometer_ui_enable")),
-        quickbuy_enabled: parse_bool(machine_vals.get("citadel_quickbuy_enable")),
-        quickbuy_auto_buy: parse_bool(machine_vals.get("citadel_quickbuy_auto_buy_default")),
-        auto_queue_build: parse_bool(machine_vals.get("citadel_auto_queue_build")),
-        shop_focus_search: parse_bool(machine_vals.get("citadel_shop_open_focus_search")),
+        quickbuy_enabled: parse_bool(
+            machine_vals
+                .get("citadel_quickbuy_enable")
+                .or_else(|| user_vals.get("citadel_quickbuy_enable")),
+        ),
+        quickbuy_auto_buy: parse_bool(
+            machine_vals
+                .get("citadel_quickbuy_auto_buy_default")
+                .or_else(|| user_vals.get("citadel_quickbuy_auto_buy_default")),
+        ),
+        auto_queue_build: parse_bool(
+            machine_vals
+                .get("citadel_auto_queue_build")
+                .or_else(|| user_vals.get("citadel_auto_queue_build")),
+        ),
+        shop_focus_search: parse_bool(
+            machine_vals
+                .get("citadel_shop_open_focus_search")
+                .or_else(|| user_vals.get("citadel_shop_open_focus_search")),
+        ),
         telemetry_fps_show: parse_u8_clamped(
-            machine_vals.get("cl_hud_telemetry_frametime_show"),
+            machine_vals
+                .get("cl_hud_telemetry_frametime_show")
+                .or_else(|| user_vals.get("cl_hud_telemetry_frametime_show")),
             0,
             2,
         ),
-        telemetry_ping_show: parse_u8_clamped(machine_vals.get("cl_hud_telemetry_ping_show"), 0, 2),
+        telemetry_ping_show: parse_u8_clamped(
+            machine_vals
+                .get("cl_hud_telemetry_ping_show")
+                .or_else(|| user_vals.get("cl_hud_telemetry_ping_show")),
+            0,
+            2,
+        ),
         telemetry_net_show: parse_u8_clamped(
-            machine_vals.get("cl_hud_telemetry_net_misdelivery_show"),
+            machine_vals
+                .get("cl_hud_telemetry_net_misdelivery_show")
+                .or_else(|| user_vals.get("cl_hud_telemetry_net_misdelivery_show")),
             0,
             2,
         ),
-        telemetry_net_detailed: parse_bool(machine_vals.get("cl_hud_telemetry_net_detailed")),
+        telemetry_net_detailed: parse_bool(
+            machine_vals
+                .get("cl_hud_telemetry_net_detailed")
+                .or_else(|| user_vals.get("cl_hud_telemetry_net_detailed")),
+        ),
         clamp_hud_ultrawide: parse_bool(user_vals.get("citadel_21x9_clamp_hud")),
         streaming_mode: parse_bool(user_vals.get("citadel_streaming_mode_enabled")),
-        mute_unfocused: parse_bool(machine_vals.get("snd_mute_losefocus")),
+        mute_unfocused: parse_bool(
+            machine_vals
+                .get("snd_mute_losefocus")
+                .or_else(|| user_vals.get("snd_mute_losefocus")),
+        ),
         console_enabled: parse_bool(user_vals.get("con_enable")),
+    }
+}
+
+/// Inspect live Deadlock gameplay files and read current values (read-only).
+pub fn inspect_gameplay_status(
+    data_dir: &Path,
+    root: &Path,
+    steam_roots: &[PathBuf],
+    config: &DeadlockGameplayConfig,
+) -> DeadlockGameplayStatus {
+    let (local_uc, remote_uc) = resolve_deadlock_user_convars_files(root, steam_roots);
+    let machine_loc = resolve_deadlock_user_cfg_file(root, steam_roots, "machine_convars.vcfg");
+    let hero_settings_found = resolve_deadlock_hero_settings_file(steam_roots).is_some();
+
+    let hero_vals = read_hero_settings_base_values(steam_roots).unwrap_or_default();
+    let user_vals = if local_uc.is_some() {
+        read_convars_map(local_uc.as_ref())
+    } else {
+        read_convars_map(remote_uc.as_ref())
     };
+    let machine_vals = read_convars_map(machine_loc.as_ref());
+
+    let live = parse_gameplay_from_maps(&hero_vals, &user_vals, &machine_vals);
 
     let baselines_dir = deadlock_user_baselines_dir(data_dir);
     let uc_state = load_user_convars_baselines(&baselines_dir).unwrap_or_default();
