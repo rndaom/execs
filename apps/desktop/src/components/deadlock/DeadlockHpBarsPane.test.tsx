@@ -378,4 +378,44 @@ describe("DeadlockHpBarsPane", () => {
       box.querySelector<HTMLButtonElement>('[data-testid="deadlock-hpbars-apply"]')?.disabled,
     ).toBe(false);
   });
+
+  it("includes the lane trooper in the lane lineup and tracks selected unit target for combat actions", async () => {
+    const api = createPreviewApi("deadlock-hud");
+    const detail = await api.getDeadlockProfileDetail();
+    if (!detail) throw new Error("expected Deadlock profile detail");
+
+    await act(async () =>
+      root.render(
+        <DeadlockHpBarsPane
+          detail={detail}
+          active={true}
+          running={false}
+          busy={false}
+          onSaveHpBars={vi.fn(async () => {})}
+        />,
+      ),
+    );
+    await flushUi();
+
+    const shieldBtn = box.querySelector<HTMLButtonElement>('[data-testid="hpbar-action-shield"]');
+    expect(shieldBtn?.disabled).toBe(false);
+
+    // Clicking the neutral lane trooper selects it and disables Shield.
+    const trooper = box.querySelector<HTMLButtonElement>(
+      '[data-testid="hpbar-target-closeup-neutral"]',
+    );
+    expect(trooper).not.toBeNull();
+    await act(async () => {
+      trooper?.click();
+    });
+    expect(shieldBtn?.disabled).toBe(true);
+
+    // Clicking the mid ally selects it and re-enables Shield.
+    const ally = box.querySelector<HTMLButtonElement>('[data-testid="hpbar-target-mid-ally"]');
+    expect(ally).not.toBeNull();
+    await act(async () => {
+      ally?.click();
+    });
+    expect(shieldBtn?.disabled).toBe(false);
+  });
 });
