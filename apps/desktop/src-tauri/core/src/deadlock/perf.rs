@@ -1307,7 +1307,6 @@ fn extract_convar_entries(gi_root: &KvSpan) -> Vec<(String, String)> {
 fn apply_known_convar_import(
     raw_key: &str,
     raw_val: &str,
-    target_file: &str,
     current_map: &BTreeMap<String, String>,
     patch: &mut DeadlockPerfOverrides,
     matched: &mut Vec<DeadlockImportedSetting>,
@@ -1319,6 +1318,7 @@ fn apply_known_convar_import(
     let push_match = |matched: &mut Vec<DeadlockImportedSetting>,
                       id: &str,
                       label: &str,
+                      target_file: &str,
                       default: &str,
                       imported: String| {
         let curr = current_map
@@ -1354,6 +1354,7 @@ fn apply_known_convar_import(
                         matched,
                         "aspectRatio",
                         "Field of View (aspect ratio)",
+                        "gameinfo.gi",
                         "0 (Stock)",
                         disp,
                     );
@@ -1369,6 +1370,7 @@ fn apply_known_convar_import(
                     matched,
                     "skipUnchangedEntityCallbacks",
                     "Skip no-change entity callbacks",
+                    "gameinfo.gi",
                     "true",
                     bool_str(b),
                 );
@@ -1382,6 +1384,7 @@ fn apply_known_convar_import(
                     matched,
                     "clothSimulation",
                     "Cloth simulation",
+                    "gameinfo.gi",
                     "true",
                     bool_str(b),
                 );
@@ -1396,6 +1399,7 @@ fn apply_known_convar_import(
                     matched,
                     "cacheHudLayers",
                     "Cache every HUD layer",
+                    "gameinfo.gi",
                     "4096",
                     if cache { "0".into() } else { val.to_string() },
                 );
@@ -1409,6 +1413,7 @@ fn apply_known_convar_import(
                     matched,
                     "colorCorrection",
                     "Color correction",
+                    "gameinfo.gi",
                     "true",
                     bool_str(b),
                 );
@@ -1422,6 +1427,7 @@ fn apply_known_convar_import(
                     matched,
                     "ragdollDuration",
                     "Hero ragdoll duration",
+                    "gameinfo.gi",
                     "5",
                     format!("{d}s"),
                 );
@@ -1438,6 +1444,7 @@ fn apply_known_convar_import(
                             matched,
                             "healthBarTickAmount",
                             "Health bar tick spacing",
+                            "gameinfo.gi",
                             "250",
                             "Off".into(),
                         );
@@ -1449,6 +1456,7 @@ fn apply_known_convar_import(
                             matched,
                             "healthBarTickAmount",
                             "Health bar tick spacing",
+                            "gameinfo.gi",
                             "250",
                             format!("{amt} HP"),
                         );
@@ -1461,7 +1469,14 @@ fn apply_known_convar_import(
             if let Some(fps) = parse_kv_u16_clamped(val, 0, 1000) {
                 if fps == 0 || fps >= 60 {
                     patch.fps_max = Some(fps);
-                    push_match(matched, "fpsMax", "Frame rate cap", "400", fps.to_string());
+                    push_match(
+                        matched,
+                        "fpsMax",
+                        "Frame rate cap",
+                        "machine_convars.vcfg",
+                        "400",
+                        fps.to_string(),
+                    );
                     return true;
                 }
             }
@@ -1475,6 +1490,7 @@ fn apply_known_convar_import(
                         matched,
                         "networkRate",
                         "Network rate",
+                        "machine_convars.vcfg",
                         "786432",
                         rate_val.to_string(),
                     );
@@ -1837,14 +1853,7 @@ pub fn inspect_deadlock_config_import(
                         continue;
                     }
                 }
-                if apply_known_convar_import(
-                    &k,
-                    &v,
-                    "gameinfo.gi",
-                    &current_map,
-                    &mut patch,
-                    &mut matched,
-                ) {
+                if apply_known_convar_import(&k, &v, &current_map, &mut patch, &mut matched) {
                     continue;
                 }
                 if extra_convars.len() < MAX_EXTRA_CONVARS || extra_convars.contains_key(&lk) {
@@ -1897,7 +1906,6 @@ pub fn inspect_deadlock_config_import(
                             if !apply_known_convar_import(
                                 &child.key,
                                 val,
-                                "machine_convars.vcfg",
                                 &current_map,
                                 &mut patch,
                                 &mut matched,
@@ -1920,14 +1928,8 @@ pub fn inspect_deadlock_config_import(
                     }
                     let cmd = tokens[0].trim_matches('"');
                     let val = tokens[1].trim_matches('"');
-                    if !apply_known_convar_import(
-                        cmd,
-                        val,
-                        "cfg",
-                        &current_map,
-                        &mut patch,
-                        &mut matched,
-                    ) {
+                    if !apply_known_convar_import(cmd, val, &current_map, &mut patch, &mut matched)
+                    {
                         skipped_line_count += 1;
                     }
                 }
@@ -2484,5 +2486,69 @@ mod tests {
         dup.extra_convars.insert("foo".into(), "2".into());
         let err = validate_perf_config(&dup).unwrap_err();
         assert!(err.message().contains("Duplicate extra gameinfo ConVar"));
+    }
+
+    #[test]
+    fn config_import_labels_cross_file_convars_with_their_destination_file() {
+        let gi = concat!(
+            "\"GameInfo\"\n{\n",
+            "\tConVars {\n",
+            "\t\t\"fps_max\" \"240\"\n",
+            "\t\t\"rate\" \"786432\"\n",
+            "\t\t\"cloth_update\" \"false\"\n",
+            "\t}\n}\n",
+        );
+        let gi_review =
+            inspect_deadlock_config_import("gameinfo.gi", gi, None, &DeadlockPerfConfig::default())
+                .unwrap();
+        fn target_for<'a>(review: &'a DeadlockConfigImportReview, id: &str) -> Option<&'a str> {
+            review
+                .matched_settings
+                .iter()
+                .find(|m| m.setting_id == id)
+                .map(|m| m.target_file.as_str())
+        }
+        assert_eq!(
+            target_for(&gi_review, "fpsMax"),
+            Some("machine_convars.vcfg")
+        );
+        assert_eq!(
+            target_for(&gi_review, "networkRate"),
+            Some("machine_convars.vcfg")
+        );
+        assert_eq!(
+            target_for(&gi_review, "clothSimulation"),
+            Some("gameinfo.gi")
+        );
+
+        let cfg = "r_aspectratio 2.35\nfps_max 300\nrate 524288\n";
+        let cfg_review = inspect_deadlock_config_import(
+            "autoexec.cfg",
+            cfg,
+            None,
+            &DeadlockPerfConfig::default(),
+        )
+        .unwrap();
+        assert_eq!(target_for(&cfg_review, "aspectRatio"), Some("gameinfo.gi"));
+        assert_eq!(
+            target_for(&cfg_review, "fpsMax"),
+            Some("machine_convars.vcfg")
+        );
+        assert_eq!(
+            target_for(&cfg_review, "networkRate"),
+            Some("machine_convars.vcfg")
+        );
+
+        // Merging a multi-file pack deduplicates fpsMax onto its single destination file.
+        let mut combined = gi_review;
+        merge_import_review_into(&mut combined, cfg_review);
+        let fps_entries: Vec<_> = combined
+            .matched_settings
+            .iter()
+            .filter(|m| m.setting_id == "fpsMax")
+            .collect();
+        assert_eq!(fps_entries.len(), 1);
+        assert_eq!(fps_entries[0].target_file, "machine_convars.vcfg");
+        assert_eq!(fps_entries[0].imported_value, "300");
     }
 }

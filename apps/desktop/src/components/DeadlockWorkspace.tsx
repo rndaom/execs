@@ -1119,7 +1119,8 @@ export function DeadlockWorkspace({
                 detail={detail}
                 running={running}
                 busy={combinedBusy}
-                initialTask={modsTask}
+                task={modsTask}
+                onTaskChange={setModsTask}
                 onImportMod={handleImportMod}
                 onToggleMod={handleToggleMod}
                 onReorderMods={handleReorderMods}

@@ -53,7 +53,9 @@ export function DeadlockModsPane({
   detail,
   running,
   busy,
+  task,
   initialTask = "browse",
+  onTaskChange,
   onImportMod,
   onToggleMod,
   onReorderMods,
@@ -71,7 +73,9 @@ export function DeadlockModsPane({
   detail: DeadlockProfileDetail;
   running: boolean;
   busy: boolean;
+  task?: DeadlockModsTask;
   initialTask?: DeadlockModsTask;
+  onTaskChange?: (task: DeadlockModsTask) => void;
   onImportMod: () => Promise<void>;
   onToggleMod: (modId: string, enabled: boolean) => Promise<void>;
   onReorderMods: (modIds: string[]) => Promise<void>;
@@ -90,12 +94,18 @@ export function DeadlockModsPane({
   onResetGameinfoToStock: () => Promise<void>;
   onChangeInstall: () => void;
 }) {
-  const [task, setTask] = useState<DeadlockModsTask>(initialTask);
+  const [uncontrolledTask, setUncontrolledTask] = useState<DeadlockModsTask>(initialTask);
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
 
   useEffect(() => {
-    setTask(initialTask);
+    setUncontrolledTask(initialTask);
   }, [initialTask]);
+
+  const currentTask = task ?? uncontrolledTask;
+  function selectTask(next: DeadlockModsTask) {
+    if (task === undefined) setUncontrolledTask(next);
+    onTaskChange?.(next);
+  }
 
   useEffect(() => {
     if (!active) setConfirmRemoveId(null);
@@ -147,11 +157,11 @@ export function DeadlockModsPane({
               meta: gameinfo?.pgiMismatch ? "Update" : undefined,
             },
           ]}
-          selected={task}
+          selected={currentTask}
           label="Mod tasks"
           idPrefix="deadlock-mods-task"
           panelId="deadlock-mods-panel"
-          onSelect={setTask}
+          onSelect={selectTask}
         />
       </div>
 
@@ -192,25 +202,25 @@ export function DeadlockModsPane({
       <div
         id="deadlock-mods-panel"
         role="tabpanel"
-        aria-labelledby={`deadlock-mods-task-${task}`}
+        aria-labelledby={`deadlock-mods-task-${currentTask}`}
         className="mt-4"
       >
-        <div hidden={task !== "browse"}>
+        <div hidden={currentTask !== "browse"}>
           <GameBananaBrowser
             api={api}
             game="deadlock"
-            active={active && task === "browse"}
+            active={active && currentTask === "browse"}
             installed={installed}
             installedFileIds={installedFileIds}
             locked={locked}
             running={running}
             onInstall={onInstallGameBanana}
             onInstallMany={onInstallGameBananaMany}
-            onManageInstalled={() => setTask("installed")}
+            onManageInstalled={() => selectTask("installed")}
           />
         </div>
 
-        <div hidden={task !== "installed"} className="max-w-[var(--content-max)]">
+        <div hidden={currentTask !== "installed"} className="max-w-[var(--content-max)]">
           {brokenEnabledMods.length > 0 ? (
             <Alert tone="warn" testId="deadlock-outdated-layouts" className="mb-4">
               {brokenEnabledMods.length === 1
@@ -218,7 +228,6 @@ export function DeadlockModsPane({
                 : `${brokenEnabledMods.length} enabled mods override Deadlock layouts missing panels from the current update — disable or update them before launching.`}
             </Alert>
           ) : null}
-
           <PaneSection
             first
             title={<span className="sr-only">Installed mods</span>}
@@ -281,7 +290,7 @@ export function DeadlockModsPane({
                   <button
                     type="button"
                     className="btn btn-ghost mt-4"
-                    onClick={() => setTask("browse")}
+                    onClick={() => selectTask("browse")}
                   >
                     Browse mods
                   </button>
@@ -402,7 +411,7 @@ export function DeadlockModsPane({
           </PaneSection>
         </div>
 
-        <div hidden={task !== "setup"} className="max-w-[var(--pane-max)]">
+        <div hidden={currentTask !== "setup"} className="max-w-[var(--pane-max)]">
           <PaneSection
             first
             title="gameinfo.gi"
