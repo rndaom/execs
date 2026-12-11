@@ -11,7 +11,15 @@ import type {
 import type { CompletionCatalog, CompletionEntry } from "./files-completion";
 import type { LintBundleResult } from "./files-ui";
 
-export const DEADLOCK_TABS = ["performance", "hud", "sounds", "mods", "files", "launch"] as const;
+export const DEADLOCK_TABS = [
+  "performance",
+  "gameplay",
+  "hud",
+  "sounds",
+  "mods",
+  "files",
+  "launch",
+] as const;
 export type DeadlockTab = (typeof DEADLOCK_TABS)[number];
 export type DeadlockHudTask = "hpbars" | "crosshair" | "mods";
 export type DeadlockModsTask = "browse" | "installed" | "setup";
@@ -20,11 +28,14 @@ export type DeadlockModsTask = "browse" | "installed" | "setup";
 export const DEADLOCK_HUD_CATEGORY_ID = 31713;
 
 export const DEADLOCK_TAB_GROUPS: readonly (readonly DeadlockTab[])[] = [
-  ["performance", "hud", "sounds", "mods", "files", "launch"],
+  ["performance", "gameplay"],
+  ["hud", "sounds"],
+  ["mods", "files", "launch"],
 ];
 
 export const DEADLOCK_TAB_LABELS: Record<DeadlockTab, string> = {
   performance: "Performance",
+  gameplay: "Gameplay",
   hud: "HUD",
   sounds: "Sounds",
   mods: "Mods",

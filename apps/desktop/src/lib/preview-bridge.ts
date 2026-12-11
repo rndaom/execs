@@ -16,6 +16,7 @@ import {
   type DeadlockConfigImportReview,
   type DeadlockCrosshairConfig,
   type DeadlockGameInfoCheck,
+  type DeadlockGameplayConfig,
   type DeadlockHitsoundAssetInfo,
   type DeadlockHitsoundConfig,
   type DeadlockHitsoundSlot,
@@ -59,6 +60,11 @@ import {
   cloneDeadlockCrosshairConfig,
   stockDeadlockCrosshairConfig,
 } from "./deadlock-crosshair-ui";
+import {
+  cloneDeadlockGameplayConfig,
+  countManagedGameplayFields,
+  emptyDeadlockGameplayConfig,
+} from "./deadlock-gameplay-ui";
 import { cloneHpBarConfig, stockHpBarConfig } from "./deadlock-hpbars-ui";
 import {
   buildPreviewHitsoundWav,
@@ -498,6 +504,7 @@ export function createPreviewApi(state: PreviewState): Api {
     hitsounds: DeadlockHitsoundConfig;
     hpBars: DeadlockHpBarConfig;
     crosshair: DeadlockCrosshairConfig;
+    gameplay: DeadlockGameplayConfig;
     deadVideoKeys: string[];
   }[] = [
     {
@@ -633,6 +640,12 @@ export function createPreviewApi(state: PreviewState): Api {
       hitsounds: emptyHitsoundConfig(),
       hpBars: stockHpBarConfig(),
       crosshair: stockDeadlockCrosshairConfig(),
+      gameplay: {
+        mouseSensitivity: 1.25,
+        cameraFov: 100,
+        damageTextMode: 1,
+        telemetryFpsShow: 2,
+      },
       deadVideoKeys: [
         "setting.mem_level",
         "setting.r_citadel_motion_blur",
@@ -668,6 +681,7 @@ export function createPreviewApi(state: PreviewState): Api {
       hitsounds: emptyHitsoundConfig(),
       hpBars: stockHpBarConfig(),
       crosshair: stockDeadlockCrosshairConfig(),
+      gameplay: emptyDeadlockGameplayConfig(),
       deadVideoKeys: [],
     },
   ];
@@ -801,6 +815,30 @@ export function createPreviewApi(state: PreviewState): Api {
         heroSettingsFound: true,
         machineConvarsFound: true,
         hasBaselineBackup: profile.crosshair.enabled,
+      },
+      gameplay: cloneDeadlockGameplayConfig(profile.gameplay),
+      gameplayStatus: {
+        userConvarsFound: true,
+        remoteUserConvarsFound: true,
+        heroSettingsFound: true,
+        machineConvarsFound: true,
+        hasBaselineBackup: countManagedGameplayFields(profile.gameplay) > 0,
+        managedCount: countManagedGameplayFields(profile.gameplay),
+        live: {
+          mouseSensitivity: 1.25,
+          mouseSensitivityYScale: 1,
+          mouseZoomSensitivityRatio: 1,
+          cameraFov: 90,
+          reduceCameraShake: false,
+          lightSensitivityMode: true,
+          damageTextMode: 1,
+          showHealthValue: true,
+          quickbuyEnabled: true,
+          telemetryFpsShow: 2,
+          telemetryPingShow: 1,
+          telemetryNetShow: 1,
+          muteUnfocused: true,
+        },
       },
     };
   }
@@ -1157,6 +1195,9 @@ export function createPreviewApi(state: PreviewState): Api {
           crosshair: active
             ? cloneDeadlockCrosshairConfig(active.crosshair)
             : stockDeadlockCrosshairConfig(),
+          gameplay: active
+            ? cloneDeadlockGameplayConfig(active.gameplay)
+            : emptyDeadlockGameplayConfig(),
           deadVideoKeys: active ? [...active.deadVideoKeys] : [],
         },
       ];
@@ -1187,6 +1228,7 @@ export function createPreviewApi(state: PreviewState): Api {
           hitsounds: emptyHitsoundConfig(),
           hpBars: stockHpBarConfig(),
           crosshair: stockDeadlockCrosshairConfig(),
+          gameplay: emptyDeadlockGameplayConfig(),
           deadVideoKeys: [],
         },
       ];
@@ -1769,6 +1811,13 @@ export function createPreviewApi(state: PreviewState): Api {
       refuseIfDeadlockRunningInPreview();
       const { profile } = requireActiveDeadlockProfile();
       profile.crosshair = cloneDeadlockCrosshairConfig(config);
+      profile.updatedAt = Date.now();
+      return recomputeDeadlockProfile(profile, deadlockConfirmed?.clientVersion);
+    },
+    async setDeadlockGameplayConfig(config: DeadlockGameplayConfig) {
+      refuseIfDeadlockRunningInPreview();
+      const { profile } = requireActiveDeadlockProfile();
+      profile.gameplay = cloneDeadlockGameplayConfig(config);
       profile.updatedAt = Date.now();
       return recomputeDeadlockProfile(profile, deadlockConfirmed?.clientVersion);
     },

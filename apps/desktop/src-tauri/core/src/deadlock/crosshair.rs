@@ -903,6 +903,25 @@ pub fn resolve_deadlock_hero_settings_file(
     }
 }
 
+/// Read all key/value pairs currently inside `base = { ... }` of Deadlock's
+/// `citadel_hero_settings.lst`, lowercasing keys for case-insensitive lookup.
+pub fn read_hero_settings_base_values(steam_roots: &[PathBuf]) -> Option<BTreeMap<String, String>> {
+    let (base, path, exists_now) = resolve_deadlock_hero_settings_file(steam_roots)?;
+    if !exists_now {
+        return None;
+    }
+    validate_file_within(&base, &path).ok()?;
+    let text = read_small_text_bounded(&path, MAX_HERO_SETTINGS_BYTES).ok()?;
+    let parsed = scan_hero_settings_base(&text).ok()?;
+    Some(
+        parsed
+            .entries
+            .into_iter()
+            .map(|e| (e.key.to_ascii_lowercase(), e.value))
+            .collect(),
+    )
+}
+
 /// Inspect whether Deadlock's crosshair target files are present on disk.
 pub fn inspect_crosshair_status(
     data_dir: &Path,
@@ -931,9 +950,19 @@ pub fn apply_crosshair_hero_settings(
     steam_roots: &[PathBuf],
     config: &DeadlockCrosshairConfig,
 ) -> Result<bool, ProfileError> {
+    let wanted = resolve_crosshair_hero_settings_entries(config);
+    apply_hero_settings_entries(data_dir, steam_roots, &wanted)
+}
+
+/// Apply or revert an ordered set of `base = { ... }` entries (shared by
+/// Crosshair and Gameplay) to `userdata/<account>/1422450/remote/cfg/citadel_hero_settings.lst`.
+pub fn apply_hero_settings_entries(
+    data_dir: &Path,
+    steam_roots: &[PathBuf],
+    wanted: &[(&str, String)],
+) -> Result<bool, ProfileError> {
     let baselines_dir = deadlock_user_baselines_dir(data_dir);
     let mut state = load_crosshair_baseline_state(&baselines_dir)?;
-    let wanted = resolve_crosshair_hero_settings_entries(config);
 
     let Some((base, path, exists_now)) = resolve_deadlock_hero_settings_file(steam_roots) else {
         return Ok(false);
@@ -947,7 +976,7 @@ pub fn apply_crosshair_hero_settings(
         state = None;
     }
 
-    // Reverting to Stock (enabled = false).
+    // Reverting all managed hero-settings keys to Stock.
     if wanted.is_empty() {
         let Some(baseline) = state.as_ref() else {
             return Ok(true);
@@ -987,8 +1016,7 @@ pub fn apply_crosshair_hero_settings(
             }
         }
 
-        // Surgical restore: preserve newer in-game changes (e.g., mouse_sensitivity
-        // or per-hero settings) and restore only untouched crosshair_* keys.
+        // Surgical restore: preserve newer in-game changes and restore only untouched managed keys.
         let parsed = scan_hero_settings_base(&current)?;
         let live_vals: BTreeMap<String, String> = parsed
             .entries
@@ -1027,18 +1055,18 @@ pub fn apply_crosshair_hero_settings(
         return Ok(true);
     }
 
-    // Applying custom crosshair settings (`enabled = true`).
+    // Applying custom hero-settings entries.
     if !exists_now {
         if let Some(parent) = path.parent() {
             create_dir_all_within(&base, parent)
                 .map_err(|err| ProfileError::Io(err.to_string()))?;
         }
-        let fresh = build_fresh_hero_settings_file(&wanted);
+        let fresh = build_fresh_hero_settings_file(wanted);
         scan_hero_settings_base(&fresh)?;
         write_atomic_within(&base, &path, fresh.as_bytes())
             .map_err(|err| ProfileError::Io(err.to_string()))?;
         let mut managed_keys = BTreeMap::new();
-        for (k, v) in &wanted {
+        for (k, v) in wanted {
             managed_keys.insert(
                 (*k).to_string(),
                 ManagedCrosshairKey {
@@ -1086,7 +1114,36 @@ pub fn apply_crosshair_hero_settings(
     }
 
     let baseline = state.as_mut().expect("baseline initialized above");
-    for (k, v) in &wanted {
+    let wanted_lower: BTreeMap<String, (&str, String)> = wanted
+        .iter()
+        .map(|(k, v)| (k.to_ascii_lowercase(), (*k, v.clone())))
+        .collect();
+
+    // Release any previously managed key no longer requested (e.g. Gameplay
+    // reverted while Crosshair remains active, or vice versa).
+    let mut final_sets: Vec<(String, String)> = Vec::new();
+    let mut final_removes: Vec<String> = Vec::new();
+    let prev_keys: Vec<String> = baseline.managed_keys.keys().cloned().collect();
+    for prev_key in prev_keys {
+        let lower = prev_key.to_ascii_lowercase();
+        if wanted_lower.contains_key(&lower) {
+            continue;
+        }
+        let rec = baseline.managed_keys.remove(&prev_key).unwrap();
+        let still_ours = existing_vals
+            .get(&lower)
+            .is_some_and(|v| v == &rec.written_value);
+        if !still_ours {
+            continue;
+        }
+        if let Some(orig) = rec.original_value {
+            final_sets.push((prev_key, orig));
+        } else {
+            final_removes.push(prev_key);
+        }
+    }
+
+    for (k, v) in wanted {
         let existing = existing_vals.get(&k.to_ascii_lowercase()).cloned();
         let entry = baseline
             .managed_keys
@@ -1096,9 +1153,16 @@ pub fn apply_crosshair_hero_settings(
                 written_value: String::new(),
             });
         entry.written_value = v.clone();
+        final_sets.push(((*k).to_string(), v.clone()));
     }
 
-    let next = patch_hero_settings_base(&current, &wanted, &[])?;
+    let set_refs: Vec<(&str, String)> = final_sets
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.clone()))
+        .collect();
+    let remove_refs: Vec<&str> = final_removes.iter().map(String::as_str).collect();
+
+    let next = patch_hero_settings_base(&current, &set_refs, &remove_refs)?;
     if next != current {
         write_atomic_within(&base, &path, next.as_bytes())
             .map_err(|err| ProfileError::Io(err.to_string()))?;

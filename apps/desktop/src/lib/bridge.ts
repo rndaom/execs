@@ -2298,6 +2298,53 @@ export type DeadlockCrosshairStatus = {
   hasBaselineBackup: boolean;
 };
 
+export type DeadlockGameplayConfig = {
+  mouseSensitivity?: number;
+  mouseSensitivityYScale?: number;
+  mouseZoomSensitivityRatio?: number;
+  invertY?: boolean;
+  cameraFov?: number;
+  reduceCameraShake?: boolean;
+  lightSensitivityMode?: boolean;
+  zoomIsToggle?: boolean;
+  crouchIsToggle?: boolean;
+  cancelWithAbilityKey?: boolean;
+  autoFire?: boolean;
+  autoMantleForward?: boolean;
+  autoMantleBackward?: boolean;
+  autoMantleInAir?: boolean;
+  altCastHoldMs?: number;
+  altCastDoubleTapMs?: number;
+  damageTextMode?: number;
+  heroNameMode?: number;
+  showHealthValue?: boolean;
+  showAllyHealthValue?: boolean;
+  showUnitDistance?: boolean;
+  speedometerEnabled?: boolean;
+  quickbuyEnabled?: boolean;
+  quickbuyAutoBuy?: boolean;
+  autoQueueBuild?: boolean;
+  shopFocusSearch?: boolean;
+  telemetryFpsShow?: number;
+  telemetryPingShow?: number;
+  telemetryNetShow?: number;
+  telemetryNetDetailed?: boolean;
+  clampHudUltrawide?: boolean;
+  streamingMode?: boolean;
+  muteUnfocused?: boolean;
+  consoleEnabled?: boolean;
+};
+
+export type DeadlockGameplayStatus = {
+  userConvarsFound: boolean;
+  remoteUserConvarsFound: boolean;
+  heroSettingsFound: boolean;
+  machineConvarsFound: boolean;
+  hasBaselineBackup: boolean;
+  managedCount: number;
+  live: DeadlockGameplayConfig;
+};
+
 export type DeadlockProfileDetail = {
   id: string;
   name: string;
@@ -2315,6 +2362,8 @@ export type DeadlockProfileDetail = {
   hpBars: DeadlockHpBarConfig;
   crosshair: DeadlockCrosshairConfig;
   crosshairStatus: DeadlockCrosshairStatus;
+  gameplay: DeadlockGameplayConfig;
+  gameplayStatus: DeadlockGameplayStatus;
 };
 
 export type DeadlockVideoCleanupResult = {
@@ -2542,6 +2591,12 @@ export async function setDeadlockCrosshairConfig(
   config: DeadlockCrosshairConfig,
 ): Promise<DeadlockProfileDetail> {
   return call<DeadlockProfileDetail>("set_deadlock_crosshair_config", { config });
+}
+
+export async function setDeadlockGameplayConfig(
+  config: DeadlockGameplayConfig,
+): Promise<DeadlockProfileDetail> {
+  return call<DeadlockProfileDetail>("set_deadlock_gameplay_config", { config });
 }
 
 // ---------------------------------------------------------------------------

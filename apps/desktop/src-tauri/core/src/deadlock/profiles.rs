@@ -35,14 +35,20 @@ use crate::profile::ProfileError;
 const PROFILE_NAME_MAX: usize = 80;
 
 use super::crosshair::{
-    apply_crosshair_hero_settings, inspect_crosshair_status, resolve_crosshair_archive_convars,
-    validate_and_normalize_crosshair_config, DeadlockCrosshairConfig, DeadlockCrosshairStatus,
+    apply_hero_settings_entries, inspect_crosshair_status, resolve_crosshair_archive_convars,
+    resolve_crosshair_hero_settings_entries, validate_and_normalize_crosshair_config,
+    DeadlockCrosshairConfig, DeadlockCrosshairStatus,
 };
 use super::gameinfo::{
     has_addons_search_path, is_custom_gameinfo_against, load_stock_snapshot, parse_pgi_version,
     patch_addons_search_path, patch_gameinfo_convars, snapshot_stock_gameinfo,
     strip_execs_perf_markers, verify_custom_gameinfo_pgi, GameInfoCheck, GameInfoMode,
     MAX_GAMEINFO_BYTES, PGI_MISMATCH_PREFIX,
+};
+use super::gameplay::{
+    apply_gameplay_user_convars, inspect_gameplay_status, resolve_gameplay_archive_convars,
+    resolve_gameplay_hero_settings_entries, validate_and_normalize_gameplay_config,
+    DeadlockGameplayConfig, DeadlockGameplayStatus,
 };
 use super::hitsounds::{
     build_hitsound_pack_bytes_in, import_hitsound_audio_in, inspect_hitsound_source_in,
@@ -321,6 +327,8 @@ pub struct DeadlockProfileDetail {
     pub hp_bars: DeadlockHpBarConfig,
     pub crosshair: DeadlockCrosshairConfig,
     pub crosshair_status: DeadlockCrosshairStatus,
+    pub gameplay: DeadlockGameplayConfig,
+    pub gameplay_status: DeadlockGameplayStatus,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -388,6 +396,8 @@ struct DeadlockManifest {
     hp_bars: DeadlockHpBarConfig,
     #[serde(default)]
     crosshair: DeadlockCrosshairConfig,
+    #[serde(default)]
+    gameplay: DeadlockGameplayConfig,
 }
 
 fn now_millis() -> i64 {
@@ -1001,6 +1011,9 @@ where
     for (key, value) in resolve_crosshair_archive_convars(&target.crosshair) {
         perf_targets.archive.insert(key, value);
     }
+    for (key, value) in resolve_gameplay_archive_convars(&target.gameplay) {
+        perf_targets.archive.insert(key, value);
+    }
 
     let enabled_mods: Vec<&DeadlockModRecord> = target.mods.iter().filter(|m| m.enabled).collect();
     if enabled_mods.len() > MAX_ADDON_SLOTS {
@@ -1138,9 +1151,12 @@ where
             .map_err(|err| ProfileError::Io(err.to_string()))?;
     }
 
-    // Project video.txt, machine_convars.vcfg, and citadel_hero_settings.lst in-place.
+    // Project video.txt, machine_convars.vcfg, citadel_hero_settings.lst, and user_convars in-place.
     apply_perf_user_files(data_dir, &root, steam_roots, &perf_targets)?;
-    apply_crosshair_hero_settings(data_dir, steam_roots, &target.crosshair)?;
+    let mut hero_entries = resolve_crosshair_hero_settings_entries(&target.crosshair);
+    hero_entries.extend(resolve_gameplay_hero_settings_entries(&target.gameplay));
+    apply_hero_settings_entries(data_dir, steam_roots, &hero_entries)?;
+    apply_gameplay_user_convars(data_dir, &root, steam_roots, &target.gameplay)?;
 
     Ok(())
 }
@@ -1309,6 +1325,7 @@ pub fn load_deadlock_profile_detail_with_steam_in(
     let performance_status =
         inspect_perf_status(data_dir, &root, steam_roots, &manifest.performance);
     let crosshair_status = inspect_crosshair_status(data_dir, &root, steam_roots);
+    let gameplay_status = inspect_gameplay_status(data_dir, &root, steam_roots, &manifest.gameplay);
 
     Ok(DeadlockProfileDetail {
         id: manifest.id,
@@ -1327,6 +1344,8 @@ pub fn load_deadlock_profile_detail_with_steam_in(
         hp_bars: manifest.hp_bars,
         crosshair: manifest.crosshair,
         crosshair_status,
+        gameplay: manifest.gameplay,
+        gameplay_status,
     })
 }
 
@@ -1493,6 +1512,7 @@ where
             hitsounds: DeadlockHitsoundConfig::default(),
             hp_bars: DeadlockHpBarConfig::default(),
             crosshair: DeadlockCrosshairConfig::default(),
+            gameplay: DeadlockGameplayConfig::default(),
         };
         save_manifest(data_dir, &manifest)?;
 
@@ -1564,6 +1584,7 @@ where
         hitsounds: DeadlockHitsoundConfig::default(),
         hp_bars: DeadlockHpBarConfig::default(),
         crosshair: DeadlockCrosshairConfig::default(),
+        gameplay: DeadlockGameplayConfig::default(),
     };
 
     let mut index = load_index(data_dir)?;
@@ -3766,6 +3787,89 @@ where
     let previous_manifest = load_manifest(data_dir, profile_id)?;
     let mut manifest = previous_manifest.clone();
     manifest.crosshair = normalized;
+
+    let index = load_index(data_dir)?;
+    if index.active_profile_id.as_deref() == Some(profile_id) {
+        project_live_deadlock_with(
+            data_dir,
+            &root,
+            Some(&previous_manifest),
+            &manifest,
+            steam_roots,
+            current_processes(),
+        )?;
+    } else {
+        refuse_if_game_running_among(GameId::Deadlock, current_processes())?;
+    }
+
+    save_manifest(data_dir, &manifest)?;
+    touch_profile_updated(data_dir, profile_id)?;
+
+    load_deadlock_profile_detail_with_steam_in(data_dir, &root, profile_id, steam_roots)
+}
+
+pub fn set_deadlock_gameplay_config(
+    root: &Path,
+    profile_id: &str,
+    config: DeadlockGameplayConfig,
+) -> Result<DeadlockProfileDetail, ProfileError> {
+    let data_dir = try_default_deadlock_data_dir()?;
+    set_deadlock_gameplay_config_with_checker(
+        &data_dir,
+        root,
+        profile_id,
+        config,
+        &discover_steam_roots(),
+        live_process_names,
+    )
+}
+
+pub fn set_deadlock_gameplay_config_in<I, S>(
+    data_dir: &Path,
+    root: &Path,
+    profile_id: &str,
+    config: DeadlockGameplayConfig,
+    steam_roots: &[PathBuf],
+    process_names: I,
+) -> Result<DeadlockProfileDetail, ProfileError>
+where
+    I: IntoIterator<Item = S> + Clone,
+    S: AsRef<str>,
+{
+    set_deadlock_gameplay_config_with_checker(
+        data_dir,
+        root,
+        profile_id,
+        config,
+        steam_roots,
+        move || {
+            process_names
+                .clone()
+                .into_iter()
+                .map(|s| s.as_ref().to_string())
+                .collect()
+        },
+    )
+}
+
+fn set_deadlock_gameplay_config_with_checker<F>(
+    data_dir: &Path,
+    root: &Path,
+    profile_id: &str,
+    config: DeadlockGameplayConfig,
+    steam_roots: &[PathBuf],
+    mut current_processes: F,
+) -> Result<DeadlockProfileDetail, ProfileError>
+where
+    F: FnMut() -> Vec<String>,
+{
+    let root = normalize_root(root)?;
+    refuse_if_game_running_among(GameId::Deadlock, current_processes())?;
+    let normalized = validate_and_normalize_gameplay_config(&config)?;
+
+    let previous_manifest = load_manifest(data_dir, profile_id)?;
+    let mut manifest = previous_manifest.clone();
+    manifest.gameplay = normalized;
 
     let index = load_index(data_dir)?;
     if index.active_profile_id.as_deref() == Some(profile_id) {
@@ -6218,6 +6322,128 @@ mod tests {
         assert_eq!(
             fs::read_to_string(remote_cfg.join("citadel_hero_settings.lst")).unwrap(),
             orig_hero
+        );
+        assert_eq!(
+            fs::read_to_string(local_cfg.join("machine_convars.vcfg")).unwrap(),
+            orig_machine
+        );
+
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn gameplay_and_crosshair_coexist_on_hero_settings_and_revert_independently() {
+        let dir = crate::test_temp_dir();
+        let root = setup_deadlock_fixture(&dir, "PGI-1", false);
+        let data_dir = dir.join("data");
+
+        let steam_root = dir.join("Steam");
+        let app_dir = steam_root.join("userdata").join("12345").join(DEADLOCK_APP);
+        let vdf_dir = steam_root.join("userdata").join("12345").join("config");
+        let local_cfg = app_dir.join("local").join("cfg");
+        let remote_dir = app_dir.join("remote");
+        let remote_cfg = remote_dir.join("cfg");
+        fs::create_dir_all(&vdf_dir).unwrap();
+        fs::create_dir_all(&local_cfg).unwrap();
+        fs::create_dir_all(&remote_cfg).unwrap();
+        fs::write(
+            vdf_dir.join("localconfig.vdf"),
+            "\"UserLocalConfigStore\" { \"Software\" { \"Valve\" { \"Steam\" { \"apps\" { \"1422450\" { \"LaunchOptions\" \"\" } } } } } }\n",
+        )
+        .unwrap();
+
+        let orig_machine = "\"config\"\n{\n\t\"convars\"\n\t{\n\t\t\"citadel_damage_text_cumulative_mode\"\t\t\"0\"\n\t\t\"cl_hud_telemetry_frametime_show\"\t\t\"1\"\n\t}\n}\n";
+        let orig_local_uc = "\"config\"\r\n{\r\n\t\"convars\"\r\n\t{\r\n\t\t\"citadel_camera_hero_fov\"\t\t\"90\"\r\n\t\t\"sensitivity\"\t\t\"1.25\"\r\n\t}\r\n}\r\n";
+        let orig_remote_uc = "\"config\"\n{\n\t\"convars\"\n\t{\n\t\t\"citadel_camera_hero_fov\"\t\t\"90\"\n\t\t\"sensitivity\"\t\t\"1.25\"\n\t}\n}\n";
+        let orig_hero = "<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d} format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->\n{\n\tbase = \n\t{\n\t\tcrosshair_pip_width = \"2\"\n\t\tmouse_sensitivity = \"1.25\"\n\t\tcancel_with_ability_key = \"false\"\n\t}\n\theroes = \n\t{\n\t}\n}\n";
+        fs::write(local_cfg.join("machine_convars.vcfg"), orig_machine).unwrap();
+        fs::write(local_cfg.join("user_convars_0_slot0.vcfg"), orig_local_uc).unwrap();
+        fs::write(remote_dir.join("user_convars.vcfg"), orig_remote_uc).unwrap();
+        fs::write(remote_cfg.join("citadel_hero_settings.lst"), orig_hero).unwrap();
+
+        let lib = create_deadlock_profile_in(&data_dir, &root, "Main", true, Vec::<String>::new())
+            .unwrap();
+        let id = lib.active_profile_id.unwrap();
+
+        // Enable custom crosshair first.
+        set_deadlock_crosshair_config_in(
+            &data_dir,
+            &root,
+            &id,
+            DeadlockCrosshairConfig {
+                enabled: true,
+                pip_width: 4,
+                ..DeadlockCrosshairConfig::default()
+            },
+            std::slice::from_ref(&steam_root),
+            Vec::<String>::new(),
+        )
+        .unwrap();
+
+        // Apply Gameplay overrides across all three file families.
+        let detail = set_deadlock_gameplay_config_in(
+            &data_dir,
+            &root,
+            &id,
+            DeadlockGameplayConfig {
+                mouse_sensitivity: Some(2.1),
+                cancel_with_ability_key: Some(true),
+                camera_fov: Some(105),
+                damage_text_mode: Some(2),
+                telemetry_fps_show: Some(2),
+                ..DeadlockGameplayConfig::default()
+            },
+            std::slice::from_ref(&steam_root),
+            Vec::<String>::new(),
+        )
+        .unwrap();
+
+        assert_eq!(detail.gameplay.mouse_sensitivity, Some(2.1));
+        assert_eq!(detail.gameplay_status.managed_count, 5);
+        assert!(detail.gameplay_status.user_convars_found);
+        assert!(detail.gameplay_status.remote_user_convars_found);
+        assert!(detail.gameplay_status.has_baseline_backup);
+
+        let hero_both = fs::read_to_string(remote_cfg.join("citadel_hero_settings.lst")).unwrap();
+        assert!(hero_both.contains("crosshair_pip_width = \"4\""));
+        assert!(hero_both.contains("mouse_sensitivity = \"2.1\""));
+        assert!(hero_both.contains("cancel_with_ability_key = \"true\""));
+
+        let local_uc = fs::read_to_string(local_cfg.join("user_convars_0_slot0.vcfg")).unwrap();
+        let remote_uc = fs::read_to_string(remote_dir.join("user_convars.vcfg")).unwrap();
+        assert!(local_uc.contains("\"citadel_camera_hero_fov\"\t\t\"105\""));
+        assert!(local_uc.contains("\"sensitivity\"\t\t\"2.1\""));
+        assert!(remote_uc.contains("\"citadel_camera_hero_fov\"\t\t\"105\""));
+        assert!(remote_uc.contains("\"sensitivity\"\t\t\"2.1\""));
+
+        let machine = fs::read_to_string(local_cfg.join("machine_convars.vcfg")).unwrap();
+        assert!(machine.contains("\"citadel_damage_text_cumulative_mode\"\t\t\"2\""));
+        assert!(machine.contains("\"cl_hud_telemetry_frametime_show\"\t\t\"2\""));
+
+        // Clear Gameplay while Crosshair stays active: Gameplay keys restore, Crosshair stays.
+        let cleared = set_deadlock_gameplay_config_in(
+            &data_dir,
+            &root,
+            &id,
+            DeadlockGameplayConfig::default(),
+            std::slice::from_ref(&steam_root),
+            Vec::<String>::new(),
+        )
+        .unwrap();
+        assert_eq!(cleared.gameplay_status.managed_count, 0);
+
+        let hero_after_clear =
+            fs::read_to_string(remote_cfg.join("citadel_hero_settings.lst")).unwrap();
+        assert!(hero_after_clear.contains("crosshair_pip_width = \"4\""));
+        assert!(hero_after_clear.contains("mouse_sensitivity = \"1.25\""));
+        assert!(hero_after_clear.contains("cancel_with_ability_key = \"false\""));
+        assert_eq!(
+            fs::read_to_string(local_cfg.join("user_convars_0_slot0.vcfg")).unwrap(),
+            orig_local_uc
+        );
+        assert_eq!(
+            fs::read_to_string(remote_dir.join("user_convars.vcfg")).unwrap(),
+            orig_remote_uc
         );
         assert_eq!(
             fs::read_to_string(local_cfg.join("machine_convars.vcfg")).unwrap(),
