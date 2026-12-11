@@ -181,8 +181,10 @@ describe("preview query", () => {
     expect(previewDeadlockTab("deadlock-ready")).toBe("performance");
     expect(previewDeadlockTab("deadlock-performance")).toBe("performance");
     expect(previewDeadlockTab("deadlock-hud")).toBe("hud");
+    expect(previewDeadlockTab("deadlock-crosshair")).toBe("hud");
     expect(previewDeadlockTab("deadlock-hud-mods")).toBe("hud");
     expect(previewDeadlockHudTask("deadlock-hud")).toBe("hpbars");
+    expect(previewDeadlockHudTask("deadlock-crosshair")).toBe("crosshair");
     expect(previewDeadlockHudTask("deadlock-hud-mods")).toBe("mods");
     expect(previewDeadlockTab("deadlock-browse")).toBe("mods");
     expect(previewDeadlockTab("deadlock-mods")).toBe("mods");

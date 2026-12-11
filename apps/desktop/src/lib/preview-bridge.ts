@@ -14,6 +14,7 @@ import {
   type ComfigState,
   type DeadlockCfgFile,
   type DeadlockConfigImportReview,
+  type DeadlockCrosshairConfig,
   type DeadlockGameInfoCheck,
   type DeadlockHitsoundAssetInfo,
   type DeadlockHitsoundConfig,
@@ -54,6 +55,10 @@ import {
 } from "./bridge";
 import { PREVIEW_COMFIG_STATE } from "./comfig-ui";
 import { previewCrosshairRecord } from "./crosshair-ui";
+import {
+  cloneDeadlockCrosshairConfig,
+  stockDeadlockCrosshairConfig,
+} from "./deadlock-crosshair-ui";
 import { cloneHpBarConfig, stockHpBarConfig } from "./deadlock-hpbars-ui";
 import {
   buildPreviewHitsoundWav,
@@ -492,6 +497,7 @@ export function createPreviewApi(state: PreviewState): Api {
     performance: DeadlockPerfConfig;
     hitsounds: DeadlockHitsoundConfig;
     hpBars: DeadlockHpBarConfig;
+    crosshair: DeadlockCrosshairConfig;
     deadVideoKeys: string[];
   }[] = [
     {
@@ -626,6 +632,7 @@ export function createPreviewApi(state: PreviewState): Api {
       },
       hitsounds: emptyHitsoundConfig(),
       hpBars: stockHpBarConfig(),
+      crosshair: stockDeadlockCrosshairConfig(),
       deadVideoKeys: [
         "setting.mem_level",
         "setting.r_citadel_motion_blur",
@@ -660,6 +667,7 @@ export function createPreviewApi(state: PreviewState): Api {
       },
       hitsounds: emptyHitsoundConfig(),
       hpBars: stockHpBarConfig(),
+      crosshair: stockDeadlockCrosshairConfig(),
       deadVideoKeys: [],
     },
   ];
@@ -788,6 +796,12 @@ export function createPreviewApi(state: PreviewState): Api {
       performanceStatus,
       hitsounds: cloneHitsoundConfig(profile.hitsounds),
       hpBars: cloneHpBarConfig(profile.hpBars),
+      crosshair: cloneDeadlockCrosshairConfig(profile.crosshair),
+      crosshairStatus: {
+        heroSettingsFound: true,
+        machineConvarsFound: true,
+        hasBaselineBackup: profile.crosshair.enabled,
+      },
     };
   }
 
@@ -1140,6 +1154,9 @@ export function createPreviewApi(state: PreviewState): Api {
             : { preset: "stock", overrides: {} },
           hitsounds: active ? cloneHitsoundConfig(active.hitsounds) : emptyHitsoundConfig(),
           hpBars: active ? cloneHpBarConfig(active.hpBars) : stockHpBarConfig(),
+          crosshair: active
+            ? cloneDeadlockCrosshairConfig(active.crosshair)
+            : stockDeadlockCrosshairConfig(),
           deadVideoKeys: active ? [...active.deadVideoKeys] : [],
         },
       ];
@@ -1169,6 +1186,7 @@ export function createPreviewApi(state: PreviewState): Api {
           performance: { preset: "stock", overrides: {} },
           hitsounds: emptyHitsoundConfig(),
           hpBars: stockHpBarConfig(),
+          crosshair: stockDeadlockCrosshairConfig(),
           deadVideoKeys: [],
         },
       ];
@@ -1744,6 +1762,13 @@ export function createPreviewApi(state: PreviewState): Api {
         profile.mods = profile.mods.filter((m) => m.id !== modId);
       }
       profile.addonsEnabled = profile.mods.some((m) => m.enabled);
+      profile.updatedAt = Date.now();
+      return recomputeDeadlockProfile(profile, deadlockConfirmed?.clientVersion);
+    },
+    async setDeadlockCrosshairConfig(config: DeadlockCrosshairConfig) {
+      refuseIfDeadlockRunningInPreview();
+      const { profile } = requireActiveDeadlockProfile();
+      profile.crosshair = cloneDeadlockCrosshairConfig(config);
       profile.updatedAt = Date.now();
       return recomputeDeadlockProfile(profile, deadlockConfirmed?.clientVersion);
     },

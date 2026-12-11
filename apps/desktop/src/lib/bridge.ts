@@ -2270,6 +2270,34 @@ export type DeadlockHpBarConfig = {
   showStaminaPips: boolean;
 };
 
+export type DeadlockCrosshairConfig = {
+  enabled: boolean;
+  themed: boolean;
+  pipGapStatic: boolean;
+  pipGapCollapse: boolean;
+  pipWidth: number;
+  pipHeight: number;
+  pipGap: number;
+  pipOpacityPct: number;
+  pipOutlineBorder: number;
+  pipOutlineGap: number;
+  pipOutlineOpacityPct: number;
+  dotSize: number;
+  dotOpacityPct: number;
+  dotOutlineBorder: number;
+  dotOutlineGap: number;
+  dotOutlineOpacityPct: number;
+  color: string;
+  outlineColor: string;
+  hitMarkerDurationMs: number;
+};
+
+export type DeadlockCrosshairStatus = {
+  heroSettingsFound: boolean;
+  machineConvarsFound: boolean;
+  hasBaselineBackup: boolean;
+};
+
 export type DeadlockProfileDetail = {
   id: string;
   name: string;
@@ -2285,6 +2313,8 @@ export type DeadlockProfileDetail = {
   performanceStatus: DeadlockPerfStatus;
   hitsounds: DeadlockHitsoundConfig;
   hpBars: DeadlockHpBarConfig;
+  crosshair: DeadlockCrosshairConfig;
+  crosshairStatus: DeadlockCrosshairStatus;
 };
 
 export type DeadlockVideoCleanupResult = {
@@ -2506,6 +2536,12 @@ export async function setDeadlockHpBarsConfig(
   config: DeadlockHpBarConfig,
 ): Promise<DeadlockProfileDetail> {
   return call<DeadlockProfileDetail>("set_deadlock_hpbars_config", { config });
+}
+
+export async function setDeadlockCrosshairConfig(
+  config: DeadlockCrosshairConfig,
+): Promise<DeadlockProfileDetail> {
+  return call<DeadlockProfileDetail>("set_deadlock_crosshair_config", { config });
 }
 
 // ---------------------------------------------------------------------------

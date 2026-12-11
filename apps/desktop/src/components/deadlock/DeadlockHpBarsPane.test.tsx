@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { DeadlockHpBarConfig } from "../../lib/bridge";
+import type { DeadlockCrosshairConfig, DeadlockHpBarConfig } from "../../lib/bridge";
 import { EXECS_DEADLOCK_HPBARS_MOD_ID } from "../../lib/deadlock-hpbars-ui";
 import { createPreviewApi } from "../../lib/preview-bridge";
 import { DeadlockHpBarsPane } from "./DeadlockHpBarsPane";
@@ -417,5 +417,90 @@ describe("DeadlockHpBarsPane", () => {
       ally?.click();
     });
     expect(shieldBtn?.disabled).toBe(false);
+  });
+
+  it("edits, pastes, and saves Deadlock crosshair settings under the Crosshair sub-tab", async () => {
+    const api = createPreviewApi("deadlock-crosshair");
+    const detail = await api.getDeadlockProfileDetail();
+    if (!detail) throw new Error("expected Deadlock profile detail");
+    const onSaveCrosshair = vi.fn<(config: DeadlockCrosshairConfig) => Promise<void>>(
+      async () => {},
+    );
+    const onDirty = vi.fn();
+
+    await act(async () =>
+      root.render(
+        <DeadlockHpBarsPane
+          detail={detail}
+          active={true}
+          running={false}
+          busy={false}
+          initialTask="crosshair"
+          onSaveHpBars={vi.fn(async () => {})}
+          onSaveCrosshair={onSaveCrosshair}
+          onDirtyChange={onDirty}
+        />,
+      ),
+    );
+    await flushUi();
+
+    const stage = box.querySelector('[data-testid="deadlock-crosshair-stage"]') as HTMLElement;
+    expect(stage.dataset.backdrop).toBe("bright");
+    expect(stage.dataset.zoom).toBe("1");
+
+    // Switch backdrop & zoom to 2x
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="xhair-backdrop-dark"]')?.click();
+      box.querySelector<HTMLButtonElement>('[data-testid="xhair-zoom-2"]')?.click();
+    });
+    expect(stage.dataset.backdrop).toBe("dark");
+    expect(stage.dataset.zoom).toBe("2");
+
+    // Apply button starts disabled until a crosshair change is made
+    const applyBtn = box.querySelector<HTMLButtonElement>(
+      '[data-testid="deadlock-crosshair-apply"]',
+    );
+    if (!applyBtn) throw new Error("expected crosshair apply button");
+    expect(applyBtn.disabled).toBe(true);
+
+    // Choose Compact hybrid preset (enables custom reticle, sets hitmarker off)
+    await act(async () => {
+      box
+        .querySelector<HTMLInputElement>('[data-testid="deadlock-xhair-preset-pro-hybrid"]')
+        ?.click();
+    });
+    await flushUi();
+    expect(applyBtn.disabled).toBe(false);
+    expect(onDirty).toHaveBeenLastCalledWith(true);
+    expect(box.textContent).toContain("machine_convars.vcfg");
+
+    // Open Paste code panel and import pasted citadel_hero_settings.lst lines
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="xhair-action-paste-toggle"]')?.click();
+    });
+    const pasteInput = box.querySelector<HTMLTextAreaElement>('[data-testid="xhair-paste-input"]');
+    if (!pasteInput) throw new Error("expected paste textarea");
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+      setter?.call(
+        pasteInput,
+        'crosshair_pip_width = "4"\ncrosshair_pip_height = "12"\ncrosshair_color_r = "0"\ncrosshair_color_g = "255"\ncrosshair_color_b = "156"',
+      );
+      pasteInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="xhair-paste-apply"]')?.click();
+    });
+    await flushUi();
+
+    await act(async () => {
+      applyBtn.click();
+    });
+    expect(onSaveCrosshair).toHaveBeenCalledOnce();
+    const saved = onSaveCrosshair.mock.calls[0]?.[0];
+    expect(saved?.enabled).toBe(true);
+    expect(saved?.pipWidth).toBe(4);
+    expect(saved?.pipHeight).toBe(12);
+    expect(saved?.color).toBe("#00FF9C");
   });
 });
