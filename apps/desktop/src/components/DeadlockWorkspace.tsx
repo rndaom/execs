@@ -1,6 +1,7 @@
 import {
   BookOpen,
   FolderOpen,
+  GameController,
   GearSix,
   Monitor,
   Package,
@@ -15,6 +16,7 @@ import type { Api } from "../lib/api";
 import {
   type DeadlockConfigImportReview,
   type DeadlockCrosshairConfig,
+  type DeadlockGameplayConfig,
   type DeadlockHitsoundConfig,
   type DeadlockHpBarConfig,
   type DeadlockInstall,
@@ -43,6 +45,7 @@ import type { PendingSave, SettingsDraftStore } from "../lib/settings-drafts";
 import type { SettingsTab } from "../lib/settings-ui";
 import { WorkspaceShell } from "../SettingsLayout";
 import { DeadlockFilesPane } from "./deadlock/DeadlockFilesPane";
+import { DeadlockGameplayPane } from "./deadlock/DeadlockGameplayPane";
 import { DeadlockHpBarsPane } from "./deadlock/DeadlockHpBarsPane";
 import { DeadlockLaunchPane } from "./deadlock/DeadlockLaunchPane";
 import { DeadlockModsPane } from "./deadlock/DeadlockModsPane";
@@ -62,6 +65,7 @@ import type { TabIcon } from "./ui/tabIcons";
 
 const DEADLOCK_TAB_ICONS: Record<DeadlockTab, TabIcon> = {
   performance: SlidersHorizontal,
+  gameplay: GameController,
   hud: Monitor,
   sounds: SpeakerHigh,
   mods: Package,
@@ -246,12 +250,14 @@ export function DeadlockWorkspace({
   const [profileMenuRequest, setProfileMenuRequest] = useState(0);
   const [setupName, setSetupName] = useState("Main");
   const [perfDirty, setPerfDirty] = useState(false);
+  const [gameplayDirty, setGameplayDirty] = useState(false);
   const [hpBarsDirty, setHpBarsDirty] = useState(false);
   const [soundsDirty, setSoundsDirty] = useState(false);
   const [filesDirty, setFilesDirty] = useState(false);
   const [launchDirty, setLaunchDirty] = useState(false);
   const [paneResetGen, setPaneResetGen] = useState({
     performance: 0,
+    gameplay: 0,
     hud: 0,
     sounds: 0,
     files: 0,
@@ -292,6 +298,7 @@ export function DeadlockWorkspace({
   useEffect(() => {
     if (detail !== null) return;
     setPerfDirty(false);
+    setGameplayDirty(false);
     setHpBarsDirty(false);
     setSoundsDirty(false);
     setFilesDirty(false);
@@ -402,12 +409,13 @@ export function DeadlockWorkspace({
   const changedTabs = useMemo(() => {
     const next = new Set<DeadlockTab>();
     if (perfDirty) next.add("performance");
+    if (gameplayDirty) next.add("gameplay");
     if (hpBarsDirty) next.add("hud");
     if (soundsDirty) next.add("sounds");
     if (filesDirty) next.add("files");
     if (launchDirty) next.add("launch");
     return next;
-  }, [perfDirty, hpBarsDirty, soundsDirty, filesDirty, launchDirty]);
+  }, [perfDirty, gameplayDirty, hpBarsDirty, soundsDirty, filesDirty, launchDirty]);
 
   const combinedBusy = busy || localBusy;
   const combinedError = error ?? localError;
@@ -434,6 +442,19 @@ export function DeadlockWorkspace({
     onDiscard: () => {
       setPerfDirty(false);
       setPaneResetGen((curr) => ({ ...curr, performance: curr.performance + 1 }));
+    },
+  });
+  useDeadlockExplicitDraft({
+    store: settingsDraftStore,
+    deadlockTab: "gameplay",
+    storeTab: "gameplay",
+    profile: profileId,
+    dirty: detail !== null && gameplayDirty,
+    generation: paneResetGen.gameplay,
+    onOpen: () => openTab("gameplay"),
+    onDiscard: () => {
+      setGameplayDirty(false);
+      setPaneResetGen((curr) => ({ ...curr, gameplay: curr.gameplay + 1 }));
     },
   });
   useDeadlockExplicitDraft({
@@ -480,7 +501,7 @@ export function DeadlockWorkspace({
     if (settingsDraftStore) {
       return settingsDraftStore.getSnapshot().length > 0 || settingsDraftStore.isWriting();
     }
-    return perfDirty || hpBarsDirty || soundsDirty || filesDirty || launchDirty;
+    return perfDirty || gameplayDirty || hpBarsDirty || soundsDirty || filesDirty || launchDirty;
   }
 
   function guardExit(next: () => void | Promise<void>) {
@@ -978,6 +999,18 @@ export function DeadlockWorkspace({
     }
   }
 
+  async function handleSaveGameplay(config: DeadlockGameplayConfig): Promise<void> {
+    const hasOverrides = Object.values(config).some((value) => value !== undefined);
+    const nextDetail = await runAction(() => api.setDeadlockGameplayConfig(config), {
+      source: "deadlock:gameplay-save",
+      success: hasOverrides ? "Applied gameplay settings" : "Restored stock gameplay settings",
+    });
+    if (nextDetail) {
+      setDetail(nextDetail);
+      await refreshState();
+    }
+  }
+
   const trimmedSetup = setupName.trim();
   const canCreateFirst =
     trimmedSetup.length > 0 && trimmedSetup.length <= 80 && !running && !combinedBusy;
@@ -1086,6 +1119,18 @@ export function DeadlockWorkspace({
                   openTab("mods");
                 }}
                 onDirtyChange={setPerfDirty}
+              />
+            </div>
+
+            <div hidden={tab !== "gameplay"}>
+              <DeadlockGameplayPane
+                key={paneResetGen.gameplay}
+                detail={detail}
+                active={!appSettingsOpen && tab === "gameplay"}
+                running={running}
+                busy={combinedBusy}
+                onSaveGameplay={handleSaveGameplay}
+                onDirtyChange={setGameplayDirty}
               />
             </div>
 

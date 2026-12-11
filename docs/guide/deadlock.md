@@ -16,6 +16,17 @@ The **Performance** pane configures Deadlock presets, locally built performance 
 - **Engine & pacing:** Tune CPU ConVars (`cloth_update`, unchanged entity callbacks, Panorama HUD layer caching, `0s`–`5s` ragdoll duration, health bar ticks including **Off**) and `machine_convars.vcfg` frame-rate / latency / network settings.
 - **Import & cleanup:** Remove ignored dead `setting.*` lines from `video.txt` and safely import community `gameinfo.gi`, `video.txt`, `.cfg`, or `.zip` pack archives (such as CompLock packs, installing selected `.vpk` addons as normal profile mods while reviewing safe config overrides). execs edits existing files in place, preserves GPU/display keys and matchmaking-checked `gameinfo.gi` sections, and keeps `.orig` backups so later in-game menu changes survive.
 
+## Gameplay
+
+The **Gameplay** pane stores per-profile overrides for Deadlock's mouse, camera, control, combat, shop, and telemetry settings while Deadlock is closed. Settings you have not overridden show the live value currently saved in Deadlock and stay untouched until you change them.
+
+- **Mouse & aim:** Mouse sensitivity, Y-axis scaling, zoom sensitivity ratio, and Invert Y-axis.
+- **Camera & comfort:** In-game Camera FOV (`70°`–`110°` with quick `90° Stock`, `100°`, and `110°` presets), Reduce camera shake, and Reduce flashing effects.
+- **Controls & movement:** Toggle zoom (ADS), Toggle crouch, Cancel with ability key, Auto-fire, Auto-mantle (forward, backward, in air), and alternate-cast hold and double-tap timings (`50`–`1000 ms`).
+- **Combat, HUD & shop:** Damage numbers mode (`Per hit`, `Running total`, `End total`), Name above health bars, health numbers, ally health numbers, unit indicator distance, Speedometer HUD, Quickbuy, auto-buy queued items, auto-queue build items, and focusing shop search on open.
+- **Telemetry & interface:** HUD telemetry for FPS & frame time, ping, and network issues (`Never`, `If poor`, `Always`), detailed network telemetry, 21:9 ultrawide HUD clamp, Streamer mode, Mute audio when unfocused, and Enable developer console.
+- **Per-setting and full revert:** Each managed setting shows an orange change dot and a reset button to return that single option to Deadlock's own value; **Reset all** clears every gameplay override on the profile and restores your `.orig` backups cleanly while preserving later in-game changes.
+
 ## HUD
 
 The **HUD** pane organizes Deadlock interface customization under three views — **HP Bars**, **Crosshair**, and **HUD mods**:
