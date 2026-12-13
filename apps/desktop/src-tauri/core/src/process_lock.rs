@@ -158,7 +158,8 @@ where
 }
 
 pub fn live_process_names() -> Vec<String> {
-    let mut sys = System::new();
+    // Only fails on platforms sysinfo does not support, never on Windows or Linux.
+    let mut sys = System::new().expect("sysinfo supports this platform");
     // Only `name()` is read. The default refresh pulls cmdline, environment,
     // cwd and per-process disk/user stats for every process on the machine, and
     // this runs on the hot path of essentially every command.
@@ -186,7 +187,7 @@ pub fn is_game_running(game: GameId) -> bool {
 
 /// "Windows 11 (10.0.26200) x86_64" style line for bug reports.
 pub fn os_description() -> String {
-    let name = System::long_os_version().unwrap_or_else(|| std::env::consts::OS.to_string());
+    let name = System::long_os_version().unwrap_or_else(|_| std::env::consts::OS.to_string());
     let kernel = System::kernel_version().unwrap_or_default();
     if kernel.is_empty() {
         format!("{name} {}", std::env::consts::ARCH)
