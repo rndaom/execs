@@ -16,9 +16,6 @@ updates:
       # Kept on 0.62 to share the windows release sysinfo 0.40 builds.
       - dependency-name: "windows"
         versions: [">=0.63.0"]
-      # Moves together with @tauri-apps/api and @tauri-apps/cli.
-      - dependency-name: "tauri"
-        versions: [">=2.13.0"]
       # 0.11 removes LowerHex on digests (8 call sites), and wry still uses 0.10.
       - dependency-name: "sha2"
         versions: [">=0.11.0"]
@@ -46,13 +43,6 @@ updates:
       # jsdom >=30.1 changes [hidden] focusability and 31.x changes CSSOM serialization in existing tests.
       - dependency-name: "jsdom"
         versions: [">=30.1.0"]
-      # 2.13 must move with the tauri crate. Its bundler adds a prebuilt GStreamer
-      # plugin to the Linux packages and moves the AppImage tool cache that
-      # scripts/appimage-host-libraries.mjs hooks into.
-      - dependency-name: "@tauri-apps/api"
-        versions: [">=2.13.0"]
-      - dependency-name: "@tauri-apps/cli"
-        versions: [">=2.13.0"]
 
   - package-ecosystem: "github-actions"
     directory: "/"

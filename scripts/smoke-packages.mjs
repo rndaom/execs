@@ -251,6 +251,11 @@ try {
       "",
       "AppImage bundles Wayland libraries that can conflict with host EGL drivers",
     );
+    assert.equal(
+      execFileSync("find", [tree, "-name", "libgsttauriasset.so"], { encoding: "utf8" }).trim(),
+      "",
+      "AppImage bundles the unused asset protocol GStreamer plugin",
+    );
     assert.ok(
       execFileSync("find", [tree, "-name", "DEPENDENCIES.txt"], { encoding: "utf8" }).trim(),
       "AppImage notices missing",

@@ -145,23 +145,14 @@ jobs:
         if: needs.classify.outputs.docs_only != 'true'
         timeout-minutes: 5
         run: /usr/bin/python3 tools/d8-product-proxy-probe.py
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: needs.classify.outputs.docs_only != 'true'
-        with:
-          node-version: 24
-      - name: Linux advisory disposition
-        if: needs.classify.outputs.docs_only != 'true'
-        run: node scripts/check-glib-disposition.mjs
       - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2
         if: needs.classify.outputs.docs_only != 'true'
         with:
           tool: cargo-audit
       - name: RustSec advisory check
         if: needs.classify.outputs.docs_only != 'true'
-        # RUSTSEC-2024-0429 (glib 0.18.5 via gtk 0.18 / tauri 2.12) is checked
-        # separately by scripts/check-glib-disposition.mjs until gtk 0.19+.
         run: |
-          cargo audit --file apps/desktop/src-tauri/Cargo.lock --deny unsound --ignore RUSTSEC-2024-0429
+          cargo audit --file apps/desktop/src-tauri/Cargo.lock --deny unsound
           cargo audit --file tools/inventory-probe/Cargo.lock --no-fetch --deny unsound
 
   rust-windows:

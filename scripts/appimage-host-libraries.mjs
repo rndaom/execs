@@ -31,6 +31,9 @@ const bundledPlugin = "plugins/linuxdeploy-plugin-appimage/usr/bin/linuxdeploy-p
 // These belong with the host EGL drivers. The older bundled Wayland lacks
 // wl_fixes_interface / wl_display_create_queue_with_name used by newer drivers.
 const hostLibrary = /^libwayland-(client|server|cursor|egl)\.so(?:\.\d+)*$/;
+// Tauri's GStreamer source for asset:// media. The bundled GStreamer loads every
+// plugin in this directory, and execs does not enable the asset protocol.
+const assetPlugin = ["usr", "lib", "gstreamer-1.0", "libgsttauriasset.so"];
 
 export function removeBundledWayland(appDir) {
   assert(existsSync(join(appDir, "AppRun")), "Expected an AppDir with AppRun");
@@ -53,6 +56,20 @@ export function removeBundledWayland(appDir) {
     if (existsSync(directory) && !lstatSync(directory).isSymbolicLink()) visit(directory);
   }
   return removed;
+}
+
+export function removeAssetPlugin(appDir) {
+  assert(existsSync(join(appDir, "AppRun")), "Expected an AppDir with AppRun");
+  let directory = appDir;
+  for (const name of assetPlugin.slice(0, -1)) {
+    directory = join(directory, name);
+    const entry = lstatSync(directory, { throwIfNoEntry: false });
+    if (!entry || entry.isSymbolicLink()) return null;
+  }
+  const path = join(directory, assetPlugin.at(-1));
+  if (!lstatSync(path, { throwIfNoEntry: false })) return null;
+  unlinkSync(path);
+  return path;
 }
 
 async function prepare() {
@@ -106,7 +123,11 @@ async function prepare() {
   const upstream = join(extracted, bundledPlugin);
   assert(existsSync(upstream), "linuxdeploy has no built-in AppImage output plugin");
   // Run after GTK/GStreamer deployment, before SquashFS creation and Tauri signing.
-  const wrapper = join(tools, "linuxdeploy-plugin-appimage.AppImage");
+  // Tauri copies this cached plugin next to linuxdeploy and only downloads
+  // upstream's when it is missing.
+  const wrapperDirectory = join(tools, "linuxdeploy-plugin-appimage-x86_64");
+  mkdirSync(wrapperDirectory, { recursive: true });
+  const wrapper = join(wrapperDirectory, "linuxdeploy-plugin-appimage.AppImage");
   const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
   writeFileSync(
     wrapper,
@@ -129,6 +150,8 @@ async function main(args) {
     assert(appDir, "Missing --appdir");
     for (const path of removeBundledWayland(resolve(appDir)))
       console.log(`Use host Wayland: ${path}`);
+    const plugin = removeAssetPlugin(resolve(appDir));
+    if (plugin) console.log(`Remove unused asset protocol plugin: ${plugin}`);
   }
   const result = spawnSync(upstream, pluginArgs, {
     stdio: "inherit",
