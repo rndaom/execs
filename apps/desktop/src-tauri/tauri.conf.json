@@ -6,7 +6,7 @@
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "pnpm build",
+    "beforeBuildCommand": "pnpm build && node ../../scripts/third-party-notices.mjs --check",
     "beforeBundleCommand": "node ../../scripts/appimage-host-libraries.mjs --prepare",
     "frontendDist": "../dist"
   },

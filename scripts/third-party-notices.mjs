@@ -1,9 +1,14 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = process.cwd();
+// DEPENDENCIES.txt is generated for each package build from the locked
+// dependency graph and is not committed. --check keeps the committed
+// CREDITS.txt as is and fails if it differs from THIRD_PARTY.md.
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+process.chdir(root);
 const metadata = JSON.parse(
   execFileSync(
     "cargo",
@@ -200,10 +205,6 @@ const result = `${header}${[...texts]
   .map(([, value]) => value)
   .join(`\n\n${"=".repeat(78)}\n\n`)}\n`;
 const file = join(output, "DEPENDENCIES.txt");
-if (process.argv.includes("--check")) {
-  if (!existsSync(file) || readFileSync(file, "utf8") !== result)
-    throw new Error(`Regenerate ${relative(root, resolve(file))}`);
-} else {
-  writeFileSync(file, result);
-}
-console.log(`Verified full notices for ${texts.size} dependency packages`);
+// Rewriting identical bytes would still touch a bundled resource and rebuild.
+if (!existsSync(file) || readFileSync(file, "utf8") !== result) writeFileSync(file, result);
+console.log(`Wrote full notices for ${texts.size} dependency packages`);

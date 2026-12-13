@@ -64,7 +64,7 @@ jobs:
         with:
           workspaces: apps/desktop/src-tauri
       - run: pnpm install --frozen-lockfile
-      - name: Verify packaged third-party notices
+      - name: Generate packaged third-party notices
         run: node scripts/third-party-notices.mjs --check
       - name: Include Linux system-library notices
         if: runner.os == 'Linux'

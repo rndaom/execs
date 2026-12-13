@@ -61,7 +61,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Test package harness and data boundaries
         run: node --test scripts/development-package-*.test.mjs scripts/package-smoke-fixture.test.mjs scripts/release-guards.test.mjs
-      - name: Verify packaged notices
+      - name: Generate packaged notices
         run: |
           node scripts/third-party-notices.mjs --check
           python3 scripts/linux-notices.py
