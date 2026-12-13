@@ -27,7 +27,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 execs-core = { path = "core" }
 execs-inventory-probe = { path = "../../../tools/inventory-probe" }
-curl = { version = "=0.4.50", features = ["static-curl"] }
+curl = { version = "=0.4.51", features = ["static-curl"] }
 # URL and status types remain in the fetchers; libcurl owns native transfers.
 reqwest = { version = "0.12", default-features = false }
 serde = { version = "1", features = ["derive"] }

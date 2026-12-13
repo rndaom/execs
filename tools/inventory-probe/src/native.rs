@@ -184,7 +184,7 @@ fn run(path: &std::path::Path, operation: Option<&mut Session>) -> Result<protoc
     {
         return Err("Provide the absolute path to the installed TF2 Steam API library".into());
     }
-    let mut system = System::new();
+    let mut system = System::new()?;
     refuse_game(&mut system)?;
     // This executable is single-threaded here. App identity is process-local;
     // no steam_appid.txt or Steam settings files are created.
