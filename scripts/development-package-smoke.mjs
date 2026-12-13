@@ -162,11 +162,16 @@ function inspectPackage(path, kind, destination, env, version, candidate) {
     files.some((entry) => entry.endsWith("/DEPENDENCIES.txt")),
     "Packaged notices missing",
   );
-  if (kind === "appimage" && candidate)
+  if (kind === "appimage" && candidate) {
     assert.ok(
       !files.some((entry) => /\/libwayland-(client|server|cursor|egl)\.so(?:\.\d+)*$/.test(entry)),
       "Candidate AppImage carries conflicting host Wayland libraries",
     );
+    assert.ok(
+      !files.some((entry) => entry.endsWith("/libgsttauriasset.so")),
+      "Candidate AppImage carries the unused asset protocol GStreamer plugin",
+    );
+  }
   const bundledNativeLibraries =
     kind === "appimage" && candidate
       ? Object.fromEntries(

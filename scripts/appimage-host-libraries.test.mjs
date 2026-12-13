@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { removeBundledWayland } from "./appimage-host-libraries.mjs";
+import { removeAssetPlugin, removeBundledWayland } from "./appimage-host-libraries.mjs";
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), "execs-appimage-"));
@@ -68,21 +68,47 @@ test("does not follow symlinks outside the bundle", { skip: process.platform ===
   assert.equal(readFileSync(library, "utf8"), "host library");
 });
 
+test("removes the asset protocol GStreamer plugin and keeps other plugins", (t) => {
+  const { appDir, put } = fixture(t);
+  const plugin = put("usr/lib/gstreamer-1.0/libgsttauriasset.so");
+  const kept = put("usr/lib/gstreamer-1.0/libgstplayback.so");
+  assert.equal(removeAssetPlugin(appDir), plugin);
+  assert(!existsSync(plugin));
+  assert(existsSync(kept));
+  assert.equal(removeAssetPlugin(appDir), null);
+});
+
+test("asset plugin removal does not follow symlinked directories", {
+  skip: process.platform === "win32",
+}, (t) => {
+  const { root, appDir, put } = fixture(t);
+  const host = join(root, "host");
+  mkdirSync(host);
+  const library = join(host, "libgsttauriasset.so");
+  writeFileSync(library, "host plugin");
+  put("usr/lib/keep.txt");
+  symlinkSync(host, join(appDir, "usr/lib/gstreamer-1.0"));
+  assert.equal(removeAssetPlugin(appDir), null);
+  assert.equal(readFileSync(library, "utf8"), "host plugin");
+});
+
 test("output plugin prunes before packing, forwards arguments and propagates failure", {
   skip: process.platform === "win32",
 }, (t) => {
   const { root, appDir, put } = fixture(t);
   const library = put("usr/lib/libwayland-client.so.0");
+  const asset = put("usr/lib/gstreamer-1.0/libgsttauriasset.so");
   const plugin = join(root, "output");
   writeFileSync(
     plugin,
-    '#!/bin/sh\n[ "$APPIMAGE_EXTRACT_AND_RUN" = 1 ] || exit 9\n[ "$1" = --appdir ] || exit 10\n[ ! -e "$2/usr/lib/libwayland-client.so.0" ] || exit 11\nexit 7\n',
+    '#!/bin/sh\n[ "$APPIMAGE_EXTRACT_AND_RUN" = 1 ] || exit 9\n[ "$1" = --appdir ] || exit 10\n[ ! -e "$2/usr/lib/libwayland-client.so.0" ] || exit 11\n[ ! -e "$2/usr/lib/gstreamer-1.0/libgsttauriasset.so" ] || exit 12\nexit 7\n',
     { mode: 0o755 },
   );
   const script = fileURLToPath(new URL("./appimage-host-libraries.mjs", import.meta.url));
   const result = spawnSync(process.execPath, [script, "--output", plugin, "--appdir", appDir]);
   assert.equal(result.status, 7, result.stderr.toString());
   assert(!existsSync(library));
+  assert(!existsSync(asset));
 });
 
 test("output plugin discovery does not require or mutate an AppDir", {

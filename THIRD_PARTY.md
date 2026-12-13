@@ -64,6 +64,12 @@ Steam helper is documented in
 - [Three.js](https://threejs.org/) renders the lazy-loaded interactive 3D Source
   model viewer in Viewmodels and the custom pack inspector in Mods. MIT license;
   its notice is included in the dependency inventory.
+- [tauri-gstreamer-plugin](https://github.com/tauri-apps/tauri-gstreamer-plugin)
+  `gst-plugin-tauri-v0.0.2` (`libgsttauriasset.so`, SHA-256
+  `7e94585bd146e20022df4fee574f10967840bae9ded3b5099a13b182cdb0d2f8`) is added
+  to the Linux `.deb` by the Tauri bundler. execs does not enable the asset
+  protocol it serves, so nothing loads it, and the AppImage build removes it.
+  MIT OR Apache-2.0.
 
 Runtime dependencies are listed in `apps/desktop/package.json` and
 `apps/desktop/src-tauri/Cargo.toml`. The Rust and JavaScript dependency inventory records permissive licenses
