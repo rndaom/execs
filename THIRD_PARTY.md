@@ -58,6 +58,12 @@ Steam helper is documented in
   handles HTTPS downloads with destination-bound connections. Windows uses
   Schannel; Linux uses OpenSSL. Their licenses and exact locked versions are
   included in the packaged dependency inventory.
+- [meshoptimizer](https://github.com/zeux/meshoptimizer) by Arseny Kapoulkine:
+  its vertex and index buffer decoders are ported to Rust to read Deadlock's
+  Hideout models for the HP Bars preview. MIT license.
+- [bcdec](https://github.com/iOrange/bcdec), Copyright (c) 2022 Sergii Kudlai:
+  its BC7 block decoder is ported to Rust to read Deadlock's Hideout textures.
+  MIT license.
 - [Symphonia](https://github.com/pdeljanov/Symphonia) decodes MP3 and Ogg Vorbis
   clips chosen in Sounds before they are prepared as hit or kill sound WAVs.
   MPL-2.0, used unmodified; its notices are in the dependency inventory.
@@ -96,6 +102,7 @@ separate files. execs is a fan project and is not affiliated with Valve.
 ## Packaged notices
 
 The installed `notices/` directory includes full Inter, Phosphor, JavaScript and
-Rust dependency licenses, and the comfig cvar-reference notice.
+Rust dependency licenses, the comfig cvar-reference notice, and the meshoptimizer
+and bcdec notices for the ported decoders.
 Linux packages also carry system-library notices. This inventory records licenses;
 it does not imply that unanswered community permission requests were granted.
