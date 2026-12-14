@@ -674,6 +674,8 @@ fn timestamp() -> String {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "linux")]
+    configure_linux_rendering();
     install_panic_logger();
     let data_dir = match startup_data_dir_preflight(execs_core::try_execs_data_dir()) {
         Ok(data_dir) => data_dir,
@@ -951,18 +953,45 @@ pub fn run() {
         .expect("error while running execs");
 }
 
+#[cfg(target_os = "linux")]
+fn prefer_xwayland(display: Option<&std::ffi::OsStr>, backend: Option<&std::ffi::OsStr>) -> bool {
+    display.is_some_and(|value| !value.is_empty())
+        && backend.is_none_or(|value| value == "*" || value == "wayland,x11,*")
+}
+
+// WebKit can keep showing the previous frame on Hyprland until another input.
+// Set these before GTK starts or any worker threads read the environment.
+#[cfg(target_os = "linux")]
+fn configure_linux_rendering() {
+    use std::env::{set_var, var_os};
+
+    let backend = var_os("GDK_BACKEND");
+    if !on_hyprland() || !prefer_xwayland(var_os("DISPLAY").as_deref(), backend.as_deref()) {
+        return;
+    }
+    let disable_compositing = var_os("WEBKIT_DISABLE_COMPOSITING_MODE").is_none();
+    external_open::remember_rendering_env(backend, disable_compositing);
+    set_var("GDK_BACKEND", "x11,wayland");
+    if disable_compositing {
+        set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
+    }
+}
+
 /// Suppress GTK3's Wayland headerbar when Hyprland provides server-side titlebars.
 #[cfg(any(target_os = "linux", test))]
 fn disable_linux_decorations_for_env(hyprland_sig: Option<&std::ffi::OsStr>) -> bool {
     hyprland_sig.is_some_and(|value| !value.is_empty())
 }
 
+#[cfg(target_os = "linux")]
+fn on_hyprland() -> bool {
+    disable_linux_decorations_for_env(std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").as_deref())
+}
+
 pub(crate) fn should_disable_linux_decorations() -> bool {
     #[cfg(target_os = "linux")]
     {
-        disable_linux_decorations_for_env(
-            std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").as_deref(),
-        )
+        on_hyprland()
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -1101,6 +1130,24 @@ mod decoration_tests {
     use std::ffi::OsStr;
 
     use super::disable_linux_decorations_for_env;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn xwayland_needs_a_display_and_an_automatic_backend() {
+        let display = Some(OsStr::new(":0"));
+        assert!(super::prefer_xwayland(display, None));
+        assert!(super::prefer_xwayland(
+            display,
+            Some(OsStr::new("wayland,x11,*"))
+        ));
+        assert!(!super::prefer_xwayland(None, None));
+        assert!(!super::prefer_xwayland(Some(OsStr::new("")), None));
+        assert!(!super::prefer_xwayland(
+            display,
+            Some(OsStr::new("wayland"))
+        ));
+        assert!(!super::prefer_xwayland(display, Some(OsStr::new("x11"))));
+    }
 
     #[test]
     fn linux_decorations_are_disabled_only_with_non_empty_hyprland_signature() {
