@@ -10,11 +10,27 @@
 //! runs with every reference to the mounted image removed from its
 //! environment.
 
+// Keep execs's rendering workaround out of Steam and the browser.
+#[cfg(target_os = "linux")]
+static RENDERING_ENV: std::sync::OnceLock<(Option<std::ffi::OsString>, bool)> =
+    std::sync::OnceLock::new();
+
+#[cfg(target_os = "linux")]
+pub(super) fn remember_rendering_env(
+    backend: Option<std::ffi::OsString>,
+    disable_compositing: bool,
+) {
+    let _ = RENDERING_ENV.set((backend, disable_compositing));
+}
+
 /// Open `url` with the default handler, without waiting for it.
 pub fn open_url(url: &str) -> std::io::Result<()> {
     #[cfg(target_os = "linux")]
-    if let Some(appdir) = appimage::mount_dir() {
-        return appimage::open_url(url, &appdir);
+    {
+        let appdir = appimage::mount_dir();
+        if appdir.is_some() || RENDERING_ENV.get().is_some() {
+            return appimage::open_url(url, appdir.as_deref());
+        }
     }
     tauri_plugin_opener::open_url(url, None::<&str>).map_err(std::io::Error::other)
 }
@@ -39,8 +55,16 @@ mod appimage {
 
     /// Try each opener the `open` crate knows, in its order, like
     /// `open::that_detached`, but with the host's environment.
-    pub(super) fn open_url(url: &str, appdir: &Path) -> io::Result<()> {
-        let changes = host_environment(std::env::vars_os(), appdir);
+    pub(super) fn open_url(url: &str, appdir: Option<&Path>) -> io::Result<()> {
+        let mut changes = appdir
+            .map(|dir| host_environment(std::env::vars_os(), dir))
+            .unwrap_or_default();
+        if let Some((backend, disable_compositing)) = super::RENDERING_ENV.get() {
+            changes.push(("GDK_BACKEND".into(), backend.clone()));
+            if *disable_compositing {
+                changes.push(("WEBKIT_DISABLE_COMPOSITING_MODE".into(), None));
+            }
+        }
         let mut last_error = None;
         for mut command in open::commands(url) {
             for (key, value) in &changes {

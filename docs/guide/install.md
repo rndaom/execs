@@ -27,6 +27,8 @@ x86_64 with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 or later).
 - **AppImage:** make it executable and keep it in a folder you own, such as `~/Applications`, so updates can replace it.
 - **`.deb`:** installs normally, but doesn't update itself; install each new version from the release page.
 
+On Hyprland, execs prefers XWayland and disables WebKit compositing to keep tabs updating on the first click. To use native Wayland, start execs with `GDK_BACKEND=wayland`.
+
 ## First launch
 
 execs finds TF2 through Steam and asks you to confirm the folder before writing anything. If TF2 already has your own files, execs saves them as your first profile. Otherwise it helps you set one up. To use a different TF2 folder later, open App settings and choose **Change install**; **Keep current install** goes back without changing anything.
