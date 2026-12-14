@@ -770,6 +770,7 @@ pub fn run() {
             commands::deadlock::inspect_deadlock_hitsound_source,
             commands::deadlock::render_deadlock_hitsound_preview,
             commands::deadlock::set_deadlock_hitsounds_config,
+            commands::deadlock::deadlock_hideout_preview,
             commands::deadlock::set_deadlock_hpbars_config,
             commands::deadlock::set_deadlock_crosshair_config,
             commands::deadlock::set_deadlock_gameplay_config,

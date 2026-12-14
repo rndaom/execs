@@ -30,23 +30,23 @@ export type CombatStageBackdrop = {
 export const COMBAT_STAGE_BACKDROPS: readonly CombatStageBackdrop[] = [
   {
     id: "bright",
-    label: "Bright lane",
-    description: "Daylight sky and pale jade masonry.",
+    label: "Bright",
+    description: "Bright daylight.",
   },
   {
     id: "dark",
-    label: "Dark alley",
-    description: "Shadowed stone underpass and warm streetlamps.",
+    label: "Dim",
+    description: "Cool shadows.",
   },
   {
     id: "busy",
-    label: "Busy fight",
-    description: "Twilight glow and active teamfight clutter.",
+    label: "Warm",
+    description: "Warm side light.",
   },
   {
     id: "neutral",
     label: "Neutral",
-    description: "Flat studio grid for edge and contrast checks.",
+    description: "Even white light.",
   },
 ];
 

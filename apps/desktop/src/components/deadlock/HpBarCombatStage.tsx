@@ -34,7 +34,6 @@ export type CombatDemoSignal = {
 
 type TargetState = SceneUnitState & {
   scale: number;
-  inLineup: boolean;
 };
 
 function initialTargets(maxHp: number): TargetState[] {
@@ -45,12 +44,7 @@ function initialTargets(maxHp: number): TargetState[] {
       playerName: "Kestrel",
       heroName: "Wraith",
       distanceLabel: "10m",
-      position: [-2.35, 0, 1.4],
-      barHeight: 2.58,
-      facingY: 0.32,
-      silhouette: "wraith",
       scale: 1,
-      inLineup: true,
       hp: Math.round(maxHp * 0.78),
       trailHp: Math.round(maxHp * 0.78),
       shield: Math.round(maxHp * 0.14),
@@ -65,12 +59,7 @@ function initialTargets(maxHp: number): TargetState[] {
       playerName: "Maren",
       heroName: "Kelvin",
       distanceLabel: "24m",
-      position: [0.35, 0, -4.8],
-      barHeight: 2.58,
-      facingY: -0.14,
-      silhouette: "kelvin",
       scale: 0.78,
-      inLineup: true,
       hp: Math.round(maxHp * 0.84),
       trailHp: Math.round(maxHp * 0.84),
       shield: Math.round(maxHp * 0.16),
@@ -85,12 +74,7 @@ function initialTargets(maxHp: number): TargetState[] {
       playerName: "Vex",
       heroName: "Haze",
       distanceLabel: "42m",
-      position: [-2.75, 0, -10.8],
-      barHeight: 2.6,
-      facingY: 0.2,
-      silhouette: "haze",
       scale: 0.58,
-      inLineup: true,
       hp: Math.round(maxHp * 0.19),
       trailHp: Math.round(maxHp * 0.19),
       shield: 0,
@@ -105,12 +89,7 @@ function initialTargets(maxHp: number): TargetState[] {
       playerName: "Trooper",
       heroName: "Guardian",
       distanceLabel: "14m",
-      position: [2.65, 0, 0.2],
-      barHeight: 2.02,
-      facingY: -0.35,
-      silhouette: "trooper",
       scale: 0.88,
-      inLineup: true,
       hp: Math.round(maxHp * 0.82),
       trailHp: Math.round(maxHp * 0.82),
       shield: 0,
@@ -149,12 +128,6 @@ function unitIdForTeam(team: HpBarTeam): string {
   }
 }
 
-/**
- * Interactive 3D Deadlock lane stage with real-time world-projected overhead
- * HP bars (`HpBarVisual`), orbit/zoom camera controls, lighting moods, early
- * vs late HP pools, and click-to-hit combat simulation. Falls back cleanly to
- * a flat lineup stage when WebGL is unavailable.
- */
 export function HpBarCombatStage({
   config,
   demoSignal,
@@ -375,7 +348,7 @@ export function HpBarCombatStage({
         triggerHeal(activeTargetId);
         break;
       case "critical":
-        if (viewMode === "closeup") {
+        if (webglReady || viewMode === "closeup") {
           setSelectedUnitId("near-enemy");
           triggerCritical("near-enemy");
         } else {
@@ -391,6 +364,7 @@ export function HpBarCombatStage({
         break;
     }
   }, [
+    webglReady,
     demoSignal,
     activeTargetId,
     selectedTarget.team,
@@ -446,64 +420,58 @@ export function HpBarCombatStage({
             ))}
           </fieldset>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            <fieldset className="hpbar-stage-pills" aria-label="Target max HP">
-              {([900, 3200] as const).map((pool) => (
-                <button
-                  key={pool}
-                  type="button"
-                  data-testid={`hpbar-pool-${pool}`}
-                  aria-pressed={hpPool === pool}
-                  onClick={() => changeHpPool(pool)}
-                  className={`hpbar-stage-pill tnum ${hpPool === pool ? "hpbar-stage-pill-active" : ""}`}
-                >
-                  {pool === 900 ? "900 HP" : "3,200 HP"}
-                </button>
-              ))}
-            </fieldset>
-
-            <fieldset className="hpbar-stage-pills" aria-label="Stage view">
+          <fieldset className="hpbar-stage-pills" aria-label="Target max HP">
+            {([900, 3200] as const).map((pool) => (
               <button
+                key={pool}
                 type="button"
-                data-testid="hpbar-view-lineup"
-                aria-pressed={viewMode === "lineup"}
-                onClick={() => setViewMode("lineup")}
-                className={`hpbar-stage-pill ${viewMode === "lineup" ? "hpbar-stage-pill-active" : ""}`}
+                data-testid={`hpbar-pool-${pool}`}
+                aria-pressed={hpPool === pool}
+                onClick={() => changeHpPool(pool)}
+                className={`hpbar-stage-pill tnum ${hpPool === pool ? "hpbar-stage-pill-active" : ""}`}
               >
-                <UsersThree size={12} aria-hidden="true" />
-                Lane
+                {pool === 900 ? "900 HP" : "3,200 HP"}
               </button>
-              <button
-                type="button"
-                data-testid="hpbar-view-closeup"
-                aria-pressed={viewMode === "closeup"}
-                onClick={() => setViewMode("closeup")}
-                className={`hpbar-stage-pill ${viewMode === "closeup" ? "hpbar-stage-pill-active" : ""}`}
-              >
-                <MagnifyingGlassPlus size={12} aria-hidden="true" />
-                Close-up
-              </button>
-            </fieldset>
+            ))}
+          </fieldset>
 
-            {webglReady && orbitDirty ? (
-              <button
-                type="button"
-                data-testid="hpbar-camera-reset"
-                onClick={() => setCameraResetSeq((n) => n + 1)}
-                title="Reset 3D camera angle"
-                className="hpbar-stage-pill hpbar-stage-pill-standalone"
-              >
-                <CameraRotate size={13} aria-hidden="true" />
-                Reset view
-              </button>
-            ) : null}
-          </div>
-        </div>
+          <fieldset className="hpbar-stage-pills" aria-label="Stage view">
+            <button
+              type="button"
+              data-testid="hpbar-view-lineup"
+              aria-pressed={viewMode === "lineup"}
+              onClick={() => setViewMode("lineup")}
+              className={`hpbar-stage-pill ${viewMode === "lineup" ? "hpbar-stage-pill-active" : ""}`}
+            >
+              <UsersThree size={12} aria-hidden="true" />
+              {webglReady ? "Hideout" : "Lineup"}
+            </button>
+            <button
+              type="button"
+              data-testid="hpbar-view-closeup"
+              aria-pressed={viewMode === "closeup"}
+              onClick={() => setViewMode("closeup")}
+              className={`hpbar-stage-pill ${viewMode === "closeup" ? "hpbar-stage-pill-active" : ""}`}
+            >
+              <MagnifyingGlassPlus size={12} aria-hidden="true" />
+              Close-up
+            </button>
+          </fieldset>
 
-        {/* Unit selector strip in Close-up mode */}
-        {viewMode === "closeup" ? (
-          <div className="hpbar-stage-subbar">
-            <fieldset className="hpbar-stage-pills" aria-label="Close-up unit type">
+          {webglReady && orbitDirty ? (
+            <button
+              type="button"
+              data-testid="hpbar-camera-reset"
+              onClick={() => setCameraResetSeq((n) => n + 1)}
+              title="Reset 3D camera angle"
+              className="hpbar-stage-pill hpbar-stage-pill-standalone"
+            >
+              <CameraRotate size={13} aria-hidden="true" />
+              Reset view
+            </button>
+          ) : null}
+          {webglReady || viewMode === "closeup" ? (
+            <fieldset className="hpbar-stage-pills" aria-label="Target team">
               {(
                 [
                   { id: "enemy", label: "Enemy" },
@@ -523,10 +491,9 @@ export function HpBarCombatStage({
                 </button>
               ))}
             </fieldset>
-          </div>
-        ) : null}
+          ) : null}
+        </div>
 
-        {/* Interactive 3D Three.js lane scene (with clean fallback when WebGL is unavailable) */}
         {webglReady ? (
           <Suspense fallback={<div className="hpbar-3d-loading" aria-hidden="true" />}>
             <HpBarScene3D
@@ -618,7 +585,7 @@ export function HpBarCombatStage({
           <div className="hpbar-stage-hint" aria-hidden="true">
             <span>Drag to orbit · Scroll to zoom · Click unit to hit</span>
             <span className="tnum">
-              {selectedTarget.heroName} · {selectedTarget.hp}/{hpPool} HP
+              Wraith · {selectedTarget.hp}/{hpPool} HP
             </span>
           </div>
         ) : null}
