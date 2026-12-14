@@ -5,6 +5,7 @@ pub mod binds;
 pub mod crosshair;
 pub mod gameinfo;
 pub mod gameplay;
+pub mod hideout;
 pub mod hitsounds;
 pub mod hpbars;
 pub mod importers;
