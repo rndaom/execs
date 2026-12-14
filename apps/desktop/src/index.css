@@ -4245,8 +4245,9 @@ a:focus-visible,
   }
 
   .hpbar-3d-viewport {
-    position: absolute;
-    inset: 0;
+    position: relative;
+    flex: 1;
+    margin-top: 8px;
     overflow: hidden;
     user-select: none;
   }
@@ -4309,19 +4310,6 @@ a:focus-visible,
   }
 
   .hpbar-stage-top > * {
-    pointer-events: auto;
-  }
-
-  .hpbar-stage-subbar {
-    position: relative;
-    z-index: 20;
-    display: flex;
-    justify-content: center;
-    padding: 8px 12px 0;
-    pointer-events: none;
-  }
-
-  .hpbar-stage-subbar > * {
     pointer-events: auto;
   }
 

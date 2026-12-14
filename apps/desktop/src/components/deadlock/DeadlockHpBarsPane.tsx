@@ -184,7 +184,7 @@ const NOOP_SAVE_CROSSHAIR = async (): Promise<void> => {};
 
 /**
  * Deadlock HUD pane:
- * - HP Bars: pairs an interactive 3D Deadlock lane stage with a compact tabbed
+ * - HP Bars: pairs an interactive 3D Hideout preview with a compact tabbed
  *   inspector and compiles directly into a profile-managed `execs HP Bars` VPK.
  * - Crosshair: live reticle builder that patches `citadel_hero_settings.lst`
  *   and `machine_convars.vcfg` (`citadel_crosshair_hit_marker_duration`).
@@ -493,7 +493,7 @@ export function DeadlockHpBarsPane({
           ) : null}
 
           <div className="hpbar-workbench">
-            {/* Left column: sticky interactive 3D lane viewport */}
+            {/* Left column: sticky interactive 3D Hideout viewport */}
             <HpBarCombatStage
               config={draft}
               demoSignal={demoSignal}

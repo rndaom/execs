@@ -20,7 +20,7 @@ use execs_core::{
     DeadlockVideoCleanupResult, DetectedDeadlockManager, ProfileError, StagedImportModPayload,
 };
 use serde::Serialize;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_dialog::DialogExt;
 
 use super::shared::blocking;
@@ -296,6 +296,26 @@ fn map_deadlock_err(err: ProfileError) -> CommandError {
     } else {
         err.into()
     }
+}
+
+#[tauri::command]
+pub async fn deadlock_hideout_preview(
+    app: AppHandle,
+) -> Result<tauri::ipc::Response, CommandError> {
+    let path = app
+        .path()
+        .app_cache_dir()
+        .map_err(|err| CommandError::unknown(err.to_string()))?
+        .join("hideout.glb");
+    blocking(move || {
+        if !path.exists() {
+            return Ok(tauri::ipc::Response::new(Vec::<u8>::new()));
+        }
+        let bytes = read_small_file_bounded(&path, 64 * 1024 * 1024)
+            .map_err(|err| CommandError::unknown(err.to_string()))?;
+        Ok(tauri::ipc::Response::new(bytes))
+    })
+    .await
 }
 
 #[tauri::command]
