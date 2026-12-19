@@ -14,15 +14,15 @@
     "readme": "remotion still ReadmeHeader ../../docs/media/readme-header.png --scale=2 && remotion still ReadmeInstall ../../docs/media/readme-install.png --scale=2"
   },
   "dependencies": {
-    "@remotion/cli": "4.0.520",
+    "@remotion/cli": "4.0.550",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
-    "remotion": "4.0.520"
+    "remotion": "4.0.550"
   },
   "devDependencies": {
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
-    "puppeteer-core": "24",
+    "puppeteer-core": "26",
     "typescript": "^5.9.0"
   },
   "pnpm": {

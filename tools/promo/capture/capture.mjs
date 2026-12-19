@@ -144,7 +144,7 @@ const FLOWS = {
     await openProfiles(page);
     for (const name of ["Competitive", "Casual", "Potato PC"]) {
       const { x, y } = await locate(page, "input", "Save current as");
-      await page.mouse.click(x, y, { clickCount: 3 });
+      await page.mouse.click(x, y, { count: 3 });
       await page.keyboard.type(name);
       await page.keyboard.press("Enter");
       await sleep(700);
