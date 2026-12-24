@@ -62,6 +62,8 @@ User-facing changes only. The release workflow publishes the matching
   broken.
 - Install as HUD refuses a file that changed after you reviewed it, including one replaced on
   GameBanana.
+- HUD showcases that link a single Imgur image with extra text after the file name show it
+  again.
 
 ## [0.3.0] - 2026-11-15
 

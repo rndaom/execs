@@ -838,8 +838,7 @@ fn fetch_album_uncached(album: &str) -> Result<Vec<AlbumImage>, String> {
         // does not ship; the lightbox offers the album as a browser link.
         return Err("Imgur albums open in your browser.".into());
     }
-    if let Some(id) = imgur_image_id(trimmed) {
-        let ext = trimmed.rsplit('.').next().unwrap_or("jpg");
+    if let Some((id, ext)) = imgur_image(trimmed) {
         return Ok(vec![AlbumImage {
             url: format!("https://i.imgur.com/{id}.{ext}"),
             thumb: Some(format!("https://i.imgur.com/{id}l.{ext}")),
@@ -884,12 +883,16 @@ pub fn imgur_album_id(url: &str) -> Option<String> {
 }
 
 /// `i.imgur.com/<id>.<ext>` — a single image linked as the whole album.
-pub fn imgur_image_id(url: &str) -> Option<String> {
+fn imgur_image(url: &str) -> Option<(String, String)> {
     let rest = url.split("i.imgur.com/").nth(1)?;
     let file = rest.split(['?', '#', '/']).next()?;
-    let (id, _ext) = file.rsplit_once('.')?;
-    if (5..=7).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric()) {
-        Some(id.to_string())
+    let (id, ext) = file.rsplit_once('.')?;
+    let ext = ext.to_ascii_lowercase();
+    if (5..=7).contains(&id.len())
+        && id.bytes().all(|b| b.is_ascii_alphanumeric())
+        && matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp")
+    {
+        Some((id.to_string(), ext))
     } else {
         None
     }
@@ -1211,10 +1214,19 @@ mod tests {
             Some("9npCWPa")
         );
         assert_eq!(imgur_album_id("https://i.imgur.com/UnERCnT.jpg"), None);
-        assert_eq!(
-            imgur_image_id("https://i.imgur.com/UnERCnT.jpg").as_deref(),
-            Some("UnERCnT")
-        );
+        for url in [
+            "https://i.imgur.com/UnERCnT.png",
+            "https://i.imgur.com/UnERCnT.PNG?v=1.2",
+            "https://i.imgur.com/UnERCnT.png#top",
+        ] {
+            let images = fetch_album_uncached(url).unwrap();
+            assert_eq!(images[0].url, "https://i.imgur.com/UnERCnT.png");
+            assert_eq!(
+                images[0].thumb.as_deref(),
+                Some("https://i.imgur.com/UnERCnTl.png")
+            );
+        }
+        assert_eq!(imgur_image("https://i.imgur.com/UnERCnT.html"), None);
         assert_eq!(imgur_album_id("https://ibb.co/album/dwngXw"), None);
     }
 
