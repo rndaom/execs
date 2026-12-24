@@ -64,6 +64,7 @@ User-facing changes only. The release workflow publishes the matching
   the   one in use.
 - Copying a mod named after a game folder, such as Sound or Materials, to another profile no
   longer   creates a folder TF2 cannot load as a mod.
+- A HUD archive with another `info.vdf` in one of the HUD's own folders can be imported.
 
 ## [0.3.0] - 2026-11-15
 

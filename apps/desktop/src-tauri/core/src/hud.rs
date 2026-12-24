@@ -2165,11 +2165,25 @@ fn live_path(tf2_root: &Path, rel: &str) -> PathBuf {
 fn strip_wrapper_folder(
     entries: Vec<(String, Vec<u8>)>,
 ) -> Result<Vec<(String, Vec<u8>)>, ProfileError> {
-    let roots: Vec<&str> = entries
+    let candidates: Vec<&str> = entries
         .iter()
         .filter_map(|(path, _)| {
             let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
             name.eq_ignore_ascii_case("info.vdf").then_some(parent)
+        })
+        .collect();
+    // An info.vdf inside another HUD's folder is one of that HUD's files.
+    let roots: Vec<&str> = candidates
+        .iter()
+        .copied()
+        .filter(|root| {
+            !candidates.iter().any(|outer| {
+                root != outer
+                    && (outer.is_empty()
+                        || root
+                            .strip_prefix(outer)
+                            .is_some_and(|rest| rest.starts_with('/')))
+            })
         })
         .collect();
     if roots.len() > 1 {
@@ -2889,6 +2903,21 @@ mod tests {
                 ("resource/x.res".to_string(), b"x\n".to_vec()),
             ]
         );
+    }
+
+    #[test]
+    fn a_nested_info_file_is_not_a_second_hud() {
+        for wrapper in ["", "BerryHUD-main/"] {
+            let info = format!("{wrapper}info.vdf");
+            let nested = format!("{wrapper}resource/info.vdf");
+            let bytes = zip_bytes(&[(&nested, b"nested"), (&info, info_vdf())]);
+            let extracted = extract_hud_zip(&bytes).unwrap();
+            assert_eq!(extracted.tree.get("info.vdf"), Some(info_vdf()));
+            assert_eq!(
+                extracted.tree.get("resource/info.vdf"),
+                Some(b"nested".as_slice())
+            );
+        }
     }
 
     #[test]
