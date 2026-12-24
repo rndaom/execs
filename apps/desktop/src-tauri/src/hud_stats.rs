@@ -545,7 +545,7 @@ fn tf2huds_list_ids(text: &str) -> Option<Vec<String>> {
 }
 
 /// A valid document may have no catalog match. Prefer its explicit comfig
-/// link; otherwise join its exact GitHub repository only when hud-db has
+/// link; without a usable one, join its exact GitHub repository only when hud-db has
 /// one entry for it. Display names and site slugs are not stable identities.
 fn tf2huds_counts(
     text: &str,
@@ -566,12 +566,10 @@ fn tf2huds_counts(
             let url = devalue_lookup(&data, object, "comfigHudsUrl")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
-            let id = if !url.trim().is_empty() {
-                comfig_page_id(url)
-            } else {
+            let id = comfig_page_id(url).or_else(|| {
                 tf2huds_repository(&data, object)
                     .and_then(|repository| repositories.get(&repository).cloned())
-            };
+            });
             return Some(id.map(|id| (id, downloads, views, updated)));
         }
     }
@@ -692,16 +690,7 @@ fn comfig_page_id(url: &str) -> Option<String> {
         return None;
     }
     let id = path.next()?.trim().to_ascii_lowercase();
-    if id.is_empty()
-        || path.any(|part| !part.is_empty())
-        || !id
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-    {
-        None
-    } else {
-        Some(id)
-    }
+    (valid_stat_id(&id) && !path.any(|part| !part.is_empty())).then_some(id)
 }
 
 #[cfg(test)]
@@ -820,6 +809,16 @@ mod tests {
         assert_eq!(
             tf2huds_counts(&explicit, &repositories),
             Some(Some(("explicit".into(), 330446, 931686, None)))
+        );
+        let underscore = explicit.replace("page/explicit", "page/my_hud");
+        assert_eq!(
+            tf2huds_counts(&underscore, &repositories),
+            Some(Some(("my_hud".into(), 330446, 931686, None)))
+        );
+        let unusable = explicit.replace("huds/page/explicit/", "huds/");
+        assert_eq!(
+            tf2huds_counts(&unusable, &repositories),
+            Some(Some(("ahud".into(), 330446, 931686, None)))
         );
         for url in [
             "http://github.com/n0kk/ahud",
