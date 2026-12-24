@@ -11,8 +11,8 @@ use serde::Serialize;
 use crate::blob::blob_path;
 use crate::launch::SteamAccount;
 use crate::preloader::{
-    developer_textures, flat_textures, preloader_transaction_status, square_overlays,
-    PreloaderTransactionStatus, MODS_RELEASE,
+    developer_textures, flat_textures, preloader_transaction_status, selection_for_export,
+    square_overlays, PreloaderSelection, PreloaderTransactionStatus, MODS_RELEASE,
 };
 use crate::profile::{
     exclusive_file_path, load_library_from, load_manifest, profile_mutation_status_to, FileStorage,
@@ -143,8 +143,15 @@ fn profile_health(
                 health.uncached_downloads.push(label.to_string());
             }
         }
-        health.needs_legacy_library = selection.needs_cueki_library();
     }
+    // Choices from before they were kept per profile are still only in the
+    // installed state.
+    let installed = selection_for_export(profiles_dir, id).ok().flatten();
+    health.needs_legacy_library = manifest
+        .preloader
+        .iter()
+        .chain(installed.iter())
+        .any(PreloaderSelection::needs_cueki_library);
     health
 }
 
@@ -313,6 +320,18 @@ mod tests {
         write(&flat_textures::cache_path(&dir), "zip");
         let report = inspect_health(&profiles, &dir, Some(&root), None);
         assert!(report.profiles[0].uncached_downloads.is_empty());
+
+        let mut manifest = load_manifest(&profiles, &id).unwrap();
+        manifest.preloader = None;
+        crate::profile::save_manifest(&profiles, &root, &manifest, ["not-running"]).unwrap();
+        write(
+            &dir.join("preloader/state.json"),
+            &format!(
+                r#"{{"schema":1,"vpk_len":0,"particle_mods":["Old pack"],"preload_profiles":["{id}"]}}"#
+            ),
+        );
+        let report = inspect_health(&profiles, &dir, Some(&root), None);
+        assert!(report.profiles[0].needs_legacy_library);
         fs::remove_dir_all(dir).unwrap();
     }
 

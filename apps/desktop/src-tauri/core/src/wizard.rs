@@ -121,12 +121,11 @@ pub struct WizardSpec {
     pub addons: Vec<OfficialAddon>,
 }
 
-/// What a new profile's `tf/cfg/config.cfg` starts from (user decision,
-/// 2026-09-01). `Current` copies the active live `config.cfg` verbatim, so
-/// binds, audio, `con_enable`, advanced options and the
-/// `tf_training_has_prompted_*` / `tf_explanations_*` "already shown" flags all
-/// carry over. `Fresh` is Valve's `config_default.cfg`, i.e. a newly installed
-/// TF2.
+/// What a new profile's `tf/cfg/config.cfg` starts from. `Current` copies the
+/// active live `config.cfg` verbatim, so binds, audio, `con_enable`, advanced
+/// options and the `tf_training_has_prompted_*` / `tf_explanations_*` "already
+/// shown" flags all carry over. `Fresh` is Valve's `config_default.cfg`, i.e. a
+/// newly installed TF2.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum StartFrom {

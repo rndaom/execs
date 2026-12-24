@@ -833,14 +833,14 @@ fn discover_orphaned_snapshots(
 }
 
 /// Restore tracked entries from their snapshots, one at a time, persisting
-/// state after every entry. Success (and impossible restores — entry gone or
-/// resized by a game update) drop the tracking; a plain I/O failure keeps the
-/// entry tracked so a later attempt can finish the job.
+/// state after every entry. Success (and impossible restores — entry resized
+/// by a game update) drop the tracking; a plain I/O failure keeps the entry
+/// tracked so a later attempt can finish the job.
 ///
-/// The directory's stock CRC decides each case. An entry that already holds
-/// stock bytes (a game update, or Steam's verify, put them back) needs nothing
-/// and is simply untracked. A pristine snapshot whose CRC no longer matches
-/// the directory describes a file the game has since changed; writing it back
+/// The directory's stock CRC decides each case. An entry the game removed, or
+/// one that already holds stock bytes (a game update, or Steam's verify, put
+/// them back) needs nothing and is simply untracked. A pristine snapshot whose
+/// CRC no longer matches the directory describes a file the game has since changed; writing it back
 /// would plant old stock bytes under a new CRC, so it is discarded and
 /// reported. This per-entry judgement is what makes a resized VPK safe to
 /// handle without throwing every snapshot away: a change in what the
@@ -869,6 +869,28 @@ pub(crate) fn restore_patched_entries(
                 )
             })
             .unwrap_or_default();
+        // Nothing to write back: the game removed the entry, or stock bytes are
+        // already in place (a game update, or the user ran Steam's verify).
+        let patched_live = match entries.get(&rel) {
+            None => None,
+            Some(entry) => match read_particle_entry_bounded(&vpk_path, entry) {
+                Ok(current) if is_stock(&current, entry) => None,
+                Ok(current) => Some((entry, current)),
+                Err(err) => {
+                    failures.push(format!("{rel}: {err}"));
+                    continue;
+                }
+            },
+        };
+        let Some((entry, current)) = patched_live else {
+            if let Err(cleanup) = remove_snapshot(data_dir, &rel) {
+                failures.push(format!("{rel}: {cleanup}"));
+                continue;
+            }
+            state.patched.remove(&rel);
+            save_state(data_dir, state)?;
+            continue;
+        };
         let snapshot = snapshot_path(data_dir, &rel);
         let original = match read_app_file_bounded(data_dir, &snapshot, MAX_SNAPSHOT_BYTES) {
             Ok(Some(original)) => original,
@@ -895,36 +917,8 @@ pub(crate) fn restore_patched_entries(
             ));
             continue;
         }
-        let Some(entry) = entries.get(&rel) else {
-            failures.push(format!("{rel}: no longer in {MISC_VPK}"));
-            if let Err(cleanup) = remove_snapshot(data_dir, &rel) {
-                failures.push(format!("{rel}: {cleanup}"));
-                continue;
-            }
-            state.patched.remove(&rel);
-            save_state(data_dir, state)?;
-            continue;
-        };
         if entry.length as usize != original.len() {
             failures.push(format!("{rel}: stock size changed (game update)"));
-            if let Err(cleanup) = remove_snapshot(data_dir, &rel) {
-                failures.push(format!("{rel}: {cleanup}"));
-                continue;
-            }
-            state.patched.remove(&rel);
-            save_state(data_dir, state)?;
-            continue;
-        }
-        let current = match read_particle_entry_bounded(&vpk_path, entry) {
-            Ok(current) => current,
-            Err(err) => {
-                failures.push(format!("{rel}: {err}"));
-                continue;
-            }
-        };
-        // Stock bytes are already in place (a game update, or the user ran
-        // Steam's verify): nothing to write, and the snapshot has done its job.
-        if is_stock(&current, entry) {
             if let Err(cleanup) = remove_snapshot(data_dir, &rel) {
                 failures.push(format!("{rel}: {cleanup}"));
                 continue;

@@ -87,11 +87,10 @@ impl<'a> Iterator for Commands<'a> {
             return None;
         }
         let mut quoted = false;
-        let mut escaped = false;
         let mut end = input.len();
         let mut consumed = input.len();
         for (i, &byte) in input.iter().enumerate() {
-            if byte == b'"' && !escaped {
+            if byte == b'"' {
                 quoted = !quoted;
             }
             if !quoted && (byte == b';' || byte == b'\n' || byte == b'\r') {
@@ -109,10 +108,6 @@ impl<'a> Iterator for Commands<'a> {
                     .position(|b| *b == b'\n')
                     .map_or(input.len(), |n| i + n + 1);
                 break;
-            }
-            escaped = byte == b'\\' && !escaped;
-            if byte != b'\\' {
-                escaped = false;
             }
         }
         self.remaining = &input[consumed..];
@@ -136,9 +131,8 @@ impl Iterator for Tokens<'_> {
         }
         let mut token = Vec::new();
         let mut quoted = false;
-        let mut escaped = false;
         for (i, &byte) in input.iter().enumerate() {
-            if byte == b'"' && !escaped {
+            if byte == b'"' {
                 quoted = !quoted;
                 continue;
             }
@@ -147,10 +141,6 @@ impl Iterator for Tokens<'_> {
                 return Some(token);
             }
             token.push(byte);
-            escaped = byte == b'\\' && !escaped;
-            if byte != b'\\' {
-                escaped = false;
-            }
         }
         self.remaining = &[];
         Some(token)
@@ -257,14 +247,9 @@ pub(crate) fn drop_standalone_command(existing: &[u8], name: &str) -> Option<Vec
 pub(crate) fn validate_quotes(text: &[u8]) -> Result<(), ProfileError> {
     for command in (Commands { remaining: text }) {
         let mut quoted = false;
-        let mut escaped = false;
         for &byte in command.body {
-            if byte == b'"' && !escaped {
+            if byte == b'"' {
                 quoted = !quoted;
-            }
-            escaped = byte == b'\\' && !escaped;
-            if byte != b'\\' {
-                escaped = false;
             }
         }
         if quoted {
@@ -521,9 +506,11 @@ tf_dingaling_volume 0.8
             ManagedCfgScope::Gameplay
         )
         .is_err());
-        let quoted = br#"echo "escaped \"; // still quoted"; fov_desired 70"#;
-        let merged = merge_scope(quoted, b"fov_desired 90", ManagedCfgScope::Gameplay).unwrap();
-        assert!(merged.starts_with(br#"echo "escaped \"; // still quoted";"#));
+        // Source has no escapes: a backslash is the key, not part of a quote.
+        let backslash = b"bind \"\\\" \"+jump\"\nunbind \"\\\"\nfov_desired 70\n";
+        let merged = merge_scope(backslash, b"fov_desired 90", ManagedCfgScope::Gameplay).unwrap();
+        assert!(merged.starts_with(b"bind \"\\\" \"+jump\"\nunbind \"\\\"\n"));
+        assert_eq!(scalar(&merged, "fov_desired").as_deref(), Some("90"));
     }
 
     #[test]
