@@ -17,214 +17,6 @@ pub struct OperationSchema {
     attribute_names: BTreeMap<u32, String>,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn fixture() -> String {
-        let names = [
-            "cannot trade",
-            "always tradable",
-            "never craftable",
-            "cannot delete",
-            "non economy",
-            "expiration date",
-            "tradable after date",
-            "quest loaner id low",
-            "quest loaner id hi",
-            "custom name attr",
-        ];
-        let attrs = names
-            .iter()
-            .enumerate()
-            .map(|(i, name)| format!("\"{i}\" {{ \"name\" \"{name}\" }}"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let mut items = (5000..=5002).map(|id| format!("\"{id}\" {{ \"name\" \"metal{id}\" \"craft_material_type\" \"craft_bar\" \"item_class\" \"craft_item\" }}")).collect::<Vec<_>>().join("\n");
-        items.push_str("\n\"30\" { \"name\" \"hat30\" \"prefab\" \"hat\" } \"31\" { \"name\" \"notahat\" \"craft_class\" \"weapon\" }");
-        let mut recipes = String::new();
-        for (index, input, count, output, out_count) in [
-            (4, 5000, 3, 5001, 1),
-            (5, 5001, 3, 5002, 1),
-            (22, 5001, 1, 5000, 3),
-            (23, 5002, 1, 5001, 3),
-        ] {
-            let criterion = |id| {
-                format!("\"conditions\" {{ \"0\" {{ \"field\" \"name\" \"operator\" \"string==\" \"value\" \"metal{id}\" \"required\" \"1\" }} }}")
-            };
-            let outputs = (1..=out_count)
-                .map(|n| format!("\"item{n}\" {{ {} }}", criterion(output)))
-                .collect::<Vec<_>>()
-                .join("\n");
-            recipes.push_str(&format!("\"{index}\" {{ \"disabled\" \"0\" \"premium_only\" \"0\" \"always_known\" \"1\" \"input_items\" {{ \"{count}\" {{ {} }} }} \"output_items\" {{ {outputs} }} }}", criterion(input)));
-        }
-        recipes.push_str("\"6\" { \"disabled\" \"0\" \"premium_only\" \"1\" \"always_known\" \"1\" \"input_items\" { \"3\" { \"conditions\" { \"0\" { \"field\" \"name\" \"operator\" \"string==\" \"value\" \"metal5002\" \"required\" \"1\" } } } } \"output_items\" { \"item1\" { \"conditions\" { \"0\" { \"field\" \"craft_class\" \"operator\" \"string==\" \"value\" \"hat\" \"required\" \"1\" } } } } }");
-        format!("\"items_game\" {{ \"attributes\" {{ {attrs} }} \"prefabs\" {{ \"hat\" {{ \"craft_class\" \"hat\" }} }} \"items\" {{ {items} }} \"recipes\" {{ {recipes} }} }}")
-    }
-
-    fn metal() -> EligibilityInput<'static> {
-        EligibilityInput {
-            definition: 5000,
-            quality: 6,
-            quantity: Some(1),
-            flags: None,
-            origin: Some(4),
-            in_use: None,
-            custom_name: None,
-            custom_description: None,
-            attributes: vec![],
-            has_interior: false,
-        }
-    }
-
-    #[test]
-    fn resolves_recipe_semantics_and_refuses_disabled_or_changed_criteria() {
-        let text = fixture();
-        let schema = OperationSchema::parse(&text).unwrap();
-        for (key, id) in [
-            ("combine_scrap", 4),
-            ("combine_reclaimed", 5),
-            ("smelt_reclaimed", 22),
-            ("smelt_refined", 23),
-        ] {
-            assert_eq!(schema.metal_recipe(key).unwrap().recipe_id, id);
-        }
-        assert!(schema.metal_recipe("wildcard").is_err());
-        let redirected = OperationSchema::parse(&text.replacen(
-            "\"4\" { \"disabled\"",
-            "\"44\" { \"disabled\"",
-            1,
-        ))
-        .unwrap();
-        assert!(redirected.metal_recipe("combine_scrap").is_err());
-        for text in [
-            text.replace("\"disabled\" \"0\"", "\"disabled\" \"1\""),
-            text.replace("\"required\" \"1\"", "\"required\" \"0\""),
-            text.replace(
-                "\"always_known\" \"1\"",
-                "\"always_known\" \"1\" \"future_condition\" \"1\"",
-            ),
-        ] {
-            let changed = OperationSchema::parse(&text).unwrap();
-            assert_ne!(changed.revision, schema.revision);
-            assert!(changed.metal_recipe("combine_scrap").is_err());
-        }
-    }
-
-    #[test]
-    fn hat_recipe_names_every_installed_hat_and_refuses_changed_criteria() {
-        let text = fixture();
-        let recipe = OperationSchema::parse(&text).unwrap().hat_recipe().unwrap();
-        assert_eq!(recipe.recipe_id, 6);
-        assert_eq!(recipe.input_definition, 5002);
-        assert_eq!(recipe.output_definitions, vec![30]);
-        for changed in [
-            text.replace("\"value\" \"hat\"", "\"value\" \"weapon\""),
-            text.replace("\"6\" { \"disabled\" \"0\"", "\"66\" { \"disabled\" \"0\""),
-            text.replace("\"input_items\" { \"3\" { \"conditions\" { \"0\" { \"field\" \"name\" \"operator\" \"string==\" \"value\" \"metal5002\"", "\"input_items\" { \"2\" { \"conditions\" { \"0\" { \"field\" \"name\" \"operator\" \"string==\" \"value\" \"metal5002\""),
-        ] {
-            assert!(OperationSchema::parse(&changed).unwrap().hat_recipe().is_err());
-        }
-    }
-
-    #[test]
-    fn safe_metal_defaults_and_restrictions_are_native() {
-        let schema = OperationSchema::parse(&fixture()).unwrap();
-        let mut item = metal();
-        assert!(schema.eligibility(&item).craftable);
-        assert!(schema.eligibility(&item).deletable);
-        item.flags = Some(4); // Free-account trading permission is not a restriction.
-        assert!(schema.eligibility(&item).craftable);
-        item.flags = Some(2);
-        assert!(!schema.eligibility(&item).craftable);
-        item.flags = Some(8);
-        assert!(!schema.eligibility(&item).deletable);
-        item.flags = None;
-        item.custom_name = Some("keep me");
-        assert!(!schema.eligibility(&item).craftable);
-        item.custom_name = None;
-        item.quantity = None;
-        assert!(!schema.eligibility(&item).deletable);
-        item.quantity = Some(1);
-        item.in_use = Some(true);
-        assert!(!schema.eligibility(&item).craftable);
-    }
-
-    #[test]
-    fn duplicate_unknown_and_temporary_attributes_refuse_consumption() {
-        let schema = OperationSchema::parse(&fixture()).unwrap();
-        let value = 0u32.to_le_bytes();
-        let mut item = metal();
-        for attributes in [
-            vec![(999, &value[..])],
-            vec![(3, &value[..])],
-            vec![(3, &value[..]), (3, &value[..])],
-            vec![(5, &value[..])],
-            vec![(7, &value[..])],
-        ] {
-            item.attributes = attributes;
-            assert!(!schema.eligibility(&item).deletable);
-        }
-        item.attributes = vec![(2, &value[..])]; // existence matters, even a zero value
-        assert!(!schema.eligibility(&item).craftable);
-        let expiry = u32::MAX.to_le_bytes();
-        item.attributes = vec![(6, &expiry[..])];
-        assert!(!schema.eligibility(&item).tradable);
-    }
-
-    #[test]
-    fn static_restrictions_and_missing_prefabs_are_not_ignored() {
-        let text = fixture().replace(
-            "\"name\" \"metal5000\"",
-            "\"name\" \"metal5000\" \"static_attrs\" { \"cannot delete\" \"1\" }",
-        );
-        assert!(
-            !OperationSchema::parse(&text)
-                .unwrap()
-                .eligibility(&metal())
-                .deletable
-        );
-        let text = fixture().replace(
-            "\"name\" \"metal5000\"",
-            "\"name\" \"metal5000\" \"prefab\" \"missing\"",
-        );
-        assert!(
-            !OperationSchema::parse(&text)
-                .unwrap()
-                .eligibility(&metal())
-                .craftable
-        );
-    }
-
-    #[test]
-    fn optional_installed_schema_read_only() {
-        let Some(root) = std::env::var_os("EXECS_TEST_INVENTORY_SCHEMA_ROOT") else {
-            return;
-        };
-        let schema = OperationSchema::load(Path::new(&root)).unwrap();
-        let hats = schema.hat_recipe().unwrap();
-        assert_eq!(hats.recipe_id, 6);
-        assert!(hats.output_definitions.len() > 100);
-        for key in [
-            "combine_scrap",
-            "combine_reclaimed",
-            "smelt_reclaimed",
-            "smelt_refined",
-        ] {
-            let recipe = schema.metal_recipe(key).unwrap();
-            assert!(recipe.recipe_id >= 0);
-            assert!(
-                schema
-                    .eligibility(&EligibilityInput {
-                        definition: recipe.input_definition,
-                        ..metal()
-                    })
-                    .craftable
-            );
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MetalRecipe {
     pub recipe_id: i16,
@@ -677,5 +469,213 @@ impl OperationSchema {
                 })
             },
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture() -> String {
+        let names = [
+            "cannot trade",
+            "always tradable",
+            "never craftable",
+            "cannot delete",
+            "non economy",
+            "expiration date",
+            "tradable after date",
+            "quest loaner id low",
+            "quest loaner id hi",
+            "custom name attr",
+        ];
+        let attrs = names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| format!("\"{i}\" {{ \"name\" \"{name}\" }}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut items = (5000..=5002).map(|id| format!("\"{id}\" {{ \"name\" \"metal{id}\" \"craft_material_type\" \"craft_bar\" \"item_class\" \"craft_item\" }}")).collect::<Vec<_>>().join("\n");
+        items.push_str("\n\"30\" { \"name\" \"hat30\" \"prefab\" \"hat\" } \"31\" { \"name\" \"notahat\" \"craft_class\" \"weapon\" }");
+        let mut recipes = String::new();
+        for (index, input, count, output, out_count) in [
+            (4, 5000, 3, 5001, 1),
+            (5, 5001, 3, 5002, 1),
+            (22, 5001, 1, 5000, 3),
+            (23, 5002, 1, 5001, 3),
+        ] {
+            let criterion = |id| {
+                format!("\"conditions\" {{ \"0\" {{ \"field\" \"name\" \"operator\" \"string==\" \"value\" \"metal{id}\" \"required\" \"1\" }} }}")
+            };
+            let outputs = (1..=out_count)
+                .map(|n| format!("\"item{n}\" {{ {} }}", criterion(output)))
+                .collect::<Vec<_>>()
+                .join("\n");
+            recipes.push_str(&format!("\"{index}\" {{ \"disabled\" \"0\" \"premium_only\" \"0\" \"always_known\" \"1\" \"input_items\" {{ \"{count}\" {{ {} }} }} \"output_items\" {{ {outputs} }} }}", criterion(input)));
+        }
+        recipes.push_str("\"6\" { \"disabled\" \"0\" \"premium_only\" \"1\" \"always_known\" \"1\" \"input_items\" { \"3\" { \"conditions\" { \"0\" { \"field\" \"name\" \"operator\" \"string==\" \"value\" \"metal5002\" \"required\" \"1\" } } } } \"output_items\" { \"item1\" { \"conditions\" { \"0\" { \"field\" \"craft_class\" \"operator\" \"string==\" \"value\" \"hat\" \"required\" \"1\" } } } } }");
+        format!("\"items_game\" {{ \"attributes\" {{ {attrs} }} \"prefabs\" {{ \"hat\" {{ \"craft_class\" \"hat\" }} }} \"items\" {{ {items} }} \"recipes\" {{ {recipes} }} }}")
+    }
+
+    fn metal() -> EligibilityInput<'static> {
+        EligibilityInput {
+            definition: 5000,
+            quality: 6,
+            quantity: Some(1),
+            flags: None,
+            origin: Some(4),
+            in_use: None,
+            custom_name: None,
+            custom_description: None,
+            attributes: vec![],
+            has_interior: false,
+        }
+    }
+
+    #[test]
+    fn resolves_recipe_semantics_and_refuses_disabled_or_changed_criteria() {
+        let text = fixture();
+        let schema = OperationSchema::parse(&text).unwrap();
+        for (key, id) in [
+            ("combine_scrap", 4),
+            ("combine_reclaimed", 5),
+            ("smelt_reclaimed", 22),
+            ("smelt_refined", 23),
+        ] {
+            assert_eq!(schema.metal_recipe(key).unwrap().recipe_id, id);
+        }
+        assert!(schema.metal_recipe("wildcard").is_err());
+        let redirected = OperationSchema::parse(&text.replacen(
+            "\"4\" { \"disabled\"",
+            "\"44\" { \"disabled\"",
+            1,
+        ))
+        .unwrap();
+        assert!(redirected.metal_recipe("combine_scrap").is_err());
+        for text in [
+            text.replace("\"disabled\" \"0\"", "\"disabled\" \"1\""),
+            text.replace("\"required\" \"1\"", "\"required\" \"0\""),
+            text.replace(
+                "\"always_known\" \"1\"",
+                "\"always_known\" \"1\" \"future_condition\" \"1\"",
+            ),
+        ] {
+            let changed = OperationSchema::parse(&text).unwrap();
+            assert_ne!(changed.revision, schema.revision);
+            assert!(changed.metal_recipe("combine_scrap").is_err());
+        }
+    }
+
+    #[test]
+    fn hat_recipe_names_every_installed_hat_and_refuses_changed_criteria() {
+        let text = fixture();
+        let recipe = OperationSchema::parse(&text).unwrap().hat_recipe().unwrap();
+        assert_eq!(recipe.recipe_id, 6);
+        assert_eq!(recipe.input_definition, 5002);
+        assert_eq!(recipe.output_definitions, vec![30]);
+        for changed in [
+            text.replace("\"value\" \"hat\"", "\"value\" \"weapon\""),
+            text.replace("\"6\" { \"disabled\" \"0\"", "\"66\" { \"disabled\" \"0\""),
+            text.replace("\"input_items\" { \"3\" { \"conditions\" { \"0\" { \"field\" \"name\" \"operator\" \"string==\" \"value\" \"metal5002\"", "\"input_items\" { \"2\" { \"conditions\" { \"0\" { \"field\" \"name\" \"operator\" \"string==\" \"value\" \"metal5002\""),
+        ] {
+            assert!(OperationSchema::parse(&changed).unwrap().hat_recipe().is_err());
+        }
+    }
+
+    #[test]
+    fn safe_metal_defaults_and_restrictions_are_native() {
+        let schema = OperationSchema::parse(&fixture()).unwrap();
+        let mut item = metal();
+        assert!(schema.eligibility(&item).craftable);
+        assert!(schema.eligibility(&item).deletable);
+        item.flags = Some(4); // Free-account trading permission is not a restriction.
+        assert!(schema.eligibility(&item).craftable);
+        item.flags = Some(2);
+        assert!(!schema.eligibility(&item).craftable);
+        item.flags = Some(8);
+        assert!(!schema.eligibility(&item).deletable);
+        item.flags = None;
+        item.custom_name = Some("keep me");
+        assert!(!schema.eligibility(&item).craftable);
+        item.custom_name = None;
+        item.quantity = None;
+        assert!(!schema.eligibility(&item).deletable);
+        item.quantity = Some(1);
+        item.in_use = Some(true);
+        assert!(!schema.eligibility(&item).craftable);
+    }
+
+    #[test]
+    fn duplicate_unknown_and_temporary_attributes_refuse_consumption() {
+        let schema = OperationSchema::parse(&fixture()).unwrap();
+        let value = 0u32.to_le_bytes();
+        let mut item = metal();
+        for attributes in [
+            vec![(999, &value[..])],
+            vec![(3, &value[..])],
+            vec![(3, &value[..]), (3, &value[..])],
+            vec![(5, &value[..])],
+            vec![(7, &value[..])],
+        ] {
+            item.attributes = attributes;
+            assert!(!schema.eligibility(&item).deletable);
+        }
+        item.attributes = vec![(2, &value[..])]; // existence matters, even a zero value
+        assert!(!schema.eligibility(&item).craftable);
+        let expiry = u32::MAX.to_le_bytes();
+        item.attributes = vec![(6, &expiry[..])];
+        assert!(!schema.eligibility(&item).tradable);
+    }
+
+    #[test]
+    fn static_restrictions_and_missing_prefabs_are_not_ignored() {
+        let text = fixture().replace(
+            "\"name\" \"metal5000\"",
+            "\"name\" \"metal5000\" \"static_attrs\" { \"cannot delete\" \"1\" }",
+        );
+        assert!(
+            !OperationSchema::parse(&text)
+                .unwrap()
+                .eligibility(&metal())
+                .deletable
+        );
+        let text = fixture().replace(
+            "\"name\" \"metal5000\"",
+            "\"name\" \"metal5000\" \"prefab\" \"missing\"",
+        );
+        assert!(
+            !OperationSchema::parse(&text)
+                .unwrap()
+                .eligibility(&metal())
+                .craftable
+        );
+    }
+
+    #[test]
+    fn optional_installed_schema_read_only() {
+        let Some(root) = std::env::var_os("EXECS_TEST_INVENTORY_SCHEMA_ROOT") else {
+            return;
+        };
+        let schema = OperationSchema::load(Path::new(&root)).unwrap();
+        let hats = schema.hat_recipe().unwrap();
+        assert_eq!(hats.recipe_id, 6);
+        assert!(hats.output_definitions.len() > 100);
+        for key in [
+            "combine_scrap",
+            "combine_reclaimed",
+            "smelt_reclaimed",
+            "smelt_refined",
+        ] {
+            let recipe = schema.metal_recipe(key).unwrap();
+            assert!(recipe.recipe_id >= 0);
+            assert!(
+                schema
+                    .eligibility(&EligibilityInput {
+                        definition: recipe.input_definition,
+                        ..metal()
+                    })
+                    .craftable
+            );
+        }
     }
 }
