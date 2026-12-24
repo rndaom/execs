@@ -46,8 +46,7 @@ import { PaneSection } from "../ui/PaneSection";
 import { Segmented } from "../ui/Segmented";
 
 type RecordTarget =
-  | { kind: "action"; actionId: string; slot: "primary" | "secondary" }
-  | { kind: "console" };
+  { kind: "action"; actionId: string; slot: "primary" | "secondary" } | { kind: "console" };
 
 type PendingConflict = {
   actionId: string;

@@ -6,13 +6,7 @@ import type {
 } from "./bridge";
 
 export type DeadlockHitsoundSlotKind =
-  | "body"
-  | "headshot"
-  | "kill"
-  | "death"
-  | "heavyMelee"
-  | "parry"
-  | "soulOrb";
+  "body" | "headshot" | "kill" | "death" | "heavyMelee" | "parry" | "soulOrb";
 
 export type DeadlockHitsoundSlotMeta = {
   kind: DeadlockHitsoundSlotKind;

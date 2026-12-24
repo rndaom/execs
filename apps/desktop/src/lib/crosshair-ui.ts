@@ -18,8 +18,7 @@ export const CUSTOM_CROSSHAIR_SHAPE = "custom";
 /** Name of the parametric-designer library entry. */
 export const DESIGNED_CROSSHAIR_NAME = "designed";
 export type BuiltinCrosshairShape =
-  | (typeof CROSSHAIR_SHAPES)[number]
-  | typeof CUSTOM_CROSSHAIR_SHAPE;
+  (typeof CROSSHAIR_SHAPES)[number] | typeof CUSTOM_CROSSHAIR_SHAPE;
 /** Any pack crosshair name: builtin shape, "custom", or a library entry. */
 export type CrosshairShape = string;
 
