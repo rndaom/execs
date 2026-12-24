@@ -243,7 +243,7 @@ pub fn import_hitsound_audio_in(
         ));
     }
     let samples = decode_audio_to_mono_44100(bytes, file_name)?;
-    let wav = encode_mono_44100_wav(&samples);
+    let wav = encode_mono_44100_wav(&samples)?;
     let sha = sha256_hex(&wav);
     let blobs_dir = deadlock_blobs_dir(data_dir);
     let dest = audio_blob_path(data_dir, &sha)?;
@@ -318,7 +318,7 @@ pub fn render_hitsound_preview_wav_in(
         slot.gain_db,
         slot.pitch_pct,
     )?;
-    Ok(Some(encode_pcm16_mono_wav(&pcm, DEADLOCK_SAMPLE_RATE)))
+    encode_pcm16_mono_wav(&pcm, DEADLOCK_SAMPLE_RATE).map(Some)
 }
 
 /// Compile all active (non-Stock) slots in `config` into a ready-to-mount
@@ -357,7 +357,7 @@ mod tests {
     #[test]
     fn imports_audio_blob_inspects_waveform_renders_preview_and_packs_vpk() {
         let data_dir = crate::test_temp_dir();
-        let raw_wav = encode_mono_44100_wav(&test_sine_wave(1100.0, 140));
+        let raw_wav = encode_mono_44100_wav(&test_sine_wave(1100.0, 140)).unwrap();
 
         let asset = import_hitsound_audio_in(&data_dir, "my-ding.wav", &raw_wav).unwrap();
         assert_eq!(asset.name, "my-ding.wav");

@@ -221,13 +221,13 @@ pub fn decode_cached_mono_wav(wav_bytes: &[u8]) -> Result<Vec<f32>, ProfileError
     }
 }
 
-pub fn encode_mono_44100_wav(samples: &[f32]) -> Vec<u8> {
-    encode_pcm16(&[samples.to_vec()], DEADLOCK_SAMPLE_RATE)
+pub fn encode_mono_44100_wav(samples: &[f32]) -> Result<Vec<u8>, ProfileError> {
+    encode_pcm16(&[samples.to_vec()], DEADLOCK_SAMPLE_RATE).map_err(ProfileError::Io)
 }
 
-pub fn encode_pcm16_mono_wav(pcm: &[i16], sample_rate: u32) -> Vec<u8> {
+pub fn encode_pcm16_mono_wav(pcm: &[i16], sample_rate: u32) -> Result<Vec<u8>, ProfileError> {
     let floats: Vec<f32> = pcm.iter().map(|&s| f32::from(s) / 32768.0).collect();
-    encode_pcm16(&[floats], sample_rate)
+    encode_pcm16(&[floats], sample_rate).map_err(ProfileError::Io)
 }
 
 fn decode_clean_pcm16_wav_to_mono(
@@ -931,7 +931,7 @@ mod tests {
         padded.extend(test_sine_wave(880.0, 55)); // 55 ms tone
         padded.extend(vec![0.0f32; 8820]); // 200 ms silence
 
-        let wav = encode_mono_44100_wav(&padded);
+        let wav = encode_mono_44100_wav(&padded).unwrap();
         let decoded = decode_audio_to_mono_44100(&wav, "custom.wav").unwrap();
         assert_eq!(decoded.len(), padded.len());
 
@@ -1044,7 +1044,7 @@ mod tests {
 
         // Sub-10 ms clip is rejected at decode/import time.
         let short_samples = vec![0.5f32; 200]; // ~4.5 ms
-        let short_wav = encode_mono_44100_wav(&short_samples);
+        let short_wav = encode_mono_44100_wav(&short_samples).unwrap();
         let err = decode_audio_to_mono_44100(&short_wav, "tiny.wav").unwrap_err();
         assert!(err.message().contains("at least 10 ms"));
     }
