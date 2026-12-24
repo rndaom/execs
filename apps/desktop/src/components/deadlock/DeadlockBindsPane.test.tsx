@@ -26,19 +26,7 @@ afterEach(async () => {
 async function makeDetail(
   binds: DeadlockBindsConfig = emptyDeadlockBindsConfig(),
 ): Promise<DeadlockProfileDetail> {
-  const api = createPreviewApi("deadlock-binds");
-  const base = await api.getDeadlockProfileDetail();
-  if (!base) throw new Error("expected preview Deadlock profile detail");
-  return {
-    ...base,
-    binds,
-    bindsStatus: {
-      ...base.bindsStatus,
-      managedCount: Object.keys(binds.actions).length + Object.keys(binds.consoleBinds).length,
-      hasBaselineBackup:
-        Object.keys(binds.actions).length + Object.keys(binds.consoleBinds).length > 0,
-    },
-  };
+  return createPreviewApi("deadlock-binds").setDeadlockBindsConfig(binds);
 }
 
 function setInputValue(input: HTMLInputElement, value: string) {

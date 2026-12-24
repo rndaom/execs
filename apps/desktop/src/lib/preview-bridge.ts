@@ -12,6 +12,7 @@ import {
   type AbsorbDelta,
   BridgeError,
   type ComfigState,
+  type DeadlockArchiveVpkEntry,
   type DeadlockBindsConfig,
   type DeadlockCfgFile,
   type DeadlockConfigImportReview,
@@ -493,6 +494,22 @@ function notInPreview(what: string): BridgeError {
   return new BridgeError(`${what} is not available in preview mode.`, "PreviewOnly");
 }
 
+const PREVIEW_DEADLOCK_STAGED_VPKS: DeadlockArchiveVpkEntry[] = [
+  {
+    archivePath: "color/ability_icons_color.vpk",
+    title: "Ability Icons Color",
+    bytes: 1_240_000,
+    filesCount: 38,
+    builtForClient: "6895",
+  },
+  {
+    archivePath: "mono/ability_icons_mono.vpk",
+    title: "Ability Icons Mono",
+    bytes: 980_000,
+    filesCount: 38,
+  },
+];
+
 export function createPreviewApi(state: PreviewState): Api {
   let activeGame: GameId = previewGame(state);
   let appPreferences = { checkForUpdatesOnStartup: true, motion: "system" as "system" | "reduce" };
@@ -711,7 +728,10 @@ export function createPreviewApi(state: PreviewState): Api {
       deadVideoKeys: [],
     },
   ];
-  let activeDeadlockProfileId: string | null = "dl-main";
+  if (state === "deadlock-first-profile") deadlockProfiles = [];
+  let activeDeadlockProfileId: string | null =
+    state === "deadlock-first-profile" || state === "deadlock-no-active" ? null : "dl-main";
+  let deadlockRunning = previewDeadlockLocked(state);
 
   function deadlockRootRequired(): DeadlockInstall {
     if (!deadlockConfirmed) {
@@ -721,7 +741,7 @@ export function createPreviewApi(state: PreviewState): Api {
   }
 
   function refuseIfDeadlockRunningInPreview() {
-    if (previewDeadlockLocked(state)) {
+    if (deadlockRunning) {
       throw new BridgeError(
         "Deadlock is running — execs is read-only until the game quits.",
         "GameRunning",
@@ -816,6 +836,7 @@ export function createPreviewApi(state: PreviewState): Api {
       hasBaselineBackup: isPresetNonStock || gameinfoConvarCount > 0,
       note: null,
     };
+    const { actions, consoleBinds, ...quickCasts } = cloneDeadlockBindsConfig(profile.binds);
     return {
       id: profile.id,
       name: profile.name,
@@ -864,6 +885,7 @@ export function createPreviewApi(state: PreviewState): Api {
           telemetryPingShow: 1,
           telemetryNetShow: 1,
           muteUnfocused: true,
+          ...profile.gameplay,
         },
       },
       binds: cloneDeadlockBindsConfig(profile.binds),
@@ -894,6 +916,7 @@ export function createPreviewApi(state: PreviewState): Api {
             OpenHeroSheet: { key: "B" },
             PurchaseQuickbuy: { key: "G" },
             PushToTalk: { key: "T" },
+            ...actions,
           },
           abilityQuickCast1: 3,
           abilityQuickCast2: 3,
@@ -901,7 +924,8 @@ export function createPreviewApi(state: PreviewState): Api {
           abilityQuickCast4: 3,
           itemQuickCast: 0,
           altCastMode: 2,
-          consoleBinds: { F7: "toggleconsole" },
+          ...quickCasts,
+          consoleBinds: { F7: "toggleconsole", ...consoleBinds },
         },
       },
     };
@@ -1199,10 +1223,15 @@ export function createPreviewApi(state: PreviewState): Api {
       return state === "deadlock-missing" ? PREVIEW_DEADLOCK_MISSING_ROOT : null;
     },
     async getDeadlockWriteLock() {
-      return { running: previewDeadlockLocked(state) };
+      return { running: deadlockRunning };
     },
-    async onDeadlockRunning() {
-      return () => {};
+    async onDeadlockRunning(handler: (running: boolean) => void) {
+      if (state !== "deadlock-quitting") return () => {};
+      const timer = setTimeout(() => {
+        deadlockRunning = false;
+        handler(false);
+      }, 5_000);
+      return () => clearTimeout(timer);
     },
     async onDeadlockLockUnavailable() {
       return () => {};
@@ -1211,7 +1240,7 @@ export function createPreviewApi(state: PreviewState): Api {
       if (!deadlockConfirmed) {
         throw new BridgeError("Choose your Deadlock folder first.", "NoConfirmedRoot");
       }
-      if (previewDeadlockLocked(state)) {
+      if (deadlockRunning) {
         throw new BridgeError(
           "Deadlock is running — execs is read-only until the game quits.",
           "GameRunning",
@@ -1423,6 +1452,15 @@ export function createPreviewApi(state: PreviewState): Api {
     async importDeadlockModDialog(): Promise<DeadlockModInstallOutcome | null> {
       refuseIfDeadlockRunningInPreview();
       const { install, profile } = requireActiveDeadlockProfile();
+      if (state === "deadlock-choose-mods") {
+        return {
+          kind: "chooseVpks",
+          stagingId: "preview-staging",
+          archiveName: "ability-icons.zip",
+          displayName: "Ability Icons",
+          entries: PREVIEW_DEADLOCK_STAGED_VPKS.map((entry) => ({ ...entry })),
+        };
+      }
       const id = `dl-local-${profile.mods.length + 1}`;
       profile.mods = [
         ...profile.mods,
@@ -1451,8 +1489,34 @@ export function createPreviewApi(state: PreviewState): Api {
         detail: recomputeDeadlockProfile(profile, install.clientVersion),
       };
     },
-    async confirmDeadlockStagedMod() {
+    async confirmDeadlockStagedMod(_stagingId: string, selectedPaths: string[]) {
+      refuseIfDeadlockRunningInPreview();
       const { install, profile } = requireActiveDeadlockProfile();
+      for (const entry of PREVIEW_DEADLOCK_STAGED_VPKS) {
+        if (!selectedPaths.includes(entry.archivePath)) continue;
+        const id = `dl-local-${profile.mods.length + 1}`;
+        profile.mods = [
+          ...profile.mods,
+          {
+            id,
+            name: entry.title,
+            author: null,
+            version: null,
+            builtForClient: entry.builtForClient ?? null,
+            source: { kind: "local", fileName: "ability-icons.zip" },
+            enabled: true,
+            blobSha256: id,
+            bytes: entry.bytes,
+            filesCount: entry.filesCount,
+            originalName: entry.archivePath,
+            installedAt: Math.floor(Date.now() / 1000),
+            slot: null,
+            pakName: null,
+            clientMismatch: false,
+            conflictCount: 0,
+          },
+        ];
+      }
       return recomputeDeadlockProfile(profile, install.clientVersion);
     },
     async cancelDeadlockStagedMod() {},
