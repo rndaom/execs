@@ -60,6 +60,8 @@ User-facing changes only. The release workflow publishes the matching
   showing   a generic write error.
 - Windows: a kept HUD that is not in use is no longer reported as removed when its folder name has
   capital letters.
+- A spare `mastercomfig-base.vpk` inside another folder in `tf/custom` is no longer mistaken for
+  the   one in use.
 
 ## [0.3.0] - 2026-11-15
 

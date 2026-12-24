@@ -9,9 +9,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::hash::PART_SUFFIX;
-use crate::profile::{
-    is_file_safe_rel_path, is_shared_file_name, normalize_rel_path, ProfileError, SHARED_VPK_NAME,
-};
+use crate::profile::{is_file_safe_rel_path, normalize_rel_path, ProfileError, SHARED_VPK_NAME};
 
 const STOCK_CFG: &[&str] = &[
     "config.cfg",
@@ -843,8 +841,9 @@ fn dest_rel_or_display(tf2_root: &Path, path: &Path) -> String {
 }
 
 fn canonicalize_shared_dest(dest: String) -> String {
-    if dest.rsplit('/').next().is_some_and(is_shared_file_name) {
-        format!("tf/custom/{SHARED_VPK_NAME}")
+    let shared = format!("tf/custom/{SHARED_VPK_NAME}");
+    if dest.eq_ignore_ascii_case(&shared) {
+        shared
     } else {
         dest
     }
@@ -1116,6 +1115,27 @@ mod tests {
             .unwrap()
             .to_string_lossy()
             .eq_ignore_ascii_case("Mastercomfig-Base.vpk"));
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn a_nested_base_vpk_keeps_its_own_path() {
+        let dir = crate::test_temp_dir();
+        let root = dir.join("Team Fortress 2");
+        write_file(&root.join("tf/custom/backup/mastercomfig-base.vpk"), "old");
+        write_file(&root.join("tf/custom/Mastercomfig-Base.vpk"), "current");
+
+        let inventory = inventory_live_surface(&root).unwrap();
+        let read = |rel: &str| {
+            let entry = inventory
+                .entries
+                .iter()
+                .find(|entry| entry.dest_rel == rel)
+                .unwrap();
+            fs::read(&entry.source).unwrap()
+        };
+        assert_eq!(read("tf/custom/mastercomfig-base.vpk"), b"current");
+        assert_eq!(read("tf/custom/backup/mastercomfig-base.vpk"), b"old");
         cleanup(&dir);
     }
 
