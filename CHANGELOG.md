@@ -66,6 +66,12 @@ User-facing changes only. The release workflow publishes the matching
   again.
 - HUD downloads and views show for more HUDs, including those with an underscore in their id.
 - The HUD catalog shows HUDs with a dot in their id, such as m0re-black-2.0.
+- Files: when two cfgs differ only in upper and lower case (`Autoexec.cfg` and `autoexec.cfg`), both
+  are now checked for problems. Before, one was skipped.
+- Files and profile import: `bindtoggle escape` and other ways of writing `con_enable 0` (`00`,
+  `0.0`, `false`) are now caught. They take away the menu key or the console just the same.
+- Files: a problem caused by a mastercomfig preset or module line is now marked on that line, not
+  past the end of the file.
 
 ## [0.3.0] - 2026-11-15
 

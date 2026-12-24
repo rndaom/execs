@@ -48,10 +48,32 @@ describe("block-tier rules", () => {
     expect(rules(one(cfg)).ids).toContain("block:unbindall");
   });
 
+  it.each(["0.0", "00", "-0", "+0", ".5", "0e5", "false", '""', '" 0"'])(
+    "treats con_enable %s as turning the console off",
+    (value) => {
+      expect(rules(one(`con_enable ${value}`)).ids).toContain("block:console-lockout");
+    },
+  );
+
+  it.each(["1", "01", "1.0", "-1", "1e", "10e-1", '" 1"', "2 0"])(
+    "leaves con_enable %s alone",
+    (value) => {
+      expect(rules(one(`con_enable ${value}`)).ids).not.toContain("block:console-lockout");
+    },
+  );
+
+  it("leaves a bindtoggle on another key alone", () => {
+    expect(rules(one("bindtoggle f cl_showfps")).ids).not.toContain("block:console-lockout");
+  });
+
   it("blocks ESCAPE rebinding and console lockout", () => {
     expect(rules(one("bind escape kill")).ids).toContain("block:console-lockout");
     expect(rules(one("unbind escape")).ids).toContain("block:console-lockout");
     expect(rules(one("con_enable 0")).ids).toContain("block:console-lockout");
+    expect(rules(one("bindtoggle ESCAPE cl_showfps")).ids).toContain("block:console-lockout");
+    expect(rules(one('bind f "bindtoggle escape cl_showfps"')).ids).toContain(
+      "block:console-lockout",
+    );
   });
 
   it("accepts Source's reset prologue only for an explicitly engine-managed config", () => {

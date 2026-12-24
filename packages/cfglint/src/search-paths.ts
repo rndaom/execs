@@ -22,13 +22,12 @@ export function createCfgResolver(paths: readonly string[], bundleRelativeExec =
   for (const path of paths) {
     const original = path.replaceAll("\\", "/").replace(/^\.\//, "");
     const normalized = normalizeCfgPath(path);
-    if (normalized.startsWith("tf/cfg/")) remember(normalized, original, path);
+    remember(normalized, original, path);
     const custom = /^tf\/custom\/([^/]+)\/cfg\/(.+)$/.exec(normalized);
     if (!custom || custom[1].startsWith(".")) continue;
     const root = `tf/custom/${custom[1]}/cfg/`;
     const originalRoot = original.slice(0, root.length);
     remember(root, originalRoot, path);
-    remember(normalized, original, path);
     if (/[^\x20-\x7e]/.test(custom[1])) {
       problem ??= { file: path, message: "This custom cfg root has an unsupported mount ordering" };
     }

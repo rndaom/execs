@@ -45,6 +45,25 @@ describe("startup execution is separate from safety scanning", () => {
     );
   });
 
+  it.each([
+    ["a startup alias", { "preset=low": "mystery_command" }],
+    ["an alias it defines", { "preset=low": 'alias inner "mystery_command"; inner' }],
+  ])("points at the invoking line for a finding inside %s", (_name, startupAliases) => {
+    const text = "viewmodel_fov 90\npreset=low";
+    const file = autoexec(text);
+    const findings = lint([file], {
+      ...engineManagedLintOptions([file]),
+      startupAliases,
+    }).findings.filter((finding) => finding.message.includes("mystery_command"));
+    expect(findings).toHaveLength(1);
+    expect(findings[0]).toMatchObject({
+      line: 2,
+      col: 1,
+      from: text.indexOf("preset=low"),
+      to: text.length,
+    });
+  });
+
   it("refuses unknown control flow and unknown assignments", () => {
     expect(profile([autoexec("viewmodel_fov 90\nplugin_action")]).executionComplete).toBe(false);
     expect(profile([autoexec("viewmodel_fov 90\nplugin_setting 1")]).executionComplete).toBe(false);
