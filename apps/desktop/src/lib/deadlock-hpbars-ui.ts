@@ -51,11 +51,7 @@ export const COMBAT_STAGE_BACKDROPS: readonly CombatStageBackdrop[] = [
 ];
 
 export type DeadlockHpBarPresetId =
-  | "stock"
-  | "flat-clean"
-  | "high-contrast"
-  | "minimal"
-  | "colorblind-safe";
+  "stock" | "flat-clean" | "high-contrast" | "minimal" | "colorblind-safe";
 
 export type DeadlockHpBarPreset = {
   id: DeadlockHpBarPresetId;

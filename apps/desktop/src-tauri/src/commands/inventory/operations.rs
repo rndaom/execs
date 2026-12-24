@@ -161,6 +161,11 @@ fn validate_snapshot(snapshot: &Snapshot) -> Result<(), CommandError> {
         {
             return Err(error("The backpack contains invalid identities, positions or missing native item evidence."));
         }
+        if item.position != execs_inventory_probe::displayed_position(item.raw_position) {
+            return Err(error(
+                "Steam lists items in overlapping or invalid slots, so this backpack can only be viewed.",
+            ));
+        }
     }
     Ok(())
 }
@@ -581,7 +586,7 @@ pub async fn reconcile_inventory_operation(
                 "Sign into the account that owns this pending operation.",
             ));
         }
-        let result = execs_inventory_probe::reconcile_operation(&intent.request, &after);
+        let result = execs_inventory_probe::settle_operation(&intent.request, &after);
         finish(&root, &mut journal, result)
     })
     .await
@@ -706,11 +711,12 @@ mod tests {
     #[test]
     fn incomplete_evidence_and_equipped_consumables_refuse() {
         let baseline = snapshot();
-        for change in 0..3 {
+        for change in 0..4 {
             let mut changed = baseline.clone();
             match change {
                 0 => changed.cache_version = None,
                 1 => changed.items[0].raw_item.clear(),
+                2 => changed.items[1].position = 0,
                 _ => changed.items[1].position = 1,
             }
             assert!(validate_snapshot(&changed).is_err());

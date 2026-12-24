@@ -7,8 +7,8 @@ use tauri::Emitter;
 use tauri_plugin_updater::UpdaterExt;
 
 const UPDATE_CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
-// Installer payloads can be large. Keep the same ten-minute total transfer
-// budget as our other bulk downloads, independently of the metadata check.
+// Installer payloads can be large. Allow ten minutes for the whole transfer,
+// independently of the metadata check.
 const UPDATE_DOWNLOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
 const MAX_UPDATE_VERSION_BYTES: usize = 64;
 const UPDATE_PROGRESS_EVENT: &str = "app-update-progress";

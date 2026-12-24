@@ -7,47 +7,56 @@ User-facing changes only. The release workflow publishes the matching
 
 ### Added
 
-- Team Fortress 2 Sounds waveform trim editor and interactive damage-pitch tester: inspect any custom, comfig.app, or GameBanana hit or kill sound with draggable start/end trim handles and one-click silence auto-trim, and audition **Chip (15)**, **Shot (65)**, **Crit (150)**, and **Rapid burst** (obeying Repeat delay) live under Pitch and repeat timing.
-- Team Fortress 2 visual previews across Comfig, Gameplay, Viewmodels, Crosshair, and Casual setup: side-by-side preset and module comparisons (`Ultra`, `High`, `Medium`, `Low`, plus shadows, phong, 3D sky, post-processing, water, texture quality/filtering, anti-aliasing, map decals, and ropes), an interactive zooming World FOV stage (`75°`–`90°`) with damage-number and batching comparisons, a live first-person Viewmodels preview (`Viewmodel FOV`, `Draw viewmodel`, `Min viewmodels`, `Left-handed`, and `Transparent viewmodels`), real TF2 map backdrops in the Crosshair preview, and before/after comparisons for all four Casual setup addons.
-- Game switcher for Team Fortress 2 and Deadlock, with Deadlock install detection, write lock while Deadlock runs, Launch Deadlock, and a per-game accent colour and dot backdrop.
-- Deadlock profiles: switch setups, manage `pak01_dir.vpk`–`pak99_dir.vpk` addons with slot priority, file-overlap detection, and outdated Panorama layout checks against your installed Deadlock files, browse and install single or multiple files up to 4 GB from Deadlock GameBanana listings or local files (reopening `Files…` on installed cards or picking specific `.vpk` entries inside multi-mod archives), manage `gameinfo.gi` search paths with `PGIVersion` checks, edit Steam launch options (`1422450`), inspect live `.vcfg`/`video.txt` and `citadel_*.cfg` files read-only, and edit and lint user `.cfg` files.
-- Deadlock Performance pane: five-tab visual configurator (`Overview`, `Performance mods`, `Visuals`, `Engine & pacing`, `Import & cleanup`) with `Stock`, `Competitive`, and `Competitive+` presets, zooming Field of View preview (106°–126°), locally built non-HUD performance `.vpk` packs (`Sound update cap`, `Particle pruning`, `Brighter lighting`, `Low detail map`) with one-click rebuild after Deadlock updates, contextual DLSS/FSR controls, color correction, flash reduction, fullscreen brightness, Health bar ticks `Off`, inline before/after previews (including Rem cloth simulation), safe in-place patching for `video.txt`, `machine_convars.vcfg`, and match-safe `gameinfo.gi` `ConVars` alongside installed mods, dead `video.txt` line cleanup, and community config or `.zip` pack import review.
-- Deadlock Binds pane: per-profile keybind editor for Movement, Combat, Abilities, Items & shop, Comms & pings, and Spectator & UI actions (primary and secondary keys, modifier chords like `Alt + 1` and `Shift + Enter`, mouse buttons and scroll wheel recording, same-context conflict checks, Quick Cast modes for Abilities 1–4 and Active items, Alternate Cast mode, and custom Source 2 console binds), displaying live bindings from Deadlock and patching Steam Cloud `remote/cfg/citadelkeys_personal.lst`, `local/cfg/user_keys_0_slot0.vcfg`, `remote/user_keys.vcfg`, and `machine_convars.vcfg` in place with per-action and full `.orig` revert.
-- Deadlock Gameplay pane: per-profile overrides for mouse sensitivity, Y-axis scaling, zoom ratio, Invert Y, Camera FOV (`70°`–`110°`), camera shake and flashing reduction, toggle zoom and crouch, cancel with ability key, auto-fire, auto-mantle, alternate-cast timings, damage numbers, hero nameplates, health numbers, unit distance, speedometer HUD, Quickbuy and shop automation, HUD telemetry (FPS, ping, network issues, detailed telemetry), 21:9 HUD clamp, streamer mode, background audio mute, and developer console — showing live values read from Deadlock and patching `user_convars_0_slot0.vcfg`, Steam Cloud `remote/user_convars.vcfg`, `remote/cfg/citadel_hero_settings.lst`, and `machine_convars.vcfg` in place with per-setting and full `.orig` revert.
-- Deadlock HUD pane (**HP Bars**, **Crosshair**, and **HUD mods**): customize overhead hero health bars in a side-by-side layout with a 3D Hideout preview that execs builds from your installed Deadlock files (no extra tools needed), live bar edits above Wraith, starter presets including colorblind-safe palettes, custom shapes and colors, combat feedback controls, overlap guidance with one-click reorder when another mod hides your bars, and direct Source 2 `.vcss_c` / `.vsvg_c` addon `.vpk` compilation onto the active profile; build and preview a custom Deadlock reticle under **Crosshair** (live 1×/2× preview over switchable backdrops with firing-spread and hitmarker test, starter presets, full line/dot/border/color/motion controls, share and paste codes, safe in-place patching of Steam Cloud's `remote/cfg/citadel_hero_settings.lst` and `machine_convars.vcfg` hitmarker duration with `.orig` revert); or switch to **HUD mods** to browse, filter by subcategory, and install Deadlock HUD mods directly from GameBanana's HUD category.
-- Deadlock Sounds pane: browse, audition inline right on each card, and install GameBanana's Deadlock Sounds catalog (abilities, weapons/melee, killsounds, gameplay events, music, voice lines, and sound packs, also accessible from the `Mods | Sounds` switch in **Mods → Browse** with inline audio previews for TF2 Sound listings too), or customize seven shared Deadlock cues (Body hit, Headshot, Kill, Death, Heavy melee, Parry, Soul orb) from local WAV/MP3/OGG files or the `comfig.app` community audio library with interactive waveform trimming, silence auto-trim, volume and pitch controls, preview playback, and direct Source 2 `.vsnd_c` / `.vpk` packing onto the active profile.
-- Deadlock setup importers (**Mods → Import** and **Profile → Import setup…**): auto-detect and import mods, profiles, load order, and crosshairs read-only from **Deadlock Mod Manager** (`state.json` / `.dmm.json`) and **Grimoire** (`profiles.json` / `mod-metadata.json`), import open `deadlock-mod-interchange` v1 bundles (JSON, folder, or `.zip`), decode and resolve Grimoire / portable `mp1:` share codes and `.modprofile.json` files (downloading matched GameBanana uploads with exact/latest-upload status and opt-in `autoexec.cfg` command review), and import community setup folders or `.zip`/`.7z`/`.rar` packs (`mods.txt`, `.vpk`, `video.txt`, `gameinfo.gi`, `.cfg`, `citadel_hero_settings.lst`, `citadelkeys_personal.lst`, `user_convars*.vcfg`, `user_keys*.vcfg`) into a new or active profile.
-- Mods: GameBanana installs now display live download size, percentage, and `Downloading` / `Extracting` / `Installing` status on the mod card while an install is running.
+- Deadlock support. A game switcher in the header moves between Team Fortress 2 and Deadlock, each
+  with its own profiles and colors. As with TF2, files change only while the game is closed.
+- Deadlock profiles: save your current setup, start from stock, and switch, rename or delete
+  setups. Settings you never touched stay as Deadlock has them, and a reset puts back only what
+  execs changed.
+- Deadlock Mods: install mods from GameBanana or your own VPK, ZIP, 7z and RAR files, up to 4 GB
+  each. You can pick several files from one listing, change the load order, and see which mod wins
+  when two change the same file. HUD mods missing parts that the current Deadlock needs are marked.
+- Deadlock Import: bring in setups from Deadlock Mod Manager and Grimoire, community packs, and
+  `mp1:` share codes. The other mod manager's files are never changed, and console commands in a
+  share code are left out unless you check them.
+- Deadlock Performance: Stock, Competitive and Competitive+ presets, plus graphics, upscaling,
+  field of view, frame rate, latency and network settings, many with a before/after preview. Four
+  optional mods made from your own game files cap sound updates, cut particle effects, brighten the
+  lighting and lower map detail. After a Deadlock update, one click rebuilds them. You can also
+  import settings from someone else's config or pack and review them first.
+- Deadlock Binds: change keys, mouse buttons, scroll wheel and combinations such as `Alt + 1`, with
+  a second key for most actions and a warning when a key is already used. Set quick cast for each
+  ability and active items, choose how alternate cast works, and bind your own console commands.
+- Deadlock Gameplay: mouse, camera, crouch and zoom toggles, auto-mantle, damage numbers, health
+  bar names and numbers, shop automation, FPS and ping readouts, streamer mode and the developer
+  console.
+- Deadlock HP bars: change the shape, size, colors, ticks and damage feedback of the bars above
+  heroes, with colorblind-safe presets. A 3D preview shows them above Wraith in the Hideout, built
+  from your own Deadlock install.
+- Deadlock Crosshair: design one over different backgrounds, test firing spread and the hitmarker,
+  and share it as a code.
+- Deadlock HUD mods: browse and install them from GameBanana's HUD section.
+- Deadlock Sounds: listen to GameBanana sound mods on the card and install them, or replace the
+  body hit, headshot, kill, death, heavy melee, parry and soul orb sounds with your own file or a
+  comfig.app clip. Trim it, set volume and pitch, and test it before saving.
+- Deadlock Files and Launch: write your own cfgs with problem checks, look at the game's settings
+  files, and keep launch options per profile and in step with Steam.
+- Sounds: trim the start and end of a hit or kill sound, cut silence with one click, and hear how
+  it sounds for a small hit, a normal shot, a crit or a rapid burst.
+- Previews in Comfig, Gameplay, Viewmodels, Crosshair and Casual setup show what a preset or
+  setting looks like in TF2 before you apply it, including field of view, viewmodel position and
+  your crosshair over real maps.
+- Mods: sounds on GameBanana can be played from their card.
+- Mods: installing from GameBanana now shows on the card how much has downloaded and when it is
+  unpacking and installing.
 
 ### Fixed
 
-- Deadlock: unsaved **Binds** and **Gameplay** changes stay on screen when another Deadlock setting is saved.
-- Deadlock: importing a setup asks what to do with unsaved changes before it replaces the active profile.
-- Deadlock: the **Launch options** field no longer locks and drops focus while it saves what you are typing.
-- Deadlock: a failed setup import shows its error in the import dialog instead of behind it.
-- Deadlock: tabbing through **Gameplay** number fields no longer turns untouched values into profile overrides.
-- Deadlock: the **HUD** Apply bar spans the whole page and covers the preview behind it, and number and search fields in **Gameplay** and **Binds** match the rest of the app.
-- Deadlock: when profiles cannot be loaded, execs shows the error and **Retry** instead of loading forever.
-- Deadlock: the 3D Hideout preview loads when you open **HP Bars** instead of on every Deadlock start.
-- Deadlock: the app reads your setup again when the game closes, so changes made in Deadlock show up. Unsaved edits are kept.
-- Deadlock: a folder you browse to is no longer replaced when the install scan finishes.
-- Deadlock: Escape in the profile menu leaves the rename field first, a blank name can no longer be saved, and the menu closes after you answer the unsaved-changes prompt.
-- Deadlock: a custom console bind now warns when its key is already in use, and **Binds** says why a key cannot be recorded. Screen readers hear which action each key button changes.
-- Deadlock: the 3D Hideout preview switches to the flat preview when the graphics driver resets, and loads again the next time you open **HP Bars**.
-- On Hyprland, execs no longer gets stuck on the startup logo or waits for another click to show the selected tab.
-- Deadlock UI: **Show in Mods** always returns to **Mods → Installed mods** even after visiting Browse or Mod setup, Performance config import review labels each matched ConVar with the file Apply actually edits (`machine_convars.vcfg` or `gameinfo.gi`), and deleting a `.cfg` file in **Files** clears its unsaved draft so recreating a file with the same name opens clean.
-- Deadlock safety and reliability: Deadlock profile writes and launches no longer wait on or trigger TF2 recovery, profile mutations enforce the Deadlock write lock and write live files before committing `manifest.json`, blob pruning aborts if any profile manifest cannot be read, stock `gameinfo.gi` with Performance ConVars is no longer misclassified as custom (and capturing/adopting strips execs perf markers while Reset to stock refuses when no stock backup exists), staged multi-VPK installs preserve extracted files across transient failures and cancel on unmount, unsaved Deadlock drafts prompt before switching profiles/games or closing the window, Launch Steam sync reports real write outcomes and refreshes on focus or **Check again**, late-transient auto-trim and sub-10 ms clips are handled cleanly in Sounds, case-colliding `.cfg` and `pakNN_dir.vpk` names stay deduplicated, mixed-case imported ConVars normalize cleanly, and Deadlock `.cfg` linting separates commands, convars, and `+/-` input actions without blocking valid Deadlock aliases on TF2-only command names.
-- Deadlock Performance mods: Brighter lighting now writes a valid 32×32×32 identity color-correction LUT and KV3 v5 blob end marker so world shading renders normally instead of falling back to magenta/black error shading; older Brighter lighting packs automatically flag for rebuild.
-- Deadlock: returning Performance, Binds, Gameplay or Crosshair to Stock no longer undoes settings you changed in the game between two applies.
-- Deadlock mods and archives with names such as `模组包` or `Café é` no longer fail to install or import.
-- Deadlock: if a Steam Cloud settings file can't be updated, Stock still restores your original local settings.
-- Deadlock: a setup import that fails no longer changes the mods, settings or config files saved in your active profile.
-- Deadlock: importing from Grimoire keeps every mod when several folders use the same `pakNN_dir.vpk` name.
-- Deadlock: nothing more is written if the game starts while mods are being copied, and an old mod or config file that cannot be removed is now reported.
-- Deadlock: the 3D Hideout preview still appears when execs cannot save its cached copy.
-- MP3 and Ogg sounds with a sample rate outside 8,000–192,000 Hz are refused with a clear message instead of using too much memory.
-- Linux: downloads and GameBanana catalog requests no longer fail with libcurl error 43 when the desktop process opens more than 1024 file descriptors.
-- Linux on Hyprland no longer shows a duplicate GTK titlebar beneath the compositor's window bar.
+- Linux on Hyprland: execs no longer gets stuck on the startup logo, waits for another click to
+  show the tab you picked, or shows a second titlebar.
+- Linux: downloads and GameBanana browsing no longer fail with libcurl error 43 when execs has
+  many files open.
+- Sounds: an MP3 or OGG file with a sample rate outside 8,000–192,000 Hz is refused with a clear
+  message instead of using too much memory.
 - Mods: an outdated HUD can no longer be installed as a custom pack. The file review greys it out
   and says to get an updated copy from the author, as Import HUD does.
 - Crosshair and Sounds: when another pack replaces the same files, Show in Mods now opens Custom
@@ -112,6 +121,33 @@ User-facing changes only. The release workflow publishes the matching
   Install as HUD. Before, the install was refused and you had to import the file again in HUD.
 - Mods: a HUD found on GameBanana can now be installed from its card with Install HUD. Open HUD
   used to lead to the HUD pane, where a HUD outside the HUD list could not be found.
+- Uninstall: deleting execs data now waits until Deadlock is closed too, says that the saved
+  Deadlock originals are deleted, and keeps the data if the TF2 folder is missing while
+  gameinfo.txt may still be changed.
+- Inventory: a backpack where Steam lists two items in the same slot, or an item past the last
+  slot, now loads. Those items show as unplaced, and moving, crafting and deleting stay off for
+  that backpack.
+- Inventory: a craft that Steam refuses is reported right away. Before, execs waited 45 seconds
+  and then blocked other backpack changes on that account.
+- Inventory: Reconcile now always clears an unclear operation once your current backpack has
+  loaded. Before, an operation that never went through, or an item drop or trade in the
+  meantime, blocked backpack changes on that account for good.
+- Downloads: when one of a site's addresses does not answer, such as on a network with broken
+  IPv6, execs now tries the next one. Before, every online feature failed with a timeout.
+- Downloads: when a VPN or proxy blocks downloads with its fake-IP DNS mode, the error now says
+  so and what to turn off.
+- Downloads: large downloads no longer fail after 10 or 30 minutes on a slow connection. A
+  download now stops only when almost nothing has arrived for a minute.
+- Uninstall execs on Linux no longer offers to delete another app's AppImage when execs was
+  started from that app.
+- Inventory item art that was cut off while saving is downloaded again instead of staying
+  broken.
+- Install as HUD refuses a file that changed after you reviewed it, including one replaced on
+  GameBanana.
+- HUD showcases that link a single Imgur image with extra text after the file name show it
+  again.
+- HUD downloads and views show for more HUDs, including those with an underscore in their id.
+- The HUD catalog shows HUDs with a dot in their id, such as m0re-black-2.0.
 - Casual setup: when a TF2 update replaces or removes a particle file that Casual mods had
   changed, Apply, Restore stock files and profile switches work again instead of failing.
 - Casual setup: closing execs or losing power while it tidied up after an Apply no longer blocks

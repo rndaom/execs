@@ -232,7 +232,7 @@ fn load_stats_cache(root: &std::path::Path, now: u64) -> Result<Option<HudStatsC
         && cache.fetched_at <= now.saturating_add(60 * 60)
         && cache.stats.len() <= 4096
         && cache.stats.iter().all(|(id, stat)| {
-            valid_stat_id(id)
+            crate::hud_fetch::valid_hud_id(id)
                 && stat.updated.as_deref().is_none_or(|date| {
                     date.len() == 10
                         && date.bytes().enumerate().all(|(index, byte)| {
@@ -248,14 +248,6 @@ fn load_stats_cache(root: &std::path::Path, now: u64) -> Result<Option<HudStatsC
         return Ok(None);
     }
     Ok(Some(cache))
-}
-
-fn valid_stat_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 128
-        && id.bytes().all(|byte| {
-            byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-' || byte == b'_'
-        })
 }
 
 fn merge_counts(stats: &mut BTreeMap<String, HudStat>, source: Result<Walk<Counts>, String>) {
@@ -545,7 +537,7 @@ fn tf2huds_list_ids(text: &str) -> Option<Vec<String>> {
 }
 
 /// A valid document may have no catalog match. Prefer its explicit comfig
-/// link; otherwise join its exact GitHub repository only when hud-db has
+/// link; without a usable one, join its exact GitHub repository only when hud-db has
 /// one entry for it. Display names and site slugs are not stable identities.
 fn tf2huds_counts(
     text: &str,
@@ -566,12 +558,10 @@ fn tf2huds_counts(
             let url = devalue_lookup(&data, object, "comfigHudsUrl")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
-            let id = if !url.trim().is_empty() {
-                comfig_page_id(url)
-            } else {
+            let id = comfig_page_id(url).or_else(|| {
                 tf2huds_repository(&data, object)
                     .and_then(|repository| repositories.get(&repository).cloned())
-            };
+            });
             return Some(id.map(|id| (id, downloads, views, updated)));
         }
     }
@@ -692,16 +682,7 @@ fn comfig_page_id(url: &str) -> Option<String> {
         return None;
     }
     let id = path.next()?.trim().to_ascii_lowercase();
-    if id.is_empty()
-        || path.any(|part| !part.is_empty())
-        || !id
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-    {
-        None
-    } else {
-        Some(id)
-    }
+    (crate::hud_fetch::valid_hud_id(&id) && !path.any(|part| !part.is_empty())).then_some(id)
 }
 
 #[cfg(test)]
@@ -820,6 +801,18 @@ mod tests {
         assert_eq!(
             tf2huds_counts(&explicit, &repositories),
             Some(Some(("explicit".into(), 330446, 931686, None)))
+        );
+        for id in ["my_hud", "m0re-black-2.0"] {
+            let explicit = explicit.replace("page/explicit", &format!("page/{id}"));
+            assert_eq!(
+                tf2huds_counts(&explicit, &repositories),
+                Some(Some((id.into(), 330446, 931686, None)))
+            );
+        }
+        let unusable = explicit.replace("huds/page/explicit/", "huds/");
+        assert_eq!(
+            tf2huds_counts(&unusable, &repositories),
+            Some(Some(("ahud".into(), 330446, 931686, None)))
         );
         for url in [
             "http://github.com/n0kk/ahud",

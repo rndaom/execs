@@ -33,25 +33,44 @@ fn current_install() -> Result<InstallKind, CommandError> {
 
 /// Particle snapshots and the gameinfo.txt backup live in app data. While TF2
 /// still carries those changes, deleting app data would lose the only way back.
-fn casual_changes(data_dir: &std::path::Path) -> Option<CasualChanges> {
-    match execs_core::remembered_tf2_root() {
-        Some(root) => execs_core::preloader::preloader_status(&root, data_dir)
+fn casual_changes(
+    tf2_root: Option<&std::path::Path>,
+    data_dir: &std::path::Path,
+) -> Option<CasualChanges> {
+    match tf2_root {
+        Some(root) => execs_core::preloader::preloader_status(root, data_dir)
             .ok()
             .map(|status| CasualChanges {
                 patched_files: status.patched_files.len(),
                 gameinfo_bypassed: status.gameinfo_bypassed,
             }),
         None => {
-            let originals = data_dir.join("preloader").join("originals");
-            let holds_snapshots = std::fs::read_dir(&originals)
+            let preloader = data_dir.join("preloader");
+            let holds_snapshots = std::fs::read_dir(preloader.join("originals"))
                 .map(|mut entries| entries.next().is_some())
                 .unwrap_or(false);
-            (!holds_snapshots).then_some(CasualChanges {
+            let holds_gameinfo = preloader.join("gameinfo.original.txt").exists();
+            (!holds_snapshots && !holds_gameinfo).then_some(CasualChanges {
                 patched_files: 0,
                 gameinfo_bypassed: false,
             })
         }
     }
+}
+
+/// App data also holds what Deadlock needs, so deleting it waits for both games.
+fn refuse_uninstall_among(
+    delete_data: bool,
+    names: &[String],
+) -> Result<(), execs_core::WriteLockError> {
+    execs_core::refuse_if_running_among(names)?;
+    if delete_data {
+        execs_core::process_lock::refuse_if_game_running_among(
+            execs_core::GameId::Deadlock,
+            names,
+        )?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -61,7 +80,7 @@ pub async fn get_uninstall_info() -> Result<UninstallInfo, CommandError> {
         Ok(UninstallInfo {
             install: current_install()?,
             data_directory: execs_core::finder::user_path_string(&data_dir),
-            casual: casual_changes(&data_dir),
+            casual: casual_changes(execs_core::remembered_tf2_root().as_deref(), &data_dir),
         })
     })
     .await
@@ -84,7 +103,7 @@ pub async fn uninstall_execs(
 ) -> Result<UninstallOutcome, CommandError> {
     let _guard = gate.lock_for_write().await?;
     blocking(move || {
-        execs_core::refuse_if_running()?;
+        refuse_uninstall_among(delete_data, &execs_core::process_lock::live_process_names())?;
         let install = current_install()?;
         if install == InstallKind::Unmanaged {
             return Err(CommandError::new(
@@ -94,7 +113,7 @@ pub async fn uninstall_execs(
         }
         if delete_data {
             let data_dir = execs_core::try_execs_data_dir().map_err(CommandError::unknown)?;
-            match casual_changes(&data_dir) {
+            match casual_changes(execs_core::remembered_tf2_root().as_deref(), &data_dir) {
                 Some(changes) if changes.patched_files == 0 && !changes.gameinfo_bypassed => {}
                 Some(_) => {
                     return Err(CommandError::new(
@@ -142,4 +161,29 @@ pub async fn uninstall_execs(
         app.exit(0);
     });
     Ok(UninstallOutcome { closing: true })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deleting_data_also_waits_for_deadlock() {
+        let deadlock = ["deadlock.exe".to_string()];
+        assert!(refuse_uninstall_among(true, &deadlock).is_err());
+        assert!(refuse_uninstall_among(false, &deadlock).is_ok());
+        assert!(refuse_uninstall_among(true, &[]).is_ok());
+    }
+
+    #[test]
+    fn a_saved_gameinfo_keeps_data_when_the_tf2_folder_is_missing() {
+        let data =
+            std::env::temp_dir().join(format!("execs-uninstall-gameinfo-{}", std::process::id()));
+        let preloader = data.join("preloader");
+        std::fs::create_dir_all(&preloader).unwrap();
+        assert!(casual_changes(None, &data).is_some());
+        std::fs::write(preloader.join("gameinfo.original.txt"), b"GameInfo").unwrap();
+        assert!(casual_changes(None, &data).is_none());
+        std::fs::remove_dir_all(data).unwrap();
+    }
 }

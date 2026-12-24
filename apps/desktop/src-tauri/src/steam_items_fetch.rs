@@ -312,7 +312,7 @@ fn descriptions_path(data: &Path, steam_id: &str) -> PathBuf {
 }
 
 fn read_saved(data: &Path, steam_id: &str) -> BTreeMap<String, SteamItem> {
-    net::read_file_capped(&descriptions_path(data, steam_id), 4 * PAGE_MAX_BYTES)
+    net::read_cache_file_capped(data, &descriptions_path(data, steam_id), 4 * PAGE_MAX_BYTES)
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default()
@@ -321,10 +321,7 @@ fn read_saved(data: &Path, steam_id: &str) -> BTreeMap<String, SteamItem> {
 fn save(data: &Path, steam_id: &str, items: &BTreeMap<String, SteamItem>) {
     // Presentation cache only: a failed write just means a later re-download.
     if let Ok(bytes) = serde_json::to_vec(items) {
-        let path = descriptions_path(data, steam_id);
-        if std::fs::create_dir_all(art_dir(data)).is_ok() {
-            let _ = execs_core::hash::write_atomic(&path, &bytes);
-        }
+        let _ = net::write_cache_file_within(data, &descriptions_path(data, steam_id), &bytes);
     }
 }
 
@@ -402,8 +399,16 @@ fn image_path(data: &Path, name: &str, size: u32) -> PathBuf {
         .join(format!("{}-{size}.png", &digest[..32]))
 }
 
+/// A PNG that reaches its closing chunk, so a cut-off file does not count.
 fn is_png(bytes: &[u8]) -> bool {
-    bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+    const END: &[u8] = b"\0\0\0\0IEND\xaeB`\x82";
+    bytes.starts_with(b"\x89PNG\r\n\x1a\n") && bytes.windows(END.len()).any(|part| part == END)
+}
+
+fn cached_image(data: &Path, path: &Path) -> Option<Vec<u8>> {
+    net::read_cache_file_capped(data, path, IMAGE_MAX_BYTES)
+        .ok()
+        .filter(|bytes| is_png(bytes))
 }
 
 /// One rendered item image, from disk when cached.
@@ -412,10 +417,8 @@ pub fn image(data: &Path, name: &str, size: u32) -> Result<Vec<u8>, String> {
         return Err("Invalid item image request.".into());
     }
     let path = image_path(data, name, size);
-    if let Ok(bytes) = net::read_file_capped(&path, IMAGE_MAX_BYTES) {
-        if is_png(&bytes) {
-            return Ok(bytes);
-        }
+    if let Some(bytes) = cached_image(data, &path) {
+        return Ok(bytes);
     }
     let url =
         format!("https://community.akamai.steamstatic.com/economy/image/{name}/{size}fx{size}f");
@@ -428,11 +431,7 @@ pub fn image(data: &Path, name: &str, size: u32) -> Result<Vec<u8>, String> {
     if !is_png(&bytes) {
         return Err("Steam returned an item image in an unexpected format.".into());
     }
-    if let Some(parent) = path.parent() {
-        if std::fs::create_dir_all(parent).is_ok() {
-            let _ = execs_core::hash::write_atomic(&path, &bytes);
-        }
-    }
+    let _ = net::write_cache_file_within(data, &path, &bytes);
     Ok(bytes)
 }
 
@@ -530,6 +529,56 @@ mod tests {
             RemoteSource::SteamItemImage
         )
         .is_err());
+    }
+
+    fn temp_data() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "execs-item-art-{}",
+            execs_core::hash::random_token()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_cut_off_cached_image_is_not_served() {
+        let data = temp_data();
+        let path = image_path(&data, ICON, 192);
+        let whole = b"\x89PNG\r\n\x1a\nimage data\0\0\0\0IEND\xaeB`\x82".to_vec();
+        net::write_cache_file_within(&data, &path, &whole).unwrap();
+        assert_eq!(image(&data, ICON, 192).unwrap(), whole);
+        net::write_cache_file_within(&data, &path, &whole[..whole.len() - 6]).unwrap();
+        assert!(cached_image(&data, &path).is_none());
+        std::fs::remove_dir_all(data).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_cache_folder_is_neither_read_nor_written() {
+        let data = temp_data();
+        let outside = temp_data();
+        let steam_id = "76561198000000000";
+        let items = BTreeMap::from([(
+            "15".to_string(),
+            SteamItem {
+                image: ICON.into(),
+                name: "Scattergun".into(),
+                market_name: None,
+                name_color: None,
+                type_line: String::new(),
+                lines: Vec::new(),
+                original_name: None,
+            },
+        )]);
+        save(&data, steam_id, &items);
+        assert_eq!(read_saved(&data, steam_id), items);
+        std::fs::rename(art_dir(&data), outside.join("art")).unwrap();
+        std::os::unix::fs::symlink(outside.join("art"), art_dir(&data)).unwrap();
+        assert!(read_saved(&data, steam_id).is_empty());
+        save(&data, "76561198000000001", &items);
+        assert_eq!(std::fs::read_dir(outside.join("art")).unwrap().count(), 1);
+        std::fs::remove_dir_all(data).unwrap();
+        std::fs::remove_dir_all(outside).unwrap();
     }
 
     /// Opt-in live read of a public inventory: `EXECS_TEST_STEAM_ID=<id>`.

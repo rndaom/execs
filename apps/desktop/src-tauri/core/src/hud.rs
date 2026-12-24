@@ -499,6 +499,12 @@ pub fn sanitize_hud_id(id: &str) -> Result<String, ProfileError> {
     Ok(id)
 }
 
+/// A HUD id names a folder in `tf/custom/`. A version such as `2.0` is fine;
+/// `..`, a leading or trailing dot, or a name TF2 would read as a VPK is not.
+pub fn hud_id_dots_are_safe(id: &str) -> bool {
+    !id.starts_with('.') && !id.ends_with('.') && !id.contains("..") && !id.ends_with(".vpk")
+}
+
 /// Legacy profiles stay readable so the explicit folder repair can migrate
 /// them. New installation additionally enforces Source's mount-name policy.
 pub(crate) fn sanitize_stored_hud_id(id: &str) -> Result<String, ProfileError> {
@@ -506,9 +512,10 @@ pub(crate) fn sanitize_stored_hud_id(id: &str) -> Result<String, ProfileError> {
     if id.is_empty()
         || id.starts_with('-')
         || is_stock_custom_pack(&id)
+        || !hud_id_dots_are_safe(&id)
         || id
             .chars()
-            .any(|ch| !(ch.is_ascii_alphanumeric() || ch == '-' || ch == '_'))
+            .any(|ch| !(ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.')))
     {
         return Err(ProfileError::Io(
             "Give that HUD a valid folder name.".into(),
@@ -1589,6 +1596,7 @@ where
         &status.record.options,
         &mut options,
     )?;
+    crate::hud_apply::normalize_numeric_options(schema, &blocked, &mut options);
     // Write back into the folder the manifest already spells, not the
     // lowercased id: `RaysHUD/` and `rayshud/` are two entries on disk on
     // Linux and two manifest paths everywhere.
@@ -2508,6 +2516,16 @@ mod tests {
     }
 
     #[test]
+    fn hud_ids_may_hold_a_version_but_no_unsafe_dots() {
+        assert_eq!(sanitize_hud_id("m0re-black-2.0").unwrap(), "m0re-black-2.0");
+        for id in [
+            ".", "..", ".hud", "hud.", "a..b", "hud.vpk", "HUD.VPK", "../hud", "a/b",
+        ] {
+            assert!(sanitize_hud_id(id).is_err(), "{id}");
+        }
+    }
+
+    #[test]
     fn new_hud_containers_avoid_all_source_reserved_names() {
         for name in [
             "MATERIALS",
@@ -3309,6 +3327,69 @@ mod tests {
             fs::read_to_string(root.join("tf/custom/rayshud/resource/clientscheme_colors.res"))
                 .unwrap();
         assert!(written.contains("0 153 255 255"), "{written}");
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn saved_hud_numbers_match_the_files() {
+        let dir = test_temp_dir();
+        let (profiles, root, id) = active_profile(&dir);
+        let original_info = b"// author bytes stay untouched\n\"hud\" { \"ui_version\" \"3\" }\n";
+        let colors = b"\"Scheme\"\n{\n\t\"Colors\"\n\t{\n\t\t\"bh_Health_Buff\"\t\t\"255 0 0 255\"\n\t}\n}\n";
+        let mut tree = HudTree::default();
+        tree.insert("info.vdf", original_info.to_vec());
+        tree.insert("resource/clientscheme_colors.res", colors.to_vec());
+        install_hud_pack_to(
+            &profiles,
+            &root,
+            &id,
+            &tree,
+            HudRecord {
+                id: "rayshud-main".into(),
+                hash: None,
+                source: HudSource::Local,
+                options: BTreeMap::new(),
+            },
+            unlocked(),
+        )
+        .unwrap();
+
+        match_hud_catalog_to(
+            &profiles,
+            &root,
+            &id,
+            "rayshud",
+            Some("catalog-hash".into()),
+            unlocked(),
+        )
+        .unwrap();
+
+        let schema = crate::hud_apply::parse_hud_schema(
+            r##"{
+  "Author": "Test",
+  "Controls": {
+    "Sizes": [
+      { "Name": "size", "Type": "IntegerUpDown", "Value": "7", "Minimum": 5, "Maximum": 10,
+        "Files": { "resource/clientscheme_colors.res": { "Scheme": { "Colors": { "size": "$value" } } } } },
+      { "Name": "gap", "Type": "IntegerUpDown", "Value": "3", "Minimum": 0, "Maximum": 10,
+        "Files": { "resource/clientscheme_colors.res": { "Scheme": { "Colors": { "gap": "$value" } } } } }
+    ]
+  }
+}"##,
+        )
+        .unwrap();
+        let mut options = BTreeMap::new();
+        options.insert("size".into(), "99".into());
+        options.insert("gap".into(), " ".into());
+        apply_schema_options_to(&profiles, &root, &id, &schema, options, unlocked()).unwrap();
+        let written =
+            fs::read_to_string(root.join("tf/custom/rayshud/resource/clientscheme_colors.res"))
+                .unwrap();
+        assert!(written.contains("\"10\""), "{written}");
+        assert!(written.contains("\"3\""), "{written}");
+        let saved = load_manifest(&profiles, &id).unwrap().hud.unwrap().options;
+        assert_eq!(saved["size"], "10");
+        assert_eq!(saved["gap"], "3");
         cleanup(&dir);
     }
 

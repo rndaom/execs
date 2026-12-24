@@ -134,14 +134,22 @@ impl Drop for Shutdown {
     }
 }
 
+/// The names execs itself treats as a running TF2, with or without the path
+/// Proton can put before them.
+fn is_game(process: &str) -> bool {
+    let name = process.rsplit(['/', '\\']).next().unwrap_or(process);
+    ["tf_win64.exe", "tf_win64", "tf.exe", "tf_linux64"]
+        .iter()
+        .any(|game| name.eq_ignore_ascii_case(game))
+}
+
 fn refuse_game(system: &mut System) -> Result<()> {
     system.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
-    if system.processes().values().any(|p| {
-        matches!(
-            p.name().to_string_lossy().to_ascii_lowercase().as_str(),
-            "tf_win64.exe" | "tf_linux64"
-        )
-    }) {
+    if system
+        .processes()
+        .values()
+        .any(|p| is_game(&p.name().to_string_lossy()))
+    {
         return Err("Close TF2 before connecting the inventory probe".into());
     }
     Ok(())
@@ -375,6 +383,9 @@ unsafe fn connect(
                     }
                     let body = crate::operation_wire::binary_payload(&bytes)?;
                     operation.as_deref_mut().unwrap().observe(1003, body)?;
+                    // Judge the reply only against a backpack read after it.
+                    snapshot = None;
+                    last_refresh = None;
                 }
                 25 if operation.is_some() => {
                     return Err("Inventory cache subscription ended".into())
@@ -448,6 +459,23 @@ unsafe fn connect(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_tf2_process_name_counts_as_the_game() {
+        for name in [
+            "tf_win64.exe",
+            "tf_win64",
+            "TF.exe",
+            "tf_linux64",
+            r"Z:\Team Fortress 2\tf_win64.exe",
+            "/games/Team Fortress 2/tf_linux64",
+        ] {
+            assert!(is_game(name), "{name}");
+        }
+        for name in ["steam", "notf.exe", "tf_win64.exe.bak"] {
+            assert!(!is_game(name), "{name}");
+        }
+    }
 
     #[test]
     fn avatar_is_bounded_and_encoded_as_png() {

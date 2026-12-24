@@ -32,12 +32,7 @@ export interface Command {
 
 export type FindingTier = "block" | "warn" | "info";
 export type FindingCategory =
-  | "restriction"
-  | "syntax"
-  | "argument"
-  | "availability"
-  | "coverage"
-  | "advice";
+  "restriction" | "syntax" | "argument" | "availability" | "coverage" | "advice";
 
 export interface Finding {
   /** Optional for legacy consumers; cfglint always supplies editor offsets. */
@@ -63,15 +58,7 @@ export interface CvarValue {
 }
 
 export type TfClass =
-  | "scout"
-  | "soldier"
-  | "pyro"
-  | "demoman"
-  | "heavy"
-  | "engineer"
-  | "medic"
-  | "sniper"
-  | "spy";
+  "scout" | "soldier" | "pyro" | "demoman" | "heavy" | "engineer" | "medic" | "sniper" | "spy";
 
 export interface SummaryEntry {
   cvar: string;

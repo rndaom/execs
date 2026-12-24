@@ -5,10 +5,10 @@ mod protocol;
 
 pub use native::{operate_inventory, read_inventory};
 pub use operation::{
-    reconcile_operation, same_inventory, Operation, OperationMove, OperationRequest,
-    OperationResult, OperationStatus,
+    reconcile_operation, same_inventory, settle_operation, Operation, OperationMove,
+    OperationRequest, OperationResult, OperationStatus,
 };
-pub use operation_wire::MAX_POSITION_MOVES;
+pub use operation_wire::{displayed_position, MAX_POSITION_MOVES};
 pub use protocol::{EquippedState, InventoryItem, ItemAttribute, Snapshot};
 
 /// Called only in a dedicated process, before Tauri or any worker is initialized.

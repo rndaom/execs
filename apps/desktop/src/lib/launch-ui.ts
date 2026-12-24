@@ -1,9 +1,5 @@
 export type SteamWriteStatus =
-  | "written"
-  | "steam_open"
-  | "no_account"
-  | "write_failed"
-  | "not_requested";
+  "written" | "steam_open" | "no_account" | "write_failed" | "not_requested";
 
 /**
  * TF2-relevant options documented by comfig, Steam Support, and the Valve

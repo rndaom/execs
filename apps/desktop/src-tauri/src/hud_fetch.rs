@@ -339,11 +339,12 @@ fn valid_git_sha(sha: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-fn valid_hud_id(id: &str) -> bool {
+pub(crate) fn valid_hud_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 128
+        && execs_core::hud::hud_id_dots_are_safe(id)
         && id.bytes().all(|byte| {
-            byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-' || byte == b'_'
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'_' | b'.')
         })
 }
 
@@ -838,8 +839,7 @@ fn fetch_album_uncached(album: &str) -> Result<Vec<AlbumImage>, String> {
         // does not ship; the lightbox offers the album as a browser link.
         return Err("Imgur albums open in your browser.".into());
     }
-    if let Some(id) = imgur_image_id(trimmed) {
-        let ext = trimmed.rsplit('.').next().unwrap_or("jpg");
+    if let Some((id, ext)) = imgur_image(trimmed) {
         return Ok(vec![AlbumImage {
             url: format!("https://i.imgur.com/{id}.{ext}"),
             thumb: Some(format!("https://i.imgur.com/{id}l.{ext}")),
@@ -884,12 +884,16 @@ pub fn imgur_album_id(url: &str) -> Option<String> {
 }
 
 /// `i.imgur.com/<id>.<ext>` — a single image linked as the whole album.
-pub fn imgur_image_id(url: &str) -> Option<String> {
+fn imgur_image(url: &str) -> Option<(String, String)> {
     let rest = url.split("i.imgur.com/").nth(1)?;
     let file = rest.split(['?', '#', '/']).next()?;
-    let (id, _ext) = file.rsplit_once('.')?;
-    if (5..=7).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric()) {
-        Some(id.to_string())
+    let (id, ext) = file.rsplit_once('.')?;
+    let ext = ext.to_ascii_lowercase();
+    if (5..=7).contains(&id.len())
+        && id.bytes().all(|b| b.is_ascii_alphanumeric())
+        && matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp")
+    {
+        Some((id.to_string(), ext))
     } else {
         None
     }
@@ -1110,6 +1114,14 @@ mod tests {
                 kind: "blob".into(),
             },
             GitTreeEntry {
+                path: "hud-data/m0re-black-2.0.json".into(),
+                kind: "blob".into(),
+            },
+            GitTreeEntry {
+                path: "hud-data/...json".into(),
+                kind: "blob".into(),
+            },
+            GitTreeEntry {
                 path: "hud-data/nested/ignored.json".into(),
                 kind: "blob".into(),
             },
@@ -1124,10 +1136,11 @@ mod tests {
         ];
 
         let documents = catalog_documents(commit, &tree);
-        assert_eq!(documents.len(), 1);
-        assert_eq!(documents[0].0, "rayshud");
+        assert_eq!(documents.len(), 2);
+        assert_eq!(documents[0].0, "m0re-black-2.0");
+        assert_eq!(documents[1].0, "rayshud");
         assert_eq!(
-            documents[0].1,
+            documents[1].1,
             "https://raw.githubusercontent.com/mastercomfig/hud-db/0123456789abcdef0123456789abcdef01234567/hud-data/rayshud.json"
         );
         assert!(catalog_documents("main", &tree).is_empty());
@@ -1211,10 +1224,19 @@ mod tests {
             Some("9npCWPa")
         );
         assert_eq!(imgur_album_id("https://i.imgur.com/UnERCnT.jpg"), None);
-        assert_eq!(
-            imgur_image_id("https://i.imgur.com/UnERCnT.jpg").as_deref(),
-            Some("UnERCnT")
-        );
+        for url in [
+            "https://i.imgur.com/UnERCnT.png",
+            "https://i.imgur.com/UnERCnT.PNG?v=1.2",
+            "https://i.imgur.com/UnERCnT.png#top",
+        ] {
+            let images = fetch_album_uncached(url).unwrap();
+            assert_eq!(images[0].url, "https://i.imgur.com/UnERCnT.png");
+            assert_eq!(
+                images[0].thumb.as_deref(),
+                Some("https://i.imgur.com/UnERCnTl.png")
+            );
+        }
+        assert_eq!(imgur_image("https://i.imgur.com/UnERCnT.html"), None);
         assert_eq!(imgur_album_id("https://ibb.co/album/dwngXw"), None);
     }
 
