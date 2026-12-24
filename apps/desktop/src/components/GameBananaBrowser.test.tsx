@@ -451,6 +451,64 @@ describe("GameBananaBrowser presentation", () => {
     expect(onInstall).not.toHaveBeenCalled();
   });
 
+  it("runs one download at a time and keeps its progress when the pane is hidden", async () => {
+    const hitSound: GameBananaMod = {
+      ...records[0],
+      id: 21,
+      section: "sound",
+      name: "Quake hit",
+      route: "hitSound",
+    };
+    const other: GameBananaMod = { ...hitSound, id: 22, name: "Other hit" };
+    search.mockImplementation(async () => ({ ...page(1), records: [hitSound, other] }));
+    let finish: (value: true) => void = () => {};
+    const onUseInSounds = vi.fn(
+      () =>
+        new Promise<true>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const client = api();
+    const show = async (active: boolean) => {
+      await act(async () =>
+        root.render(
+          <GameBananaBrowser
+            api={client}
+            active={active}
+            installed={[]}
+            locked={false}
+            running={false}
+            onInstall={vi.fn(async () => true as const)}
+            onUseInSounds={onUseInSounds}
+          />,
+        ),
+      );
+    };
+    const card = (id: number) =>
+      box.querySelector<HTMLButtonElement>(`[data-testid="mods-gb-install-${id}"]`);
+    await show(true);
+    await act(async () => card(21)?.click());
+    await act(async () => document.querySelector<HTMLInputElement>('input[value="111"]')?.click());
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>('[data-testid="mods-gb-install-selected"]')
+        ?.click(),
+    );
+    expect(onUseInSounds).toHaveBeenCalledTimes(1);
+    const label = card(21)?.textContent;
+    expect(card(21)?.disabled).toBe(true);
+    expect(card(22)?.disabled).toBe(true);
+
+    await show(false);
+    await show(true);
+    expect(card(21)?.textContent).toBe(label);
+    expect(card(21)?.disabled).toBe(true);
+    expect(card(22)?.disabled).toBe(true);
+
+    await act(async () => finish(true));
+    expect(card(22)?.disabled).toBe(false);
+  });
+
   it("paginates above and below, then focuses results without stealing search focus", async () => {
     await render();
     expect(box.querySelector('[data-testid="mods-gb-page-next-top"]')).not.toBeNull();
