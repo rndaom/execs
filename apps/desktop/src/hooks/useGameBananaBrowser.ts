@@ -373,10 +373,8 @@ export function useGameBananaBrowser({
     setCategoryValue(null);
     setPageNumber(1);
   }, []);
-  const setQuery = useCallback((next: string) => {
-    setQueryValue(next);
-    setPageNumber(1);
-  }, []);
+  // The page returns to 1 together with the debounced term.
+  const setQuery = useCallback((next: string) => setQueryValue(next), []);
   const setSort = useCallback((next: GameBananaSort) => {
     setSortValue(next);
     setPageNumber(1);
