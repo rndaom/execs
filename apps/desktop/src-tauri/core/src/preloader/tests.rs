@@ -4745,6 +4745,34 @@ fn restore_works_after_an_update_replaced_a_patched_particle_file() {
 }
 
 #[test]
+fn a_profile_plan_stopped_by_the_game_keeps_the_running_code() {
+    crate::profile::with_profile_process_sampler(Vec::new, || {
+        let (root, data) = fake_root();
+        let profiles = data.join("profiles");
+        let id = crate::profile::create_profile_record_to(
+            &profiles,
+            &root,
+            "Target",
+            Vec::<String>::new(),
+        )
+        .unwrap()
+        .profiles[0]
+            .id
+            .clone();
+        let zip = fake_mods_zip(&root);
+        apply_preloader_selection_with_sampler(&root, &data, &zip, &blue_water(), &[], &Vec::new)
+            .unwrap();
+        let plan = prepare_profile_preloader(&profiles, &root, &id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            plan.apply(&root, &running_names()).unwrap_err(),
+            crate::profile::ProfileError::GameRunning
+        );
+    });
+}
+
+#[test]
 fn a_profile_switch_works_after_an_update_replaced_a_patched_particle_file() {
     for (update, grow) in stock_updates() {
         crate::profile::with_profile_process_sampler(Vec::new, || {

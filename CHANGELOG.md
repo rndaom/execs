@@ -56,6 +56,8 @@ User-facing changes only. The release workflow publishes the matching
 - Cfgs that bind or unbind the backslash key no longer stop settings from saving or binds from
   being copied to other profiles.
 - Casual setup applies particle mods that include their own DirectX 8 files.
+- When TF2 starts while a profile is being updated, execs says the game is running instead of
+  showing   a generic write error.
 
 ## [0.3.0] - 2026-11-15
 

@@ -2267,6 +2267,8 @@ where
                 Ok(ProfileMutationResult { manifest, hashes })
             }
             Ok(_) => Err(err),
+            // The journal stays, so recovery runs once the game has quit.
+            Err(ProfileError::GameRunning) if err == ProfileError::GameRunning => Err(err),
             Err(recovery) => Err(ProfileError::Io(format!(
                 "{} Recovery also failed: {}",
                 err.message(),
@@ -6016,6 +6018,50 @@ mod tests {
         assert_eq!(load_manifest(&profiles, &id).unwrap(), old_manifest);
         assert_eq!(load_index(&profiles).unwrap().unwrap(), old_index);
         assert!(!journal.exists());
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn a_game_that_stays_open_mid_commit_is_reported_as_running() {
+        let dir = crate::test_temp_dir();
+        let profiles = dir.join("execs/profiles");
+        let root = dir.join("Team Fortress 2");
+        write_live(&root.join("tf/steam.inf"), "appID=440\n");
+        let library = create_profile_record_to(&profiles, &root, "A", unlocked()).unwrap();
+        let id = library.profiles[0].id.clone();
+        set_active_profile_to(&profiles, &root, &id, unlocked()).unwrap();
+        let rel = "tf/cfg/autoexec.cfg";
+        put_exclusive_file_to(&profiles, &root, &id, rel, b"old", unlocked()).unwrap();
+        let live = profile_live_path(&root, rel);
+        write_live(&live, "old");
+        let journal = mutation_journal_file(&profiles, &id);
+        let sampled_journal = journal.clone();
+
+        let result = with_profile_process_sampler(
+            move || {
+                if sampled_journal.is_file() {
+                    vec![tf2_name().to_string()]
+                } else {
+                    Vec::new()
+                }
+            },
+            || {
+                mutate_profile_files_to(
+                    &profiles,
+                    &root,
+                    &id,
+                    &[(rel.into(), FileSource::Bytes(b"new"))],
+                    &[],
+                    ProfileLiveProjection::MirrorIfActive,
+                    unlocked(),
+                    |_| Ok(()),
+                )
+            },
+        );
+
+        assert_eq!(result.unwrap_err(), ProfileError::GameRunning);
+        assert!(journal.is_file());
+        assert_eq!(fs::read(live).unwrap(), b"old");
         cleanup(&dir);
     }
 
