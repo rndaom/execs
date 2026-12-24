@@ -489,7 +489,7 @@ export function DeadlockBindsPane({
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search binds…"
             aria-label="Search Deadlock binds"
-            className="field w-full pl-8 text-[13px]"
+            className="field w-full py-2 pr-3 pl-8 text-[13px] text-ink placeholder:text-ink-faint focus:outline-none"
           />
         </div>
       </div>
@@ -821,7 +821,7 @@ export function DeadlockBindsPane({
                 placeholder="disconnect, toggleconsole, say_team mid boss…"
                 aria-label="Custom console command"
                 onChange={(e) => setCustomCommand(e.target.value)}
-                className="field field-mono w-full"
+                className="field w-full px-3 py-2 font-mono text-[13px] text-ink placeholder:text-ink-faint focus:outline-none"
               />
               {customCommand && customValidation.problem ? (
                 <p className="t-meta mt-1 text-warn">{customValidation.problem}</p>

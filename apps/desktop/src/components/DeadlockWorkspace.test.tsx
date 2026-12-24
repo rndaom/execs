@@ -135,7 +135,9 @@ describe("DeadlockWorkspace", () => {
     expect(
       box.querySelector('[data-testid="deadlock-mod-mismatch-dl-mod-3"]')?.textContent,
     ).toContain("6400");
-    expect(box.querySelector('[data-testid="deadlock-mod-conflicts"]')).not.toBeNull();
+    expect(box.querySelector('[data-testid="deadlock-mod-conflicts"] .badge')?.textContent).toBe(
+      "1 overlap",
+    );
 
     // Move mod 2 up into slot 1
     await act(async () => {

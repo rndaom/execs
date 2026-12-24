@@ -250,7 +250,10 @@ export function DeadlockModsPane({
                   storageKey="deadlock-mod-conflicts"
                   summary={
                     <span className="flex items-center gap-2">
-                      <span className="badge badge-warn">{detail.conflicts.length} overlaps</span>
+                      <span className="badge badge-warn">
+                        {detail.conflicts.length}{" "}
+                        {detail.conflicts.length === 1 ? "overlap" : "overlaps"}
+                      </span>
                       <span className="t-row">Shared asset paths between enabled mods</span>
                     </span>
                   }

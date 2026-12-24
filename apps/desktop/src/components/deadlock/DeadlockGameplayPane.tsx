@@ -144,7 +144,7 @@ function SensitivityField({
             type="button"
             disabled={disabled}
             onClick={onReset}
-            className="btn btn-quiet px-1.5 py-0.5 text-[12px]"
+            className="btn btn-quiet -my-1.5 px-1.5 py-0.5 text-[12px]"
             title={`Keep Deadlock's own value for ${label}`}
             aria-label={`Reset ${label}`}
           >
@@ -180,7 +180,7 @@ function SensitivityField({
             onChange(parsed);
           }
         }}
-        className="field field-mono mt-1.5 w-full"
+        className="field tnum mt-2 block w-full px-3 py-2 text-[15px] text-ink focus:outline-none"
       />
     </div>
   );
