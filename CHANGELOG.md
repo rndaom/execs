@@ -55,6 +55,8 @@ User-facing changes only. The release workflow publishes the matching
   show the tab you picked, or shows a second titlebar.
 - Linux: downloads and GameBanana browsing no longer fail with libcurl error 43 when execs has
   many files open.
+- Sounds: an MP3 or OGG file with a sample rate outside 8,000–192,000 Hz is refused with a clear
+  message instead of using too much memory.
 - Mods: an outdated HUD can no longer be installed as a custom pack. The file review greys it out
   and says to get an updated copy from the author, as Import HUD does.
 - Crosshair and Sounds: when another pack replaces the same files, Show in Mods now opens Custom

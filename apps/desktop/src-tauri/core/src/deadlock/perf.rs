@@ -918,6 +918,11 @@ fn apply_user_file_targets(
         *slot = None;
     }
 
+    // Once the file holds edits from outside execs, only a per-key restore is safe.
+    let untouched = slot
+        .as_ref()
+        .is_none_or(|b| b.last_written_sha256.as_deref() == Some(current_sha.as_str()));
+
     // Fast byte-exact restore when reverting to Stock (no wanted keys) and file
     // has not been rewritten by Deadlock since our last write.
     if wanted.is_empty() {
@@ -1054,7 +1059,7 @@ fn apply_user_file_targets(
         }
         *slot = None;
     } else {
-        baseline.last_written_sha256 = Some(sha256_hex(next_text.as_bytes()));
+        baseline.last_written_sha256 = untouched.then(|| sha256_hex(next_text.as_bytes()));
     }
 
     save_baselines_state(baselines_dir, &state)?;
@@ -2550,5 +2555,46 @@ mod tests {
         assert_eq!(fps_entries.len(), 1);
         assert_eq!(fps_entries[0].target_file, "machine_convars.vcfg");
         assert_eq!(fps_entries[0].imported_value, "300");
+    }
+    #[test]
+    fn stock_keeps_in_game_changes_made_before_a_later_apply() {
+        let dir = crate::test_temp_dir();
+        let data_dir = dir.join("data");
+        let (root, steam_roots, video_path, machine_path) = setup_userdata_fixture(&dir);
+        let apply = |preset| {
+            let targets = resolve_perf_targets(&DeadlockPerfConfig {
+                preset,
+                ..Default::default()
+            })
+            .unwrap();
+            apply_perf_user_files(&data_dir, &root, &steam_roots, &targets).unwrap();
+        };
+
+        apply(DeadlockPerfPreset::Competitive);
+        let edits = [
+            (&video_path, "\"1920\"", "\"2560\""),
+            (
+                &machine_path,
+                "\t\"convars\"\n\t{\n",
+                "\t\"convars\"\n\t{\n\t\t\"volume\"\t\t\"0.4\"\n",
+            ),
+        ];
+        let originals = [sample_video("\r\n"), sample_machine("\n")];
+        for (path, from, to) in edits {
+            let edited = fs::read_to_string(path).unwrap().replace(from, to);
+            fs::write(path, edited).unwrap();
+        }
+        apply(DeadlockPerfPreset::CompetitivePlus);
+        apply(DeadlockPerfPreset::Competitive);
+        apply(DeadlockPerfPreset::Stock);
+
+        for ((path, from, to), original) in edits.into_iter().zip(originals) {
+            assert_eq!(
+                fs::read_to_string(path).unwrap(),
+                original.replace(from, to)
+            );
+        }
+
+        fs::remove_dir_all(dir).unwrap();
     }
 }

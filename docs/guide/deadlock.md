@@ -13,7 +13,7 @@ The **Profile** menu next to the game switcher holds your Deadlock setups:
 - **Import setup…** brings in a setup from another mod manager or a shared pack (see [Importing a setup](#importing-a-setup)).
 - **Rename…** and **Delete…** work on the profile you pick.
 
-If you have unsaved changes, execs asks before you switch profile or game, change the install or close the window.
+If you have unsaved changes, execs asks before you switch profile or game, import over the active profile, change the install or close the window.
 
 ## How changes work
 
@@ -37,7 +37,7 @@ execs edits your existing settings files instead of replacing them and backs up 
 
 - **Quick cast & alternate cast**: pick **Default**, **Quick**, **Instant** or **Confirm** for each ability and for active items, and how alternate cast works. execs warns you when **Quick** clashes with **Press & hold**, since both act on releasing the key.
 - **Keys**: click a key to record a new one: keyboard, mouse button, scroll wheel or a combination such as `Alt + 1`. `Esc` cancels. Most actions can have a second key. If the key is already used, execs asks whether to replace it.
-- **Custom console binds**: put any console command on a key, such as `disconnect`.
+- **Custom console binds**: put any console command on a key, such as `disconnect`. execs asks first if the key is already used.
 
 **Reset all** gives every bind back to Deadlock. If the pane says so, launch Deadlock once first so Steam creates the files your binds are saved in.
 
