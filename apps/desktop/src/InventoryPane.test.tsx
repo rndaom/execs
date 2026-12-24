@@ -242,6 +242,26 @@ it("keeps favorites in place and undoes draft moves from the keyboard", async ()
   });
 });
 
+it("refuses to protect or favorite an item whose draft move is not undone", async () => {
+  await fixtureInteraction(async ({ box }) => {
+    const source = element(box, '[aria-label="Scattergun, Unique, slot 1"]');
+    const transfer = dragTransfer();
+    await act(async () => source.click());
+    await dispatchDrag(source, "dragstart", transfer);
+    await dispatchDrag(element(box, '[aria-label="Empty slot 30"]'), "drop", transfer);
+    for (const name of ["Protect selected", "Favorite selected"]) {
+      await clickButton(box, name);
+      expect(element(box, `[aria-label="${name}"]`).getAttribute("aria-pressed")).toBe("false");
+      expect(box.textContent).toContain("Undo this item's move before");
+    }
+    await clickButton(box, "Undo draft");
+    await clickButton(box, "Protect selected");
+    expect(element(box, '[aria-label="Protect selected"]').getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+  });
+});
+
 it("disables sorting during TF2 and prevents dragging compressed filter results", async () => {
   await fixtureInteraction(async ({ box, api, root }) => {
     await act(async () => root.render(<InventoryPane api={api} active running busy={false} />));

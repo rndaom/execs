@@ -1146,6 +1146,8 @@ export function InventoryPane({
   }
   function setFlag(kind: "favorite" | "protect", ids: string[], value: boolean) {
     try {
+      if (value && moves.some((move) => ids.includes(move.id)))
+        throw Error(`Undo this item's move before you ${kind} it.`);
       if (kind === "favorite") preferences.setFavorite(ids, value);
       else preferences.setProtected(ids, value);
       setOrganizerError(null);
