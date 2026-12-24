@@ -202,6 +202,8 @@ export function lint(files: CfgFile[], opts: LintOptions = {}): LintResult {
   // A repeated alias/exec may visit the same large payload many times. Parse
   // each distinct payload once; the visit budget still counts every command.
   const payloadCache = new WeakMap<Command, Map<string, Command[]>>();
+  // Commands from a loader-defined alias, and from aliases those define.
+  const loaderCommands = new WeakSet<Command>();
   const sourceLines = new Map(
     files.map((file) => {
       const starts = [0];
@@ -220,13 +222,27 @@ export function lint(files: CfgFile[], opts: LintOptions = {}): LintResult {
     }
     return { line: low + 1, col: offset - starts[low] + 1 };
   }
-  function payloadCommands(payload: string, site: Command): Command[] {
+  function payloadCommands(payload: string, site: Command, loaderDefined = false): Command[] {
     let siteCache = payloadCache.get(site);
     if (!siteCache) {
       siteCache = new Map();
       payloadCache.set(site, siteCache);
     }
     let commands = siteCache.get(payload);
+    if (!commands && (loaderDefined || loaderCommands.has(site))) {
+      const { from, to, line, col } = site;
+      const at = { from, to, contentFrom: from, contentTo: to, line, col };
+      commands = parseCommands(payload, site.file).map((inner) => ({
+        ...inner,
+        from,
+        to,
+        line,
+        col,
+        tokens: inner.tokens.map((token) => ({ ...token, ...at })),
+      }));
+      for (const command of commands) loaderCommands.add(command);
+      siteCache.set(payload, commands);
+    }
     if (!commands) {
       // join(" ") matches the engine-facing payload model. Map every UTF-16
       // character back to its original token, including unquoted payloads.
