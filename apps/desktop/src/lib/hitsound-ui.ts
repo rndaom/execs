@@ -301,7 +301,7 @@ export function sameChoice(a: SoundChoice, b: SoundChoice): boolean {
 }
 
 /** The same sound reads the same whether it was just picked or is already installed. */
-function choiceIdentity(choice: SoundChoice): unknown[] {
+export function choiceIdentity(choice: SoundChoice): unknown[] {
   switch (choice.kind) {
     case "stock":
       return ["stock", choice.effect];

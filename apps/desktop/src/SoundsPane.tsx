@@ -51,6 +51,7 @@ import {
   BOOST_STEPS,
   type BoostDb,
   boostOf,
+  choiceIdentity,
   choiceLabel,
   choiceSourceLabel,
   packChangeNeeded,
@@ -1149,12 +1150,17 @@ function SoundSlot({
   const isPlaying = playing === key;
   const retiredBoost = slot.choice.kind === "installed" && slot.choice.entry.source === "community";
   const canTrim = slot.choice.kind !== "stock" && !retiredBoost;
-  const [waveform, setWaveform] = useState<Tf2HitsoundWaveform | null>(null);
+  const sound = JSON.stringify(choiceIdentity(slot.choice));
+  const [loaded, setLoaded] = useState<{ sound: string; waveform: Tf2HitsoundWaveform } | null>(
+    null,
+  );
+  // Trims belong to one sound, so never offer them on another sound's waveform.
+  const waveform = loaded?.sound === sound ? loaded.waveform : null;
 
   useEffect(() => {
     void recordIdentity;
     if (!canTrim || typeof api.inspectTf2HitsoundWaveform !== "function") {
-      setWaveform(null);
+      setLoaded(null);
       return;
     }
     let cancelled = false;
@@ -1162,15 +1168,15 @@ function SoundSlot({
     api
       .inspectTf2HitsoundWaveform(parsedPick)
       .then((next) => {
-        if (!cancelled) setWaveform(next);
+        if (!cancelled) setLoaded({ sound, waveform: next });
       })
       .catch(() => {
-        if (!cancelled) setWaveform(null);
+        if (!cancelled) setLoaded(null);
       });
     return () => {
       cancelled = true;
     };
-  }, [api, canTrim, key, recordIdentity]);
+  }, [api, canTrim, key, recordIdentity, sound]);
   return (
     <section data-testid={`sounds-${kind}`} className="min-w-0">
       <div className="flex items-center justify-between gap-4">

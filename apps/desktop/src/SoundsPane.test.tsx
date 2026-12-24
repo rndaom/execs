@@ -834,3 +834,30 @@ it("treats a picked sound as saved once the profile holds it", async () => {
     await pane.close();
   }
 });
+
+it("does not offer a trim on the previous sound's waveform", async () => {
+  const inspect = vi
+    .fn()
+    .mockResolvedValueOnce({
+      durationMs: 400,
+      peaks: [90, 90, 90],
+      suggestedTrimStartMs: 0,
+      suggestedTrimEndMs: 400,
+    })
+    .mockReturnValue(new Promise(() => {}));
+  const pane = await renderSounds({ inspectTf2HitsoundWaveform: inspect }, {});
+  const handle = () => pane.find<HTMLButtonElement>("sounds-hit-waveform-handle-end");
+  try {
+    const use = (hash: string) =>
+      act(async () =>
+        pane.find<HTMLButtonElement>(`sounds-assign-hit-comfig:${hash.repeat(128)}`)?.click(),
+      );
+    await use("b");
+    expect(handle()?.disabled).toBe(false);
+    await use("c");
+    expect(inspect).toHaveBeenCalledTimes(2);
+    expect(handle()?.disabled).toBe(true);
+  } finally {
+    await pane.close();
+  }
+});
