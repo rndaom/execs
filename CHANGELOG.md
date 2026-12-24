@@ -52,6 +52,8 @@ User-facing changes only. The release workflow publishes the matching
   meantime, blocked backpack changes on that account for good.
 - Downloads: when one of a site's addresses does not answer, such as on a network with broken
   IPv6, execs now tries the next one. Before, every online feature failed with a timeout.
+- Downloads: when a VPN or proxy blocks downloads with its fake-IP DNS mode, the error now says
+  so and what to turn off.
 
 ## [0.3.0] - 2026-11-15
 

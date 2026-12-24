@@ -439,7 +439,20 @@ fn ip_is_private_or_special(ip: IpAddr) -> bool {
     }
 }
 
+/// VPNs and proxies in fake-IP mode answer every DNS lookup from this range.
+fn ip_is_fake_dns_answer(ip: IpAddr) -> bool {
+    matches!(ip, IpAddr::V4(ip) if matches!(ip.octets(), [198, 18 | 19, _, _]))
+}
+
 fn public_socket_addrs(addresses: Vec<SocketAddr>) -> Result<Vec<SocketAddr>, std::io::Error> {
+    if addresses
+        .iter()
+        .any(|address| ip_is_fake_dns_answer(address.ip()))
+    {
+        return Err(std::io::Error::other(
+            "Your VPN or proxy answers DNS with fake addresses. Turn off its fake-IP mode, then try again.",
+        ));
+    }
     if addresses.is_empty()
         || addresses
             .iter()
@@ -1964,6 +1977,16 @@ mod tests {
             source_for_url(&reqwest::Url::parse("https://hits.comfig.app/sound.wav").unwrap()),
             Some(RemoteSource::ComfigHits)
         );
+    }
+
+    #[test]
+    fn fake_dns_answers_stay_blocked_and_name_the_vpn() {
+        for address in ["198.18.0.1:443", "198.19.255.254:443"] {
+            let error = public_socket_addrs(vec![address.parse().unwrap()]).unwrap_err();
+            assert!(error.to_string().contains("fake-IP mode"), "{error}");
+        }
+        let error = public_socket_addrs(vec!["10.0.0.1:443".parse().unwrap()]).unwrap_err();
+        assert!(error.to_string().contains("private or reserved"), "{error}");
     }
 
     /// `None` when nothing connects in time, so a proxy thread always ends.
