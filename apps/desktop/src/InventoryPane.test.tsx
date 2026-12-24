@@ -300,6 +300,18 @@ it("drops items a refresh removed from the selection and closes their details", 
   });
 });
 
+it("starts from the fresh backpack when returning to an account without draft moves", async () => {
+  await fixtureInteraction(async ({ box, api }) => {
+    const first = await api.getInventory();
+    const read = vi.spyOn(api, "getInventory");
+    read.mockResolvedValue({ ...first, steamId: "76561190000000002" });
+    await clickButton(box, "Refresh backpack");
+    read.mockResolvedValue({ ...first, items: first.items.slice(1) });
+    await clickButton(box, "Refresh backpack");
+    expect(box.textContent).not.toContain("This backpack changed after the draft began.");
+  });
+});
+
 it("disables sorting during TF2 and prevents dragging compressed filter results", async () => {
   await fixtureInteraction(async ({ box, api, root }) => {
     await act(async () => root.render(<InventoryPane api={api} active running busy={false} />));

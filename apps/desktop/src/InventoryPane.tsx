@@ -277,8 +277,11 @@ export function InventoryPane({
         inventoryLayoutChanges(current.baseline, current.history.present).length
       )
         return current;
-      if (current && current.baseline.steamId !== latestSnapshot.steamId)
-        savedDrafts.current.set(current.baseline.steamId, current);
+      if (current && current.baseline.steamId !== latestSnapshot.steamId) {
+        if (inventoryLayoutChanges(current.baseline, current.history.present).length)
+          savedDrafts.current.set(current.baseline.steamId, current);
+        else savedDrafts.current.delete(current.baseline.steamId);
+      }
       const saved = savedDrafts.current.get(latestSnapshot.steamId);
       if (current?.baseline.steamId !== latestSnapshot.steamId && saved) return saved;
       return {
