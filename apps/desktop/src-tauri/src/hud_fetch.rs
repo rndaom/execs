@@ -339,11 +339,12 @@ fn valid_git_sha(sha: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-fn valid_hud_id(id: &str) -> bool {
+pub(crate) fn valid_hud_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 128
+        && execs_core::hud::hud_id_dots_are_safe(id)
         && id.bytes().all(|byte| {
-            byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-' || byte == b'_'
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'_' | b'.')
         })
 }
 
@@ -1113,6 +1114,14 @@ mod tests {
                 kind: "blob".into(),
             },
             GitTreeEntry {
+                path: "hud-data/m0re-black-2.0.json".into(),
+                kind: "blob".into(),
+            },
+            GitTreeEntry {
+                path: "hud-data/...json".into(),
+                kind: "blob".into(),
+            },
+            GitTreeEntry {
                 path: "hud-data/nested/ignored.json".into(),
                 kind: "blob".into(),
             },
@@ -1127,10 +1136,11 @@ mod tests {
         ];
 
         let documents = catalog_documents(commit, &tree);
-        assert_eq!(documents.len(), 1);
-        assert_eq!(documents[0].0, "rayshud");
+        assert_eq!(documents.len(), 2);
+        assert_eq!(documents[0].0, "m0re-black-2.0");
+        assert_eq!(documents[1].0, "rayshud");
         assert_eq!(
-            documents[0].1,
+            documents[1].1,
             "https://raw.githubusercontent.com/mastercomfig/hud-db/0123456789abcdef0123456789abcdef01234567/hud-data/rayshud.json"
         );
         assert!(catalog_documents("main", &tree).is_empty());

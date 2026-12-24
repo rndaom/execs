@@ -65,6 +65,7 @@ User-facing changes only. The release workflow publishes the matching
 - HUD showcases that link a single Imgur image with extra text after the file name show it
   again.
 - HUD downloads and views show for more HUDs, including those with an underscore in their id.
+- The HUD catalog shows HUDs with a dot in their id, such as m0re-black-2.0.
 
 ## [0.3.0] - 2026-11-15
 

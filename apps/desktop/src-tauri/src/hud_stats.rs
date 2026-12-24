@@ -232,7 +232,7 @@ fn load_stats_cache(root: &std::path::Path, now: u64) -> Result<Option<HudStatsC
         && cache.fetched_at <= now.saturating_add(60 * 60)
         && cache.stats.len() <= 4096
         && cache.stats.iter().all(|(id, stat)| {
-            valid_stat_id(id)
+            crate::hud_fetch::valid_hud_id(id)
                 && stat.updated.as_deref().is_none_or(|date| {
                     date.len() == 10
                         && date.bytes().enumerate().all(|(index, byte)| {
@@ -248,14 +248,6 @@ fn load_stats_cache(root: &std::path::Path, now: u64) -> Result<Option<HudStatsC
         return Ok(None);
     }
     Ok(Some(cache))
-}
-
-fn valid_stat_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 128
-        && id.bytes().all(|byte| {
-            byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-' || byte == b'_'
-        })
 }
 
 fn merge_counts(stats: &mut BTreeMap<String, HudStat>, source: Result<Walk<Counts>, String>) {
@@ -690,7 +682,7 @@ fn comfig_page_id(url: &str) -> Option<String> {
         return None;
     }
     let id = path.next()?.trim().to_ascii_lowercase();
-    (valid_stat_id(&id) && !path.any(|part| !part.is_empty())).then_some(id)
+    (crate::hud_fetch::valid_hud_id(&id) && !path.any(|part| !part.is_empty())).then_some(id)
 }
 
 #[cfg(test)]
@@ -810,11 +802,13 @@ mod tests {
             tf2huds_counts(&explicit, &repositories),
             Some(Some(("explicit".into(), 330446, 931686, None)))
         );
-        let underscore = explicit.replace("page/explicit", "page/my_hud");
-        assert_eq!(
-            tf2huds_counts(&underscore, &repositories),
-            Some(Some(("my_hud".into(), 330446, 931686, None)))
-        );
+        for id in ["my_hud", "m0re-black-2.0"] {
+            let explicit = explicit.replace("page/explicit", &format!("page/{id}"));
+            assert_eq!(
+                tf2huds_counts(&explicit, &repositories),
+                Some(Some((id.into(), 330446, 931686, None)))
+            );
+        }
         let unusable = explicit.replace("huds/page/explicit/", "huds/");
         assert_eq!(
             tf2huds_counts(&unusable, &repositories),
