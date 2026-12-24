@@ -627,9 +627,7 @@ export const UNBINDABLE_KEY_NOTICE_MS = 2000;
  * listening.
  */
 export type RecorderOutcome =
-  | { kind: "unbindable"; message: string }
-  | { kind: "cancel" }
-  | { kind: "bind"; key: string };
+  { kind: "unbindable"; message: string } | { kind: "cancel" } | { kind: "bind"; key: string };
 
 export function recorderOutcomeForKey(key: string | null): RecorderOutcome {
   if (key === null) {
