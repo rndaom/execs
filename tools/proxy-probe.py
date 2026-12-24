@@ -186,6 +186,12 @@ def probe(
                                 time.sleep(2)
                     except ssl.SSLError as error:
                         result["tls_error"] = error.reason
+                    except (BrokenPipeError, ConnectionResetError):
+                        # The client may close the socket as soon as it rejects
+                        # the certificate, before the server finishes its side.
+                        if case != "bad_cert" or "host" in result:
+                            raise
+                        result["origin_request_absent"] = True
         except Exception as error:  # propagate worker failures to main thread
             result["server_error"] = repr(error)
 
@@ -444,6 +450,11 @@ def product_https_proxy_probe(
                             )
                     except ssl.SSLError as error:
                         result["tls_error"] = error.reason
+                    except (BrokenPipeError, ConnectionResetError):
+                        # As in probe(): the client may hang up on rejection.
+                        if not bad_cert or "connect" in result:
+                            raise
+                        result["connect_absent"] = True
         except Exception as error:
             result["server_error"] = repr(error)
 
@@ -775,6 +786,7 @@ def main() -> None:
         print(f"{label}: numeric CONNECT, Basic proxy auth, original SNI/Host, valid TLS: PASS")
     assert mismatch["connect"] == "CONNECT 1.1.1.1:443 HTTP/1.1", mismatch
     assert mismatch["sni"] == HOST, mismatch
+    assert "host" not in mismatch, mismatch
     if PRODUCT_TEST:
         assert mismatch["exit_code"] == 0 and "CERT_REJECTED" in str(mismatch["stdout"]), mismatch
     else:
