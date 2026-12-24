@@ -39,6 +39,9 @@ User-facing changes only. The release workflow publishes the matching
   Install as HUD. Before, the install was refused and you had to import the file again in HUD.
 - Mods: a HUD found on GameBanana can now be installed from its card with Install HUD. Open HUD
   used to lead to the HUD pane, where a HUD outside the HUD list could not be found.
+- Uninstall: deleting execs data now waits until Deadlock is closed too, says that the saved
+  Deadlock originals are deleted, and keeps the data if the TF2 folder is missing while
+  gameinfo.txt may still be changed.
 
 ## [0.3.0] - 2026-11-15
 
