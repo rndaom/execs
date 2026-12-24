@@ -2,6 +2,7 @@ import { Check, CheckCircle, Copy, Info, Plus, WarningCircle, X } from "@phospho
 import { useEffect, useState } from "react";
 import { useAutosave } from "../../hooks/useAutosave";
 import { useCopyFeedback } from "../../hooks/useCopyFeedback";
+import { useSeededDraft } from "../../hooks/useSeededDraft";
 import type { DeadlockLaunchSyncStatus, DeadlockProfileDetail } from "../../lib/bridge";
 import { copyButtonLabel } from "../../lib/copy-ui";
 import {
@@ -40,17 +41,14 @@ export function DeadlockLaunchPane({
   onRefreshLaunchSync?: () => Promise<void>;
   onDirtyChange?: (dirty: boolean) => void;
 }) {
-  const [draft, setDraft] = useState(detail.launchOptions);
+  const [draft, setDraft] = useSeededDraft(detail.launchOptions, String, detail.id);
+  const [saving, setSaving] = useState(false);
+  const [accepted, setAccepted] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
   const [steamReviewOpen, setSteamReviewOpen] = useState(false);
   const [checkingSteam, setCheckingSteam] = useState(false);
   const { feedback, copy } = useCopyFeedback();
-
-  useEffect(() => {
-    void detail.id;
-    setDraft(detail.launchOptions);
-  }, [detail.id, detail.launchOptions]);
 
   useEffect(() => {
     if (!active) {
@@ -60,6 +58,15 @@ export function DeadlockLaunchPane({
 
   const saved = detail.launchOptions;
   const dirty = draft !== saved;
+  // A pane's own autosave must not lock the field under someone still typing.
+  const editLocked = busy && !saving;
+
+  // Saving strips unsafe tokens, so the text that was sent becomes the text that was kept.
+  useEffect(() => {
+    if (accepted === null) return;
+    setDraft((current) => (current === accepted ? saved : current));
+    setAccepted(null);
+  }, [accepted, saved, setDraft]);
 
   useEffect(() => {
     onDirtyChange?.(dirty);
@@ -69,7 +76,16 @@ export function DeadlockLaunchPane({
     dirty,
     locked: running,
     token: draft,
-    save: () => onSaveLaunchOptions(draft, false),
+    save: async () => {
+      setSaving(true);
+      try {
+        const ok = await onSaveLaunchOptions(draft, false);
+        if (ok) setAccepted(draft);
+        return ok;
+      } finally {
+        setSaving(false);
+      }
+    },
   });
 
   const forbidden = deadlockForbiddenTokens(draft);
@@ -142,7 +158,7 @@ export function DeadlockLaunchPane({
                   key={`${group.start}:${group.text}`}
                   type="button"
                   data-launch-token
-                  disabled={busy}
+                  disabled={editLocked}
                   aria-label={`Remove ${group.text}`}
                   className="btn btn-ghost max-w-full gap-3 bg-panel-raised text-left"
                   onClick={() => setDraft(removeLaunchOption(draft, group))}
@@ -158,7 +174,7 @@ export function DeadlockLaunchPane({
               type="button"
               data-testid="deadlock-launch-add-open"
               className="btn btn-ghost"
-              disabled={busy || adding || groups === null || !firstAvailable}
+              disabled={editLocked || adding || groups === null || !firstAvailable}
               aria-expanded={adding}
               onClick={() => {
                 setSelectedPresetId(firstAvailable?.id ?? null);
@@ -198,7 +214,7 @@ export function DeadlockLaunchPane({
                         type="button"
                         data-testid={`deadlock-preset-${preset.id}`}
                         aria-pressed={selected}
-                        disabled={present || busy}
+                        disabled={present || editLocked}
                         onClick={() => setSelectedPresetId(preset.id)}
                         className={`min-h-12 rounded border px-3 py-2 text-left text-sm ${
                           selected
@@ -263,7 +279,7 @@ export function DeadlockLaunchPane({
             rows={2}
             spellCheck={false}
             value={draft}
-            disabled={busy}
+            disabled={editLocked}
             onBlur={() => void flush()}
             onChange={(event) => setDraft(event.target.value)}
             placeholder="-novid -console"

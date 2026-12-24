@@ -8,6 +8,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useGameBananaAudioPreview } from "../hooks/useGameBananaAudioPreview";
 import { useGameBananaBrowser } from "../hooks/useGameBananaBrowser";
+import { useOpenLink } from "../hooks/useOpenLink";
 import type { Api } from "../lib/api";
 import type {
   GameBananaDownloadVariant,
@@ -17,7 +18,6 @@ import type {
   GameBananaSection,
   ModRecord,
 } from "../lib/bridge";
-import { openExternal } from "../lib/bridge";
 import type { GameId } from "../lib/game";
 import {
   GAMEBANANA_SECTIONS,
@@ -125,6 +125,7 @@ export function GameBananaBrowser({
   onOpenHud?: () => void;
   onManageInstalled?: () => void;
 }) {
+  const openLink = useOpenLink();
   const browser = useGameBananaBrowser({
     api,
     active,
@@ -143,6 +144,7 @@ export function GameBananaBrowser({
     reason?: string;
     progress?: GameBananaInstallProgress;
   } | null>(null);
+  const installing = install?.state === "installing";
   const [announcement, setAnnouncement] = useState("");
   const [chooser, setChooser] = useState<{
     mod: GameBananaMod;
@@ -160,6 +162,7 @@ export function GameBananaBrowser({
   }
 
   async function prepareInstall(mod: GameBananaMod) {
+    if (installing) return;
     const token = ++choiceToken.current;
     const key = listingKey(mod);
     setInstall({ key, state: "loading" });
@@ -195,7 +198,7 @@ export function GameBananaBrowser({
 
   async function installMod(mod: GameBananaMod, fileIds: number[]) {
     const fileId = fileIds[0];
-    if (fileId === undefined) return;
+    if (fileId === undefined || installing) return;
     const { name } = mod;
     const key = listingKey(mod);
     setChooser(null);
@@ -263,7 +266,8 @@ export function GameBananaBrowser({
     if (active) return;
     choiceToken.current += 1;
     setChooser(null);
-    setInstall(null);
+    // A download keeps running while the pane is hidden; keep its progress.
+    setInstall((current) => (current?.state === "installing" ? current : null));
   }, [active]);
 
   useEffect(() => {
@@ -641,7 +645,8 @@ export function GameBananaBrowser({
                       : gameBananaSoundSlot(mod) === null &&
                         isGameBananaInstalled(installed, mod.id, mod.section)
                 }
-                locked={locked || install?.state === "installing"}
+                locked={locked}
+                installBusy={installing}
                 running={running}
                 installState={install?.key === key ? install.state : "idle"}
                 installProgress={install?.key === key ? install.progress : undefined}
@@ -649,7 +654,7 @@ export function GameBananaBrowser({
                 audioPreview={audioPreview.stateFor(key)}
                 onToggleAudio={audioUrl ? () => void audioPreview.toggle(key, audioUrl) : undefined}
                 onSeekAudio={(seconds) => audioPreview.seek(key, seconds)}
-                onView={() => void openExternal(mod.url)}
+                onView={() => void openLink(mod.url)}
                 onInstall={() => void prepareInstall(mod)}
                 onManage={onManageInstalled}
                 onOpenHud={() => onOpenHud?.()}
@@ -799,7 +804,7 @@ export function GameBananaBrowser({
             <button
               type="button"
               className="btn btn-ghost"
-              onClick={() => void openExternal(chooser.mod.url)}
+              onClick={() => void openLink(chooser.mod.url)}
             >
               Author’s page
             </button>
@@ -812,6 +817,7 @@ export function GameBananaBrowser({
               data-testid="mods-gb-install-selected"
               disabled={
                 chooser.selectedIds.length === 0 ||
+                installing ||
                 (locked && (game === "deadlock" || gameBananaSoundSlot(chooser.mod) === null))
               }
               onClick={() => {
@@ -842,7 +848,7 @@ export function GameBananaBrowser({
           type="button"
           className="text-ink-muted underline decoration-edge-strong underline-offset-2 hover:text-ink"
           onClick={() =>
-            void openExternal(
+            void openLink(
               sourceUrl ??
                 (game === "deadlock"
                   ? browser.section === "sound"

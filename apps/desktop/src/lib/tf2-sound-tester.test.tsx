@@ -94,6 +94,7 @@ describe("Tf2PitchTester & shared WaveformTrimEditor", () => {
         previewLevel={0.7}
         boostDb={0}
         repeatDelaySeconds={0.15}
+        onTest={() => {}}
       />,
     );
 

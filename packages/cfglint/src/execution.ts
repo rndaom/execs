@@ -11,7 +11,8 @@ type ExecutionContext = {
   /** Loader-defined aliases available before the first entry point. */
   startupAliases: Readonly<Record<string, string>>;
   resolveExec: (target: string) => string | null;
-  payloadCommands: (payload: string, site: Command) => Command[];
+  /** `loaderDefined` payloads have no text of their own: they sit at `site`. */
+  payloadCommands: (payload: string, site: Command, loaderDefined?: boolean) => Command[];
   takeCommand: (at: Command) => boolean;
   takeExec: (at: Command) => boolean;
   incomplete: (rule: string, message: string, at: Command) => void;
@@ -185,10 +186,11 @@ export function evaluateStartup(ctx: ExecutionContext): {
           );
           continue;
         }
-        commands(ctx.payloadCommands(alias.payload, alias.site ?? cmd), chain, [
-          ...aliasStack,
-          name,
-        ]);
+        commands(
+          ctx.payloadCommands(alias.payload, alias.site ?? cmd, alias.site === null),
+          chain,
+          [...aliasStack, name],
+        );
       } else if (
         aliasStack.length === 0 &&
         args.length === 1 &&

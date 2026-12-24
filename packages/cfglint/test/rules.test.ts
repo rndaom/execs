@@ -48,10 +48,32 @@ describe("block-tier rules", () => {
     expect(rules(one(cfg)).ids).toContain("block:unbindall");
   });
 
+  it.each(["0.0", "00", "-0", "+0", ".5", "0e5", "false", '""', '" 0"'])(
+    "treats con_enable %s as turning the console off",
+    (value) => {
+      expect(rules(one(`con_enable ${value}`)).ids).toContain("block:console-lockout");
+    },
+  );
+
+  it.each(["1", "01", "1.0", "-1", "1e", "10e-1", '" 1"', "2 0"])(
+    "leaves con_enable %s alone",
+    (value) => {
+      expect(rules(one(`con_enable ${value}`)).ids).not.toContain("block:console-lockout");
+    },
+  );
+
+  it("leaves a bindtoggle on another key alone", () => {
+    expect(rules(one("bindtoggle f cl_showfps")).ids).not.toContain("block:console-lockout");
+  });
+
   it("blocks ESCAPE rebinding and console lockout", () => {
     expect(rules(one("bind escape kill")).ids).toContain("block:console-lockout");
     expect(rules(one("unbind escape")).ids).toContain("block:console-lockout");
     expect(rules(one("con_enable 0")).ids).toContain("block:console-lockout");
+    expect(rules(one("bindtoggle ESCAPE cl_showfps")).ids).toContain("block:console-lockout");
+    expect(rules(one('bind f "bindtoggle escape cl_showfps"')).ids).toContain(
+      "block:console-lockout",
+    );
   });
 
   it("accepts Source's reset prologue only for an explicitly engine-managed config", () => {
@@ -238,6 +260,14 @@ describe("clean configs and metadata", () => {
     // fov_desired default is 75 — setting it to 75 changes nothing.
     const allCvars = result.summary.flatMap((s) => s.entries.map((e) => e.cvar));
     expect(allCvars).not.toContain("fov_desired");
+  });
+
+  it("drops defaults written as a different number", () => {
+    const cvars = (source: string) =>
+      lint(one(source)).summary.flatMap((section) => section.entries.map((entry) => entry.cvar));
+    expect(cvars("r_drawviewmodel 1.0\nviewmodel_fov 54.0\nfov_desired 75.0\n")).toEqual([]);
+    expect(cvars("fov_desired 75.5\n")).toEqual(["fov_desired"]);
+    expect(cvars('r_drawviewmodel ""\n')).toEqual(["r_drawviewmodel"]);
   });
 
   it("builds the summary lazily and caches it", () => {

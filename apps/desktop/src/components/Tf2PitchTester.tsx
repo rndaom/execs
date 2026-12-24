@@ -1,5 +1,6 @@
 import { Lightning, Play } from "@phosphor-icons/react";
 import { useState } from "react";
+import type { SoundPlayer } from "../hooks/useSoundPlayer";
 import type { Api } from "../lib/api";
 import type { HitsoundKind, HitsoundPick } from "../lib/bridge";
 import {
@@ -30,6 +31,7 @@ export function Tf2PitchTester({
   trimEndMs,
   applyTrimSlice,
   repeatDelaySeconds,
+  onTest,
 }: {
   api: Api;
   kind: HitsoundKind;
@@ -43,6 +45,7 @@ export function Tf2PitchTester({
   trimEndMs?: number;
   applyTrimSlice?: boolean;
   repeatDelaySeconds?: number;
+  onTest: SoundPlayer["playTest"];
 }) {
   const [activeId, setActiveId] = useState<string | null>(null);
   const burstPlayed =
@@ -82,17 +85,19 @@ export function Tf2PitchTester({
               data-testid={`sounds-${kind}-test-${preset.id}`}
               onClick={() => {
                 flash(preset.id);
-                void playPitchedHitsound({
-                  api,
-                  pick,
-                  playbackRate,
-                  volumePercent,
-                  previewLevel,
-                  boostDb,
-                  trimStartMs,
-                  trimEndMs,
-                  applyTrimSlice,
-                });
+                onTest(`test:${kind}:${preset.id}`, () =>
+                  playPitchedHitsound({
+                    api,
+                    pick,
+                    playbackRate,
+                    volumePercent,
+                    previewLevel,
+                    boostDb,
+                    trimStartMs,
+                    trimEndMs,
+                    applyTrimSlice,
+                  }),
+                );
               }}
               className={`btn btn-ghost tnum px-2.5 py-1 text-[12px] ${
                 isActive ? "border-brand text-brand" : ""
@@ -110,20 +115,22 @@ export function Tf2PitchTester({
             data-testid="sounds-hit-test-burst"
             onClick={() => {
               flash("burst", RAPID_BURST_TICKS * RAPID_BURST_SPACING_MS + 150);
-              void playRapidBurstHitsound({
-                api,
-                pick,
-                playbackRate: 1,
-                volumePercent,
-                previewLevel,
-                boostDb,
-                trimStartMs,
-                trimEndMs,
-                applyTrimSlice,
-                pitchMin,
-                pitchMax,
-                repeatDelaySeconds: repeatDelaySeconds ?? 0,
-              });
+              onTest(`test:${kind}:burst`, () =>
+                playRapidBurstHitsound({
+                  api,
+                  pick,
+                  playbackRate: 1,
+                  volumePercent,
+                  previewLevel,
+                  boostDb,
+                  trimStartMs,
+                  trimEndMs,
+                  applyTrimSlice,
+                  pitchMin,
+                  pitchMax,
+                  repeatDelaySeconds: repeatDelaySeconds ?? 0,
+                }),
+              );
             }}
             className={`btn btn-ghost px-2.5 py-1 text-[12px] ${
               activeId === "burst" ? "border-brand text-brand" : ""

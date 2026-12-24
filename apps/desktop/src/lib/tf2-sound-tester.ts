@@ -1,5 +1,5 @@
 import type { Api } from "./api";
-import type { HitsoundPick } from "./bridge";
+import { type HitsoundPick, isTauri } from "./bridge";
 
 export type DamagePreset = {
   id: "chip" | "shot" | "crit";
@@ -74,7 +74,32 @@ function getAudioContext(): AudioContext | null {
   return sharedContext;
 }
 
-function playSynthDing(ctx: AudioContext, playbackRate: number, gain: number, delaySec = 0) {
+const sounding = new Set<AudioScheduledSourceNode>();
+let generation = 0;
+
+/** Silence every test sound, including burst hits that have not started yet. */
+export function stopTestSounds() {
+  generation += 1;
+  for (const source of sounding) source.stop();
+  sounding.clear();
+}
+
+function untilEnded(source: AudioScheduledSourceNode): Promise<void> {
+  sounding.add(source);
+  return new Promise((resolve) => {
+    source.onended = () => {
+      sounding.delete(source);
+      resolve();
+    };
+  });
+}
+
+function playSynthDing(
+  ctx: AudioContext,
+  playbackRate: number,
+  gain: number,
+  delaySec = 0,
+): Promise<void> {
   const start = ctx.currentTime + delaySec;
   const osc = ctx.createOscillator();
   const amp = ctx.createGain();
@@ -86,8 +111,10 @@ function playSynthDing(ctx: AudioContext, playbackRate: number, gain: number, de
   amp.gain.exponentialRampToValueAtTime(0.0008, start + 0.16);
   osc.connect(amp);
   amp.connect(ctx.destination);
+  const ended = untilEnded(osc);
   osc.start(start);
   osc.stop(start + 0.17);
+  return ended;
 }
 
 async function resolveAudioBuffer(
@@ -102,7 +129,7 @@ async function resolveAudioBuffer(
   }
   try {
     const raw = await api.hitsoundBytes(pick);
-    if (!raw || raw.byteLength < 44) return null;
+    if (!raw || raw.byteLength < 44) throw Error("Could not play that sound.");
     const copy = raw.slice(0);
     const decoded = await ctx.decodeAudioData(copy);
     if (pick.kind !== "installed") {
@@ -113,8 +140,10 @@ async function resolveAudioBuffer(
       decodedCache.set(key, decoded);
     }
     return decoded;
-  } catch {
-    return null;
+  } catch (reason) {
+    // Only the browser preview has no sounds to read.
+    if (!isTauri()) return null;
+    throw reason instanceof DOMException ? Error("Could not play that sound.") : reason;
   }
 }
 
@@ -134,8 +163,11 @@ export type PitchedPlaybackOptions = {
 /**
  * Play one pitched preview hit (honoring volume, preview level, boost, and
  * optional trim slice). Falls back to a crisp Web Audio ding in browser preview.
+ * Resolves once the sound has ended or been stopped.
  */
 export async function playPitchedHitsound(opts: PitchedPlaybackOptions): Promise<void> {
+  stopTestSounds();
+  const request = generation;
   const ctx = getAudioContext();
   if (!ctx) return;
   const linearGain = Math.max(
@@ -145,16 +177,16 @@ export async function playPitchedHitsound(opts: PitchedPlaybackOptions): Promise
   if (linearGain <= 0.001) return;
 
   const buffer = await resolveAudioBuffer(opts.api, ctx, opts.pick);
-  if (!buffer) {
-    playSynthDing(ctx, opts.playbackRate, linearGain, 0);
-    return;
-  }
-  scheduleBufferHit(ctx, buffer, opts, linearGain, 0);
+  if (request !== generation) return;
+  await (buffer
+    ? scheduleBufferHit(ctx, buffer, opts, linearGain, 0)
+    : playSynthDing(ctx, opts.playbackRate, linearGain, 0));
 }
 
 /**
  * Play a simulated rapid burst of hits spaced at 75 ms, dropping hits inside
  * `repeatDelaySeconds` so players directly hear how repeat delay behaves.
+ * Resolves once the last hit has ended or been stopped.
  */
 export async function playRapidBurstHitsound(
   opts: PitchedPlaybackOptions & {
@@ -162,32 +194,34 @@ export async function playRapidBurstHitsound(
     pitchMax: number;
     repeatDelaySeconds: number;
   },
-): Promise<number> {
+): Promise<void> {
+  stopTestSounds();
+  const request = generation;
   const schedule = rapidBurstScheduleMs(
     RAPID_BURST_TICKS,
     RAPID_BURST_SPACING_MS,
     opts.repeatDelaySeconds,
   );
   const ctx = getAudioContext();
-  if (!ctx) return schedule.length;
+  if (!ctx) return;
   const linearGain = Math.max(
     0,
     Math.min(1.5, (opts.volumePercent / 100) * opts.previewLevel * 10 ** (opts.boostDb / 20)),
   );
-  if (linearGain <= 0.001) return schedule.length;
+  if (linearGain <= 0.001) return;
 
   const buffer = await resolveAudioBuffer(opts.api, ctx, opts.pick);
+  if (request !== generation) return;
   const burstDamages = [18, 22, 24, 28, 35, 65];
-  schedule.forEach((ms, idx) => {
-    const dmg = burstDamages[idx % burstDamages.length];
-    const { playbackRate } = tf2DamagePitch(dmg, opts.pitchMin, opts.pitchMax);
-    if (buffer) {
-      scheduleBufferHit(ctx, buffer, { ...opts, playbackRate }, linearGain, ms / 1000);
-    } else {
-      playSynthDing(ctx, playbackRate, linearGain, ms / 1000);
-    }
-  });
-  return schedule.length;
+  await Promise.all(
+    schedule.map((ms, idx) => {
+      const dmg = burstDamages[idx % burstDamages.length];
+      const { playbackRate } = tf2DamagePitch(dmg, opts.pitchMin, opts.pitchMax);
+      return buffer
+        ? scheduleBufferHit(ctx, buffer, { ...opts, playbackRate }, linearGain, ms / 1000)
+        : playSynthDing(ctx, playbackRate, linearGain, ms / 1000);
+    }),
+  );
 }
 
 function scheduleBufferHit(
@@ -196,7 +230,7 @@ function scheduleBufferHit(
   opts: PitchedPlaybackOptions,
   linearGain: number,
   delaySec: number,
-) {
+): Promise<void> {
   const source = ctx.createBufferSource();
   source.buffer = buffer;
   source.playbackRate.value = opts.playbackRate;
@@ -205,6 +239,7 @@ function scheduleBufferHit(
   source.connect(gainNode);
   gainNode.connect(ctx.destination);
 
+  const ended = untilEnded(source);
   const when = ctx.currentTime + delaySec;
   if (opts.applyTrimSlice && ((opts.trimStartMs ?? 0) > 0 || opts.trimEndMs !== undefined)) {
     const offset = Math.max(0, Math.min(buffer.duration, (opts.trimStartMs ?? 0) / 1000));
@@ -217,4 +252,5 @@ function scheduleBufferHit(
   } else {
     source.start(when);
   }
+  return ended;
 }

@@ -62,6 +62,12 @@ export function RestorePointsDialog({
   const [expanded, setExpanded] = useState<Expanded | null>(null);
   const compareRequest = useRef(0);
 
+  /** Changes what is open and drops any comparison still loading. */
+  const show = useCallback((next: Expanded | null) => {
+    compareRequest.current += 1;
+    setExpanded(next);
+  }, []);
+
   const load = useCallback(async () => {
     try {
       setList(await api.listRestorePoints());
@@ -75,9 +81,9 @@ export function RestorePointsDialog({
     if (!profileId) return;
     setLabel("");
     setNotice(null);
-    setExpanded(null);
+    show(null);
     void load();
-  }, [profileId, load]);
+  }, [profileId, load, show]);
 
   async function run<T>(key: string, work: () => Promise<T>): Promise<T | null> {
     setWorking(key);
@@ -106,11 +112,11 @@ export function RestorePointsDialog({
 
   function compare(point: RestorePoint) {
     if (expanded?.id === point.id && expanded.kind === "compare") {
-      setExpanded(null);
+      show(null);
       return;
     }
-    const request = ++compareRequest.current;
-    setExpanded({ id: point.id, kind: "compare", comparison: null });
+    show({ id: point.id, kind: "compare", comparison: null });
+    const request = compareRequest.current;
     api
       .compareRestorePoint(point.id)
       .then((comparison) => {
@@ -130,7 +136,7 @@ export function RestorePointsDialog({
       api.restoreRestorePoint(point.id, name.trim()),
     );
     if (next) {
-      setExpanded(null);
+      show(null);
       setNotice(`Restored as ${name.trim()}. Switch to it when you're ready.`);
       onRestored(next);
     }
@@ -139,7 +145,7 @@ export function RestorePointsDialog({
   async function remove(point: RestorePoint) {
     const next = await run(`delete:${point.id}`, () => api.deleteRestorePoint(point.id));
     if (next) {
-      setExpanded(null);
+      show(null);
       setList(next);
     }
   }
@@ -269,7 +275,7 @@ export function RestorePointsDialog({
                               disabled={locked || running}
                               title={running ? "Close TF2 before restoring." : undefined}
                               onClick={() =>
-                                setExpanded({
+                                show({
                                   id: point.id,
                                   kind: "restore",
                                   name: restoredProfileName(point),
@@ -282,7 +288,7 @@ export function RestorePointsDialog({
                               type="button"
                               className="btn btn-ghost"
                               disabled={locked}
-                              onClick={() => setExpanded({ id: point.id, kind: "delete" })}
+                              onClick={() => show({ id: point.id, kind: "delete" })}
                             >
                               Delete…
                             </button>
@@ -324,9 +330,7 @@ export function RestorePointsDialog({
                               id={`restore-name-${point.id}`}
                               value={open.name}
                               maxLength={80}
-                              onChange={(event) =>
-                                setExpanded({ ...open, name: event.target.value })
-                              }
+                              onChange={(event) => show({ ...open, name: event.target.value })}
                               className="field min-w-0 flex-1 px-3 py-2 text-[13.5px] text-ink focus:outline-none"
                             />
                             <button
@@ -344,7 +348,7 @@ export function RestorePointsDialog({
                             <button
                               type="button"
                               className="btn btn-ghost"
-                              onClick={() => setExpanded(null)}
+                              onClick={() => show(null)}
                             >
                               Cancel
                             </button>
@@ -365,7 +369,7 @@ export function RestorePointsDialog({
                             <button
                               type="button"
                               className="btn btn-ghost"
-                              onClick={() => setExpanded(null)}
+                              onClick={() => show(null)}
                             >
                               Cancel
                             </button>

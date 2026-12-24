@@ -225,6 +225,21 @@ describe("useGameBananaBrowser", () => {
     expect(search).toHaveBeenCalledTimes(2);
   });
 
+  it("sends one request for a search typed on a later page", async () => {
+    const search = vi
+      .fn<Api["searchGameBananaMods"]>()
+      .mockResolvedValue(result(1, "Saved", 1_000));
+    await render(apiWith(search));
+    await act(async () => latest.goToPage(2));
+    expect(search).toHaveBeenCalledTimes(2);
+    clock += 1_001;
+    await act(async () => latest.setQuery("rocket"));
+    await act(async () => vi.advanceTimersByTimeAsync(400));
+    expect(search).toHaveBeenCalledTimes(3);
+    expect(search).toHaveBeenLastCalledWith("rocket", "new", null, 1, false, false, "mod");
+    expect(latest.pageNumber).toBe(1);
+  });
+
   it("revalidates an expired page and keeps it only as a labeled same-key fallback", async () => {
     const search = vi
       .fn<Api["searchGameBananaMods"]>()

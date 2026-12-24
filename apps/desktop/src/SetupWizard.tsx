@@ -7,7 +7,8 @@ import { PaneSection } from "./components/ui/PaneSection";
 import { SwitchRow } from "./components/ui/Switch";
 import { useToast } from "./components/ui/Toast";
 import { useAppStatus } from "./hooks/useAppStatus";
-import { openExternal, type StartFrom, type WizardSpec } from "./lib/bridge";
+import { useOpenLink } from "./hooks/useOpenLink";
+import type { StartFrom, WizardSpec } from "./lib/bridge";
 import { COMFIG_PRESETS } from "./lib/comfig-catalog";
 import { OFFICIAL_ADDON_DETAILS } from "./lib/comfig-ui";
 import {
@@ -50,6 +51,7 @@ export function SetupWizard({
   onCreateOnly?: () => Promise<boolean>;
   onCancel?: () => void;
 }) {
+  const openLink = useOpenLink();
   const { running, busy, error, dismissError } = useAppStatus();
   const toast = useToast();
   const canApply = canApplyWizard(draftName, running, busy);
@@ -205,7 +207,7 @@ export function SetupWizard({
           Packages by{" "}
           <button
             type="button"
-            onClick={() => void openExternal("https://comfig.app")}
+            onClick={() => void openLink("https://comfig.app")}
             className="text-ink-muted underline decoration-edge-strong underline-offset-2 hover:text-ink"
           >
             mastercomfig

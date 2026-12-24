@@ -90,6 +90,22 @@ it("closes the game switcher dropdown on Escape", async () => {
   expect(box.querySelector('[data-testid="game-switch-menu"]')).toBeNull();
 });
 
+it("starts from the last game on ArrowUp when no game has focus", async () => {
+  await act(async () =>
+    root.render(<App api={createPreviewApi("settings-comfig")} preview="settings-comfig" />),
+  );
+  await act(async () => vi.dynamicImportSettled());
+
+  const { menu } = await openGameMenu();
+  if (!menu) return;
+  menu.tabIndex = -1;
+  menu.focus();
+  await act(async () => {
+    menu.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+  });
+  expect(document.activeElement).toBe([...menu.querySelectorAll("button")].at(-1));
+});
+
 it("renders the confirmed Deadlock sidebar workspace with build version, Guide, App settings and launch", async () => {
   const api = createPreviewApi("deadlock-ready");
   const launchDeadlock = vi.spyOn(api, "launchDeadlock");

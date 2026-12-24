@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Api } from "../lib/api";
+import { playPitchedHitsound, playRapidBurstHitsound } from "../lib/tf2-sound-tester";
 import { type SoundPlayer, useSoundPlayer } from "./useSoundPlayer";
 
 let root: Root;
@@ -103,6 +104,16 @@ describe("installed sound auditions", () => {
     expect(audio.play).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps only the most recent library sounds loaded", async () => {
+    await render("A");
+    for (let index = 0; index < 40; index += 1) {
+      await act(async () => player.play({ kind: "stock", stem: `cap-${index}` }, 75));
+    }
+    expect(revoke).toHaveBeenCalledTimes(8);
+    expect(revoke).toHaveBeenLastCalledWith("blob:8");
+    expect(revoke).not.toHaveBeenCalledWith(audio.src);
+  });
+
   it("does not allocate an object URL after unmount", async () => {
     let finish!: (bytes: Uint8Array<ArrayBuffer>) => void;
     read.mockImplementationOnce(
@@ -116,5 +127,75 @@ describe("installed sound auditions", () => {
     await act(async () => root.unmount());
     await act(async () => finish(new Uint8Array([9])));
     expect(create).not.toHaveBeenCalled();
+  });
+});
+
+describe("pitch tests", () => {
+  const options = { api, pick, playbackRate: 1, volumePercent: 80, previewLevel: 1, boostDb: 0 };
+  const burst = () =>
+    playRapidBurstHitsound({ ...options, pitchMin: 100, pitchMax: 100, repeatDelaySeconds: 0 });
+  let sources: { stop: ReturnType<typeof vi.fn>; onended: (() => void) | null }[];
+
+  beforeEach(() => {
+    sources = [];
+    const node = () => ({ connect: vi.fn(), gain: { value: 0 } });
+    vi.stubGlobal(
+      "AudioContext",
+      class {
+        // A closed context is replaced, so each test gets its own.
+        state = "closed";
+        currentTime = 0;
+        createGain = node;
+        decodeAudioData = async () => ({ duration: 1 });
+        createBufferSource = () => {
+          const source = {
+            playbackRate: { value: 1 },
+            connect: vi.fn(),
+            start: vi.fn(),
+            stop: vi.fn(),
+            onended: null,
+          };
+          sources.push(source);
+          return source;
+        };
+      },
+    );
+    read.mockResolvedValue(new Uint8Array(64));
+    vi.stubGlobal("__TAURI_INTERNALS__", {});
+  });
+
+  it("stops every hit of a burst with Stop", async () => {
+    await render("A");
+    await act(async () => player.playTest("burst", burst));
+    expect(player.playing).toBe("burst");
+    expect(sources).toHaveLength(6);
+    await act(async () => player.stop());
+    expect(player.playing).toBeNull();
+    for (const source of sources) expect(source.stop).toHaveBeenCalledOnce();
+  });
+
+  it("clears the playing state once the sound ends", async () => {
+    await render("A");
+    await act(async () => player.playTest("chip", () => playPitchedHitsound(options)));
+    expect(player.playing).toBe("chip");
+    await act(async () => sources[0].onended?.());
+    expect(player.playing).toBeNull();
+  });
+
+  it("silences a running test when an ordinary preview starts", async () => {
+    await render("A");
+    await act(async () => player.playTest("burst", burst));
+    await play();
+    for (const source of sources) expect(source.stop).toHaveBeenCalledOnce();
+    expect(audio.play).toHaveBeenCalledOnce();
+  });
+
+  it("reports a sound it cannot read instead of playing another one", async () => {
+    read.mockRejectedValue(new Error("That sound file is missing."));
+    await render("A");
+    await act(async () => player.playTest("chip", () => playPitchedHitsound(options)));
+    expect(player.error).toBe("That sound file is missing.");
+    expect(player.playing).toBeNull();
+    expect(sources).toHaveLength(0);
   });
 });

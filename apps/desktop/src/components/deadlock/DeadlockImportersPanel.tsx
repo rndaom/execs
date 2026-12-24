@@ -43,6 +43,7 @@ export function DeadlockImportersPanel({
   hasActiveProfile,
   running,
   busy,
+  onBeforeReplace,
   onImported,
 }: {
   api: Api;
@@ -50,6 +51,8 @@ export function DeadlockImportersPanel({
   hasActiveProfile: boolean;
   running: boolean;
   busy: boolean;
+  /** Asks about unsaved edits before an import replaces the profile on screen. */
+  onBeforeReplace?: (next: () => void) => void;
   onImported: (result: DeadlockSetupImportResult) => void;
 }) {
   const [managers, setManagers] = useState<DetectedDeadlockManager[]>([]);
@@ -108,6 +111,7 @@ export function DeadlockImportersPanel({
   async function closeReview() {
     if (applying) return;
     const stagingId = review?.stagingId;
+    setError(null);
     setReview(null);
     setDraft(null);
     setProgress(null);
@@ -158,8 +162,14 @@ export function DeadlockImportersPanel({
     }
   }
 
-  async function handleApplyImport() {
+  function handleApplyImport() {
     if (!review || !draft || running || busy || applying) return;
+    const replacesActive = draft.targetMode === "active" || draft.activateNew;
+    if (replacesActive && onBeforeReplace) onBeforeReplace(() => void applyImport(review, draft));
+    else void applyImport(review, draft);
+  }
+
+  async function applyImport(review: DeadlockSetupImportReview, draft: DeadlockImportReviewDraft) {
     setError(null);
     setApplying(true);
     setProgress(null);
@@ -199,7 +209,7 @@ export function DeadlockImportersPanel({
 
   return (
     <div data-testid="deadlock-importers-panel" className="max-w-[var(--content-max)]">
-      {error ? (
+      {error && !review ? (
         <OperationError message={error} onDismiss={() => setError(null)} className="mb-4" />
       ) : null}
 
@@ -321,7 +331,7 @@ export function DeadlockImportersPanel({
       </PaneSection>
 
       <Modal
-        open={review !== null && draft !== null}
+        open={active && review !== null && draft !== null}
         title={review ? `Import from ${importSourceKindLabel(review.sourceKind)}` : "Import setup"}
         description={review?.sourceLabel}
         testId="deadlock-setup-import-modal"
@@ -724,6 +734,8 @@ export function DeadlockImportersPanel({
               </div>
             ) : null}
 
+            <OperationError message={error} onDismiss={() => setError(null)} />
+
             {applying && progress ? (
               <p className="t-meta">
                 <Loading>
@@ -745,7 +757,7 @@ export function DeadlockImportersPanel({
                 type="button"
                 data-testid="deadlock-import-confirm"
                 disabled={!canSubmit}
-                onClick={() => void handleApplyImport()}
+                onClick={handleApplyImport}
                 className="btn btn-primary"
               >
                 <DownloadSimple size={15} aria-hidden="true" />

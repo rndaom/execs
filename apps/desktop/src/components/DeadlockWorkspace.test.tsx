@@ -39,6 +39,11 @@ async function flushUi() {
   });
 }
 
+const click = async (selector: string) => {
+  await act(async () => document.querySelector<HTMLElement>(selector)?.click());
+  await flushUi();
+};
+
 describe("DeadlockWorkspace", () => {
   it("shows PGI mismatch actions in Mod setup and switches profiles via header menu", async () => {
     const api = createPreviewApi("deadlock-gameinfo-mismatch");
@@ -135,7 +140,9 @@ describe("DeadlockWorkspace", () => {
     expect(
       box.querySelector('[data-testid="deadlock-mod-mismatch-dl-mod-3"]')?.textContent,
     ).toContain("6400");
-    expect(box.querySelector('[data-testid="deadlock-mod-conflicts"]')).not.toBeNull();
+    expect(box.querySelector('[data-testid="deadlock-mod-conflicts"] .badge')?.textContent).toBe(
+      "1 overlap",
+    );
 
     // Move mod 2 up into slot 1
     await act(async () => {
@@ -1230,5 +1237,214 @@ describe("DeadlockWorkspace", () => {
     expect(
       box.querySelector<HTMLButtonElement>('[data-testid="deadlock-file-save"]')?.disabled,
     ).toBe(true);
+  });
+
+  it("asks about unsaved edits before an import replaces the active profile", async () => {
+    const api = createPreviewApi("deadlock-import");
+    const applyImport = vi.spyOn(api, "applyDeadlockSetupImport");
+    const store = createSettingsDraftStore();
+    let proceed: (() => void | Promise<void>) | null = null;
+    const requestExit = vi.fn((next: () => void | Promise<void>) => {
+      proceed = next;
+    });
+    await act(async () =>
+      root.render(
+        <DeadlockWorkspace
+          api={api}
+          install={SAMPLE_INSTALL}
+          running={false}
+          busy={false}
+          error={null}
+          onDismissError={() => {}}
+          gameSwitcher={<div />}
+          appSettingsOpen={false}
+          initialTab="mods"
+          initialModsTask="import"
+          settingsDraftStore={store}
+          requestExit={requestExit}
+          onLaunch={() => {}}
+          onChangeInstall={() => {}}
+          onOpenAppSettings={() => {}}
+          onCloseAppSettings={() => {}}
+        />,
+      ),
+    );
+    await flushUi();
+
+    await click("#deadlock-perf-view-mods");
+    await click('[data-testid="deadlock-perf-mod-sound-cap"]');
+    expect(store.getSnapshot().map((entry) => entry.label)).toEqual(["Performance"]);
+
+    await click('[data-testid="deadlock-inspect-manager-deadlockModManager"]');
+    await click('[data-testid="deadlock-import-confirm"]');
+    expect(requestExit).toHaveBeenCalledOnce();
+    expect(applyImport).not.toHaveBeenCalled();
+    expect(store.getSnapshot()).toHaveLength(1);
+
+    await click('[data-testid="deadlock-tab-gameplay"]');
+    expect(document.querySelector('[data-testid="deadlock-setup-import-modal"]')).toBeNull();
+    await click('[data-testid="deadlock-tab-mods"]');
+    expect(document.querySelector('[data-testid="deadlock-setup-import-modal"]')).not.toBeNull();
+
+    await act(async () => {
+      store.discard();
+      await proceed?.();
+    });
+    await flushUi();
+    expect(applyImport).toHaveBeenCalledOnce();
+    expect(document.querySelector('[data-testid="deadlock-setup-import-modal"]')).toBeNull();
+  });
+
+  it("offers Retry when the first profile load fails", async () => {
+    const api = createPreviewApi("deadlock-ready");
+    vi.spyOn(api, "getDeadlockLibrary").mockRejectedValueOnce(new Error("Library is damaged."));
+    await act(async () =>
+      root.render(
+        <DeadlockWorkspace
+          api={api}
+          install={SAMPLE_INSTALL}
+          running={false}
+          busy={false}
+          error={null}
+          onDismissError={() => {}}
+          gameSwitcher={<div />}
+          appSettingsOpen={false}
+          onLaunch={() => {}}
+          onChangeInstall={() => {}}
+          onOpenAppSettings={() => {}}
+          onCloseAppSettings={() => {}}
+        />,
+      ),
+    );
+    await flushUi();
+    expect(box.textContent).toContain("Library is damaged.");
+    expect(box.textContent).not.toContain("Loading profiles");
+
+    await act(async () =>
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-load-retry"]')?.click(),
+    );
+    await flushUi();
+    expect(box.textContent).not.toContain("Library is damaged.");
+    expect(box.querySelector('[data-testid="deadlock-tab-gameplay"]')).not.toBeNull();
+  });
+
+  function workspace(api: ReturnType<typeof createPreviewApi>, running: boolean) {
+    return (
+      <DeadlockWorkspace
+        api={api}
+        install={SAMPLE_INSTALL}
+        running={running}
+        busy={false}
+        error={null}
+        onDismissError={() => {}}
+        gameSwitcher={<div />}
+        appSettingsOpen={false}
+        initialTab="gameplay"
+        onLaunch={() => {}}
+        onChangeInstall={() => {}}
+        onOpenAppSettings={() => {}}
+        onCloseAppSettings={() => {}}
+      />
+    );
+  }
+
+  it("reads the setup again once Deadlock closes", async () => {
+    const api = createPreviewApi("deadlock-ready");
+    const read = vi.spyOn(api, "getDeadlockProfileDetail");
+    await act(async () => root.render(workspace(api, true)));
+    await flushUi();
+    expect(read).toHaveBeenCalledOnce();
+
+    await act(async () => root.render(workspace(api, false)));
+    await flushUi();
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not let an older read replace a rename", async () => {
+    const api = createPreviewApi("deadlock-ready");
+    await act(async () => root.render(workspace(api, true)));
+    await flushUi();
+
+    const stale = await api.getDeadlockLibrary();
+    let finishRead: (library: typeof stale) => void = () => {};
+    vi.spyOn(api, "getDeadlockLibrary").mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishRead = resolve;
+      }),
+    );
+    await act(async () => root.render(workspace(api, false)));
+
+    const activeId = stale.activeProfileId ?? "";
+    const name = () =>
+      box.querySelector('[data-testid="deadlock-profile-library"] summary strong')?.textContent;
+    await act(async () =>
+      box
+        .querySelector('[aria-haspopup="menu"][aria-label^="More actions"]')
+        ?.closest("li")
+        ?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })),
+    );
+    await act(async () =>
+      [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+        .find((item) => item.textContent === "Rename…")
+        ?.click(),
+    );
+    const input = box.querySelector<HTMLInputElement>('input[aria-label="New profile name"]');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
+        input,
+        "Ranked",
+      );
+      input?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => input?.form?.requestSubmit());
+    await flushUi();
+    expect(activeId).not.toBe("");
+    expect(name()).toBe("Ranked");
+
+    await act(async () => finishRead(stale));
+    await flushUi();
+    expect(name()).toBe("Ranked");
+  });
+
+  it("clears the new profile form once the unsaved-changes prompt is answered", async () => {
+    const api = createPreviewApi("deadlock-ready");
+    const store = createSettingsDraftStore();
+    let proceed: (() => void | Promise<void>) | undefined;
+    await act(async () =>
+      root.render(
+        <DeadlockWorkspace
+          {...workspace(api, false).props}
+          initialTab="performance"
+          settingsDraftStore={store}
+          requestExit={(next) => {
+            proceed = next;
+          }}
+        />,
+      ),
+    );
+    await flushUi();
+    await click("#deadlock-perf-view-mods");
+    await click('[data-testid="deadlock-perf-mod-sound-cap"]');
+    expect(store.getSnapshot()).toHaveLength(1);
+
+    await click('[data-testid="deadlock-menu-new-open"]');
+    const input = box.querySelector<HTMLInputElement>('[data-testid="deadlock-menu-new-name"]');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
+        input,
+        "Fresh",
+      );
+      input?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click('[data-testid="deadlock-menu-create"]');
+    expect(box.querySelector('[data-testid="deadlock-menu-new-name"]')).not.toBeNull();
+
+    await act(async () => {
+      store.discard();
+      await proceed?.();
+    });
+    await flushUi();
+    expect((await api.getDeadlockLibrary()).profiles.map((p) => p.name)).toContain("Fresh");
+    expect(box.querySelector('[data-testid="deadlock-menu-new-name"]')).toBeNull();
   });
 });

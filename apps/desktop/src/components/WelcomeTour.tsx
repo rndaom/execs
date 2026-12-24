@@ -1,5 +1,5 @@
 import { ArrowLeft, ArrowRight, Check } from "@phosphor-icons/react";
-import { type KeyboardEvent, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { SETTINGS_TAB_LABELS, type SettingsTab } from "../lib/settings-ui";
 import {
   type WelcomeOrigin,
@@ -37,6 +37,12 @@ export function WelcomeTour({
   const primary = useRef<HTMLButtonElement>(null);
   const step = steps[index];
   const last = index === steps.length - 1;
+
+  useEffect(() => {
+    if (open) return;
+    setIndex(0);
+    setDirection("next");
+  }, [open]);
 
   function go(delta: 1 | -1) {
     const next = welcomeStepAfter(index, delta, steps.length);

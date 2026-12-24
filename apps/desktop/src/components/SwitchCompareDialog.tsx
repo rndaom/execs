@@ -37,6 +37,7 @@ export function SwitchCompareDialog({
     setComparison(null);
     setError(null);
     setStale(false);
+    setChecking(false);
     if (!targetId) return;
     onCompare(targetId)
       .then((result) => {

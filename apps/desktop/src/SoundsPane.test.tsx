@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, type ComponentProps } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { ToastProvider } from "./components/ui/Toast";
@@ -722,4 +722,183 @@ it("saves game and music volume with the profile and keeps an exact saved level"
     box.remove();
     vi.unstubAllGlobals();
   }
+});
+
+async function renderSounds(api: Partial<Api>, props: Partial<ComponentProps<typeof SoundsPane>>) {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal(
+    "Audio",
+    class {
+      pause = vi.fn();
+      play = vi.fn(async () => {});
+      addEventListener = vi.fn();
+      removeEventListener = vi.fn();
+    },
+  );
+  const box = document.createElement("div");
+  document.body.append(box);
+  const root = createRoot(box);
+  const full = {
+    comfigHitsoundIndex: async () => [
+      { name: "Bell", hash: "b".repeat(128), kind: "hit", order: 0 },
+      { name: "Chime", hash: "c".repeat(128), kind: "hit", order: 1 },
+    ],
+    listStockHitsounds: async () => ["hitsound"],
+    getHitsoundSources: async () => ({ hits: {}, incomplete: [] }),
+    ...api,
+  } as unknown as Api;
+  const render = (next: Partial<ComponentProps<typeof SoundsPane>>) =>
+    act(async () =>
+      root.render(
+        <AppStatusProvider value={{ error: null, setError: vi.fn(), busy: false, running: false }}>
+          <SoundsPane
+            api={full}
+            profileId="A"
+            record={null}
+            layer="vanilla"
+            effective={{}}
+            managedText=""
+            onSave={async () => true}
+            onRemove={() => {}}
+            {...next}
+          />
+        </AppStatusProvider>,
+      ),
+    );
+  await render(props);
+  return {
+    box,
+    render,
+    find: <T extends Element = HTMLElement>(id: string) =>
+      box.querySelector<T>(`[data-testid="${id}"]`),
+    close: async () => {
+      await act(async () => root.unmount());
+      box.remove();
+      vi.unstubAllGlobals();
+    },
+  };
+}
+
+it("installs a sound picked over a dormant boosted one without its boost", async () => {
+  const onSave = vi.fn(async (_text: string, _pack: unknown) => true);
+  const pane = await renderSounds(
+    {},
+    {
+      record: {
+        hit: { name: "Loud", source: "comfig", hash: "a".repeat(128), boost: 12, trimStartMs: 40 },
+      },
+      effective: { tf_dingalingaling_effect: "2" },
+      onSave,
+    },
+  );
+  try {
+    const use = `sounds-assign-hit-comfig:${"b".repeat(128)}`;
+    await act(async () => pane.find<HTMLButtonElement>(use)?.click());
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 800)));
+    expect(onSave).toHaveBeenCalledOnce();
+    expect(onSave.mock.calls[0]?.[1]).toMatchObject({
+      hit: { change: "install", pick: { kind: "comfig", name: "Bell" }, boost: 0 },
+    });
+  } finally {
+    await pane.close();
+  }
+});
+
+it("treats a picked sound as saved once the profile holds it", async () => {
+  const hash = "b".repeat(128);
+  const onSave = vi.fn(async (_text: string, _pack: unknown) => true);
+  const saved = {
+    record: { hit: { name: "Bell", source: "comfig" as const, hash, boost: 0 } },
+    effective: { tf_dingalingaling: "1" },
+    onSave,
+  };
+  const pane = await renderSounds({}, { onSave });
+  try {
+    await act(async () =>
+      pane.find<HTMLButtonElement>(`sounds-assign-hit-comfig:${hash}`)?.click(),
+    );
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 800)));
+    expect(onSave).toHaveBeenCalledOnce();
+    await pane.render(saved);
+
+    await act(async () => pane.find<HTMLInputElement>("sounds-kill-enabled")?.click());
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 800)));
+    expect(onSave).toHaveBeenCalledTimes(2);
+    expect(onSave.mock.calls[1]?.[1]).toBeNull();
+
+    const effective = { ...saved.effective, tf_dingalingaling_lasthit: "1" };
+    await pane.render({ ...saved, effective });
+    await pane.render({ ...saved, effective, record: null });
+    expect(pane.find("sounds-hit-name")?.textContent).not.toBe("Bell");
+  } finally {
+    await pane.close();
+  }
+});
+
+it("does not offer a trim on the previous sound's waveform", async () => {
+  const inspect = vi
+    .fn()
+    .mockResolvedValueOnce({
+      durationMs: 400,
+      peaks: [90, 90, 90],
+      suggestedTrimStartMs: 0,
+      suggestedTrimEndMs: 400,
+    })
+    .mockReturnValue(new Promise(() => {}));
+  const pane = await renderSounds({ inspectTf2HitsoundWaveform: inspect }, {});
+  const handle = () => pane.find<HTMLButtonElement>("sounds-hit-waveform-handle-end");
+  try {
+    const use = (hash: string) =>
+      act(async () =>
+        pane.find<HTMLButtonElement>(`sounds-assign-hit-comfig:${hash.repeat(128)}`)?.click(),
+      );
+    await use("b");
+    expect(handle()?.disabled).toBe(false);
+    await use("c");
+    expect(inspect).toHaveBeenCalledTimes(2);
+    expect(handle()?.disabled).toBe(true);
+  } finally {
+    await pane.close();
+  }
+});
+
+it("stops an added sound before a new file replaces it, and frees it on leaving", async () => {
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  const create = vi.spyOn(URL, "createObjectURL");
+  const revoke = vi.spyOn(URL, "revokeObjectURL");
+  create.mockReturnValueOnce("blob:one").mockReturnValueOnce("blob:two");
+  revoke.mockImplementation(() => {});
+  const info = {
+    formatTag: 1,
+    channels: 1,
+    sampleRate: 44100,
+    bitsPerSample: 16,
+    dataBytes: 2,
+    durationMs: 1,
+  };
+  const file = (name: string, token: string) => ({ token, name, converted: false, info });
+  const pickHitsoundFile = vi
+    .fn()
+    .mockResolvedValueOnce(file("one.wav", "1"))
+    .mockResolvedValueOnce(file("two.wav", "2"));
+  const pane = await renderSounds(
+    { pickHitsoundFile, hitsoundBytes: async () => new ArrayBuffer(2) },
+    {},
+  );
+  const button = (label: string) =>
+    pane.box.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+  try {
+    await act(async () => pane.find<HTMLButtonElement>("sounds-choose-file")?.click());
+    await act(async () => button("Preview one.wav (Your file)")?.click());
+    expect(button("Stop one.wav (Your file)")).not.toBeNull();
+    await act(async () => pane.find<HTMLButtonElement>("sounds-choose-file")?.click());
+    expect(revoke).toHaveBeenCalledWith("blob:one");
+    expect(pane.box.querySelector('button[aria-label^="Stop "]')).toBeNull();
+    await act(async () => button("Preview two.wav (Your file)")?.click());
+  } finally {
+    await pane.close();
+  }
+  expect(revoke).toHaveBeenCalledWith("blob:two");
+  create.mockRestore();
+  revoke.mockRestore();
 });

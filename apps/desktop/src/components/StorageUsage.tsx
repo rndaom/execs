@@ -19,6 +19,8 @@ export function StorageUsage({
   api,
   ready = true,
   backupsEnabled = false,
+  tidyBlockedReason = null,
+  onTidyUp = (run) => void run(),
 }: {
   api: Pick<Api, "getStorageUsage" | "clearDownloadCaches"> &
     Partial<HudBackupApi> &
@@ -26,6 +28,9 @@ export function StorageUsage({
   /** Clearing waits for the native close listener, like other app-data writes. */
   ready?: boolean;
   backupsEnabled?: boolean;
+  tidyBlockedReason?: string | null;
+  /** Runs the tidy-up once unsaved edits are resolved. */
+  onTidyUp?: (run: () => Promise<void>) => void;
 }) {
   const [report, setReport] = useState<StorageReport | null>(null);
   const [loading, setLoading] = useState(true);
@@ -157,9 +162,12 @@ export function StorageUsage({
             type="button"
             className="btn btn-ghost"
             data-testid="storage-tidy-up"
-            title="Remove or move leftovers from earlier versions of execs, as after an update."
-            disabled={!ready || tidying || clearing || loading}
-            onClick={() => void tidyUp()}
+            title={
+              tidyBlockedReason ??
+              "Remove or move leftovers from earlier versions of execs, as after an update."
+            }
+            disabled={!ready || tidying || clearing || loading || tidyBlockedReason !== null}
+            onClick={() => onTidyUp(tidyUp)}
           >
             {tidying ? <Loading>Tidying up…</Loading> : "Tidy up again"}
           </button>

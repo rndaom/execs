@@ -1155,7 +1155,10 @@ fn check_cfg_command(
     if name == "unbind" && value.as_deref() == Some("escape") {
         return Err(hostile_cfg(path, "unbind escape"));
     }
-    if name == "con_enable" && value.as_deref() == Some("0") && !engine_top {
+    if name == "bindtoggle" && value.as_deref() == Some("escape") && command.len() > 2 {
+        return Err(hostile_cfg(path, "bindtoggle escape"));
+    }
+    if name == "con_enable" && value.as_deref().is_some_and(reads_as_zero) && !engine_top {
         return Err(hostile_cfg(path, "con_enable 0"));
     }
     if name == "alias" {
@@ -1213,6 +1216,31 @@ fn check_cfg_command(
         }
     }
     Ok(())
+}
+
+/// Source reads a convar's integer value as `(int)atof(text)`. Mirrored in cfglint.
+fn reads_as_zero(value: &str) -> bool {
+    let value = value.trim_start_matches([' ', '\t', '\x0b', '\x0c', '\r']);
+    let bytes = value.as_bytes();
+    let digits = |mut at: usize| {
+        while bytes.get(at).is_some_and(u8::is_ascii_digit) {
+            at += 1;
+        }
+        at
+    };
+    let sign = |at: usize| at + usize::from(matches!(bytes.get(at), Some(b'+' | b'-')));
+    let mut end = digits(sign(0));
+    if bytes.get(end) == Some(&b'.') {
+        end = digits(end + 1);
+    }
+    if matches!(bytes.get(end), Some(b'e' | b'E')) {
+        let exponent = sign(end + 1);
+        if digits(exponent) > exponent {
+            end = digits(exponent);
+        }
+    }
+    // Text without a leading number reads as 0.
+    value[..end].parse::<f64>().unwrap_or(0.0).abs() < 1.0
 }
 
 fn scan_cfg_payload(
@@ -2018,6 +2046,17 @@ mod tests {
             "bind mouse2 \"unbindall\"",
             "unbind escape",
             "con_enable 0",
+            "con_enable 0.0",
+            "con_enable 00",
+            "con_enable -0",
+            "con_enable +0",
+            "con_enable .5",
+            "con_enable 0e5",
+            "con_enable false",
+            "con_enable \"\"",
+            "con_enable \" 0\"",
+            "bindtoggle ESCAPE cl_showfps",
+            "bind f \"bindtoggle escape cl_showfps\"",
         ] {
             let err = validate_imported_cfg("tf/cfg/overrides/autoexec.cfg", hostile.as_bytes())
                 .unwrap_err();
@@ -2026,6 +2065,21 @@ mod tests {
                 "{hostile}: {}",
                 err.message()
             );
+        }
+
+        for harmless in [
+            "con_enable 1",
+            "con_enable 01",
+            "con_enable 1.0",
+            "con_enable -1",
+            "con_enable 1e",
+            "con_enable 10e-1",
+            "con_enable \" 1\"",
+            "con_enable 2 0",
+            "bindtoggle f cl_showfps",
+        ] {
+            validate_imported_cfg("tf/cfg/overrides/autoexec.cfg", harmless.as_bytes())
+                .unwrap_or_else(|err| panic!("{harmless}: {}", err.message()));
         }
 
         validate_imported_cfg(
