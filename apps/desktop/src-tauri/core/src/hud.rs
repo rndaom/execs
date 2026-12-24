@@ -370,6 +370,12 @@ pub(crate) fn inactive_hud_packs(manifest: &ProfileManifest) -> Vec<String> {
         .collect()
 }
 
+/// `inactive_hud_packs` keeps the folder's own spelling; `pack_key` lowercases
+/// it on Windows.
+pub(crate) fn is_inactive_hud(inactive: &[String], pack: &str) -> bool {
+    inactive.iter().any(|name| name.eq_ignore_ascii_case(pack))
+}
+
 /// A HUD folder found in `tf/custom/`. `name` is the folder as it is spelled
 /// on disk — the lowercased `key` alone is not enough to open it on a
 /// case-sensitive filesystem, which is how a stray `RaysHUD` stayed mounted
@@ -3034,6 +3040,60 @@ mod tests {
         .unwrap_err();
         assert!(err.message().contains("already uses the folder"), "{err:?}");
         assert_eq!(load_manifest(&profiles, &id).unwrap(), before);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_inactive_hud_with_capitals_in_its_name_is_not_missing() {
+        let dir = test_temp_dir();
+        let profiles = dir.join("execs").join("profiles");
+        let root = tf2_root(&dir);
+        create_profile_record_to(&profiles, &root, "Main", unlocked()).unwrap();
+        let id = load_library_from(&profiles, Some(&root)).unwrap().profiles[0]
+            .id
+            .clone();
+        set_active_profile_to(&profiles, &root, &id, unlocked()).unwrap();
+        crate::profile::mutate_profile_files_to(
+            &profiles,
+            &root,
+            &id,
+            &[
+                (
+                    "tf/custom/RaysHUD/info.vdf".into(),
+                    crate::profile::FileSource::Bytes(info_vdf()),
+                ),
+                (
+                    "tf/custom/BudHUD/info.vdf".into(),
+                    crate::profile::FileSource::Bytes(info_vdf()),
+                ),
+            ],
+            &[],
+            crate::profile::ProfileLiveProjection::LibraryOnly,
+            unlocked(),
+            |manifest| {
+                manifest.hud_selected_root = Some("RaysHUD".into());
+                Ok(())
+            },
+        )
+        .unwrap();
+        let info = root.join("tf/custom/RaysHUD/info.vdf");
+        fs::create_dir_all(info.parent().unwrap()).unwrap();
+        fs::write(info, info_vdf()).unwrap();
+
+        let inactive = inactive_hud_packs(&load_manifest(&profiles, &id).unwrap());
+        assert_eq!(inactive, ["BudHUD"]);
+        assert!(is_inactive_hud(&inactive, "budhud"));
+        assert!(!is_inactive_hud(&inactive, "rayshud"));
+        let delta = crate::absorb::scan_absorb_delta_to(
+            &profiles,
+            &root,
+            crate::absorb::AbsorbOptions {
+                cloud_config: None,
+                steam_roots: Some(&[]),
+            },
+        )
+        .unwrap();
+        assert!(delta.packs_removed.is_empty(), "{:?}", delta.packs_removed);
         let _ = fs::remove_dir_all(&dir);
     }
 

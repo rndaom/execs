@@ -2719,7 +2719,9 @@ fn prepare_live_changes(
         .collect();
     let inactive_huds = crate::hud::inactive_hud_packs(new_manifest);
     for file in &new_manifest.files {
-        if crate::absorb::pack_key(&file.path).is_some_and(|pack| inactive_huds.contains(&pack)) {
+        if crate::absorb::pack_key(&file.path)
+            .is_some_and(|pack| crate::hud::is_inactive_hud(&inactive_huds, &pack))
+        {
             continue;
         }
         if live_renames
