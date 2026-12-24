@@ -1917,6 +1917,47 @@ mod tests {
         );
     }
 
+    /// `None` when nothing connects in time, so a proxy thread always ends.
+    fn accept_within(listener: &TcpListener, limit: Duration) -> Option<std::net::TcpStream> {
+        listener.set_nonblocking(true).unwrap();
+        let deadline = Instant::now() + limit;
+        loop {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    stream.set_nonblocking(false).unwrap();
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(3)))
+                        .unwrap();
+                    return Some(stream);
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                    if Instant::now() >= deadline {
+                        return None;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(err) => panic!("{err}"),
+            }
+        }
+    }
+
+    fn read_connect(stream: &mut std::net::TcpStream) -> String {
+        let mut request = Vec::new();
+        while !request.ends_with(b"\r\n\r\n") {
+            let mut chunk = [0u8; 256];
+            let count = stream.read(&mut chunk).unwrap();
+            assert!(count > 0 && request.len() < 4096);
+            request.extend_from_slice(&chunk[..count]);
+        }
+        String::from_utf8(request).unwrap()
+    }
+
+    #[test]
+    fn a_proxy_nothing_connects_to_stops_waiting() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        assert!(accept_within(&listener, Duration::from_millis(50)).is_none());
+    }
+
     #[test]
     fn curl_connect_proxy_receives_only_a_vetted_numeric_target() {
         for (address, authority) in [
@@ -1926,21 +1967,12 @@ mod tests {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let port = listener.local_addr().unwrap().port();
             let proxy = std::thread::spawn(move || {
-                let (mut stream, _) = listener.accept().unwrap();
-                stream
-                    .set_read_timeout(Some(Duration::from_secs(3)))
-                    .unwrap();
-                let mut request = Vec::new();
-                while !request.ends_with(b"\r\n\r\n") {
-                    let mut chunk = [0u8; 256];
-                    let count = stream.read(&mut chunk).unwrap();
-                    assert!(count > 0 && request.len() < 4096);
-                    request.extend_from_slice(&chunk[..count]);
-                }
+                let mut stream = accept_within(&listener, Duration::from_secs(10))?;
+                let request = read_connect(&mut stream);
                 stream
                     .write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
                     .unwrap();
-                String::from_utf8(request).unwrap()
+                Some(request)
             });
             let client = Client {
                 connect_timeout: Duration::from_secs(2),
@@ -1954,14 +1986,17 @@ mod tests {
                     ca_path: None,
                 }),
             };
-            let _ = send_get(
+            let result = send_get(
                 &client,
                 "https://api.github.com/repos/o/r",
                 RemoteSource::GitHubApi,
                 None,
                 1024,
             );
-            let request = proxy.join().unwrap();
+            let request = proxy
+                .join()
+                .unwrap()
+                .unwrap_or_else(|| panic!("nothing reached the proxy: {result:?}"));
             assert!(
                 request.starts_with(&format!("CONNECT {authority} HTTP/1.1\r\n")),
                 "{request}"
@@ -2553,21 +2588,12 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let proxy = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            stream
-                .set_read_timeout(Some(Duration::from_secs(3)))
-                .unwrap();
-            let mut request = Vec::new();
-            while !request.ends_with(b"\r\n\r\n") {
-                let mut chunk = [0u8; 256];
-                let count = stream.read(&mut chunk).unwrap();
-                assert!(count > 0 && request.len() < 4096);
-                request.extend_from_slice(&chunk[..count]);
-            }
+            let mut stream = accept_within(&listener, Duration::from_secs(10))?;
+            let request = read_connect(&mut stream);
             stream
                 .write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
                 .unwrap();
-            String::from_utf8(request).unwrap()
+            Some(request)
         });
 
         let client = Client {
@@ -2590,7 +2616,10 @@ mod tests {
             1024,
         )
         .unwrap_err();
-        let request = proxy.join().unwrap();
+        let request = proxy
+            .join()
+            .unwrap()
+            .unwrap_or_else(|| panic!("nothing reached the proxy: {err}"));
         drop(filler_fds);
 
         assert!(
