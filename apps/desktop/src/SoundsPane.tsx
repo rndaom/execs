@@ -355,6 +355,7 @@ export function SoundsPane({
     patchSlot(kind, {
       choice: entry.choiceFor(kind),
       enabled: true,
+      boost: 0,
       trimStartMs: 0,
       trimEndMs: undefined,
     });

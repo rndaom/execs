@@ -105,12 +105,13 @@ export function seedSoundsDraft(
     );
     const choice: SoundChoice =
       entry && effect === 0 ? { kind: "installed", entry } : { kind: "stock", effect };
+    const playing = choice.kind === "installed" ? entry : null;
     return {
       enabled: (kind === "hit" ? cvars.tf_dingalingaling : cvars.tf_dingalingaling_lasthit) === 1,
       choice,
-      boost: boostOf(entry),
-      trimStartMs: trimStartOf(entry),
-      trimEndMs: trimEndOf(entry),
+      boost: boostOf(playing),
+      trimStartMs: trimStartOf(playing),
+      trimEndMs: trimEndOf(playing),
       volume: Math.round(
         (kind === "hit" ? cvars.tf_dingaling_volume : cvars.tf_dingaling_lasthit_volume) * 100,
       ),

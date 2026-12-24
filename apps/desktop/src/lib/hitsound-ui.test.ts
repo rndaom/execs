@@ -117,6 +117,22 @@ describe("dormant custom files", () => {
     expect(slotChange("hit", restored.hit, installed)).toEqual({ change: "keep" });
   });
 
+  it("does not hand its boost and trim to the built-in sound playing over it", () => {
+    const cvars = { ...defaultGameplay(), tf_dingalingaling_effect: 2 };
+    const record = { hit: { ...installed, boost: 12, trimStartMs: 40, trimEndMs: 200 } };
+    expect(seedSoundsDraft(record, cvars).hit).toMatchObject({
+      choice: { kind: "stock", effect: 2 },
+      boost: 0,
+      trimStartMs: 0,
+      trimEndMs: undefined,
+    });
+    expect(seedSoundsDraft(record, defaultGameplay()).hit).toMatchObject({
+      boost: 12,
+      trimStartMs: 40,
+      trimEndMs: 200,
+    });
+  });
+
   it("clears a saved WAV when default ding is chosen, and replaces it for a new file", () => {
     expect(slotChange("hit", slot({ choice: { kind: "stock", effect: 0 } }), installed)).toEqual({
       change: "clear",

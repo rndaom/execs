@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, type ComponentProps } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { ToastProvider } from "./components/ui/Toast";
@@ -721,5 +721,85 @@ it("saves game and music volume with the profile and keeps an exact saved level"
     await act(async () => root.unmount());
     box.remove();
     vi.unstubAllGlobals();
+  }
+});
+
+async function renderSounds(api: Partial<Api>, props: Partial<ComponentProps<typeof SoundsPane>>) {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal(
+    "Audio",
+    class {
+      pause = vi.fn();
+      play = vi.fn(async () => {});
+      addEventListener = vi.fn();
+      removeEventListener = vi.fn();
+    },
+  );
+  const box = document.createElement("div");
+  document.body.append(box);
+  const root = createRoot(box);
+  const full = {
+    comfigHitsoundIndex: async () => [
+      { name: "Bell", hash: "b".repeat(128), kind: "hit", order: 0 },
+      { name: "Chime", hash: "c".repeat(128), kind: "hit", order: 1 },
+    ],
+    listStockHitsounds: async () => ["hitsound"],
+    getHitsoundSources: async () => ({ hits: {}, incomplete: [] }),
+    ...api,
+  } as unknown as Api;
+  const render = (next: Partial<ComponentProps<typeof SoundsPane>>) =>
+    act(async () =>
+      root.render(
+        <AppStatusProvider value={{ error: null, setError: vi.fn(), busy: false, running: false }}>
+          <SoundsPane
+            api={full}
+            profileId="A"
+            record={null}
+            layer="vanilla"
+            effective={{}}
+            managedText=""
+            onSave={async () => true}
+            onRemove={() => {}}
+            {...next}
+          />
+        </AppStatusProvider>,
+      ),
+    );
+  await render(props);
+  return {
+    box,
+    render,
+    find: <T extends Element = HTMLElement>(id: string) =>
+      box.querySelector<T>(`[data-testid="${id}"]`),
+    close: async () => {
+      await act(async () => root.unmount());
+      box.remove();
+      vi.unstubAllGlobals();
+    },
+  };
+}
+
+it("installs a sound picked over a dormant boosted one without its boost", async () => {
+  const onSave = vi.fn(async (_text: string, _pack: unknown) => true);
+  const pane = await renderSounds(
+    {},
+    {
+      record: {
+        hit: { name: "Loud", source: "comfig", hash: "a".repeat(128), boost: 12, trimStartMs: 40 },
+      },
+      effective: { tf_dingalingaling_effect: "2" },
+      onSave,
+    },
+  );
+  try {
+    const use = `sounds-assign-hit-comfig:${"b".repeat(128)}`;
+    await act(async () => pane.find<HTMLButtonElement>(use)?.click());
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 800)));
+    expect(onSave).toHaveBeenCalledOnce();
+    expect(onSave.mock.calls[0]?.[1]).toMatchObject({
+      hit: { change: "install", pick: { kind: "comfig", name: "Bell" }, boost: 0 },
+    });
+  } finally {
+    await pane.close();
   }
 });
