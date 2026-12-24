@@ -50,6 +50,8 @@ User-facing changes only. The release workflow publishes the matching
 - Inventory: Reconcile now always clears an unclear operation once your current backpack has
   loaded. Before, an operation that never went through, or an item drop or trade in the
   meantime, blocked backpack changes on that account for good.
+- Downloads: when one of a site's addresses does not answer, such as on a network with broken
+  IPv6, execs now tries the next one. Before, every online feature failed with a timeout.
 
 ## [0.3.0] - 2026-11-15
 

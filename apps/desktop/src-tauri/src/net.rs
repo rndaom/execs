@@ -41,6 +41,9 @@ const LARGE_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(1800);
 /// across 12 workers, so a slow one must give up quickly.
 const API_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const API_TIMEOUT: Duration = Duration::from_secs(20);
+/// Connect limit while another vetted address is left to try, so one that
+/// silently drops traffic (often broken IPv6) does not use up the request.
+const FALLBACK_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// DNS is checked before a socket is opened so a host supplied by an API or
 /// redirect cannot point the desktop client at loopback or the local network.
@@ -449,6 +452,37 @@ fn public_socket_addrs(addresses: Vec<SocketAddr>) -> Result<Vec<SocketAddr>, st
     Ok(addresses)
 }
 
+/// Alternate IPv4 and IPv6, starting with the resolver's first choice, so a
+/// broken family costs one attempt.
+fn alternate_families(addresses: Vec<SocketAddr>) -> Vec<SocketAddr> {
+    let first_is_v6 = addresses.first().is_some_and(SocketAddr::is_ipv6);
+    let (first, second): (Vec<_>, Vec<_>) = addresses
+        .into_iter()
+        .partition(|address| address.is_ipv6() == first_is_v6);
+    let mut second = second.into_iter();
+    let mut ordered = Vec::new();
+    for address in first {
+        ordered.push(address);
+        ordered.extend(second.next());
+    }
+    ordered.extend(second);
+    ordered
+}
+
+/// Start later requests to this host with the address that just answered.
+fn prefer_cached_address(url: &reqwest::Url, address: SocketAddr) {
+    let (Some(host), Some(port)) = (url.host_str(), url.port_or_known_default()) else {
+        return;
+    };
+    if let Ok(mut cache) = dns_cache().lock() {
+        if let Some((_, addresses)) = cache.get_mut(&(host.to_string(), port)) {
+            if let Some(index) = addresses.iter().position(|known| *known == address) {
+                addresses[..=index].rotate_right(1);
+            }
+        }
+    }
+}
+
 type DnsKey = (String, u16);
 type DnsLookupRegistry = HashMap<DnsKey, Weak<DnsLookup>>;
 type DnsAddressCache = HashMap<DnsKey, (Instant, Vec<SocketAddr>)>;
@@ -708,8 +742,8 @@ impl TransferFailure {
         }
     }
 
-    fn from_perform(err: curl::Error) -> Self {
-        let retryable = err.is_couldnt_connect();
+    fn from_perform(err: curl::Error, connecting: bool) -> Self {
+        let retryable = err.is_couldnt_connect() || (connecting && err.is_operation_timedout());
         Self {
             message: curl_error(err),
             retryable,
@@ -1019,7 +1053,9 @@ fn transfer_one_to(
     if let Err(err) = performed {
         if !state.redirect_abort {
             cleanup_transfer_file(&mut state);
-            return Err(TransferFailure::from_perform(err));
+            let connecting =
+                state.status.is_none() && easy.appconnect_time().is_ok_and(|time| time.is_zero());
+            return Err(TransferFailure::from_perform(err, connecting));
         }
     }
     let status_code = easy.response_code().map_err(|err| {
@@ -1150,9 +1186,19 @@ fn send_get_unmapped_to(
         let mut last_error = None;
         let mut last_retryable = false;
         let mut response = None;
-        for address in addresses {
+        let addresses = alternate_families(addresses);
+        for (index, address) in addresses.iter().copied().enumerate() {
+            let left = (addresses.len() - index) as u32;
+            let mut attempt = client.clone();
+            if left > 1 {
+                let share = deadline.saturating_duration_since(Instant::now()) / left;
+                attempt.connect_timeout = client
+                    .connect_timeout
+                    .min(FALLBACK_CONNECT_TIMEOUT)
+                    .min(share);
+            }
             match transfer_one_to(
-                client,
+                &attempt,
                 &current,
                 address,
                 deadline,
@@ -1161,6 +1207,9 @@ fn send_get_unmapped_to(
                 progress.as_deref_mut(),
             ) {
                 Ok(received) => {
+                    if index > 0 {
+                        prefer_cached_address(&current, address);
+                    }
                     response = Some(received);
                     break;
                 }
@@ -2007,6 +2056,99 @@ mod tests {
             );
             assert!(!request.contains("CONNECT api.github.com:443"), "{request}");
         }
+    }
+
+    #[test]
+    fn a_connect_timeout_moves_on_to_the_next_address() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let proxy = std::thread::spawn(move || {
+            let mut stalled = Vec::new();
+            let mut targets = Vec::new();
+            for answer in [false, true] {
+                let mut stream = accept_within(&listener, Duration::from_secs(10))?;
+                let request = read_connect(&mut stream);
+                targets.push(request.split(' ').nth(1).unwrap().to_string());
+                if answer {
+                    stream
+                        .write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
+                        .unwrap();
+                }
+                stalled.push(stream);
+            }
+            Some(targets)
+        });
+        let client = Client {
+            connect_timeout: Duration::from_millis(300),
+            total_timeout: Duration::from_secs(8),
+            idle: Arc::new(Mutex::new(Vec::new())),
+            fixture: Some(FixtureTransport {
+                addresses: vec![
+                    "[2606:4700:4700::1111]:443".parse().unwrap(),
+                    "1.1.1.1:443".parse().unwrap(),
+                ],
+                addresses_by_host: HashMap::new(),
+                proxy: Some(format!("http://127.0.0.1:{port}")),
+                no_proxy: Some(String::new()),
+                ca_path: None,
+            }),
+        };
+        let error = send_get(
+            &client,
+            "https://api.github.com/repos/o/r",
+            RemoteSource::GitHubApi,
+            None,
+            1024,
+        )
+        .unwrap_err();
+        assert_eq!(
+            proxy.join().unwrap().expect(&error),
+            ["[2606:4700:4700::1111]:443", "1.1.1.1:443"]
+        );
+        assert_eq!(error, "The configured proxy refused the connection (502).");
+    }
+
+    #[test]
+    fn address_attempts_alternate_families_and_remember_what_answered() {
+        let parse = |list: &[&str]| -> Vec<SocketAddr> {
+            list.iter()
+                .map(|address| address.parse().unwrap())
+                .collect()
+        };
+        let resolved = parse(&[
+            "[2606::1]:443",
+            "[2606::2]:443",
+            "1.1.1.1:443",
+            "1.0.0.1:443",
+        ]);
+        let ordered = alternate_families(resolved.clone());
+        assert_eq!(
+            ordered,
+            parse(&[
+                "[2606::1]:443",
+                "1.1.1.1:443",
+                "[2606::2]:443",
+                "1.0.0.1:443"
+            ])
+        );
+
+        let url = reqwest::Url::parse("https://address-order.test/x").unwrap();
+        let key = ("address-order.test".to_string(), 443);
+        dns_cache()
+            .lock()
+            .unwrap()
+            .insert(key.clone(), (Instant::now(), resolved));
+        prefer_cached_address(&url, "1.1.1.1:443".parse().unwrap());
+        let cached = dns_cache().lock().unwrap().remove(&key).unwrap().1;
+        assert_eq!(
+            cached,
+            parse(&[
+                "1.1.1.1:443",
+                "[2606::1]:443",
+                "[2606::2]:443",
+                "1.0.0.1:443"
+            ])
+        );
     }
 
     /// Run with tools/d8-product-proxy-probe.py.
