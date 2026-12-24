@@ -54,7 +54,7 @@ export function ReadyHeader({
   return (
     <header
       data-reveal="header"
-      className="relative z-40 flex h-14 shrink-0 items-center gap-4 border-b border-edge bg-panel px-4 max-sm:h-auto max-sm:min-h-14 max-sm:flex-wrap max-sm:gap-y-2 max-sm:py-2 sm:px-6"
+      className="group/header relative z-40 flex h-14 shrink-0 items-center gap-4 border-b border-edge bg-panel px-4 max-sm:h-auto max-sm:min-h-14 max-sm:flex-wrap max-sm:gap-y-2 max-sm:py-2 sm:px-6"
     >
       <div data-wordmark="" className="mr-1 flex shrink-0 items-center gap-2">
         {/* A fresh node per completed save replays the pop exactly once. */}
@@ -75,7 +75,7 @@ export function ReadyHeader({
 
       <div className="mx-1 hidden h-7 w-px bg-edge md:block" />
 
-      <div className="hidden min-w-0 items-center gap-1.5 md:flex">
+      <div className="hidden min-w-0 items-center gap-1.5 group-has-[.save-status]/header:shrink-[8] md:flex">
         <span className="t-meta truncate" title={path}>
           {formatInstallLabel(path)}
         </span>
@@ -98,7 +98,8 @@ export function ReadyHeader({
         </button>
       </div>
 
-      {/* Quiet save progress sits just before the launch controls. */}
+      {/* Quiet save progress sits just before the launch controls. The install label
+          shortens first, and the launch note steps aside while a message shows. */}
       <SaveStatusSlot className="mr-1 ml-auto" />
 
       {running ? (
@@ -111,7 +112,7 @@ export function ReadyHeader({
           {launchWarning && !launching && !disabled ? (
             <p
               data-testid="launch-sync-warning"
-              className="t-meta flex min-w-0 items-center gap-1.5 text-warn"
+              className="t-meta flex min-w-0 items-center gap-1.5 text-warn group-has-[.save-status]/header:hidden"
               title={launchWarningTitle}
             >
               <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-warn" />
