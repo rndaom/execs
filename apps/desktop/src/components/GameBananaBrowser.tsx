@@ -8,6 +8,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useGameBananaAudioPreview } from "../hooks/useGameBananaAudioPreview";
 import { useGameBananaBrowser } from "../hooks/useGameBananaBrowser";
+import { useOpenLink } from "../hooks/useOpenLink";
 import type { Api } from "../lib/api";
 import type {
   GameBananaDownloadVariant,
@@ -17,7 +18,6 @@ import type {
   GameBananaSection,
   ModRecord,
 } from "../lib/bridge";
-import { openExternal } from "../lib/bridge";
 import type { GameId } from "../lib/game";
 import {
   GAMEBANANA_SECTIONS,
@@ -125,6 +125,7 @@ export function GameBananaBrowser({
   onOpenHud?: () => void;
   onManageInstalled?: () => void;
 }) {
+  const openLink = useOpenLink();
   const browser = useGameBananaBrowser({
     api,
     active,
@@ -653,7 +654,7 @@ export function GameBananaBrowser({
                 audioPreview={audioPreview.stateFor(key)}
                 onToggleAudio={audioUrl ? () => void audioPreview.toggle(key, audioUrl) : undefined}
                 onSeekAudio={(seconds) => audioPreview.seek(key, seconds)}
-                onView={() => void openExternal(mod.url)}
+                onView={() => void openLink(mod.url)}
                 onInstall={() => void prepareInstall(mod)}
                 onManage={onManageInstalled}
                 onOpenHud={() => onOpenHud?.()}
@@ -803,7 +804,7 @@ export function GameBananaBrowser({
             <button
               type="button"
               className="btn btn-ghost"
-              onClick={() => void openExternal(chooser.mod.url)}
+              onClick={() => void openLink(chooser.mod.url)}
             >
               Author’s page
             </button>
@@ -847,7 +848,7 @@ export function GameBananaBrowser({
           type="button"
           className="text-ink-muted underline decoration-edge-strong underline-offset-2 hover:text-ink"
           onClick={() =>
-            void openExternal(
+            void openLink(
               sourceUrl ??
                 (game === "deadlock"
                   ? browser.section === "sound"

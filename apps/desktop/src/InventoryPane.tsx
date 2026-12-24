@@ -29,6 +29,7 @@ import { ContextMenu, ContextMenuItem, ContextMenuSeparator } from "./components
 import { Modal } from "./components/ui/Modal";
 import { Loading, LoadingState, Spinner } from "./components/ui/Spinner";
 import { useInventorySnapshot } from "./hooks/useInventorySnapshot";
+import { useOpenLink } from "./hooks/useOpenLink";
 import { type SteamImageRequest, useSteamItemArt } from "./hooks/useSteamItemArt";
 import { clearInventoryCraftUncertainty, InventoryCrafting } from "./InventoryCrafting";
 import { clearInventoryDeletionUncertainty, InventoryDeletion } from "./InventoryDeletion";
@@ -142,6 +143,7 @@ export function InventoryPane({
   onDraftChange?: (dirty: boolean, reset: () => void) => void;
   onOperationBusyChange?: (busy: boolean) => void;
 }) {
+  const openLink = useOpenLink(api.openExternal);
   const [draft, setDraft] = useState<{
     baseline: InventorySnapshot;
     history: OrganizerHistory;
@@ -1474,7 +1476,7 @@ export function InventoryPane({
               <button
                 type="button"
                 className="mt-2 underline hover:text-ink"
-                onClick={() => void api.openExternal("https://www.jengerer.com/item_manager/")}
+                onClick={() => void openLink("https://www.jengerer.com/item_manager/")}
               >
                 Inspired by Jengerer’s Item Manager
               </button>

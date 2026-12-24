@@ -15,6 +15,7 @@ import { Switch, SwitchRow } from "./components/ui/Switch";
 import { useAppStatus, useCanWrite } from "./hooks/useAppStatus";
 import { useExplicitDraft } from "./hooks/useExplicitDraft";
 import { useModManagement } from "./hooks/useModManagement";
+import { useOpenLink } from "./hooks/useOpenLink";
 import { draftRecordKey, useSeededDraft } from "./hooks/useSeededDraft";
 import type { Api } from "./lib/api";
 import type {
@@ -28,7 +29,6 @@ import type {
   PreloaderReport,
   PreloaderStatusPayload,
 } from "./lib/bridge";
-import { openExternal } from "./lib/bridge";
 import { packAuditNotes } from "./lib/mod-audit-ui";
 import {
   canPreferParticleProvider,
@@ -155,6 +155,7 @@ export function ModsPane({
   packFocus = null,
   casualOpenRequest,
 }: ModsPaneProps) {
+  const openLink = useOpenLink();
   const { running, busy } = useAppStatus();
   const canWrite = useCanWrite();
   const status = payload?.status ?? null;
@@ -700,7 +701,7 @@ export function ModsPane({
                       <button
                         type="button"
                         className="text-ink-muted underline decoration-edge-strong underline-offset-2 hover:text-ink"
-                        onClick={() => void openExternal("https://gamebanana.com/mods/295065")}
+                        onClick={() => void openLink("https://gamebanana.com/mods/295065")}
                       >
                         Flat Textures
                       </button>{" "}
@@ -708,7 +709,7 @@ export function ModsPane({
                       <button
                         type="button"
                         className="text-ink-muted underline decoration-edge-strong underline-offset-2 hover:text-ink"
-                        onClick={() => void openExternal("https://gamebanana.com/mods/336110")}
+                        onClick={() => void openLink("https://gamebanana.com/mods/336110")}
                       >
                         Developer Textures Overhaul
                       </button>{" "}
@@ -716,7 +717,7 @@ export function ModsPane({
                       <button
                         type="button"
                         className="text-ink-muted underline decoration-edge-strong underline-offset-2 hover:text-ink"
-                        onClick={() => void openExternal("https://gamebanana.com/mods/435309")}
+                        onClick={() => void openLink("https://gamebanana.com/mods/435309")}
                       >
                         Square Series
                       </button>{" "}

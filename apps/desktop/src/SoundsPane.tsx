@@ -24,6 +24,7 @@ import { Switch } from "./components/ui/Switch";
 import { WaveformTrimEditor } from "./components/ui/WaveformTrimEditor";
 import { useAppStatus } from "./hooks/useAppStatus";
 import { useAutosave } from "./hooks/useAutosave";
+import { useOpenLink } from "./hooks/useOpenLink";
 import { draftRecordKey, useSeededDraft } from "./hooks/useSeededDraft";
 import { forgetSoundUrl, soundKey, useSoundPlayer } from "./hooks/useSoundPlayer";
 import type { Api } from "./lib/api";
@@ -34,7 +35,6 @@ import {
   type HitsoundRecord,
   type HitsoundSlotChange,
   isTauri,
-  openExternal,
   type PickedHitsound,
   type ProfileFile,
   type Tf2HitsoundWaveform,
@@ -168,6 +168,7 @@ export function SoundsPane({
   /** Shows the named `tf/custom` pack in Mods → Custom packs. */
   onOpenModsPack?: (pack: string) => void;
 }) {
+  const openLink = useOpenLink();
   const { running, busy } = useAppStatus();
   // Picking a sound is a draft; only removing the installed files waits on the
   // lock and the queue.
@@ -957,7 +958,7 @@ export function SoundsPane({
           <p className="pane-note mt-6">
             <button
               type="button"
-              onClick={() => void openExternal("https://comfig.app/hits/")}
+              onClick={() => void openLink("https://comfig.app/hits/")}
               className="underline decoration-edge-strong underline-offset-2 hover:text-ink"
             >
               comfig.app

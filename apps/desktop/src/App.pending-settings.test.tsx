@@ -406,3 +406,11 @@ it("asks about unsaved changes before tidying up again, then reloads the profile
   expect(tidyUp).toHaveBeenCalledOnce();
   expect(api.getProfileLibrary).toHaveBeenCalled();
 });
+
+it("reports a guide page the system cannot open", async () => {
+  vi.stubGlobal("__TAURI_INTERNALS__", {
+    invoke: vi.fn().mockRejectedValue("No browser found"),
+  });
+  await clickId("guide-open");
+  expect(box.textContent).toContain("No browser found");
+});

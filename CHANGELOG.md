@@ -84,6 +84,7 @@ User-facing changes only. The release workflow publishes the matching
   fail with "another change is still saving"
 - App settings: Tidy up again waits until TF2 is closed, asks about unsaved changes first, and
   refreshes your profiles afterwards
+- Links that your system cannot open now show an error instead of doing nothing
 - HUD: an imported HUD that is also in the catalog now offers Match to catalog, so it can get
   updates. The button was missing for imported HUDs.
 - Mods: when a mod you import or download turns out to be a HUD, the file review now offers

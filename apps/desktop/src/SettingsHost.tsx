@@ -15,6 +15,7 @@ import { AutosaveActivity } from "./hooks/useAutosave";
 import { useHudResources } from "./hooks/useHudResources";
 import { useInventoryDraftGuard } from "./hooks/useInventoryDraftGuard";
 import { useModImportReview } from "./hooks/useModImportReview";
+import { useOpenLink } from "./hooks/useOpenLink";
 import type { SetOperationError } from "./hooks/useOperationErrors";
 import { InventoryPane } from "./InventoryPane";
 import { LaunchPane } from "./LaunchPane";
@@ -137,6 +138,7 @@ export function SettingsHost({
 }) {
   const { error, dismissError } = useAppStatus();
   const toast = useToast();
+  const openLink = useOpenLink(api.openExternal);
   const [queueBusy, setQueueBusy] = useState(false);
   const [loadedDetail, setDetail] = useState<ProfileDetail | null>(null);
   const [files, setFiles] = useState<CfgText[]>([]);
@@ -1542,7 +1544,7 @@ export function SettingsHost({
           }}
           onRefreshStatus={refreshModsStatus}
           onOpenRepo={() => {
-            void api.openExternal(PRELOADER_REPO_URL);
+            void openLink(PRELOADER_REPO_URL);
           }}
           onImportArchive={async () => {
             setModsHudImportRequired(null);

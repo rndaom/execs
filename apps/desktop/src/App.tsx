@@ -997,7 +997,10 @@ export function App({
                           update.version,
                           import.meta.env.DEV,
                         ),
-                      ).catch(() => {})
+                      ).then(
+                        () => setError(null, "guide:open"),
+                        (err) => setError(invokeErrorMessage(err), "guide:open"),
+                      )
                     }
                   >
                     <BookOpen size={16} aria-hidden="true" />

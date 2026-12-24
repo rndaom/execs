@@ -1,7 +1,7 @@
 import { ArrowSquareOut, Package } from "@phosphor-icons/react";
 import { useEffect, useRef, useState } from "react";
+import { useOpenLink } from "../hooks/useOpenLink";
 import type { ModRecord, ModUpdateStatus, ProfileSummary } from "../lib/bridge";
-import { openExternal } from "../lib/bridge";
 import { formatModBytes, modDomId, modMetaLine, modOwnsPack, modSourceUrl } from "../lib/mods-ui";
 import { ModImport } from "./ModImport";
 import { Modal } from "./ui/Modal";
@@ -60,6 +60,7 @@ export function ModList({
   managementError?: string | null;
   onCheckUpdates?: () => void;
 }) {
+  const openLink = useOpenLink();
   const [confirming, setConfirming] = useState<ModRecord | null>(null);
   const [copying, setCopying] = useState<string | null>(null);
   const [copyBusy, setCopyBusy] = useState(false);
@@ -224,7 +225,7 @@ export function ModList({
                     className="btn btn-quiet p-2"
                     aria-label={`${mod.name} on GameBanana`}
                     title="Open on GameBanana"
-                    onClick={() => void openExternal(url)}
+                    onClick={() => void openLink(url)}
                   >
                     <ArrowSquareOut size={15} />
                   </button>
