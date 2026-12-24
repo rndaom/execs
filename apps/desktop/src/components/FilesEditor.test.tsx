@@ -412,6 +412,36 @@ describe("Files editor model isolation", () => {
     expect(editor().state.doc.toString()).toBe("discarded");
     expect(undo(editor())).toBe(false);
   });
+  it("resets Undo and Find after an external discard", () => {
+    render();
+    const button = (label: string) => {
+      const found = [...document.querySelectorAll<HTMLButtonElement>("button")].find((item) =>
+        item.textContent?.startsWith(label),
+      );
+      if (!found) throw new Error(`Missing ${label}`);
+      return found;
+    };
+    act(() => editor().dispatch({ changes: { from: 0, insert: "draft " } }));
+    props = { ...props, value: "draft echo hi" };
+    render();
+    act(() => button("Find").click());
+    act(() => {
+      editor().contentDOM.dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          clientX: 24,
+          clientY: 24,
+        }),
+      );
+    });
+    expect(button("Undo").disabled).toBe(false);
+    expect(button("Find").getAttribute("aria-pressed")).toBe("true");
+    props = { ...props, value: "echo hi" };
+    render();
+    expect(button("Undo").disabled).toBe(true);
+    expect(button("Find").getAttribute("aria-pressed")).toBe("false");
+  });
   it("toggles Find from the same button and exposes editor actions on right-click", () => {
     render();
     const find = [...box.querySelectorAll<HTMLButtonElement>("button")].find(

@@ -405,6 +405,7 @@ export function FilesEditor(props: FilesEditorProps) {
   const permissions = useRef(new Compartment());
   const configuration = useRef<Extension[]>([]);
   const lastInsertion = useRef<number | null>(null);
+  const syncStatus = useRef<((state: EditorState) => void) | null>(null);
   const id = JSON.stringify([props.profileId, props.path]);
 
   useEffect(() => {
@@ -427,6 +428,7 @@ export function FilesEditor(props: FilesEditorProps) {
       setHistoryAvailable({ undo: undoDepth(state) > 0, redo: redoDepth(state) > 0 });
       setSelectionText(state.sliceDoc(state.selection.main.from, state.selection.main.to));
     };
+    syncStatus.current = updatePosition;
     const extensions = [
       // Preserve literal CR bytes in mixed/CRLF inputs instead of normalizing.
       EditorState.lineSeparator.of("\n"),
@@ -681,6 +683,8 @@ export function FilesEditor(props: FilesEditorProps) {
       editor.dispatch({
         effects: wrapping.current.reconfigure(wrapRef.current ? EditorView.lineWrapping : []),
       });
+      // Replacing the whole state does not run the update listener.
+      syncStatus.current?.(editor.state);
     }
   }, [props.value, props.readOnly]);
 
