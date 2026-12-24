@@ -11,6 +11,7 @@ import { Loading } from "../ui/Spinner";
  */
 export function DeadlockProfileMenu({
   library,
+  loadFailed = false,
   running,
   busy,
   openRequest = 0,
@@ -23,6 +24,7 @@ export function DeadlockProfileMenu({
   onChangeInstall,
 }: {
   library: DeadlockLibrary | null;
+  loadFailed?: boolean;
   running: boolean;
   busy: boolean;
   openRequest?: number;
@@ -145,7 +147,13 @@ export function DeadlockProfileMenu({
           <div className="min-w-0">
             <p className="t-row">Profiles</p>
             <p data-testid="deadlock-profile-library-status" className="t-meta">
-              {library ? `${library.profiles.length} saved` : <Loading>Loading profiles…</Loading>}
+              {library ? (
+                `${library.profiles.length} saved`
+              ) : loadFailed ? (
+                "Could not load profiles"
+              ) : (
+                <Loading>Loading profiles…</Loading>
+              )}
             </p>
           </div>
           {library ? (
@@ -332,9 +340,9 @@ export function DeadlockProfileMenu({
               );
             })}
           </ul>
-        ) : (
+        ) : library ? (
           <p className="t-meta border-t border-edge px-2.5 py-3">No saved profiles yet.</p>
-        )}
+        ) : null}
 
         {library && !running ? (
           <form

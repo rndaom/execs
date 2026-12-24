@@ -252,6 +252,7 @@ export function DeadlockWorkspace({
   const [launchSync, setLaunchSync] = useState<DeadlockLaunchSyncStatus | null>(null);
   const [localBusy, setLocalBusy] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [profileMenuRequest, setProfileMenuRequest] = useState(0);
   const [setupName, setSetupName] = useState("Main");
   const [perfDirty, setPerfDirty] = useState(false);
@@ -353,6 +354,7 @@ export function DeadlockWorkspace({
       if (!mountedRef.current) return;
       setLibrary(nextLib);
       setDetail(nextDetail);
+      setLoadFailed(false);
       const syncSeq = ++launchSyncSeqRef.current;
       if (nextDetail) {
         try {
@@ -371,6 +373,7 @@ export function DeadlockWorkspace({
     } catch (err) {
       if (mountedRef.current) {
         setLocalError(invokeErrorMessage(err));
+        setLoadFailed(true);
       }
     }
   }, [api]);
@@ -1114,6 +1117,7 @@ export function DeadlockWorkspace({
         menu={
           <DeadlockProfileMenu
             library={library}
+            loadFailed={loadFailed}
             running={running}
             busy={combinedBusy}
             openRequest={profileMenuRequest}
@@ -1346,7 +1350,23 @@ export function DeadlockWorkspace({
         </div>
       ) : (
         <div className="flex flex-1 flex-col items-center justify-center p-6 text-center">
-          {!library ? (
+          {!library && loadFailed ? (
+            <>
+              <h1 className="t-pane">Could not load profiles</h1>
+              <button
+                type="button"
+                data-testid="deadlock-load-retry"
+                onClick={() => {
+                  clearErrors();
+                  setLoadFailed(false);
+                  void refreshState();
+                }}
+                className="btn btn-primary mt-6"
+              >
+                Retry
+              </button>
+            </>
+          ) : !library ? (
             <p className="t-meta" role="status">
               <Loading>Loading profiles…</Loading>
             </p>

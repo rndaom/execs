@@ -1293,4 +1293,37 @@ describe("DeadlockWorkspace", () => {
     expect(applyImport).toHaveBeenCalledOnce();
     expect(document.querySelector('[data-testid="deadlock-setup-import-modal"]')).toBeNull();
   });
+
+  it("offers Retry when the first profile load fails", async () => {
+    const api = createPreviewApi("deadlock-ready");
+    vi.spyOn(api, "getDeadlockLibrary").mockRejectedValueOnce(new Error("Library is damaged."));
+    await act(async () =>
+      root.render(
+        <DeadlockWorkspace
+          api={api}
+          install={SAMPLE_INSTALL}
+          running={false}
+          busy={false}
+          error={null}
+          onDismissError={() => {}}
+          gameSwitcher={<div />}
+          appSettingsOpen={false}
+          onLaunch={() => {}}
+          onChangeInstall={() => {}}
+          onOpenAppSettings={() => {}}
+          onCloseAppSettings={() => {}}
+        />,
+      ),
+    );
+    await flushUi();
+    expect(box.textContent).toContain("Library is damaged.");
+    expect(box.textContent).not.toContain("Loading profiles");
+
+    await act(async () =>
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-load-retry"]')?.click(),
+    );
+    await flushUi();
+    expect(box.textContent).not.toContain("Library is damaged.");
+    expect(box.querySelector('[data-testid="deadlock-tab-gameplay"]')).not.toBeNull();
+  });
 });
