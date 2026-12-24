@@ -13,6 +13,7 @@ import {
 } from "@phosphor-icons/react";
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { AutosaveActivity, AutosaveDiscard, AutosavePending } from "../hooks/useAutosave";
+import { useOpenLink } from "../hooks/useOpenLink";
 import type { Api } from "../lib/api";
 import {
   type DeadlockBindsConfig,
@@ -31,7 +32,6 @@ import {
   type DeadlockSetupImportResult,
   type GameBananaSection,
   invokeErrorMessage,
-  openExternal,
   parseInvokeError,
 } from "../lib/bridge";
 import {
@@ -245,6 +245,7 @@ export function DeadlockWorkspace({
   onCloseAppSettings: () => void;
 }) {
   const toast = useToast();
+  const openLink = useOpenLink();
   const [tab, setTab] = useState<DeadlockTab>(initialTab);
   const [modsTask, setModsTask] = useState<DeadlockModsTask>(initialModsTask);
   const [library, setLibrary] = useState<DeadlockLibrary | null>(null);
@@ -1176,13 +1177,13 @@ export function DeadlockWorkspace({
                 className="settings-nav-item"
                 title={`Guide for ${appSettingsOpen ? "App settings" : DEADLOCK_TAB_LABELS[tab]}`}
                 onClick={() =>
-                  void openExternal(
+                  void openLink(
                     guideUrl(
                       appSettingsOpen ? "app-settings" : "deadlock",
                       appVersion,
                       import.meta.env.DEV,
                     ),
-                  ).catch(() => {})
+                  )
                 }
               >
                 <BookOpen size={16} aria-hidden="true" />

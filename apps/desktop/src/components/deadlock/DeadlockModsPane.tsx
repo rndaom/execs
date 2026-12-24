@@ -1,14 +1,14 @@
 import { ArrowDown, ArrowSquareOut, ArrowUp, FolderPlus, Package } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
+import { useOpenLink } from "../../hooks/useOpenLink";
 import type { Api } from "../../lib/api";
-import {
-  type DeadlockInstall,
-  type DeadlockLayoutIssue,
-  type DeadlockLibrary,
-  type DeadlockProfileDetail,
-  type DeadlockSetupImportResult,
-  type GameBananaSection,
-  openExternal,
+import type {
+  DeadlockInstall,
+  DeadlockLayoutIssue,
+  DeadlockLibrary,
+  DeadlockProfileDetail,
+  DeadlockSetupImportResult,
+  GameBananaSection,
 } from "../../lib/bridge";
 import {
   type DeadlockModsTask,
@@ -100,6 +100,7 @@ export function DeadlockModsPane({
   onBeforeSetupReplace?: (next: () => void) => void;
   onSetupImported: (result: DeadlockSetupImportResult) => void;
 }) {
+  const openLink = useOpenLink();
   const [uncontrolledTask, setUncontrolledTask] = useState<DeadlockModsTask>(initialTask);
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
 
@@ -400,7 +401,7 @@ export function DeadlockModsPane({
                           className="btn btn-quiet p-2"
                           aria-label={`${mod.name} on GameBanana`}
                           title="Open on GameBanana"
-                          onClick={() => void openExternal(gbSource.pageUrl)}
+                          onClick={() => void openLink(gbSource.pageUrl)}
                         >
                           <ArrowSquareOut size={15} aria-hidden="true" />
                         </button>

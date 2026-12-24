@@ -1568,6 +1568,7 @@ where
         &status.record.options,
         &mut options,
     )?;
+    crate::hud_apply::normalize_numeric_options(schema, &blocked, &mut options);
     // Write back into the folder the manifest already spells, not the
     // lowercased id: `RaysHUD/` and `rayshud/` are two entries on disk on
     // Linux and two manifest paths everywhere.
@@ -3172,6 +3173,69 @@ mod tests {
             fs::read_to_string(root.join("tf/custom/rayshud/resource/clientscheme_colors.res"))
                 .unwrap();
         assert!(written.contains("0 153 255 255"), "{written}");
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn saved_hud_numbers_match_the_files() {
+        let dir = test_temp_dir();
+        let (profiles, root, id) = active_profile(&dir);
+        let original_info = b"// author bytes stay untouched\n\"hud\" { \"ui_version\" \"3\" }\n";
+        let colors = b"\"Scheme\"\n{\n\t\"Colors\"\n\t{\n\t\t\"bh_Health_Buff\"\t\t\"255 0 0 255\"\n\t}\n}\n";
+        let mut tree = HudTree::default();
+        tree.insert("info.vdf", original_info.to_vec());
+        tree.insert("resource/clientscheme_colors.res", colors.to_vec());
+        install_hud_pack_to(
+            &profiles,
+            &root,
+            &id,
+            &tree,
+            HudRecord {
+                id: "rayshud-main".into(),
+                hash: None,
+                source: HudSource::Local,
+                options: BTreeMap::new(),
+            },
+            unlocked(),
+        )
+        .unwrap();
+
+        match_hud_catalog_to(
+            &profiles,
+            &root,
+            &id,
+            "rayshud",
+            Some("catalog-hash".into()),
+            unlocked(),
+        )
+        .unwrap();
+
+        let schema = crate::hud_apply::parse_hud_schema(
+            r##"{
+  "Author": "Test",
+  "Controls": {
+    "Sizes": [
+      { "Name": "size", "Type": "IntegerUpDown", "Value": "7", "Minimum": 5, "Maximum": 10,
+        "Files": { "resource/clientscheme_colors.res": { "Scheme": { "Colors": { "size": "$value" } } } } },
+      { "Name": "gap", "Type": "IntegerUpDown", "Value": "3", "Minimum": 0, "Maximum": 10,
+        "Files": { "resource/clientscheme_colors.res": { "Scheme": { "Colors": { "gap": "$value" } } } } }
+    ]
+  }
+}"##,
+        )
+        .unwrap();
+        let mut options = BTreeMap::new();
+        options.insert("size".into(), "99".into());
+        options.insert("gap".into(), " ".into());
+        apply_schema_options_to(&profiles, &root, &id, &schema, options, unlocked()).unwrap();
+        let written =
+            fs::read_to_string(root.join("tf/custom/rayshud/resource/clientscheme_colors.res"))
+                .unwrap();
+        assert!(written.contains("\"10\""), "{written}");
+        assert!(written.contains("\"3\""), "{written}");
+        let saved = load_manifest(&profiles, &id).unwrap().hud.unwrap().options;
+        assert_eq!(saved["size"], "10");
+        assert_eq!(saved["gap"], "3");
         cleanup(&dir);
     }
 
