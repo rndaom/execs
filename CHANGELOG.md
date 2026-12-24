@@ -54,6 +54,8 @@ User-facing changes only. The release workflow publishes the matching
   IPv6, execs now tries the next one. Before, every online feature failed with a timeout.
 - Downloads: when a VPN or proxy blocks downloads with its fake-IP DNS mode, the error now says
   so and what to turn off.
+- Downloads: large downloads no longer fail after 10 or 30 minutes on a slow connection. A
+  download now stops only when almost nothing has arrived for a minute.
 
 ## [0.3.0] - 2026-11-15
 

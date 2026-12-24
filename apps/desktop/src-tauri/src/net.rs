@@ -28,14 +28,13 @@ const USER_AGENT: &str = concat!(
     " (+https://github.com/rndaom/execs)"
 );
 
-/// Bulk downloads (release VPKs, HUD zips, the 81 MB mod library). Ten
-/// minutes covers a slow link; a stalled connection still fails instead of
-/// pinning the UI's busy state forever.
+/// Bulk downloads, from HUD zips to multi-gigabyte mod archives. A slow link
+/// may take hours, so a download under `STALL_BYTES_PER_SECOND` for
+/// `STALL_TIMEOUT` is what fails; the total only stops an endless trickle.
 const DOWNLOAD_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
-const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
-/// Large file-streamed downloads (multi-gigabyte Deadlock mod archives) get a
-/// wider overall window while still timing out stalled transfers.
-const LARGE_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(1800);
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(6 * 60 * 60);
+const STALL_BYTES_PER_SECOND: u32 = 1024;
+const STALL_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// JSON APIs and small text documents. The HUD catalog fans ~200 of these out
 /// across 12 workers, so a slow one must give up quickly.
@@ -598,6 +597,7 @@ fn validated_destination_addrs(url: &reqwest::Url) -> Result<Vec<SocketAddr>, St
 pub struct Client {
     connect_timeout: Duration,
     total_timeout: Duration,
+    stall_timeout: Duration,
     idle: Arc<Mutex<Vec<(ConnectionKey, Easy)>>>,
     #[cfg(test)]
     fixture: Option<FixtureTransport>,
@@ -698,6 +698,7 @@ fn build(connect: Duration, total: Duration) -> Client {
     Client {
         connect_timeout: connect,
         total_timeout: total,
+        stall_timeout: STALL_TIMEOUT,
         idle: Arc::new(Mutex::new(Vec::new())),
         #[cfg(test)]
         fixture: None,
@@ -970,6 +971,10 @@ fn transfer_one_to(
     easy.connect_timeout(client.connect_timeout.min(remaining))
         .map_err(curl_setup_error)?;
     easy.timeout(remaining).map_err(curl_setup_error)?;
+    easy.low_speed_limit(STALL_BYTES_PER_SECOND)
+        .map_err(curl_setup_error)?;
+    easy.low_speed_time(client.stall_timeout)
+        .map_err(curl_setup_error)?;
     easy.ssl_verify_peer(true).map_err(curl_setup_error)?;
     easy.ssl_verify_host(true).map_err(curl_setup_error)?;
     easy.proxy_ssl_verify_peer(true).map_err(curl_setup_error)?;
@@ -1483,16 +1488,11 @@ fn download_to_file_or_status_inner(
         .map_err(|_| "The download URL is not valid.".to_string())?;
     let source = source_for_url(&parsed)
         .ok_or_else(|| "The download host is not on the app's allowlist.".to_string())?;
-    let timeout = if max_bytes > 512 * MIB {
-        LARGE_DOWNLOAD_TIMEOUT
-    } else {
-        DOWNLOAD_TIMEOUT
-    };
     let response = send_get_to(
         &client()?,
         url,
         source,
-        Some(timeout),
+        Some(DOWNLOAD_TIMEOUT),
         max_bytes,
         BodySink::File(dest_path),
         progress,
@@ -2049,6 +2049,7 @@ mod tests {
             let client = Client {
                 connect_timeout: Duration::from_secs(2),
                 total_timeout: Duration::from_secs(3),
+                stall_timeout: STALL_TIMEOUT,
                 idle: Arc::new(Mutex::new(Vec::new())),
                 fixture: Some(FixtureTransport {
                     addresses: vec![address.parse().unwrap()],
@@ -2104,6 +2105,7 @@ mod tests {
         let client = Client {
             connect_timeout: Duration::from_millis(300),
             total_timeout: Duration::from_secs(8),
+            stall_timeout: STALL_TIMEOUT,
             idle: Arc::new(Mutex::new(Vec::new())),
             fixture: Some(FixtureTransport {
                 addresses: vec![
@@ -2174,6 +2176,48 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_stalled_download_fails_long_before_the_total_limit() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let (done, finished) = std::sync::mpsc::channel::<()>();
+        let server = std::thread::spawn(move || {
+            let mut stream = accept_within(&listener, Duration::from_secs(10)).unwrap();
+            read_connect(&mut stream);
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\npart")
+                .unwrap();
+            let _ = finished.recv_timeout(Duration::from_secs(30));
+        });
+        let client = Client {
+            connect_timeout: Duration::from_secs(5),
+            total_timeout: Duration::from_secs(60),
+            stall_timeout: Duration::from_secs(1),
+            idle: Arc::new(Mutex::new(Vec::new())),
+            fixture: Some(FixtureTransport {
+                addresses: vec![address],
+                addresses_by_host: HashMap::new(),
+                proxy: None,
+                no_proxy: Some("*".into()),
+                ca_path: None,
+            }),
+        };
+        let started = Instant::now();
+        let error = transfer_one(
+            &client,
+            &reqwest::Url::parse(&format!("http://stalled.test:{}/x", address.port())).unwrap(),
+            address,
+            started + client.total_timeout,
+            1024,
+        )
+        .unwrap_err();
+        drop(done);
+        server.join().unwrap();
+        assert!(error.message.contains("timed out"), "{}", error.message);
+        assert!(!error.retryable);
+        assert!(started.elapsed() < Duration::from_secs(20));
+    }
+
     /// Run with tools/d8-product-proxy-probe.py.
     #[test]
     #[ignore = "requires the ephemeral loopback proxy and CA fixture"]
@@ -2194,6 +2238,7 @@ mod tests {
             } else {
                 Duration::from_secs(5)
             },
+            stall_timeout: STALL_TIMEOUT,
             idle: Arc::new(Mutex::new(Vec::new())),
             fixture: Some(FixtureTransport {
                 addresses: if case == "no_proxy" {
@@ -2349,6 +2394,7 @@ mod tests {
         let client = Client {
             connect_timeout: Duration::from_secs(2),
             total_timeout: Duration::from_secs(3),
+            stall_timeout: STALL_TIMEOUT,
             idle: Arc::new(Mutex::new(Vec::new())),
             fixture: Some(FixtureTransport {
                 addresses: vec!["127.0.0.1:443".parse().unwrap()],
@@ -2764,6 +2810,7 @@ mod tests {
         let client = Client {
             connect_timeout: Duration::from_secs(2),
             total_timeout: Duration::from_secs(3),
+            stall_timeout: STALL_TIMEOUT,
             idle: Arc::new(Mutex::new(Vec::new())),
             fixture: Some(FixtureTransport {
                 addresses: vec!["1.1.1.1:443".parse().unwrap()],
