@@ -39,6 +39,11 @@ async function flushUi() {
   });
 }
 
+const click = async (selector: string) => {
+  await act(async () => document.querySelector<HTMLElement>(selector)?.click());
+  await flushUi();
+};
+
 describe("DeadlockWorkspace", () => {
   it("shows PGI mismatch actions in Mod setup and switches profiles via header menu", async () => {
     const api = createPreviewApi("deadlock-gameinfo-mismatch");
@@ -1242,10 +1247,6 @@ describe("DeadlockWorkspace", () => {
     const requestExit = vi.fn((next: () => void | Promise<void>) => {
       proceed = next;
     });
-    const click = async (selector: string) => {
-      await act(async () => document.querySelector<HTMLElement>(selector)?.click());
-      await flushUi();
-    };
     await act(async () =>
       root.render(
         <DeadlockWorkspace
@@ -1403,5 +1404,47 @@ describe("DeadlockWorkspace", () => {
     await act(async () => finishRead(stale));
     await flushUi();
     expect(name()).toBe("Ranked");
+  });
+
+  it("clears the new profile form once the unsaved-changes prompt is answered", async () => {
+    const api = createPreviewApi("deadlock-ready");
+    const store = createSettingsDraftStore();
+    let proceed: (() => void | Promise<void>) | undefined;
+    await act(async () =>
+      root.render(
+        <DeadlockWorkspace
+          {...workspace(api, false).props}
+          initialTab="performance"
+          settingsDraftStore={store}
+          requestExit={(next) => {
+            proceed = next;
+          }}
+        />,
+      ),
+    );
+    await flushUi();
+    await click("#deadlock-perf-view-mods");
+    await click('[data-testid="deadlock-perf-mod-sound-cap"]');
+    expect(store.getSnapshot()).toHaveLength(1);
+
+    await click('[data-testid="deadlock-menu-new-open"]');
+    const input = box.querySelector<HTMLInputElement>('[data-testid="deadlock-menu-new-name"]');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
+        input,
+        "Fresh",
+      );
+      input?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click('[data-testid="deadlock-menu-create"]');
+    expect(box.querySelector('[data-testid="deadlock-menu-new-name"]')).not.toBeNull();
+
+    await act(async () => {
+      store.discard();
+      await proceed?.();
+    });
+    await flushUi();
+    expect((await api.getDeadlockLibrary()).profiles.map((p) => p.name)).toContain("Fresh");
+    expect(box.querySelector('[data-testid="deadlock-menu-new-name"]')).toBeNull();
   });
 });

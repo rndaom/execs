@@ -568,10 +568,7 @@ export function DeadlockWorkspace({
 
   async function guardExitBoolean(next: () => Promise<boolean>): Promise<boolean> {
     if (requestExit && hasPendingDrafts()) {
-      requestExit(() => {
-        void next();
-      });
-      return false;
+      return new Promise((resolve) => requestExit(async () => resolve(await next())));
     }
     return next();
   }

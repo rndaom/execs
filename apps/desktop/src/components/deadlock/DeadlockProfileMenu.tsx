@@ -87,7 +87,9 @@ export function DeadlockProfileMenu({
       if (restoreFocus) summaryRef.current?.focus();
     }
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") close(true);
+      if (event.key !== "Escape" || event.defaultPrevented || !detailsRef.current?.open) return;
+      event.preventDefault();
+      close(true);
     }
     function onPointerDown(event: PointerEvent) {
       const node = detailsRef.current;
@@ -237,9 +239,16 @@ export function DeadlockProfileMenu({
                       className="flex flex-1 items-center gap-1.5"
                       onSubmit={(event) => {
                         event.preventDefault();
-                        void onRename(profile.id, renaming.name).then((ok) => {
+                        const name = renaming.name.trim();
+                        if (!name || running || busy) return;
+                        void onRename(profile.id, name).then((ok) => {
                           if (ok) setRenaming(null);
                         });
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key !== "Escape") return;
+                        event.preventDefault();
+                        setRenaming(null);
                       }}
                     >
                       <input
@@ -255,7 +264,7 @@ export function DeadlockProfileMenu({
                       />
                       <button
                         type="submit"
-                        disabled={running || busy}
+                        disabled={running || busy || !renaming.name.trim()}
                         className="btn btn-primary px-2.5 py-1"
                       >
                         Save
