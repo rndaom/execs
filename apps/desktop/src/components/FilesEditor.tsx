@@ -693,7 +693,8 @@ export function FilesEditor(props: FilesEditorProps) {
     const editor = view.current;
     const target = props.target;
     if (!editor || !target) return;
-    if (target.focusOnly) {
+    const placed = target.line !== undefined || target.from !== undefined;
+    if (target.focusOnly || !placed) {
       editor.contentDOM.focus({ preventScroll: true });
       return;
     }
@@ -702,10 +703,8 @@ export function FilesEditor(props: FilesEditorProps) {
       Math.min(
         editor.state.doc.length,
         target.from ??
-          (target.line === undefined
-            ? editor.state.selection.main.anchor
-            : editor.state.doc.line(Math.max(1, Math.min(editor.state.doc.lines, target.line)))
-                .from),
+          editor.state.doc.line(Math.max(1, Math.min(editor.state.doc.lines, target.line ?? 1)))
+            .from,
       ),
     );
     const to = Math.max(from, Math.min(editor.state.doc.length, target.to ?? from));

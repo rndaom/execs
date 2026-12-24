@@ -177,6 +177,18 @@ describe("Files editor model isolation", () => {
     expect(editor().state.doc.toString()).toBe("echo hi");
     expect(props.onChange).toHaveBeenLastCalledWith("echo hi");
   });
+  it("keeps the saved selection when a file is reopened without a position", () => {
+    props = { ...props, target: { id: 1 } };
+    render();
+    act(() => editor().dispatch({ selection: { anchor: 2, head: 6 } }));
+    props = { ...props, path: "cfg/other.cfg", value: "other", target: { id: 2 } };
+    render();
+    props = { ...props, path: "cfg/autoexec.cfg", value: "echo hi", target: { id: 3 } };
+    render();
+    expect(editor().state.selection.main.anchor).toBe(2);
+    expect(editor().state.selection.main.head).toBe(6);
+    expect(editor().hasFocus).toBe(true);
+  });
   it("restores document scroll before hiding can erase layout, together with draft history and selection", () => {
     const renderPane = () =>
       act(() =>
