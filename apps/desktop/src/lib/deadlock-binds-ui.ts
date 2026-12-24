@@ -522,6 +522,16 @@ export function cloneDeadlockBindsConfig(config: DeadlockBindsConfig): DeadlockB
   };
 }
 
+/** Key order carries no meaning, so equal configs always serialize the same. */
+export function serializeDeadlockBindsConfig(config: DeadlockBindsConfig): string {
+  const { actions, consoleBinds, ...casting } = cloneDeadlockBindsConfig(config);
+  const sorted = <T>(entries: Record<string, T>) =>
+    Object.keys(entries)
+      .sort()
+      .map((key) => [key, entries[key]]);
+  return JSON.stringify([sorted(actions), sorted(consoleBinds), casting]);
+}
+
 export function countManagedDeadlockBinds(config: DeadlockBindsConfig): number {
   let count =
     Object.keys(config.actions ?? {}).length + Object.keys(config.consoleBinds ?? {}).length;

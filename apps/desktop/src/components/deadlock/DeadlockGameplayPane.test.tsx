@@ -53,6 +53,47 @@ function setInputValue(input: HTMLInputElement, value: string) {
 }
 
 describe("DeadlockGameplayPane", () => {
+  it("keeps unsaved settings when another save refreshes the profile", async () => {
+    const detail = await makeDetail({ cameraFov: 90 });
+    const render = (next: DeadlockProfileDetail) =>
+      act(async () =>
+        root.render(
+          <DeadlockGameplayPane
+            detail={next}
+            active
+            running={false}
+            busy={false}
+            onSaveGameplay={vi.fn(async () => {})}
+          />,
+        ),
+      );
+    const apply = () => box.querySelector('[data-testid="deadlock-gameplay-apply"]');
+
+    await render(detail);
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-gameplay-fov-100"]')?.click();
+    });
+    expect(apply()).not.toBeNull();
+
+    await render(structuredClone(detail));
+    expect(apply()).not.toBeNull();
+
+    await render({ ...structuredClone(detail), gameplay: { cameraFov: 85 } });
+    expect(apply()).not.toBeNull();
+
+    await render({ ...structuredClone(detail), gameplay: { cameraFov: 100 } });
+    expect(apply()).toBeNull();
+
+    await act(async () => {
+      box
+        .querySelector<HTMLButtonElement>('[data-testid="deadlock-gameplay-speedometer"]')
+        ?.click();
+    });
+    expect(apply()).not.toBeNull();
+    await render({ ...structuredClone(detail), id: "another-profile" });
+    expect(apply()).toBeNull();
+  });
+
   it("displays live Deadlock values when no profile overrides are set", async () => {
     const detail = await makeDetail();
     await act(async () =>

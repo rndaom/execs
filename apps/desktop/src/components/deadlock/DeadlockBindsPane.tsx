@@ -1,5 +1,6 @@
 import { ArrowCounterClockwise, MagnifyingGlass, Plus, X } from "@phosphor-icons/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSeededDraft } from "../../hooks/useSeededDraft";
 import {
   createBindMouseReleaseGuard,
   setNativeBindMouseCapture,
@@ -32,6 +33,7 @@ import {
   hasQuickCastPressAndHoldConflict,
   modifierFromKeyboardEvent,
   searchDeadlockBindActions,
+  serializeDeadlockBindsConfig,
   toDeadlockKeyName,
   validateDeadlockConsoleCommand,
 } from "../../lib/deadlock-binds-ui";
@@ -80,7 +82,7 @@ export function DeadlockBindsPane({
 }) {
   const saved = detail.binds;
   const live = detail.bindsStatus.live;
-  const [draft, setDraft] = useState<DeadlockBindsConfig>(() => cloneDeadlockBindsConfig(saved));
+  const [draft, setDraft] = useSeededDraft(saved, serializeDeadlockBindsConfig, detail.id);
   const [saving, setSaving] = useState(false);
   const [groupId, setGroupId] = useState<string>("all");
   const [query, setQuery] = useState("");
@@ -90,15 +92,12 @@ export function DeadlockBindsPane({
   const [customCommand, setCustomCommand] = useState("");
   const mouseReleaseGuard = useRef<ReturnType<typeof createBindMouseReleaseGuard> | null>(null);
 
-  const savedKey = useMemo(() => JSON.stringify(saved), [saved]);
   useEffect(() => {
     void detail.id;
-    void savedKey;
-    setDraft(cloneDeadlockBindsConfig(saved));
     setRecording(null);
     setRecorderNotice(null);
     setPendingConflict(null);
-  }, [detail.id, savedKey, saved]);
+  }, [detail.id]);
 
   useEffect(() => {
     const guard = createBindMouseReleaseGuard(window);
@@ -158,19 +157,22 @@ export function DeadlockBindsPane({
         return next;
       });
     },
-    [live],
+    [live, setDraft],
   );
 
-  const commitConsoleBind = useCallback((key: string, command: string) => {
-    const trimmed = command.trim();
-    if (!trimmed) return;
-    setDraft((curr) => {
-      const next = cloneDeadlockBindsConfig(curr);
-      next.consoleBinds[key] = trimmed;
-      return next;
-    });
-    setCustomCommand("");
-  }, []);
+  const commitConsoleBind = useCallback(
+    (key: string, command: string) => {
+      const trimmed = command.trim();
+      if (!trimmed) return;
+      setDraft((curr) => {
+        const next = cloneDeadlockBindsConfig(curr);
+        next.consoleBinds[key] = trimmed;
+        return next;
+      });
+      setCustomCommand("");
+    },
+    [setDraft],
+  );
 
   useEffect(() => {
     if (!recording || !canRecord) return;

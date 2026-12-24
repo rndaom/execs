@@ -48,6 +48,63 @@ function setInputValue(input: HTMLInputElement, value: string) {
 }
 
 describe("DeadlockBindsPane", () => {
+  it("keeps unsaved binds when another save refreshes the profile", async () => {
+    const detail = await makeDetail({
+      actions: { DownDash: { key: "K" }, AbilityMelee: { key: "Q" } },
+      consoleBinds: {},
+    });
+    const render = (next: DeadlockProfileDetail) =>
+      act(async () =>
+        root.render(
+          <DeadlockBindsPane
+            detail={next}
+            active
+            running={false}
+            busy={false}
+            onSaveBinds={vi.fn(async () => {})}
+          />,
+        ),
+      );
+    const primary = () =>
+      box.querySelector('[data-testid="deadlock-bind-primary-DownDash"]')?.textContent;
+    const record = async (code: string, key: string) => {
+      await act(async () => {
+        box
+          .querySelector<HTMLButtonElement>('[data-testid="deadlock-bind-primary-DownDash"]')
+          ?.click();
+      });
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key, code, bubbles: true }));
+      });
+    };
+
+    await render(detail);
+    await record("KeyL", "l");
+    expect(primary()).toContain("L");
+
+    await render(structuredClone(detail));
+    expect(primary()).toContain("L");
+
+    await render({
+      ...structuredClone(detail),
+      binds: { actions: { AbilityMelee: { key: "U" } }, consoleBinds: {} },
+    });
+    expect(primary()).toContain("L");
+
+    await render({
+      ...structuredClone(detail),
+      binds: {
+        actions: { AbilityMelee: { key: "Q" }, DownDash: { key: "L" } },
+        consoleBinds: {},
+      },
+    });
+    expect(box.querySelector('[data-testid="deadlock-binds-apply"]')).toBeNull();
+
+    await record("KeyM", "m");
+    await render({ ...structuredClone(detail), id: "another-profile" });
+    expect(primary()).toContain("K");
+  });
+
   it("records a primary keybind with modifier chord and saves overrides", async () => {
     const detail = await makeDetail();
     const onSave = vi.fn<(config: DeadlockBindsConfig) => Promise<void>>(async () => {});
