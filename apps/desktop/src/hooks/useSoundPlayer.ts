@@ -6,6 +6,7 @@ import { AutosaveActivity } from "./useAutosave";
 
 /** Immutable source auditions only. Installed slots are read afresh each time. */
 const urls = new Map<string, string>();
+const MAX_URLS = 32;
 
 function keyOf(pick: HitsoundPick): string {
   return JSON.stringify(pick);
@@ -13,7 +14,10 @@ function keyOf(pick: HitsoundPick): string {
 
 /** A picked file is stashed per token; drop its URL when it is replaced. */
 export function forgetSoundUrl(pick: HitsoundPick) {
-  const key = keyOf(pick);
+  forgetUrl(keyOf(pick));
+}
+
+function forgetUrl(key: string) {
   const url = urls.get(key);
   if (url) {
     URL.revokeObjectURL(url);
@@ -131,6 +135,8 @@ export function useSoundPlayer(api: Api, installedIdentity: string): SoundPlayer
           installedUrl.current = url;
         } else {
           urls.set(key, url);
+          const [oldest] = urls.keys();
+          if (urls.size > MAX_URLS) forgetUrl(oldest);
         }
         return url;
       };

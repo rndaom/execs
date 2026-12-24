@@ -104,6 +104,16 @@ describe("installed sound auditions", () => {
     expect(audio.play).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps only the most recent library sounds loaded", async () => {
+    await render("A");
+    for (let index = 0; index < 40; index += 1) {
+      await act(async () => player.play({ kind: "stock", stem: `cap-${index}` }, 75));
+    }
+    expect(revoke).toHaveBeenCalledTimes(8);
+    expect(revoke).toHaveBeenLastCalledWith("blob:8");
+    expect(revoke).not.toHaveBeenCalledWith(audio.src);
+  });
+
   it("does not allocate an object URL after unmount", async () => {
     let finish!: (bytes: Uint8Array<ArrayBuffer>) => void;
     read.mockImplementationOnce(

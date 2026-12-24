@@ -106,6 +106,12 @@ const TARGET_OPTIONS: { id: HitsoundKind; label: string }[] = [
 ];
 
 /** Plural nouns for accessible names: "Use Electro for hits". */
+function forgetPicked(files: PickedHitsound[]) {
+  for (const file of files) {
+    forgetSoundUrl({ kind: "file", token: file.token, name: file.name });
+  }
+}
+
 const ROLE_NOUNS: Record<HitsoundKind, string> = { hit: "hits", kill: "kills" };
 
 /**
@@ -393,11 +399,14 @@ export function SoundsPane({
   }
 
   function replacePicked(next: { files: PickedHitsound[]; from?: string }) {
-    for (const file of picked.files) {
-      forgetSoundUrl({ kind: "file", token: file.token, name: file.name });
-    }
+    player.stop();
+    forgetPicked(picked.files);
     setPicked(next);
   }
+
+  const pickedFiles = useRef(picked.files);
+  pickedFiles.current = picked.files;
+  useEffect(() => () => forgetPicked(pickedFiles.current), []);
 
   // A GameBanana hit or kill sound arrives once: it replaces the added files,
   // aims the library at its slot and shows only those sounds' source.

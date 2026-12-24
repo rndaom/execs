@@ -861,3 +861,44 @@ it("does not offer a trim on the previous sound's waveform", async () => {
     await pane.close();
   }
 });
+
+it("stops an added sound before a new file replaces it, and frees it on leaving", async () => {
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  const create = vi.spyOn(URL, "createObjectURL");
+  const revoke = vi.spyOn(URL, "revokeObjectURL");
+  create.mockReturnValueOnce("blob:one").mockReturnValueOnce("blob:two");
+  revoke.mockImplementation(() => {});
+  const info = {
+    formatTag: 1,
+    channels: 1,
+    sampleRate: 44100,
+    bitsPerSample: 16,
+    dataBytes: 2,
+    durationMs: 1,
+  };
+  const file = (name: string, token: string) => ({ token, name, converted: false, info });
+  const pickHitsoundFile = vi
+    .fn()
+    .mockResolvedValueOnce(file("one.wav", "1"))
+    .mockResolvedValueOnce(file("two.wav", "2"));
+  const pane = await renderSounds(
+    { pickHitsoundFile, hitsoundBytes: async () => new ArrayBuffer(2) },
+    {},
+  );
+  const button = (label: string) =>
+    pane.box.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+  try {
+    await act(async () => pane.find<HTMLButtonElement>("sounds-choose-file")?.click());
+    await act(async () => button("Preview one.wav (Your file)")?.click());
+    expect(button("Stop one.wav (Your file)")).not.toBeNull();
+    await act(async () => pane.find<HTMLButtonElement>("sounds-choose-file")?.click());
+    expect(revoke).toHaveBeenCalledWith("blob:one");
+    expect(pane.box.querySelector('button[aria-label^="Stop "]')).toBeNull();
+    await act(async () => button("Preview two.wav (Your file)")?.click());
+  } finally {
+    await pane.close();
+  }
+  expect(revoke).toHaveBeenCalledWith("blob:two");
+  create.mockRestore();
+  revoke.mockRestore();
+});
