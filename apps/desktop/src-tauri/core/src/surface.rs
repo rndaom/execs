@@ -450,10 +450,10 @@ fn walk_vanilla_cfgs(
 ) -> Result<(), ProfileError> {
     budget.enter_dir(depth, tf2_root, dir)?;
     if is_symlink(dir) {
-        return Err(ProfileError::InvalidPath);
+        return Err(linked_path_error(tf2_root, dir));
     }
     let Some(canon) = canonicalize_if_within(dir, tf2_root) else {
-        return Err(ProfileError::InvalidPath);
+        return Err(linked_path_error(tf2_root, dir));
     };
     if !visited.insert(canon) {
         return Ok(());
@@ -486,12 +486,14 @@ fn walk_vanilla_cfgs(
         let path = entry.path();
         budget.visit_entry(tf2_root, &path)?;
         if is_symlink(&path) || !is_within_root(&path, tf2_root) {
-            return Err(ProfileError::InvalidPath);
+            return Err(linked_path_error(tf2_root, &path));
         }
-        let name = entry
-            .file_name()
-            .into_string()
-            .map_err(|_| ProfileError::InvalidPath)?;
+        let name = entry.file_name().into_string().map_err(|_| {
+            ProfileError::Io(format!(
+                "{} has a name execs cannot save. Rename it.",
+                path.display()
+            ))
+        })?;
         if is_junk_name(&name) {
             budget.skip(skipped, dest_rel_or_display(tf2_root, &path));
             continue;
@@ -650,10 +652,10 @@ fn walk_tree(
 ) -> Result<(), ProfileError> {
     budget.enter_dir(depth, tf2_root, dir)?;
     if is_symlink(dir) {
-        return Err(ProfileError::InvalidPath);
+        return Err(linked_path_error(tf2_root, dir));
     }
     let Some(canon) = canonicalize_if_within(dir, tf2_root) else {
-        return Err(ProfileError::InvalidPath);
+        return Err(linked_path_error(tf2_root, dir));
     };
     if !visited.insert(canon) {
         return Ok(());
@@ -690,10 +692,12 @@ fn walk_tree(
         };
         let path = entry.path();
         budget.visit_entry(tf2_root, &path)?;
-        let name = entry
-            .file_name()
-            .into_string()
-            .map_err(|_| ProfileError::InvalidPath)?;
+        let name = entry.file_name().into_string().map_err(|_| {
+            ProfileError::Io(format!(
+                "{} has a name execs cannot save. Rename it.",
+                path.display()
+            ))
+        })?;
         if skip_stock_top_level && depth == 0 && is_stock_custom_pack(&name) {
             continue;
         }
@@ -705,7 +709,7 @@ fn walk_tree(
             continue;
         }
         if is_symlink(&path) || !is_within_root(&path, tf2_root) {
-            return Err(ProfileError::InvalidPath);
+            return Err(linked_path_error(tf2_root, &path));
         }
         let metadata = match fs::metadata(&path) {
             Ok(metadata) => metadata,
@@ -765,7 +769,7 @@ fn take_file(
     if (dest_rel.is_none() || source.starts_with(tf2_root))
         && (is_symlink(source) || !is_within_root(source, tf2_root))
     {
-        return Err(ProfileError::InvalidPath);
+        return Err(linked_path_error(tf2_root, source));
     }
     let dest = match dest_rel {
         Some(dest) => normalize_rel_path(dest)?,
@@ -817,6 +821,13 @@ fn take_file(
         },
     );
     Ok(())
+}
+
+fn linked_path_error(tf2_root: &Path, path: &Path) -> ProfileError {
+    ProfileError::Io(format!(
+        "{} is a link or leads outside TF2's folder. Replace it with the real file or folder.",
+        dest_rel_or_display(tf2_root, path)
+    ))
 }
 
 fn dest_rel_from_root(tf2_root: &Path, path: &Path) -> Result<String, ProfileError> {
@@ -1305,10 +1316,8 @@ mod tests {
         std::os::unix::fs::symlink(&outside, root.join("tf/custom/escape.txt")).unwrap();
         write_file(&root.join("tf/custom/ok.txt"), "ok\n");
 
-        assert_eq!(
-            inventory_live_surface(&root).unwrap_err(),
-            ProfileError::InvalidPath
-        );
+        let err = inventory_live_surface(&root).unwrap_err().message();
+        assert!(err.contains("tf/custom/escape.txt is a link"), "{err}");
         cleanup(&dir);
     }
 
@@ -1322,10 +1331,8 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         std::os::unix::fs::symlink(&outside_tf, root.join("tf")).unwrap();
 
-        assert_eq!(
-            inventory_live_surface(&root).unwrap_err(),
-            ProfileError::InvalidPath
-        );
+        let err = inventory_live_surface(&root).unwrap_err().message();
+        assert!(err.contains("tf/custom is a link"), "{err}");
         cleanup(&dir);
     }
 
@@ -1342,10 +1349,8 @@ mod tests {
             "unsafe to key lossily\n",
         );
 
-        assert_eq!(
-            inventory_live_surface(&root).unwrap_err(),
-            ProfileError::InvalidPath
-        );
+        let err = inventory_live_surface(&root).unwrap_err().message();
+        assert!(err.contains("has a name execs cannot save"), "{err}");
         cleanup(&dir);
     }
 }
