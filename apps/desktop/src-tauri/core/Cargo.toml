@@ -22,7 +22,7 @@ zip = { version = "9.0.5", default-features = false, features = ["deflate", "def
 # Dropbox-hosted HUDs in hud-db are 7z archives without exception. This is the
 # maintained fork; recent releases bound attacker-controlled header counts and
 # fixed malformed-archive panics in the abandoned original.
-sevenz-rust2 = { version = "0.27.0", default-features = false }
+sevenz-rust2 = { version = "0.28.0", default-features = false }
 # Extraction only; the bundled UnRAR terms are included in packaged notices.
 unrar-ng-sys = "=0.7.7"
 tempfile = "3"
