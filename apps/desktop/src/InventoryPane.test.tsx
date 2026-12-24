@@ -312,6 +312,28 @@ it("starts from the fresh backpack when returning to an account without draft mo
   });
 });
 
+it("ignores keyboard undo while the draft is stale, like the Undo button", async () => {
+  await fixtureInteraction(async ({ box, api }) => {
+    const first = await api.getInventory();
+    const transfer = dragTransfer();
+    await dispatchDrag(
+      element(box, '[aria-label="Scattergun, Unique, slot 1"]'),
+      "dragstart",
+      transfer,
+    );
+    await dispatchDrag(element(box, '[aria-label="Empty slot 30"]'), "drop", transfer);
+    vi.spyOn(api, "getInventory").mockResolvedValue({ ...first, items: first.items.slice(1) });
+    await clickButton(box, "Refresh backpack");
+    expect(element<HTMLButtonElement>(box, '[aria-label="Undo draft"]').disabled).toBe(true);
+    await act(async () =>
+      element(box, '[aria-label="Backpack items"]').dispatchEvent(
+        new KeyboardEvent("keydown", { key: "z", bubbles: true, ctrlKey: true }),
+      ),
+    );
+    expect(element(box, '[aria-label="Scattergun, Unique, slot 30"]')).toBeTruthy();
+  });
+});
+
 it("disables sorting during TF2 and prevents dragging compressed filter results", async () => {
   await fixtureInteraction(async ({ box, api, root }) => {
     await act(async () => root.render(<InventoryPane api={api} active running busy={false} />));

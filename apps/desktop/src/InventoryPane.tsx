@@ -338,7 +338,7 @@ export function InventoryPane({
     }
   }
   function changeHistory(history: OrganizerHistory) {
-    if (!draft || uncertain || busy || running || applying || craftBusy) return;
+    if (!canArrange || !draft) return;
     try {
       restoreInventoryLayout(draft.baseline, draft.history.present, history.present, protectedIds);
       layoutMotion.current = { kind: "shift", ids: new Set() };
