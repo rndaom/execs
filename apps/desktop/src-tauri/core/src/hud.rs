@@ -946,6 +946,22 @@ where
 
     let manifest = load_manifest(profiles_dir, profile_id)?;
     refuse_profile_hud_vpks(profiles_dir, &manifest)?;
+    let previous = manifest_hud_packs(&manifest);
+    let is_target = |pack: &String| pack.eq_ignore_ascii_case(&id);
+    let targets_mod = manifest.mods.iter().any(|record| is_target(&record.pack));
+    let targets_pack = manifest
+        .files
+        .iter()
+        .any(|file| pack_key(&file.path).is_some_and(|pack| is_target(&pack)));
+    let targets_own_hud = previous.iter().any(is_target)
+        || manifest.hud.as_ref().is_some_and(|hud| is_target(&hud.id));
+    // An unfinished or outdated HUD folder is still replaced.
+    let looks_like_hud = hud_packs(&manifest.files).iter().any(is_target);
+    if !targets_own_hud && (targets_mod || (targets_pack && !looks_like_hud)) {
+        return Err(ProfileError::Io(format!(
+            "A mod on this profile already uses the folder {id}. Remove the mod before installing this HUD."
+        )));
+    }
     let mut exec_stems = Vec::with_capacity(cfg_writes.len());
     for (rel, bytes) in cfg_writes {
         let path = normalize_rel_path(rel)?;
@@ -967,7 +983,6 @@ where
     if let Some((path, bytes)) = &autoexec {
         batch.push((path.clone(), FileSource::Bytes(bytes)));
     }
-    let previous = manifest_hud_packs(&manifest);
     let mut remove: Vec<String> = manifest
         .files
         .iter()
@@ -2987,6 +3002,39 @@ mod tests {
             ]
         );
         assert_eq!(entry.album.as_deref(), Some("https://imgur.com/a/vsxPG"));
+    }
+
+    #[test]
+    fn install_refuses_a_folder_that_belongs_to_a_mod() {
+        let dir = test_temp_dir();
+        let profiles = dir.join("execs").join("profiles");
+        let root = tf2_root(&dir);
+        create_profile_record_to(&profiles, &root, "Main", unlocked()).unwrap();
+        let id = load_library_from(&profiles, Some(&root)).unwrap().profiles[0]
+            .id
+            .clone();
+        put_exclusive_file_to(
+            &profiles,
+            &root,
+            &id,
+            "tf/custom/RaysHUD/sound/a.wav",
+            b"mod",
+            unlocked(),
+        )
+        .unwrap();
+        let before = load_manifest(&profiles, &id).unwrap();
+        let err = install_hud_pack_to(
+            &profiles,
+            &root,
+            &id,
+            &rays_tree(),
+            rays_record(),
+            unlocked(),
+        )
+        .unwrap_err();
+        assert!(err.message().contains("already uses the folder"), "{err:?}");
+        assert_eq!(load_manifest(&profiles, &id).unwrap(), before);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
