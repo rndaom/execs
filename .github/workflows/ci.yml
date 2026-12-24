@@ -95,6 +95,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
         if: needs.classify.outputs.docs_only != 'true'
+      - name: Promo lockfile
+        if: needs.classify.outputs.docs_only != 'true'
+        run: pnpm --dir tools/promo --ignore-workspace install --frozen-lockfile --ignore-scripts
       - name: Dependency audit
         if: needs.classify.outputs.docs_only != 'true'
         run: pnpm audit
