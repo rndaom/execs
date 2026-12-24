@@ -53,6 +53,8 @@ User-facing changes only. The release workflow publishes the matching
 - When `gameinfo.txt` was edited while Material bypass was on, the error now says how to recover.
 - When a linked folder or an unusual file name in TF2's folder stops a save or profile switch, the
   error names the file.
+- Cfgs that bind or unbind the backslash key no longer stop settings from saving or binds from
+  being copied to other profiles.
 
 ## [0.3.0] - 2026-11-15
 
