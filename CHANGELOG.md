@@ -39,6 +39,12 @@ User-facing changes only. The release workflow publishes the matching
   Install as HUD. Before, the install was refused and you had to import the file again in HUD.
 - Mods: a HUD found on GameBanana can now be installed from its card with Install HUD. Open HUD
   used to lead to the HUD pane, where a HUD outside the HUD list could not be found.
+- Files: when two cfgs differ only in upper and lower case (`Autoexec.cfg` and `autoexec.cfg`), both
+  are now checked for problems. Before, one was skipped.
+- Files and profile import: `bindtoggle escape` and other ways of writing `con_enable 0` (`00`,
+  `0.0`, `false`) are now caught. They take away the menu key or the console just the same.
+- Files: a problem caused by a mastercomfig preset or module line is now marked on that line, not
+  past the end of the file.
 
 ## [0.3.0] - 2026-11-15
 

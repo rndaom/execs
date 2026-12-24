@@ -69,7 +69,7 @@ strip source or offer an automatic Fix all.
 |---|---|---|---|
 | connect-redirect | execs imported redirection policy; engine connect command | warn / block | `connect host` joins when run; personal copy no longer accuses another author |
 | rcon-password | local credential sharing advice | warn / warn | `password secret`, `rcon_password secret`; unset `password`, empty, or `0` is quiet; messages never include values |
-| console-lockout | execs recoverability policy, engine default binds | block / block | `unbind escape`, `con_enable 0`, compound/alias ESCAPE payload; engine-managed con_enable and exact menu restore are exempt |
+| console-lockout | execs recoverability policy, engine default binds | block / block | `unbind escape`, `bindtoggle escape`, `con_enable 0` or any value Source reads as 0, compound/alias ESCAPE payload; engine-managed con_enable and exact menu restore are exempt |
 | alias-shadow | execs reviewed-command identity policy | block / block | `alias exec ...`, `alias +attack ...`; a new local alias or redefining a comfig alias is allowed |
 | unbindall | bind-table reset vs deferred destructive payload | top-level warn; deferred self warn / provided block | `unbindall; bind w +forward` is normal reset; engine-managed prologue exempt |
 | exec-external | bounded resolver cannot inspect target | warn / block | `exec absent`; resolved cfg has no finding; allowlisted file suppresses finding but still means incomplete coverage |
