@@ -49,20 +49,20 @@ export function ContextMenu({
     const closeOutside = (event: PointerEvent) => {
       if (!element.contains(event.target as Node)) close.current();
     };
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+    const closeOnKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" && event.key !== "Tab") return;
       // Dismiss this menu without also dismissing its owning popover or dialog.
       event.preventDefault();
       event.stopPropagation();
       close.current();
     };
     window.addEventListener("pointerdown", closeOutside, true);
-    window.addEventListener("keydown", closeOnEscape, true);
+    window.addEventListener("keydown", closeOnKey, true);
     return () => {
       observer?.disconnect();
       window.removeEventListener("resize", place);
       window.removeEventListener("pointerdown", closeOutside, true);
-      window.removeEventListener("keydown", closeOnEscape, true);
+      window.removeEventListener("keydown", closeOnKey, true);
       const target = returnFocus.current;
       requestAnimationFrame(() => {
         if (
@@ -90,7 +90,7 @@ export function ContextMenu({
           ? items.length - 1
           : event.key === "ArrowDown"
             ? (current + 1 + items.length) % items.length
-            : (current - 1 + items.length) % items.length;
+            : (Math.max(current, 0) - 1 + items.length) % items.length;
     items[next]?.focus();
   }
 
