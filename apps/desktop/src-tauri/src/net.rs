@@ -1974,14 +1974,14 @@ mod tests {
         }
     }
 
-    /// Run with tools/d8-product-proxy-probe.py.
+    /// Run with tools/proxy-probe.py.
     #[test]
     #[ignore = "requires the ephemeral loopback proxy and CA fixture"]
     fn curl_product_tls_fixture() {
-        let proxy = std::env::var("D8_PROXY").unwrap();
-        let target = std::env::var("D8_TARGET").unwrap();
-        let ca_path = PathBuf::from(std::env::var("D8_CA").unwrap());
-        let case = std::env::var("D8_CASE").unwrap();
+        let proxy = std::env::var("PROXY_PROBE_PROXY").unwrap();
+        let target = std::env::var("PROXY_PROBE_TARGET").unwrap();
+        let ca_path = PathBuf::from(std::env::var("PROXY_PROBE_CA").unwrap());
+        let case = std::env::var("PROXY_PROBE_CASE").unwrap();
         let stalled = matches!(case.as_str(), "proxy_connect_stall" | "origin_body_stall");
         let client = Client {
             connect_timeout: if stalled {

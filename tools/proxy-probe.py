@@ -31,7 +31,7 @@ CURL = shutil.which("curl.exe") or shutil.which("curl")
 if CURL is None:
     raise RuntimeError("curl is required for this local fixture")
 CURL_VERSION = subprocess.check_output([CURL, "--version"], text=True).splitlines()[0]
-CUSTOM_CLIENT = os.environ.get("D8_CLIENT_BINARY")
+CUSTOM_CLIENT = os.environ.get("PROXY_PROBE_CLIENT_BINARY")
 PRODUCT_TEST = True
 MANIFEST = Path(__file__).resolve().parents[1] / "apps/desktop/src-tauri/Cargo.toml"
 
@@ -39,7 +39,7 @@ MANIFEST = Path(__file__).resolve().parents[1] / "apps/desktop/src-tauri/Cargo.t
 def certificates(directory: Path) -> tuple[Path, dict[str, tuple[Path, Path]]]:
     now = dt.datetime.now(dt.timezone.utc)
     root_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    root_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "D8 local test root")])
+    root_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "execs local test root")])
     root = (
         x509.CertificateBuilder()
         .subject_name(root_name)
@@ -200,10 +200,10 @@ def probe(
     proxy = f"http://tester:pass@127.0.0.1:{port}"
     if PRODUCT_TEST:
         environ.update(
-            D8_PROXY=proxy,
-            D8_TARGET=target,
-            D8_CA=str(root),
-            D8_CASE=case,
+            PROXY_PROBE_PROXY=proxy,
+            PROXY_PROBE_TARGET=target,
+            PROXY_PROBE_CA=str(root),
+            PROXY_PROBE_CASE=case,
         )
         if case == "env_proxy":
             environ["HTTPS_PROXY"] = proxy
@@ -318,10 +318,10 @@ def product_redirect_probe(
         if key.lower() not in {"http_proxy", "https_proxy", "all_proxy", "no_proxy"}
     }
     environ.update(
-        D8_PROXY=f"http://tester:pass@127.0.0.1:{port}",
-        D8_TARGET="1.1.1.1",
-        D8_CA=str(root),
-        D8_CASE=case,
+        PROXY_PROBE_PROXY=f"http://tester:pass@127.0.0.1:{port}",
+        PROXY_PROBE_TARGET="1.1.1.1",
+        PROXY_PROBE_CA=str(root),
+        PROXY_PROBE_CASE=case,
     )
     completed = subprocess.run(
         [
@@ -379,10 +379,10 @@ def product_no_proxy_probe(leaf: tuple[Path, Path], root: Path) -> dict[str, obj
         if key.lower() not in {"http_proxy", "https_proxy", "all_proxy", "no_proxy"}
     }
     environ.update(
-        D8_PROXY=f"http://tester:pass@127.0.0.1:{proxy.getsockname()[1]}",
-        D8_TARGET=f"127.0.0.1:{port}",
-        D8_CA=str(root),
-        D8_CASE="no_proxy",
+        PROXY_PROBE_PROXY=f"http://tester:pass@127.0.0.1:{proxy.getsockname()[1]}",
+        PROXY_PROBE_TARGET=f"127.0.0.1:{port}",
+        PROXY_PROBE_CA=str(root),
+        PROXY_PROBE_CASE="no_proxy",
         NO_PROXY="api.github.com",
         HTTPS_PROXY=f"socks5h://127.0.0.1:{proxy.getsockname()[1]}",
     )
@@ -456,10 +456,10 @@ def product_https_proxy_probe(
         if key.lower() not in {"http_proxy", "https_proxy", "all_proxy", "no_proxy"}
     }
     environ.update(
-        D8_PROXY=f"https://tester:pass@localhost:{port}",
-        D8_TARGET="1.1.1.1",
-        D8_CA=str(root),
-        D8_CASE="https_proxy_bad_cert" if bad_cert else "https_proxy_407",
+        PROXY_PROBE_PROXY=f"https://tester:pass@localhost:{port}",
+        PROXY_PROBE_TARGET="1.1.1.1",
+        PROXY_PROBE_CA=str(root),
+        PROXY_PROBE_CASE="https_proxy_bad_cert" if bad_cert else "https_proxy_407",
     )
     completed = subprocess.run(
         [
@@ -565,10 +565,10 @@ def product_https_proxy_success_probe(
         if key.lower() not in {"http_proxy", "https_proxy", "all_proxy", "no_proxy"}
     }
     environ.update(
-        D8_PROXY=f"https://tester:pass@localhost:{proxy.getsockname()[1]}",
-        D8_TARGET="1.1.1.1",
-        D8_CA=str(root),
-        D8_CASE="valid",
+        PROXY_PROBE_PROXY=f"https://tester:pass@localhost:{proxy.getsockname()[1]}",
+        PROXY_PROBE_TARGET="1.1.1.1",
+        PROXY_PROBE_CA=str(root),
+        PROXY_PROBE_CASE="valid",
     )
     completed = subprocess.run(
         [
@@ -629,10 +629,10 @@ def product_reuse_probe(leaf: tuple[Path, Path], root: Path) -> dict[str, object
         if key.lower() not in {"http_proxy", "https_proxy", "all_proxy", "no_proxy"}
     }
     environ.update(
-        D8_PROXY=f"http://tester:pass@127.0.0.1:{port}",
-        D8_TARGET="1.1.1.1",
-        D8_CA=str(root),
-        D8_CASE="reuse",
+        PROXY_PROBE_PROXY=f"http://tester:pass@127.0.0.1:{port}",
+        PROXY_PROBE_TARGET="1.1.1.1",
+        PROXY_PROBE_CA=str(root),
+        PROXY_PROBE_CASE="reuse",
     )
     completed = subprocess.run(
         [
@@ -709,10 +709,10 @@ def product_socks_probe(
     }
     proxy = f"socks5h://127.0.0.1:{port}"
     environ.update(
-        D8_PROXY=proxy,
-        D8_TARGET=target,
-        D8_CA=str(root),
-        D8_CASE="socks5h",
+        PROXY_PROBE_PROXY=proxy,
+        PROXY_PROBE_TARGET=target,
+        PROXY_PROBE_CA=str(root),
+        PROXY_PROBE_CASE="socks5h",
         HTTPS_PROXY=proxy,
     )
     completed = subprocess.run(
@@ -739,7 +739,7 @@ def main() -> None:
             capture_output=True,
             timeout=120,
         )
-    with tempfile.TemporaryDirectory(prefix="d8-curl-probe-") as scratch:
+    with tempfile.TemporaryDirectory(prefix="execs-proxy-probe-") as scratch:
         root, leaves = certificates(Path(scratch))
         ipv4 = probe("1.1.1.1", leaves[HOST], root)
         ipv6 = probe("[2606:4700:4700::1111]", leaves[HOST], root)
