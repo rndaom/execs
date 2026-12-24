@@ -18,6 +18,7 @@ beforeEach(() => {
   dom = new JSDOM("<!doctype html><div id='root'></div>");
   vi.stubGlobal("window", dom.window);
   vi.stubGlobal("document", dom.window.document);
+  vi.stubGlobal("Element", dom.window.Element);
   vi.stubGlobal("HTMLElement", dom.window.HTMLElement);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   root = createRoot(dom.window.document.getElementById("root") as HTMLElement);
@@ -447,6 +448,32 @@ describe("BindsPane autosave", () => {
     expect(save).not.toHaveBeenCalled();
   });
 
+  it("stops recording when the recording row is clicked again", async () => {
+    await act(async () =>
+      root.render(
+        createElement(BindsPane, {
+          profileId: "profile-a",
+          layer: "vanilla",
+          effectiveBinds: { space: "+jump" },
+          managedText: "",
+          onSave: async () => undefined,
+        }),
+      ),
+    );
+    const row = () => document.querySelector<HTMLButtonElement>('[data-testid="bind-record-jump"]');
+    await act(async () => row()?.click());
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(row()?.getAttribute("aria-pressed")).toBe("true");
+    await act(async () => {
+      row()?.dispatchEvent(
+        new dom.window.MouseEvent("mousedown", { button: 0, bubbles: true, cancelable: true }),
+      );
+    });
+    await act(async () => row()?.click());
+    expect(row()?.getAttribute("aria-pressed")).toBe("false");
+    expect(caps("jump")).toEqual(["Space"]);
+  });
+
   it("lets a remove button cancel capture before its click", async () => {
     const managedText = `${MANAGED_BINDS_HEADER}\nbind x +jump\n`;
     const save = vi.fn(async (_text: string) => undefined);
@@ -467,9 +494,11 @@ describe("BindsPane autosave", () => {
     await act(async () => vi.advanceTimersByTimeAsync(1));
     const remove = document.querySelector<HTMLButtonElement>('[data-testid="bind-remove-jump-x"]');
     await act(async () => {
-      remove?.dispatchEvent(
-        new dom.window.MouseEvent("mousedown", { button: 0, bubbles: true, cancelable: true }),
-      );
+      remove
+        ?.querySelector("svg")
+        ?.dispatchEvent(
+          new dom.window.MouseEvent("mousedown", { button: 0, bubbles: true, cancelable: true }),
+        );
       remove?.click();
     });
     await act(async () => vi.advanceTimersByTimeAsync(700));

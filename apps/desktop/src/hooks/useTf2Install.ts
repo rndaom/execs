@@ -71,10 +71,14 @@ export function useTf2Install(
         if (cancelled) {
           return;
         }
-        setInstalls(found);
+        // Browse stays available during the scan, so keep what it picked.
+        setInstalls((current) => [
+          ...found,
+          ...current.filter((item) => !found.some((entry) => entry.path === item.path)),
+        ]);
         setError(null, "install:scan");
         if (!stored && found.length === 1) {
-          setSelected(found[0].path);
+          setSelected((current) => current ?? found[0].path);
         }
       } catch (err) {
         if (!cancelled) {

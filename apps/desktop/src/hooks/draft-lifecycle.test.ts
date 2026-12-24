@@ -229,4 +229,31 @@ describe("draft lifecycle", () => {
     await act(async () => render(false, false));
     expect(save.mock.calls).toEqual([["75"]]);
   });
+
+  it("saves an edit back to a value it autosaved before the setting changed elsewhere", async () => {
+    const save = vi.fn().mockResolvedValue(true);
+    let edit!: (value: string) => void;
+    function Pane({ seed }: { seed: string }) {
+      const [draft, setDraft] = useSeededDraft(seed, String, "a");
+      edit = setDraft;
+      useAutosave({
+        dirty: draft !== seed,
+        token: draft,
+        locked: false,
+        save: () => save(draft),
+        delay: 0,
+      });
+      return null;
+    }
+    const render = (seed: string) => root.render(createElement(Pane, { seed }));
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+    await act(async () => render("90"));
+    await act(async () => edit("75"));
+    await act(settle);
+    await act(async () => render("75"));
+    await act(async () => render("80"));
+    await act(async () => edit("75"));
+    await act(settle);
+    expect(save.mock.calls).toEqual([["75"], ["75"]]);
+  });
 });

@@ -259,11 +259,13 @@ export function BindsPane({
         return;
       }
       // Category navigation ends capture; its click must not become mouse1.
-      if (
-        event.button === 0 &&
-        event.target instanceof HTMLElement &&
-        event.target.closest("[data-bind-navigation]")
-      ) {
+      const navigation =
+        event.button === 0 && event.target instanceof Element
+          ? event.target.closest("[data-bind-navigation]")
+          : null;
+      if (navigation) {
+        // The recording row's own click stops it; clearing here would restart it.
+        if (navigation.getAttribute("aria-pressed") === "true") return;
         setRecordingId(null);
         setRecorderNotice(null);
         return;

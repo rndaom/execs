@@ -29,6 +29,7 @@ import { ContextMenu, ContextMenuItem, ContextMenuSeparator } from "./components
 import { Modal } from "./components/ui/Modal";
 import { Loading, LoadingState, Spinner } from "./components/ui/Spinner";
 import { useInventorySnapshot } from "./hooks/useInventorySnapshot";
+import { useOpenLink } from "./hooks/useOpenLink";
 import { type SteamImageRequest, useSteamItemArt } from "./hooks/useSteamItemArt";
 import { clearInventoryCraftUncertainty, InventoryCrafting } from "./InventoryCrafting";
 import { clearInventoryDeletionUncertainty, InventoryDeletion } from "./InventoryDeletion";
@@ -142,6 +143,7 @@ export function InventoryPane({
   onDraftChange?: (dirty: boolean, reset: () => void) => void;
   onOperationBusyChange?: (busy: boolean) => void;
 }) {
+  const openLink = useOpenLink(api.openExternal);
   const [draft, setDraft] = useState<{
     baseline: InventorySnapshot;
     history: OrganizerHistory;
@@ -180,7 +182,8 @@ export function InventoryPane({
     api,
     active,
     running,
-    busy || dirty || applying || craftBusy || draggingIds.length > 0,
+    busy || applying || craftBusy || draggingIds.length > 0,
+    dirty,
   );
   const operationContext = useRef({ api, account: latestSnapshot?.steamId });
   operationContext.current = { api, account: latestSnapshot?.steamId };
@@ -276,8 +279,11 @@ export function InventoryPane({
         inventoryLayoutChanges(current.baseline, current.history.present).length
       )
         return current;
-      if (current && current.baseline.steamId !== latestSnapshot.steamId)
-        savedDrafts.current.set(current.baseline.steamId, current);
+      if (current && current.baseline.steamId !== latestSnapshot.steamId) {
+        if (inventoryLayoutChanges(current.baseline, current.history.present).length)
+          savedDrafts.current.set(current.baseline.steamId, current);
+        else savedDrafts.current.delete(current.baseline.steamId);
+      }
       const saved = savedDrafts.current.get(latestSnapshot.steamId);
       if (current?.baseline.steamId !== latestSnapshot.steamId && saved) return saved;
       return {
@@ -334,7 +340,7 @@ export function InventoryPane({
     }
   }
   function changeHistory(history: OrganizerHistory) {
-    if (!draft || uncertain || busy || running || applying || craftBusy) return;
+    if (!canArrange || !draft) return;
     try {
       restoreInventoryLayout(draft.baseline, draft.history.present, history.present, protectedIds);
       layoutMotion.current = { kind: "shift", ids: new Set() };
@@ -584,6 +590,18 @@ export function InventoryPane({
     unavailableIcons.current.clear();
     setIcons({});
   }, [account, clearDrag]);
+  // A refresh can remove items; drop them from the selection and close their details.
+  useEffect(() => {
+    const present = new Set(snapshot?.items.map((entry) => entry.id));
+    setSelectedIds((ids) =>
+      ids.every((id) => present.has(id)) ? ids : ids.filter((id) => present.has(id)),
+    );
+    if (selectionAnchor.current && !present.has(selectionAnchor.current))
+      selectionAnchor.current = null;
+    if (selected && present.has(selected)) return;
+    setSelected(null);
+    setDetailsOpen(false);
+  }, [snapshot, selected]);
   useEffect(() => {
     if (!aboutOpen) return;
     const close = (event: Event) => {
@@ -1146,6 +1164,8 @@ export function InventoryPane({
   }
   function setFlag(kind: "favorite" | "protect", ids: string[], value: boolean) {
     try {
+      if (value && moves.some((move) => ids.includes(move.id)))
+        throw Error(`Undo this item's move before you ${kind} it.`);
       if (kind === "favorite") preferences.setFavorite(ids, value);
       else preferences.setProtected(ids, value);
       setOrganizerError(null);
@@ -1414,7 +1434,7 @@ export function InventoryPane({
               : "Refresh backpack. Steam briefly shows you playing TF2 while it reads."
           }
           data-testid="inventory-refresh"
-          disabled={loading || running || busy}
+          disabled={disabledOperation}
           onClick={() => void refresh()}
         >
           <ArrowClockwise size={16} aria-hidden="true" />
@@ -1456,7 +1476,7 @@ export function InventoryPane({
               <button
                 type="button"
                 className="mt-2 underline hover:text-ink"
-                onClick={() => void api.openExternal("https://www.jengerer.com/item_manager/")}
+                onClick={() => void openLink("https://www.jengerer.com/item_manager/")}
               >
                 Inspired by Jengerer’s Item Manager
               </button>
@@ -1486,7 +1506,7 @@ export function InventoryPane({
           <button
             type="button"
             className="btn btn-ghost"
-            disabled={loading || running || busy}
+            disabled={disabledOperation}
             onClick={() => void refresh()}
           >
             Retry connection

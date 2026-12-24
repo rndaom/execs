@@ -120,6 +120,20 @@ describe("ContextMenu reflow", () => {
     expect(close).toHaveBeenCalledOnce();
   });
 
+  it("closes on Tab", async () => {
+    await render();
+    await key("Tab");
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it("starts from the last item on ArrowUp when no item has focus", async () => {
+    const menu = await render();
+    menu.tabIndex = -1;
+    menu.focus();
+    await key("ArrowUp");
+    expect(document.activeElement?.textContent).toBe("New cfg");
+  });
+
   it("returns to the opener after StrictMode repeats the focus effect", async () => {
     const opener = document.createElement("button");
     box.before(opener);

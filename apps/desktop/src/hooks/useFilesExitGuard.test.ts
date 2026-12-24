@@ -20,8 +20,8 @@ let close: (event: { preventDefault: () => void }) => void;
 let busy = false;
 const save = vi.fn();
 const onOpenPane = vi.fn();
-function Harness() {
-  const guard = useFilesExitGuard(store, false, busy, settings, onOpenPane);
+function Harness({ maintenance }: { maintenance?: string }) {
+  const guard = useFilesExitGuard(store, false, busy, settings, onOpenPane, "tf2", maintenance);
   guard.saver.current = save;
   return guard.modal;
 }
@@ -60,6 +60,17 @@ async function requestClose() {
   await act(async () => close(event));
   expect(event.preventDefault).toHaveBeenCalledOnce();
 }
+it("keeps discard available while TF2 maintenance blocks saving", async () => {
+  const maintenance = "Steam is still starting TF2.";
+  await act(async () => root.render(createElement(Harness, { maintenance })));
+  await requestClose();
+  expect(box.textContent).toContain(maintenance);
+  expect(button("Save and continue").disabled).toBe(true);
+  await act(async () => button("Discard and continue").click());
+  expect(save).not.toHaveBeenCalled();
+  expect(native.destroy).toHaveBeenCalledOnce();
+});
+
 it("cancels native close with exact bytes intact and awaits save before destroying", async () => {
   await requestClose();
   await act(async () => button("Cancel").click());

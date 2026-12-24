@@ -405,6 +405,7 @@ export function FilesEditor(props: FilesEditorProps) {
   const permissions = useRef(new Compartment());
   const configuration = useRef<Extension[]>([]);
   const lastInsertion = useRef<number | null>(null);
+  const syncStatus = useRef<((state: EditorState) => void) | null>(null);
   const id = JSON.stringify([props.profileId, props.path]);
 
   useEffect(() => {
@@ -427,6 +428,7 @@ export function FilesEditor(props: FilesEditorProps) {
       setHistoryAvailable({ undo: undoDepth(state) > 0, redo: redoDepth(state) > 0 });
       setSelectionText(state.sliceDoc(state.selection.main.from, state.selection.main.to));
     };
+    syncStatus.current = updatePosition;
     const extensions = [
       // Preserve literal CR bytes in mixed/CRLF inputs instead of normalizing.
       EditorState.lineSeparator.of("\n"),
@@ -681,6 +683,8 @@ export function FilesEditor(props: FilesEditorProps) {
       editor.dispatch({
         effects: wrapping.current.reconfigure(wrapRef.current ? EditorView.lineWrapping : []),
       });
+      // Replacing the whole state does not run the update listener.
+      syncStatus.current?.(editor.state);
     }
   }, [props.value, props.readOnly]);
 
@@ -693,7 +697,8 @@ export function FilesEditor(props: FilesEditorProps) {
     const editor = view.current;
     const target = props.target;
     if (!editor || !target) return;
-    if (target.focusOnly) {
+    const placed = target.line !== undefined || target.from !== undefined;
+    if (target.focusOnly || !placed) {
       editor.contentDOM.focus({ preventScroll: true });
       return;
     }
@@ -702,10 +707,8 @@ export function FilesEditor(props: FilesEditorProps) {
       Math.min(
         editor.state.doc.length,
         target.from ??
-          (target.line === undefined
-            ? editor.state.selection.main.anchor
-            : editor.state.doc.line(Math.max(1, Math.min(editor.state.doc.lines, target.line)))
-                .from),
+          editor.state.doc.line(Math.max(1, Math.min(editor.state.doc.lines, target.line ?? 1)))
+            .from,
       ),
     );
     const to = Math.max(from, Math.min(editor.state.doc.length, target.to ?? from));

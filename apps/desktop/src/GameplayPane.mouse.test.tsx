@@ -101,6 +101,16 @@ describe("Gameplay mouse controls", () => {
   });
 });
 
+describe("Weapon FOV readout", () => {
+  it("follows a value saved from another pane", async () => {
+    await render({ managedText: "viewmodel_fov 60\n" });
+    expect(box.textContent).toContain("60°");
+    await render({ managedText: "viewmodel_fov 71\n" });
+    expect(box.textContent).toContain("71°");
+    expect(box.textContent).not.toContain("60°");
+  });
+});
+
 describe("World FOV menu range", () => {
   it("shows 75 for a lower authored FOV and preserves it until that slider changes", async () => {
     const save = vi.fn(async (_text: string) => undefined);

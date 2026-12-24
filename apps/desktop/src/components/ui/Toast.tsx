@@ -235,7 +235,7 @@ export function ToastProvider({ children }: { children?: ReactNode }) {
       return;
     }
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape" && toast) {
+      if (event.key === "Escape" && !event.defaultPrevented && toast) {
         send({ type: "hide", expected: toast });
       }
     }

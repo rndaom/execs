@@ -13,7 +13,7 @@ export function OperationError({
   useEffect(() => {
     if (!message || !onDismiss) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onDismiss();
+      if (event.key === "Escape" && !event.defaultPrevented) onDismiss();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);

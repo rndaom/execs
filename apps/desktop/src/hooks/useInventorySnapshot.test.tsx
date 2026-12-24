@@ -13,11 +13,11 @@ let box: HTMLDivElement;
 let result: ReturnType<typeof useInventorySnapshot>;
 let focused: boolean;
 let visible: string;
-let props: { active: boolean; running: boolean; busy: boolean };
+let props: { active: boolean; running: boolean; busy: boolean; paused?: boolean };
 let getInventory: ReturnType<typeof vi.fn>;
 let api: Api;
 function Harness() {
-  result = useInventorySnapshot(api, props.active, props.running, props.busy);
+  result = useInventorySnapshot(api, props.active, props.running, props.busy, props.paused);
   return null;
 }
 async function render() {
@@ -182,4 +182,13 @@ it("reads again when Inventory is opened again, never while it stays open", asyn
   expect(getInventory).toHaveBeenCalledTimes(2);
   await advance(30_000);
   expect(getInventory).toHaveBeenCalledTimes(3);
+});
+
+it("holds automatic reads while a draft is unsaved but still refreshes on request", async () => {
+  props = { ...props, paused: true };
+  await render();
+  await advance(LONG_WAIT_MS);
+  expect(getInventory).not.toHaveBeenCalled();
+  await act(async () => void result.refresh());
+  expect(getInventory).toHaveBeenCalledTimes(1);
 });
