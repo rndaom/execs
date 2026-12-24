@@ -1,5 +1,6 @@
 import { ArrowCounterClockwise } from "@phosphor-icons/react";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { useSeededDraft } from "../../hooks/useSeededDraft";
 import type { DeadlockGameplayConfig, DeadlockProfileDetail } from "../../lib/bridge";
 import {
   clearGameplayField,
@@ -21,6 +22,7 @@ import {
   formatGameplayFloat,
   HERO_NAME_MODE_OPTIONS,
   parseBoundedFloat,
+  serializeDeadlockGameplayConfig,
   setGameplayField,
   TELEMETRY_SHOW_OPTIONS,
 } from "../../lib/deadlock-gameplay-ui";
@@ -115,6 +117,7 @@ function SensitivityField({
   const formatted = formatGameplayFloat(value);
   const [text, setText] = useState(formatted);
   const [focused, setFocused] = useState(false);
+  const [edited, setEdited] = useState(false);
 
   useEffect(() => {
     void resetKey;
@@ -141,7 +144,7 @@ function SensitivityField({
             type="button"
             disabled={disabled}
             onClick={onReset}
-            className="btn btn-quiet px-1.5 py-0.5 text-[12px]"
+            className="btn btn-quiet -my-1.5 px-1.5 py-0.5 text-[12px]"
             title={`Keep Deadlock's own value for ${label}`}
             aria-label={`Reset ${label}`}
           >
@@ -159,7 +162,8 @@ function SensitivityField({
         onFocus={() => setFocused(true)}
         onBlur={() => {
           setFocused(false);
-          const parsed = parseBoundedFloat(text, min, max);
+          setEdited(false);
+          const parsed = edited ? parseBoundedFloat(text, min, max) : null;
           if (parsed !== null) {
             onChange(parsed);
             setText(formatGameplayFloat(parsed));
@@ -170,12 +174,13 @@ function SensitivityField({
         onChange={(e) => {
           const raw = e.target.value;
           setText(raw);
+          setEdited(true);
           const parsed = parseBoundedFloat(raw, min, max);
           if (parsed !== null && !raw.trim().endsWith(".")) {
             onChange(parsed);
           }
         }}
-        className="field field-mono mt-1.5 w-full"
+        className="field tnum mt-2 block w-full px-3 py-2 text-[15px] text-ink focus:outline-none"
       />
     </div>
   );
@@ -198,17 +203,8 @@ export function DeadlockGameplayPane({
 }) {
   const saved = detail.gameplay;
   const live = detail.gameplayStatus.live;
-  const [draft, setDraft] = useState<DeadlockGameplayConfig>(() =>
-    cloneDeadlockGameplayConfig(saved),
-  );
+  const [draft, setDraft] = useSeededDraft(saved, serializeDeadlockGameplayConfig, detail.id);
   const [saving, setSaving] = useState(false);
-
-  const savedKey = useMemo(() => JSON.stringify(saved), [saved]);
-  useEffect(() => {
-    void detail.id;
-    void savedKey;
-    setDraft(cloneDeadlockGameplayConfig(saved));
-  }, [detail.id, savedKey, saved]);
 
   const dirty = useMemo(() => !deadlockGameplayConfigsEqual(draft, saved), [draft, saved]);
   const managedCount = useMemo(() => countManagedGameplayFields(draft), [draft]);
@@ -308,7 +304,7 @@ export function DeadlockGameplayPane({
             min={DEADLOCK_SENSITIVITY_MIN}
             max={DEADLOCK_SENSITIVITY_MAX}
             overridden={isOverridden("mouseSensitivity")}
-            resetKey={`${detail.id}:${savedKey}`}
+            resetKey={detail.id}
             disabled={locked}
             onChange={(v) => setField("mouseSensitivity", v)}
             onReset={() => resetField("mouseSensitivity")}
@@ -321,7 +317,7 @@ export function DeadlockGameplayPane({
             min={DEADLOCK_SENSITIVITY_RATIO_MIN}
             max={DEADLOCK_SENSITIVITY_RATIO_MAX}
             overridden={isOverridden("mouseSensitivityYScale")}
-            resetKey={`${detail.id}:${savedKey}`}
+            resetKey={detail.id}
             disabled={locked}
             onChange={(v) => setField("mouseSensitivityYScale", v)}
             onReset={() => resetField("mouseSensitivityYScale")}
@@ -334,7 +330,7 @@ export function DeadlockGameplayPane({
             min={DEADLOCK_SENSITIVITY_RATIO_MIN}
             max={DEADLOCK_SENSITIVITY_RATIO_MAX}
             overridden={isOverridden("mouseZoomSensitivityRatio")}
-            resetKey={`${detail.id}:${savedKey}`}
+            resetKey={detail.id}
             disabled={locked}
             onChange={(v) => setField("mouseZoomSensitivityRatio", v)}
             onReset={() => resetField("mouseZoomSensitivityRatio")}

@@ -502,7 +502,7 @@ a:focus-visible,
     max-width: none;
   }
 
-  /* Deadlock HUD and Sounds host full-width GameBanana card grids; their builders keep --pane-max. */
+  /* Deadlock HUD and Sounds host full-width GameBanana card grids; the Sounds builder keeps --pane-max. */
   [data-game="deadlock"] .settings-content[data-pane="hud"],
   [data-game="deadlock"] .settings-content[data-pane="sounds"] {
     max-width: none;
@@ -609,7 +609,6 @@ a:focus-visible,
     padding-block: 12px;
   }
 
-  [data-game="deadlock"] .settings-content[data-pane="hud"] .apply-bar,
   [data-game="deadlock"] .settings-content[data-pane="sounds"] .apply-bar {
     max-width: var(--pane-max);
   }
@@ -4222,6 +4221,7 @@ a:focus-visible,
 
   .hpbar-stage {
     position: relative;
+    isolation: isolate;
     overflow: hidden;
     height: 360px;
     width: 100%;

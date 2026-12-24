@@ -2610,6 +2610,11 @@ export async function setDeadlockHitsoundsConfig(
   return call<DeadlockProfileDetail>("set_deadlock_hitsounds_config", { config });
 }
 
+/** The Hideout model built from the player's game files; empty when they cannot be read. */
+export async function getDeadlockHideoutPreview(): Promise<ArrayBuffer> {
+  return call<ArrayBuffer>("deadlock_hideout_preview");
+}
+
 export async function setDeadlockHpBarsConfig(
   config: DeadlockHpBarConfig,
 ): Promise<DeadlockProfileDetail> {
