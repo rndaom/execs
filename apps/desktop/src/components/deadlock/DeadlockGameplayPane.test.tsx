@@ -186,4 +186,26 @@ describe("DeadlockGameplayPane", () => {
 
     expect(onSave).toHaveBeenCalledWith({});
   });
+
+  it("adds no override when a number field is only focused", async () => {
+    const detail = await makeDetail();
+    await act(async () =>
+      root.render(
+        <DeadlockGameplayPane
+          detail={detail}
+          active
+          running={false}
+          busy={false}
+          onSaveGameplay={vi.fn(async () => {})}
+        />,
+      ),
+    );
+    const fields = box.querySelectorAll<HTMLInputElement>('input[inputmode="decimal"]');
+    expect(fields.length).toBeGreaterThan(2);
+    for (const field of fields) {
+      await act(async () => field.focus());
+      await act(async () => field.blur());
+    }
+    expect(box.querySelector('[data-testid="deadlock-gameplay-apply"]')).toBeNull();
+  });
 });

@@ -117,6 +117,7 @@ function SensitivityField({
   const formatted = formatGameplayFloat(value);
   const [text, setText] = useState(formatted);
   const [focused, setFocused] = useState(false);
+  const [edited, setEdited] = useState(false);
 
   useEffect(() => {
     void resetKey;
@@ -161,7 +162,8 @@ function SensitivityField({
         onFocus={() => setFocused(true)}
         onBlur={() => {
           setFocused(false);
-          const parsed = parseBoundedFloat(text, min, max);
+          setEdited(false);
+          const parsed = edited ? parseBoundedFloat(text, min, max) : null;
           if (parsed !== null) {
             onChange(parsed);
             setText(formatGameplayFloat(parsed));
@@ -172,6 +174,7 @@ function SensitivityField({
         onChange={(e) => {
           const raw = e.target.value;
           setText(raw);
+          setEdited(true);
           const parsed = parseBoundedFloat(raw, min, max);
           if (parsed !== null && !raw.trim().endsWith(".")) {
             onChange(parsed);
