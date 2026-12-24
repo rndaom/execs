@@ -1321,6 +1321,7 @@ export function createPreviewApi(state: PreviewState): Api {
       return buildDeadlockLibrary();
     },
     async renameDeadlockProfile(id: string, name: string) {
+      refuseIfDeadlockRunningInPreview();
       deadlockRootRequired();
       const trimmed = name.trim();
       if (!trimmed) throw new BridgeError("Enter a profile name.", "Io");
@@ -1339,6 +1340,7 @@ export function createPreviewApi(state: PreviewState): Api {
       return buildDeadlockLibrary();
     },
     async adoptDeadlockLiveGameinfo() {
+      refuseIfDeadlockRunningInPreview();
       const { install, profile } = requireActiveDeadlockProfile();
       profile.gameinfoMode = deadlockLiveIsCustom ? "custom" : "stock_managed";
       profile.gameinfoPgi = deadlockLivePgiVersion;
@@ -1507,6 +1509,7 @@ export function createPreviewApi(state: PreviewState): Api {
       };
     },
     async setDeadlockLaunchOptions(options: string, writeSteam: boolean) {
+      refuseIfDeadlockRunningInPreview();
       const { profile } = requireActiveDeadlockProfile();
       const cleaned = Array.from(options)
         .filter((ch) => ch.charCodeAt(0) >= 32)
@@ -1523,6 +1526,7 @@ export function createPreviewApi(state: PreviewState): Api {
       };
     },
     async adoptDeadlockSteamLaunchOptions() {
+      refuseIfDeadlockRunningInPreview();
       const { profile } = requireActiveDeadlockProfile();
       const adopted = deadlockSteamLaunchOptions ?? "";
       profile.launchOptions = adopted;
