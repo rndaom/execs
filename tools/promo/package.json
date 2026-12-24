@@ -23,7 +23,7 @@
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
     "puppeteer-core": "26",
-    "typescript": "^5.9.0"
+    "typescript": "^7.1.2"
   },
   "pnpm": {
     "overrides": {
