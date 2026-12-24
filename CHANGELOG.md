@@ -112,6 +112,32 @@ User-facing changes only. The release workflow publishes the matching
   Install as HUD. Before, the install was refused and you had to import the file again in HUD.
 - Mods: a HUD found on GameBanana can now be installed from its card with Install HUD. Open HUD
   used to lead to the HUD pane, where a HUD outside the HUD list could not be found.
+- Casual setup: when a TF2 update replaces or removes a particle file that Casual mods had
+  changed, Apply, Restore stock files and profile switches work again instead of failing.
+- Casual setup: closing execs or losing power while it tidied up after an Apply no longer blocks
+  every later change.
+- An interrupted Restore, HUD update or cfg save no longer leaves a profile that can't be opened,
+  and a HUD replacement that stops early leaves your existing HUD folder untouched.
+- Tidying up no longer deletes the older Casual mod library while a profile from an earlier
+  version still needs it.
+- Restore points of profiles that keep more than one HUD can be restored.
+- Installing a HUD no longer mixes its files into a mod that uses the same folder name. execs asks
+  you to remove the mod first.
+- When `gameinfo.txt` was edited while Material bypass was on, the error now says how to recover.
+- When a linked folder or an unusual file name in TF2's folder stops a save or profile switch, the
+  error names the file.
+- Cfgs that bind or unbind the backslash key no longer stop settings from saving or binds from
+  being copied to other profiles.
+- Casual setup applies particle mods that include their own DirectX 8 files.
+- When TF2 starts while a profile is being updated, execs says the game is running instead of
+  showing a generic write error.
+- Windows: a kept HUD that is not in use is no longer reported as removed when its folder name has
+  capital letters.
+- A spare `mastercomfig-base.vpk` inside another folder in `tf/custom` is no longer mistaken for
+  the one in use.
+- Copying a mod named after a game folder, such as Sound or Materials, to another profile no
+  longer creates a folder TF2 cannot load as a mod.
+- A HUD archive with another `info.vdf` in one of the HUD's own folders can be imported.
 - Files: when two cfgs differ only in upper and lower case (`Autoexec.cfg` and `autoexec.cfg`), both
   are now checked for problems. Before, one was skipped.
 - Files and profile import: `bindtoggle escape` and other ways of writing `con_enable 0` (`00`,

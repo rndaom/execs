@@ -802,7 +802,8 @@ fn repair_interrupted_writes(
     let inactive_huds = crate::hud::inactive_hud_packs(&manifest);
     for file in &manifest.files {
         if is_stock_custom_entry(&file.path)
-            || pack_key(&file.path).is_some_and(|pack| inactive_huds.contains(&pack))
+            || pack_key(&file.path)
+                .is_some_and(|pack| crate::hud::is_inactive_hud(&inactive_huds, &pack))
             || live_candidates(tf2_root, &file.path)
                 .iter()
                 .any(|path| path.exists())
@@ -911,7 +912,7 @@ fn write_library_files_to_live(
         if !is_profile_ownable_rel_path(path) {
             return Err(ProfileError::ForbiddenPath(path.clone()));
         }
-        if pack_key(path).is_some_and(|pack| inactive_huds.contains(&pack)) {
+        if pack_key(path).is_some_and(|pack| crate::hud::is_inactive_hud(&inactive_huds, &pack)) {
             continue;
         }
         let source = manifest_source_path(profiles_dir, profile_id, file)?;
@@ -1005,7 +1006,10 @@ fn classify_with_cache(
                 // deletion. Left in the manifest it never gets removed, and the
                 // next switch back rewrites the file the user deleted.
                 // `packs_removed` only fires when the whole pack key is gone.
-                Some(pack) if live_pack_keys.contains(&pack) && !inactive_huds.contains(&pack) => {
+                Some(pack)
+                    if live_pack_keys.contains(&pack)
+                        && !crate::hud::is_inactive_hud(&inactive_huds, &pack) =>
+                {
                     owned_missing.push(file.path.clone());
                 }
                 Some(_) => {}
@@ -1064,7 +1068,7 @@ fn classify_with_cache(
         .collect();
     let packs_removed: Vec<String> = manifest_packs
         .difference(&live_packs)
-        .filter(|pack| !inactive_huds.contains(*pack))
+        .filter(|pack| !crate::hud::is_inactive_hud(&inactive_huds, pack))
         .filter(|pack| !ignored.contains(*pack))
         .cloned()
         .collect();

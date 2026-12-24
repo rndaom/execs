@@ -33,7 +33,6 @@ impl Iterator for SourceCommands<'_> {
             let mut command_end = input.len();
             let mut consumed = input.len();
             let mut in_quote = false;
-            let mut escaped = false;
 
             while let Some((index, ch)) = chars.next() {
                 if !in_quote && ch == '/' && chars.peek().is_some_and(|(_, next)| *next == '/') {
@@ -47,20 +46,14 @@ impl Iterator for SourceCommands<'_> {
                     break;
                 }
 
-                if ch == '"' && !escaped {
+                if ch == '"' {
                     in_quote = !in_quote;
-                    escaped = false;
                     continue;
                 }
                 if !in_quote && matches!(ch, ';' | '\n' | '\r') {
                     command_end = index;
                     consumed = index + ch.len_utf8();
                     break;
-                }
-
-                escaped = ch == '\\' && !escaped;
-                if ch != '\\' {
-                    escaped = false;
                 }
             }
 
@@ -106,26 +99,19 @@ impl Iterator for SourceTokens<'_> {
     fn next(&mut self) -> Option<Self::Item> {
         let mut current = String::new();
         let mut in_quote = false;
-        let mut escaped = false;
 
         for ch in self.chars.by_ref() {
-            if ch == '"' && !escaped {
+            if ch == '"' {
                 in_quote = !in_quote;
-                escaped = false;
                 continue;
             }
             if ch.is_whitespace() && !in_quote {
                 if !current.is_empty() {
                     return Some(current);
                 }
-                escaped = false;
                 continue;
             }
             current.push(ch);
-            escaped = ch == '\\' && !escaped;
-            if ch != '\\' {
-                escaped = false;
-            }
         }
         (!current.is_empty()).then_some(current)
     }
@@ -168,6 +154,13 @@ mod tests {
         let actual = gameplay_script_signature("bind x \"say one; say // two\"; volume 0.5\n");
         let expected = gameplay_script_signature("bind x \"say one; say // two\"\nvolume 0.5\n");
         assert!(actual.eq(expected));
+    }
+
+    #[test]
+    fn a_quoted_backslash_key_does_not_swallow_what_follows() {
+        let commands: Vec<_> =
+            gameplay_script_signature("bind \"\\\" \"+jump\"\nvolume 0.5\n").collect();
+        assert_eq!(commands, ["bind \\ +jump", "volume 0.5"]);
     }
 
     #[test]

@@ -399,7 +399,13 @@ impl ProfilePreloaderPlan {
             &live_process_names,
             Some(&self.prepared),
         )
-        .map_err(ProfileError::Io)?;
+        .map_err(|error| {
+            if super::is_game_running_error(&error) {
+                ProfileError::GameRunning
+            } else {
+                ProfileError::Io(error)
+            }
+        })?;
         Ok(())
     }
 }

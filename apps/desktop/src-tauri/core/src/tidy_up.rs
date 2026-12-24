@@ -483,6 +483,8 @@ fn remove_unused_downloads(
                 .preloader
                 .as_ref()
                 .is_some_and(crate::preloader::PreloaderSelection::needs_cueki_library)
+        }) || crate::preloader::selection_for_export(profiles, id).map_or(true, |installed| {
+            installed.is_some_and(|selection| selection.needs_cueki_library())
         })
     });
     let preloader = data_dir.join("preloader");
@@ -662,6 +664,28 @@ mod tests {
             .any(|backup| backup.id == format!("data/{TOKEN}/oldhud")));
         // A second run finds nothing left to do.
         assert!(!tidy_up_to(&data, &root, &running()).unwrap().changed());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn keeps_the_retired_library_until_old_casual_choices_are_moved_or_readable() {
+        let dir = crate::test_temp_dir();
+        let (data, root, id) = older_setup(&dir);
+        let library = data.join("preloader/mods-v1.7.1.zip");
+        let state = data.join("preloader/state.json");
+        for text in [
+            format!(
+                r#"{{"schema":1,"vpk_len":0,"particle_mods":["Old pack"],"preload_profiles":["{id}"]}}"#
+            ),
+            "{".into(),
+        ] {
+            write(&state, &text);
+            tidy_up_to(&data, &root, &running()).unwrap();
+            assert!(library.is_file(), "{text}");
+        }
+        write(&state, r#"{"schema":1,"vpk_len":0}"#);
+        tidy_up_to(&data, &root, &running()).unwrap();
+        assert!(!library.exists());
         let _ = fs::remove_dir_all(&dir);
     }
 

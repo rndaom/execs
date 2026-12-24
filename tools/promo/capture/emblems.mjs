@@ -1,5 +1,5 @@
 // Flattens TF2's class emblems into the single-colour masks the app shows, for
-// the promo's class row. The source is the owner's own `get_class_icons` dump
+// the promo's class row. The source is a local `get_class_icons` dump
 // (capture/class-icons.local.json); the PNGs land in the gitignored
 // public/local/ and reach only rendered media. Without the dump the promo
 // shows class names instead.
