@@ -324,6 +324,46 @@ describe("Files draft navigation", () => {
       expect.objectContaining({ profile: "a", path: first, text: changed }),
     );
   });
+  it("runs its shortcuts while the file list has focus", async () => {
+    await render();
+    await edit(changed);
+    await checked();
+    const press = async (key: string, shiftKey = false) => {
+      const event = new KeyboardEvent("keydown", {
+        key,
+        shiftKey,
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      await act(async () => {
+        const row = container.querySelector<HTMLButtonElement>(`[data-path="${first}"]`);
+        row?.focus();
+        (row ?? document.body).dispatchEvent(event);
+      });
+      expect(event.defaultPrevented).toBe(true);
+    };
+    await press("s");
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onSave).toHaveBeenCalledWith(first, changed, expect.anything());
+    await press("n");
+    expect(
+      container.querySelector('[data-testid="files-new"]')?.getAttribute("aria-expanded"),
+    ).toBe("true");
+    await press("S", true);
+    expect(container.textContent).toContain("Save as new cfg");
+  });
+  it("saves once when the shortcut is pressed inside the editor", async () => {
+    await render();
+    await edit(changed);
+    await checked();
+    await act(async () => {
+      editor().contentDOM.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true, cancelable: true }),
+      );
+    });
+    expect(onSave).toHaveBeenCalledTimes(1);
+  });
   it.each(["refused", "rejected"])("retains the draft after a %s explicit save", async (kind) => {
     const pending = deferred();
     onSave.mockReturnValue(pending.promise);
