@@ -2208,6 +2208,7 @@ pub fn inspect_grimoire_directory(
     }
     scan_root(grimoire_dir, true);
 
+    let citadel = deadlock_root.map(citadel_dir);
     for (idx, (base_root, vpk_path, enabled_default)) in vpk_sources.iter().enumerate() {
         let file_name = vpk_path
             .file_name()
@@ -2257,7 +2258,13 @@ pub fn inspect_grimoire_directory(
         match stage_local_vpk(base_root, vpk_path, Some(&name), None) {
             Ok(staged) => {
                 let bytes = staged.entry.bytes;
-                let key = file_name.clone();
+                // Several folders can hold the same pakNN_dir.vpk name.
+                let key = citadel
+                    .as_deref()
+                    .and_then(|citadel| vpk_path.strip_prefix(citadel).ok())
+                    .unwrap_or(vpk_path)
+                    .to_string_lossy()
+                    .replace('\\', "/");
                 let source = if let Some(ref gb) = gb_ref {
                     DeadlockModSource::GameBanana {
                         id: gb.submission_id,
@@ -2316,7 +2323,6 @@ pub fn inspect_grimoire_directory(
                     Vec::new()
                 };
                 let active_id = val.get("activeProfileId").and_then(Value::as_str);
-                let known_keys: BTreeSet<&str> = mods.iter().map(|m| m.key.as_str()).collect();
                 for (idx, p) in items.into_iter().enumerate() {
                     let Some(obj) = p.as_object() else {
                         continue;
@@ -2343,13 +2349,20 @@ pub fn inspect_grimoire_directory(
                                 .or_else(|| item.get("fileName").and_then(Value::as_str))
                                 .or_else(|| item.get("vpkName").and_then(Value::as_str));
                             if let Some(k) = mk {
-                                if known_keys.contains(k) {
-                                    let en = item
-                                        .get("enabled")
-                                        .and_then(Value::as_bool)
-                                        .unwrap_or(true);
-                                    mod_keys.push(k.to_string());
-                                    mod_enabled.insert(k.to_string(), en);
+                                let en =
+                                    item.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+                                let matches: Vec<&DeadlockImportModEntry> = mods
+                                    .iter()
+                                    .filter(|m| m.file_name.as_deref() == Some(k))
+                                    .collect();
+                                // A name shared by several files does not say which one is meant.
+                                let ambiguous = matches.len() > 1;
+                                for m in matches {
+                                    if !mod_enabled.contains_key(&m.key) {
+                                        mod_keys.push(m.key.clone());
+                                    }
+                                    *mod_enabled.entry(m.key.clone()).or_insert(false) |=
+                                        en && (m.enabled || !ambiguous);
                                 }
                             }
                         }
@@ -3402,5 +3415,51 @@ mod tests {
             from_zip.review.mods[0].status,
             DeadlockImportModStatus::Local
         );
+    }
+
+    #[test]
+    fn grimoire_import_keeps_mods_that_share_a_slot_name() {
+        let tmp = TempDir::new().unwrap();
+        let deadlock_root = tmp.path().join("Deadlock");
+        let citadel = deadlock_root.join("game/citadel");
+        for dir in ["addons", "addons1", "addons/.disabled"] {
+            fs::create_dir_all(citadel.join(dir)).unwrap();
+            fs::write(
+                citadel.join(dir).join("pak01_dir.vpk"),
+                make_minimal_vpk_bytes(),
+            )
+            .unwrap();
+        }
+        fs::write(citadel.join("addons/solo.vpk"), make_minimal_vpk_bytes()).unwrap();
+        let grimoire_cfg = tmp.path().join("grimoire-cfg");
+        fs::create_dir_all(&grimoire_cfg).unwrap();
+        fs::write(
+            grimoire_cfg.join("profiles.json"),
+            r#"[{ "id": "p1", "name": "Main", "mods": ["pak01_dir.vpk", { "fileName": "solo.vpk", "enabled": false }] }]"#,
+        )
+        .unwrap();
+
+        let staged = inspect_grimoire_directory(&grimoire_cfg, Some(&deadlock_root)).unwrap();
+        let keys: BTreeSet<&str> = staged.review.mods.iter().map(|m| m.key.as_str()).collect();
+        assert_eq!(
+            keys,
+            BTreeSet::from([
+                "addons/.disabled/pak01_dir.vpk",
+                "addons/pak01_dir.vpk",
+                "addons/solo.vpk",
+                "addons1/pak01_dir.vpk",
+            ])
+        );
+        assert_eq!(staged.staged_mods.len(), 4);
+        assert_eq!(
+            staged.review.profiles[0].mod_enabled,
+            BTreeMap::from([
+                ("addons/.disabled/pak01_dir.vpk".to_string(), false),
+                ("addons/pak01_dir.vpk".to_string(), true),
+                ("addons/solo.vpk".to_string(), false),
+                ("addons1/pak01_dir.vpk".to_string(), true),
+            ])
+        );
+        assert_eq!(staged.review.profiles[0].mod_keys.len(), 4);
     }
 }

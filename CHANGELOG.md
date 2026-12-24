@@ -29,6 +29,7 @@ User-facing changes only. The release workflow publishes the matching
 - Deadlock mods and archives with names such as `模组包` or `Café é` no longer fail to install or import.
 - Deadlock: if a Steam Cloud settings file can't be updated, Stock still restores your original local settings.
 - Deadlock: a setup import that fails no longer changes the mods, settings or config files saved in your active profile.
+- Deadlock: importing from Grimoire keeps every mod when several folders use the same `pakNN_dir.vpk` name.
 - Linux: downloads and GameBanana catalog requests no longer fail with libcurl error 43 when the desktop process opens more than 1024 file descriptors.
 - Linux on Hyprland no longer shows a duplicate GTK titlebar beneath the compositor's window bar.
 - Mods: an outdated HUD can no longer be installed as a custom pack. The file review greys it out
