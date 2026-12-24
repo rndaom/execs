@@ -729,13 +729,17 @@ export function App({
             })
           }
           onUninstall={(deleteData, onError) =>
-            filesExit.request(async () => {
-              try {
-                await api.uninstallExecs(deleteData);
-              } catch (err) {
-                onError(invokeErrorMessage(err));
-              }
-            })
+            filesExit.request(
+              async () => {
+                try {
+                  await api.uninstallExecs(deleteData);
+                } catch (err) {
+                  onError(invokeErrorMessage(err));
+                }
+              },
+              false,
+              () => onError(""),
+            )
           }
           uninstallBlockedReason={
             deadlockLock.running
@@ -784,13 +788,17 @@ export function App({
             : undefined
         }
         onUninstall={(deleteData, onError) =>
-          filesExit.request(async () => {
-            try {
-              await api.uninstallExecs(deleteData);
-            } catch (err) {
-              onError(invokeErrorMessage(err));
-            }
-          })
+          filesExit.request(
+            async () => {
+              try {
+                await api.uninstallExecs(deleteData);
+              } catch (err) {
+                onError(invokeErrorMessage(err));
+              }
+            },
+            false,
+            () => onError(""),
+          )
         }
         uninstallBlockedReason={
           lock.running

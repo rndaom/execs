@@ -25,13 +25,17 @@ export function useFilesExitGuard(
   latest.current = { running, busy };
   const saver = useRef<((draft: DirtyFileDraft) => Promise<boolean>) | null>(null);
   const action = useRef<(() => void | Promise<void>) | null>(null);
+  const cancelled = useRef<(() => void) | undefined>(undefined);
   const saving = useRef(false);
   const [open, setOpen] = useState(false);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
-  function request(next: () => void | Promise<void>, native = false) {
-    if (action.current || saving.current) return;
+  function request(next: () => void | Promise<void>, native = false, onCancel?: () => void) {
+    if (action.current || saving.current) {
+      onCancel?.();
+      return;
+    }
     const current = latest.current;
     const pendingSettings = settings.getSnapshot();
     if (
@@ -48,6 +52,7 @@ export function useFilesExitGuard(
       return;
     }
     action.current = next;
+    cancelled.current = onCancel;
     setError(null);
     setOpen(true);
     // Native close saves ordinary unlocked autosaves immediately. Files retain
@@ -67,6 +72,8 @@ export function useFilesExitGuard(
     if (saving.current) return;
     action.current = null;
     setOpen(false);
+    cancelled.current?.();
+    cancelled.current = undefined;
   }
   async function finish(save: boolean, awaitSettings = false) {
     if (saving.current || latest.current.busy || (settings.isWriting() && !awaitSettings)) return;

@@ -378,3 +378,17 @@ it("keeps execs open while an update installs or TF2 is being launched", async (
   expect(button("Continue").disabled).toBe(true);
   expect(native.destroy).not.toHaveBeenCalled();
 });
+
+it("frees the uninstall controls when the pending changes review is cancelled", async () => {
+  const uninstall = vi.spyOn(api, "uninstallExecs");
+  await clickId("settings-tab-crosshair");
+  await clickId("crosshair-shape-shape-dot");
+  await clickId("app-settings-open");
+  await clickId("uninstall-start");
+  await clickId("uninstall-confirm");
+  expect(button("Uninstalling…").disabled).toBe(true);
+  await click("Cancel");
+  expect(element<HTMLButtonElement>('[data-testid="uninstall-start"]').disabled).toBe(false);
+  expect(box.textContent).not.toContain("Uninstalling…");
+  expect(uninstall).not.toHaveBeenCalled();
+});
