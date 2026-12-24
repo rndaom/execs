@@ -375,6 +375,19 @@ impl Session {
         if fresh.steam_id != before.steam_id || fresh.capacity != before.capacity {
             return Err("Account/capacity changed during operation".into());
         }
+        // A rejected craft leaves the cache version alone, so it is settled by the
+        // rejection plus a complete backpack that did not change.
+        if self
+            .craft_reply
+            .as_ref()
+            .is_some_and(|reply| reply.response != 0 || reply.output_ids.is_empty())
+            && same_inventory(before, fresh)
+        {
+            return Ok(Some(OperationResult::failed(
+                false,
+                "Steam refused this craft. No items were used.",
+            )));
+        }
         let revision = version(fresh)?;
         if revision <= version(before)? || revision < self.highest_version {
             return Ok(None);
@@ -705,6 +718,36 @@ mod tests {
         reply[2..6].copy_from_slice(&1u32.to_le_bytes());
         denied.observe(1003, &reply).unwrap();
         assert!(denied.confirm(&after).is_err());
+    }
+
+    #[test]
+    fn a_rejected_craft_with_an_unchanged_backpack_is_refused_at_once() {
+        let items = [(1, 5000, 1), (2, 5000, 2), (3, 5000, 3), (9, 13, 9)];
+        let req = request(
+            snapshot(1, &items),
+            Operation::Craft {
+                recipe_id: 4,
+                input_ids: vec!["1".into(), "2".into(), "3".into()],
+                output_definition: 5001,
+                output_count: 1,
+                output_choices: vec![],
+            },
+        );
+        // An explicit error code, and the -1 recipe with no outputs.
+        for (recipe, response) in [(4i16, 1u32), (-1, 0)] {
+            let mut session = Session::new(req.clone()).unwrap();
+            session.prepare_send(&req.baseline).unwrap();
+            assert!(session.confirm(&req.baseline).unwrap().is_none());
+            let mut reply = recipe.to_le_bytes().to_vec();
+            reply.extend(response.to_le_bytes());
+            reply.extend(0u16.to_le_bytes());
+            session.observe(1003, &reply).unwrap();
+            let result = session.confirm(&req.baseline).unwrap().unwrap();
+            assert_eq!(result.status, OperationStatus::Refused);
+            assert!(result.snapshot.is_none());
+            // Missing ingredients contradict the rejection, so it stays unknown.
+            assert!(session.confirm(&snapshot(2, &[(9, 13, 9)])).is_err());
+        }
     }
 
     #[test]

@@ -383,6 +383,9 @@ unsafe fn connect(
                     }
                     let body = crate::operation_wire::binary_payload(&bytes)?;
                     operation.as_deref_mut().unwrap().observe(1003, body)?;
+                    // Judge the reply only against a backpack read after it.
+                    snapshot = None;
+                    last_refresh = None;
                 }
                 25 if operation.is_some() => {
                     return Err("Inventory cache subscription ended".into())

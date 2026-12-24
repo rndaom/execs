@@ -45,6 +45,8 @@ User-facing changes only. The release workflow publishes the matching
 - Inventory: a backpack where Steam lists two items in the same slot, or an item past the last
   slot, now loads. Those items show as unplaced, and moving, crafting and deleting stay off for
   that backpack.
+- Inventory: a craft that Steam refuses is reported right away. Before, execs waited 45 seconds
+  and then blocked other backpack changes on that account.
 
 ## [0.3.0] - 2026-11-15
 

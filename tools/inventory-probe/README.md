@@ -29,8 +29,10 @@ failed read keeps the last snapshot marked stale with Retry.
   game-closed guards before sending. The pre-send SDK queue is drained. Confirmation
   requires a newer account-bound complete cache and exact expected changes, including
   unchanged unrelated raw item bytes. Craft also requires a successful matching
-  response; delete requires the matching destroy event. All post-send errors are
-  unknown outcomes, never automatic retries. The parent owns review and journaling.
+  response; delete requires the matching destroy event. A craft Steam rejects is
+  refused once a complete cache read after the reply shows no change. All other
+  post-send errors are unknown outcomes, never automatic retries. The parent owns
+  review and journaling.
 - The operation session ends within 45 seconds and reads at most 32 MiB of stdin.
   `reconcile_operation` can compare a persisted intent with a later complete snapshot
   without sending anything; an unchanged snapshot cannot prove a write was refused.
