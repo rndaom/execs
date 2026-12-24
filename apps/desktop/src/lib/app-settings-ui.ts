@@ -29,13 +29,7 @@ export const MOTION_OPTIONS = [
 ] satisfies { id: MotionPreference; label: string }[];
 
 export type StorageGroupId =
-  | "profiles"
-  | "restorePoints"
-  | "downloads"
-  | "retired"
-  | "logs"
-  | "protected"
-  | "other";
+  "profiles" | "restorePoints" | "downloads" | "retired" | "logs" | "protected" | "other";
 
 export type StorageGroup = {
   id: StorageGroupId;

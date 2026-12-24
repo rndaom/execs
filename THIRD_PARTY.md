@@ -97,7 +97,17 @@ exported or shared. The promo GIF and README screenshots in
 scenes, Valve's item images and descriptions for a real backpack, as the app
 displays them. Those images come from a local install and a local Inventory art
 cache when the media is rendered; they are not stored in the repository as
-separate files. execs is a fan project and is not affiliated with Valve.
+separate files.
+
+The app includes in-game captures from Team Fortress 2 and Deadlock as setting
+previews. The games, maps, characters and art shown in them belong to Valve
+Corporation. Four Casual setup previews also show mods by their authors, all
+credited above: Flat Textures (2021) by flewvar, with textures by JarateKing;
+Developer Textures Overhaul v2 by FPS_Engineer, continuing a pack reuploaded by
+ayrtonSilna; and the No Burning Overlay and No Sentry Shield Overlay from Square
+Series, submitted by ghytd. The mod files themselves are not included.
+
+execs is a fan project and is not affiliated with Valve.
 
 ## Packaged notices
 

@@ -1124,11 +1124,8 @@ fn variants_from_files(
     variants_from_files_for_game(TF2_GAME_ID, files, file_use)
 }
 
-fn variants_from_files_for_game(
-    game_id: u64,
-    mut files: Vec<DownloadFile>,
-    file_use: FileUse,
-) -> Result<Vec<GameBananaDownloadVariant>, String> {
+/// The files execs may offer: trusted links, usable names, one entry per id.
+fn trusted_files(mut files: Vec<DownloadFile>) -> Result<Vec<DownloadFile>, String> {
     if files.len() > MAX_DOWNLOAD_VARIANTS {
         return Err(
             "That GameBanana listing has too many files. Review it on the author's page.".into(),
@@ -1148,8 +1145,16 @@ fn variants_from_files_for_game(
     if files.is_empty() {
         return Err("That GameBanana page lists no trusted files.".into());
     }
+    Ok(files)
+}
+
+fn variants_from_files_for_game(
+    game_id: u64,
+    files: Vec<DownloadFile>,
+    file_use: FileUse,
+) -> Result<Vec<GameBananaDownloadVariant>, String> {
     let max_bytes = mod_max_bytes_for_game(game_id);
-    Ok(files
+    Ok(trusted_files(files)?
         .into_iter()
         .map(|file| GameBananaDownloadVariant {
             id: file.id,
@@ -1207,10 +1212,10 @@ fn pick_file_by_id_for_game(
     file_use: FileUse,
 ) -> Result<DownloadPick, String> {
     // Recheck the page rather than accepting a stale or caller-supplied URL.
-    variants_from_files_for_game(game_id, files.clone(), file_use)?;
+    let files = trusted_files(files)?;
     let chosen = files
         .iter()
-        .find(|file| file.id == file_id && validated_download_url(file).is_some())
+        .find(|file| file.id == file_id)
         .ok_or("That GameBanana file is no longer listed. Choose a file again.")?;
     if is_split_part(chosen) {
         return Err(SPLIT_PART_REFUSAL.into());
@@ -2796,6 +2801,18 @@ mod tests {
         assert_eq!(quake.route, GameBananaModRoute::HitSound);
         let files = download_variants_in(GameBananaSection::Sound, 21865, FileUse::Sound).unwrap();
         assert!(files.iter().any(|file| file.supported));
+    }
+
+    #[test]
+    fn a_file_with_an_unusable_name_cannot_be_picked_by_id() {
+        let files: Vec<DownloadFile> = serde_json::from_value(serde_json::json!([
+            { "_idRow": 1, "_sFile": "good.zip", "_sDownloadUrl": "https://gamebanana.com/dl/1", "_tsDateAdded": 2, "_nFilesize": 10 },
+            { "_idRow": 2, "_sFile": "bad\nname.zip", "_sDownloadUrl": "https://gamebanana.com/dl/2", "_tsDateAdded": 1, "_nFilesize": 10 }
+        ]))
+        .unwrap();
+        assert!(pick_file_by_id(files.clone(), 1, FileUse::Pack).is_ok());
+        let error = pick_file_by_id(files, 2, FileUse::Pack).unwrap_err();
+        assert!(error.contains("no longer listed"), "{error}");
     }
 
     #[test]

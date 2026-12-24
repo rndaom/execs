@@ -19,11 +19,20 @@ Switching replaces the whole live setup with the chosen profile, exactly. Files 
 
 ## Changes made in TF2
 
-When TF2 closes, execs takes changes you made in the game (binds, options, `config.cfg`) into the active profile automatically. If a pack appears in or disappears from `tf/custom`, it asks what to do:
+When TF2 closes, execs takes changes you made in the game (binds, options, `config.cfg`) into the active profile automatically. If a pack appears in or disappears from `tf/custom`, it asks what to do with each one.
 
-- **Update** takes the change into the profile.
-- **Restore removed** puts a removed pack back.
-- **Keep** leaves the pack as it is without adding it to the profile.
+For a new pack:
+
+- **Add to profile** saves it in the profile.
+- **Leave in TF2** leaves it there without saving it. You can't switch profiles until you add it or remove it from TF2.
+
+For a missing pack:
+
+- **Remove from profile** deletes the profile's saved copy.
+- **Restore** puts the saved copy back in TF2.
+- **Keep saved** keeps the saved copy but leaves it out of TF2 until you switch away and back.
+
+**Apply choices** saves your answers. **Decide later** asks again after your next TF2 session or when you switch profiles.
 
 ## New profiles
 

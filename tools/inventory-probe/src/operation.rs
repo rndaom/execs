@@ -375,6 +375,19 @@ impl Session {
         if fresh.steam_id != before.steam_id || fresh.capacity != before.capacity {
             return Err("Account/capacity changed during operation".into());
         }
+        // A rejected craft leaves the cache version alone, so it is settled by the
+        // rejection plus a complete backpack that did not change.
+        if self
+            .craft_reply
+            .as_ref()
+            .is_some_and(|reply| reply.response != 0 || reply.output_ids.is_empty())
+            && same_inventory(before, fresh)
+        {
+            return Ok(Some(OperationResult::failed(
+                false,
+                "Steam refused this craft. No items were used.",
+            )));
+        }
         let revision = version(fresh)?;
         if revision <= version(before)? || revision < self.highest_version {
             return Ok(None);
@@ -552,6 +565,29 @@ pub fn reconcile_operation(request: &OperationRequest, after: &Snapshot) -> Oper
     }
 }
 
+/// Close a pending intent the player asked to reconcile. A complete, current
+/// backpack settles it even when the exact change is missing or other items
+/// changed since: nothing is sent, and any new operation is reviewed against this
+/// backpack. Another account or an incomplete or older cache keeps it unknown.
+pub fn settle_operation(request: &OperationRequest, after: &Snapshot) -> OperationResult {
+    let result = reconcile_operation(request, after);
+    let before = &request.baseline;
+    let current = after.steam_id == request.steam_id
+        && index(after).is_ok()
+        && version(before).is_ok_and(|old| version(after).is_ok_and(|new| new >= old));
+    if matches!(result.status, OperationStatus::Confirmed) || !current {
+        return result;
+    }
+    OperationResult::failed(
+        false,
+        if same_inventory(before, after) {
+            "The backpack is unchanged, so the operation was not applied. Nothing was replayed."
+        } else {
+            "The backpack does not match the exact pending change. Check it before making another; nothing was replayed."
+        },
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -648,6 +684,14 @@ mod tests {
     }
 
     #[test]
+    fn a_backpack_with_overlapping_slots_cannot_start_an_operation() {
+        let mut request = layout();
+        request.baseline = snapshot(1, &[(1, 5000, 1), (2, 5001, 1)]);
+        assert_eq!(request.baseline.items[1].position, 0);
+        assert!(Session::new(request).is_err());
+    }
+
+    #[test]
     fn move_requires_new_complete_cache_and_unchanged_unrelated_bytes() {
         let request = layout();
         let mut session = Session::new(request.clone()).unwrap();
@@ -697,6 +741,36 @@ mod tests {
         reply[2..6].copy_from_slice(&1u32.to_le_bytes());
         denied.observe(1003, &reply).unwrap();
         assert!(denied.confirm(&after).is_err());
+    }
+
+    #[test]
+    fn a_rejected_craft_with_an_unchanged_backpack_is_refused_at_once() {
+        let items = [(1, 5000, 1), (2, 5000, 2), (3, 5000, 3), (9, 13, 9)];
+        let req = request(
+            snapshot(1, &items),
+            Operation::Craft {
+                recipe_id: 4,
+                input_ids: vec!["1".into(), "2".into(), "3".into()],
+                output_definition: 5001,
+                output_count: 1,
+                output_choices: vec![],
+            },
+        );
+        // An explicit error code, and the -1 recipe with no outputs.
+        for (recipe, response) in [(4i16, 1u32), (-1, 0)] {
+            let mut session = Session::new(req.clone()).unwrap();
+            session.prepare_send(&req.baseline).unwrap();
+            assert!(session.confirm(&req.baseline).unwrap().is_none());
+            let mut reply = recipe.to_le_bytes().to_vec();
+            reply.extend(response.to_le_bytes());
+            reply.extend(0u16.to_le_bytes());
+            session.observe(1003, &reply).unwrap();
+            let result = session.confirm(&req.baseline).unwrap().unwrap();
+            assert_eq!(result.status, OperationStatus::Refused);
+            assert!(result.snapshot.is_none());
+            // Missing ingredients contradict the rejection, so it stays unknown.
+            assert!(session.confirm(&snapshot(2, &[(9, 13, 9)])).is_err());
+        }
     }
 
     #[test]
@@ -783,6 +857,44 @@ mod tests {
         let outcome = reconcile_operation(&req, &foreign);
         assert_eq!(outcome.status, OperationStatus::Unknown);
         assert!(outcome.snapshot.is_none());
+    }
+
+    #[test]
+    fn reconciling_settles_unapplied_and_drifted_operations() {
+        let req = layout();
+        let mut req_at_two = req.clone();
+        req_at_two.baseline.cache_version = Some("2".into());
+        let applied = snapshot(2, &[(1, 5000, 3), (2, 5001, 2)]);
+        let settled = settle_operation(&req, &applied);
+        assert_eq!(settled.status, OperationStatus::Confirmed);
+        assert!(settled.snapshot.is_some());
+
+        let unapplied = snapshot(2, &[(1, 5000, 1), (2, 5001, 2)]);
+        let drifted = snapshot(2, &[(1, 5000, 3), (2, 5001, 2), (7, 13, 7)]);
+        let mut expanded = applied.clone();
+        expanded.capacity += 100;
+        for after in [&req.baseline, &unapplied, &drifted, &expanded] {
+            let settled = settle_operation(&req, after);
+            assert_eq!(settled.status, OperationStatus::Refused);
+            assert!(settled.snapshot.is_none());
+        }
+
+        let mut foreign = unapplied.clone();
+        foreign.steam_id = (USER + 1).to_string();
+        let mut incomplete = unapplied.clone();
+        incomplete.items[0].raw_item.clear();
+        let mut unversioned = unapplied.clone();
+        unversioned.cache_version = None;
+        for after in [&foreign, &incomplete, &unversioned] {
+            assert_eq!(
+                settle_operation(&req, after).status,
+                OperationStatus::Unknown
+            );
+        }
+        assert_eq!(
+            settle_operation(&req_at_two, &req.baseline).status,
+            OperationStatus::Unknown
+        );
     }
 
     #[test]

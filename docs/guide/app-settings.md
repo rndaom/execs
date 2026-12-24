@@ -38,6 +38,6 @@ The community projects execs builds on. **Read full notices** opens every credit
 
 Uninstalling execs leaves your TF2 setup as it is: cfg files, HUD and custom files stay in TF2.
 
-If Casual setup changed TF2's own files, **Restore stock files** puts them back first. **Also delete execs data** removes profiles, restore points, downloads and settings; export any profiles you want to keep. It's available only after stock files are restored, because execs keeps the original game files in its data.
+If Casual setup changed TF2's own files, **Restore stock files** puts them back first. **Also delete execs data** removes profiles, restore points, downloads and settings; export any profiles you want to keep. It's available only after stock files are restored, because execs keeps the original game files in its data. It also deletes the original Deadlock files execs saved, so revert any Deadlock changes you don't want first, and close both games.
 
 execs is a fan project and is not affiliated with Valve Corporation or Steam. Team Fortress and Steam are trademarks of Valve Corporation.

@@ -195,7 +195,7 @@ export function UninstallSection({
           <li>Your {gameLabel} setup stays as it is now.</li>
           <li>
             {effectiveDelete
-              ? "Profiles, restore points, downloads and settings are deleted. This cannot be undone."
+              ? "Profiles, restore points, downloads, settings and the original Deadlock files execs saved are deleted. This cannot be undone."
               : "Profiles and settings stay on this computer if you install execs again."}
           </li>
           <li>

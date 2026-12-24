@@ -10,6 +10,27 @@ use std::{
 
 const MAX_BYTES: usize = 32 * 1024 * 1024;
 
+/// A helper that stops early also breaks its pipes, so the reason it stopped
+/// comes before any pipe error.
+fn helper_output(
+    exited_cleanly: Result<bool, CommandError>,
+    read: std::thread::Result<std::io::Result<Vec<u8>>>,
+    written: Option<std::thread::Result<std::io::Result<()>>>,
+) -> Result<Vec<u8>, CommandError> {
+    if !exited_cleanly? {
+        return Err(failure("Steam inventory helper stopped unexpectedly. Reconcile any pending operation before retrying."));
+    }
+    let bytes = read
+        .map_err(|_| failure("Inventory reader stopped"))?
+        .map_err(|e| failure(e.to_string()))?;
+    if let Some(written) = written {
+        written
+            .map_err(|_| failure("Inventory writer stopped"))?
+            .map_err(|e| failure(e.to_string()))?;
+    }
+    Ok(bytes)
+}
+
 pub(super) fn request<T: DeserializeOwned>(
     root: &Path,
     operation: Option<&[u8]>,
@@ -95,19 +116,9 @@ pub(super) fn request<T: DeserializeOwned>(
             }
         }
     };
-    let bytes = reader
-        .join()
-        .map_err(|_| failure("Inventory reader stopped"))?
-        .map_err(|e| failure(e.to_string()))?;
-    if let Some(input) = input {
-        input
-            .join()
-            .map_err(|_| failure("Inventory writer stopped"))?
-            .map_err(|e| failure(e.to_string()))?;
-    }
-    if !status?.success() {
-        return Err(failure("Steam inventory helper stopped unexpectedly. Reconcile any pending operation before retrying."));
-    }
+    let read = reader.join();
+    let written = input.map(|input| input.join());
+    let bytes = helper_output(status.map(|status| status.success()), read, written)?;
     if bytes.len() > MAX_BYTES {
         return Err(failure("Inventory response exceeds limit"));
     }
@@ -129,4 +140,24 @@ pub(super) fn request<T: DeserializeOwned>(
     let response: Result<T, String> =
         serde_json::from_str(records[0]).map_err(|_| failure("Invalid inventory result"))?;
     response.map_err(failure)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_reason_a_helper_stopped_wins_over_its_broken_pipe() {
+        let broken = || Some(Ok(Err(std::io::ErrorKind::BrokenPipe.into())));
+        let refused = Err(CommandError::new("GameRunning", "TF2 is running."));
+        let error = helper_output(refused, Ok(Ok(vec![])), broken()).unwrap_err();
+        assert_eq!(error.code, "GameRunning");
+        let error = helper_output(Ok(false), Ok(Ok(vec![])), broken()).unwrap_err();
+        assert!(error.message.contains("stopped unexpectedly"));
+        assert!(helper_output(Ok(true), Ok(Ok(vec![])), broken()).is_err());
+        assert_eq!(
+            helper_output(Ok(true), Ok(Ok(vec![1])), Some(Ok(Ok(())))).unwrap(),
+            [1]
+        );
+    }
 }
