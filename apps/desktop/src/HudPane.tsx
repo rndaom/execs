@@ -1515,6 +1515,7 @@ function HudOptionControl({
   onChange: (value: string) => void;
 }) {
   const inputId = `hud-opt-${control.name}`;
+  const [typed, setTyped] = useState<string | null>(null);
   if (control.controlType === "checkbox") {
     return (
       <div className="hud-option">
@@ -1565,8 +1566,8 @@ function HudOptionControl({
     );
   }
   if (control.controlType === "number") {
-    // The schema's own bounds — respected on the way out, not just advertised:
-    // `min`/`max` alone do not stop a typed value from being applied.
+    // Autosave runs while the field still has focus, so only complete values
+    // within the schema's bounds leave it. Blur shows what was kept.
     const minimum = Number(control.minimum);
     const maximum = Number(control.maximum);
     return (
@@ -1576,13 +1577,14 @@ function HudOptionControl({
           id={inputId}
           data-testid={inputId}
           type="number"
-          value={value}
+          value={typed ?? value}
           min={control.minimum}
           max={control.maximum}
-          onChange={(event) => onChange(event.target.value)}
-          onBlur={(event) => {
-            const raw = Number(event.target.value);
-            if (!Number.isFinite(raw)) {
+          onChange={(event) => {
+            const text = event.target.value;
+            setTyped(text);
+            const raw = Number(text);
+            if (text.trim() === "" || !Number.isFinite(raw)) {
               return;
             }
             let next = raw;
@@ -1592,10 +1594,9 @@ function HudOptionControl({
             if (Number.isFinite(maximum)) {
               next = Math.min(maximum, next);
             }
-            if (next !== raw) {
-              onChange(String(next));
-            }
+            onChange(next === raw ? text : String(next));
           }}
+          onBlur={() => setTyped(null)}
           className="field w-20 px-2 py-1.5 text-[13px] text-ink focus:outline-none disabled:opacity-50"
         />
       </label>

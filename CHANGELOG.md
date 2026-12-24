@@ -64,6 +64,7 @@ User-facing changes only. The release workflow publishes the matching
 - Binds: clicking a recording row again stops it, and a key's remove icon no longer binds Mouse 1.
 - Gameplay: the Weapon FOV shown in the preview follows changes made in Viewmodels or Files.
 - The tidy-up summary after an update no longer goes missing when execs is busy at that moment.
+- HUD: number options are kept within their limits as you type and are never saved empty.
 - HUD: an imported HUD that is also in the catalog now offers Match to catalog, so it can get
   updates. The button was missing for imported HUDs.
 - Mods: when a mod you import or download turns out to be a HUD, the file review now offers
