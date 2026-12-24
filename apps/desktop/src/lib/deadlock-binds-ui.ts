@@ -3,12 +3,7 @@ import { bindKeyLabel } from "./binds-ui";
 import type { DeadlockActionBind, DeadlockBindsConfig } from "./bridge";
 
 export type DeadlockBindGroupId =
-  | "movement"
-  | "combat"
-  | "abilities"
-  | "items"
-  | "comms"
-  | "spectator";
+  "movement" | "combat" | "abilities" | "items" | "comms" | "spectator";
 
 export type DeadlockBindContext = "gameplay" | "shop" | "spectator";
 

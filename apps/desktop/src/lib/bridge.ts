@@ -691,14 +691,7 @@ export type FirstRunClass = {
 };
 
 export type ComfigPreset =
-  | "ultra"
-  | "high"
-  | "medium_high"
-  | "medium"
-  | "medium_low"
-  | "low"
-  | "very_low"
-  | "none";
+  "ultra" | "high" | "medium_high" | "medium" | "medium_low" | "low" | "very_low" | "none";
 
 export type OfficialAddon =
   | "no-footsteps"
@@ -783,9 +776,7 @@ export type CrosshairSourceStatus = {
 
 /** Where a pack in the profile came from. */
 export type ModSource =
-  | { kind: "local" }
-  | { kind: "external" }
-  | { kind: "gamebanana"; id: number; url: string };
+  { kind: "local" } | { kind: "external" } | { kind: "gamebanana"; id: number; url: string };
 
 /** One pack the user brought into the active profile's `tf/custom`. */
 export type ModRecord = {
@@ -1068,11 +1059,7 @@ export async function importComfigCustom(id?: string): Promise<ProfileDetail | n
 }
 
 export type SteamWriteStatus =
-  | "written"
-  | "steam_open"
-  | "no_account"
-  | "write_failed"
-  | "not_requested";
+  "written" | "steam_open" | "no_account" | "write_failed" | "not_requested";
 
 export type SetLaunchResult = {
   launchOptions: string;
@@ -2203,8 +2190,7 @@ export type DeadlockConfigImportReview = {
 };
 
 export type DeadlockHitsoundSource =
-  | { kind: "stock" }
-  | { kind: "custom"; sha256: string; name: string };
+  { kind: "stock" } | { kind: "custom"; sha256: string; name: string };
 
 export type DeadlockHitsoundSlot = {
   source: DeadlockHitsoundSource;
@@ -2651,11 +2637,7 @@ export type DetectedDeadlockManager = {
 };
 
 export type DeadlockImportSourceKind =
-  | "deadlockModManager"
-  | "grimoire"
-  | "modInterchange"
-  | "portableProfile"
-  | "communitySetup";
+  "deadlockModManager" | "grimoire" | "modInterchange" | "portableProfile" | "communitySetup";
 
 export type DeadlockImportModStatus =
   | "local"
@@ -2722,8 +2704,7 @@ export type DeadlockSetupImportReview = {
 };
 
 export type DeadlockSetupImportTarget =
-  | { kind: "createNew"; name: string; activate: boolean }
-  | { kind: "activeProfile" };
+  { kind: "createNew"; name: string; activate: boolean } | { kind: "activeProfile" };
 
 export type DeadlockSetupImportSelection = {
   stagingId: string;

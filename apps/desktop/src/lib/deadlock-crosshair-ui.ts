@@ -89,11 +89,7 @@ export function stockDeadlockCrosshairConfig(): DeadlockCrosshairConfig {
 }
 
 export type DeadlockCrosshairPresetId =
-  | "stock"
-  | "static-cross"
-  | "green-dot"
-  | "pro-hybrid"
-  | "high-contrast";
+  "stock" | "static-cross" | "green-dot" | "pro-hybrid" | "high-contrast";
 
 export type DeadlockCrosshairPreset = {
   id: DeadlockCrosshairPresetId;
