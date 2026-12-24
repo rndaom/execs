@@ -17,10 +17,9 @@ unquoted bind/alias payloads map back to original token spans after joining argu
 Public SDK `CCommand::Tokenize` and `CUtlBuffer` are evidence for the published SDK,
 not the complete retail engine command-buffer implementation. Punctuation break-set,
 embedded control characters, malformed quoting recovery and native key-release
-dispatch still require isolated retail verification. No inaccessible wiki assertion
-was adopted as fact. No game was launched for these changes.
+dispatch still require isolated retail verification.
 
-The catalog now recognizes known `+` and `-` actions individually. An arbitrary
+The catalog recognizes known `+` and `-` actions individually. An arbitrary
 `+forwad` is not silently accepted; local aliases are recognized, and unknown names
 produce nonblocking catalog-availability information. Declaring an alias or bind
 does not execute its payload. Safety scans inspect dormant payloads, whereas startup
@@ -49,12 +48,12 @@ exhaustive constraints. SDK/Windows evidence is labeled in the reference, not cl
 as current Linux/retail coverage. Cheat flags describe server/runtime restrictions,
 never VAC safety or multiplayer compatibility.
 
-Primary evidence (reviewed September 20, 2026):
+Sources:
 
 - [Valve command/ConVar API](https://github.com/ValveSoftware/source-sdk-2013/blob/b8cfb12c0e083a2ef5b2f9f9b50f3902fa034474/src/public/tier1/convar.h)
 - [Valve conversion and clamping](https://github.com/ValveSoftware/source-sdk-2013/blob/b8cfb12c0e083a2ef5b2f9f9b50f3902fa034474/src/tier1/convar.cpp)
 - [Valve flags](https://github.com/ValveSoftware/source-sdk-2013/blob/b8cfb12c0e083a2ef5b2f9f9b50f3902fa034474/src/public/tier1/iconvar.h)
-- The offline [catalog provenance and generation contract](CATALOG.md).
+- The offline [catalog sources and generation contract](CATALOG.md).
 
 ## Rule inventory and policy decisions
 
@@ -70,7 +69,7 @@ strip source or offer an automatic Fix all.
 | connect-redirect | execs imported redirection policy; engine connect command | warn / block | `connect host` joins when run; personal copy no longer accuses another author |
 | rcon-password | local credential sharing advice | warn / warn | `password secret`, `rcon_password secret`; unset `password`, empty, or `0` is quiet; messages never include values |
 | console-lockout | execs recoverability policy, engine default binds | block / block | `unbind escape`, `bindtoggle escape`, `con_enable 0` or any value Source reads as 0, compound/alias ESCAPE payload; engine-managed con_enable and exact menu restore are exempt |
-| alias-shadow | execs reviewed-command identity policy | block / block | `alias exec ...`, `alias +attack ...`; a new local alias or redefining a comfig alias is allowed |
+| alias-shadow | checked commands must keep their meaning | block / block | `alias exec ...`, `alias +attack ...`; a new local alias or redefining a comfig alias is allowed |
 | unbindall | bind-table reset vs deferred destructive payload | top-level warn; deferred self warn / provided block | `unbindall; bind w +forward` is normal reset; engine-managed prologue exempt |
 | exec-external | bounded resolver cannot inspect target | warn / block | `exec absent`; resolved cfg has no finding; allowlisted file suppresses finding but still means incomplete coverage |
 | disruptive-bind | session-ending command on key press | gameplay self warn / provided block; other keys warn; dormant personal aliases quiet | `bind w quit`; `alias q "quit"` is only a definition; server `restart` is not classified as client disruption |
@@ -80,7 +79,6 @@ strip source or offer an automatic Fix all.
 | mouse-tamper | imported mouse-setting disclosure | none / warn | personal sensitivity 2 is quiet; imported sensitivity still disclosed; engine-managed archived settings exempt |
 | con-logfile | engine console file-output effect | warn / warn | `con_logfile capture.txt` redirects output |
 | host-writeconfig | upstream command help: serialize runtime settings | warn / warn | no argument names config.cfg; `host_writeconfig backup` names backup.cfg; source comments/aliases are not promised preserved |
-| net-extreme (removed) | former unsourced tuning opinion | none / none | cl_interp 2 and cl_cmdrate 1 no longer claim a “sane” engine range |
 | unknown-command | absent from pinned catalog/local symbols | info / info | +forwad; known +forward is recognized; plugins remain possible |
 | syntax-quote | malformed quote/recovery concern | warn / warn | unterminated payload; quoted semicolon and literal backslash are valid model tokens |
 | argument-count/number/range/choice | sourced schema only | warn / warn | voicemenu arity, fov_desired banana/999; fov_desired query is quiet |
@@ -90,17 +88,6 @@ strip source or offer an automatic Fix all.
 | execution-search-path | ambiguous mounted path identity | warn / warn | case-colliding roots prevent inference |
 | execution-incomplete/unsupported | startup source/state unavailable | warn / warn | missing exec, unknown implementation, toggle needing engine state; clear effective maps |
 
-Changes to severity are deliberately narrow: routine self mouse/chat advice is removed;
-exact self menu restoration is allowed; the unsourced net-extreme rule is removed.
-Credential source remains inspectable and saveable, with explicit sharing advice.
-
-Read-only installed evidence for the exact menu restore: app 440, ClientVersion
-10828683, `tf/cfg/config_default.cfg` line 51 binds ESCAPE to `escape`; file SHA-256
-`3589f50d3ddaa63187b1476a80f29fe622091b23e146875944669d0d5ab0b5af`.
-`cancelselect` retains the existing engine-managed menu exception and pinned command
-recognition. Retail interaction was not observed; compound payloads and aliases are
-not exempt. Installed files and Steam Cloud were not written.
-
-Validation: focused tokenizer, authoring, adversarial, trust, execution, catalog and
-generator tests; all app-generated bind actions; deterministic pinned regeneration.
-Native export/import suites and UI visual qualification are separate release checks.
+The menu restore exemption covers only the exact ESCAPE binding to `escape` that
+`config_default.cfg` ships, plus `cancelselect`. Compound payloads and aliases are
+not exempt.

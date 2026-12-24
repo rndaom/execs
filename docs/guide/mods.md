@@ -22,8 +22,8 @@ A part that would also replace TF2's hit or kill sound says so and isn't picked 
 
 ## Custom packs
 
-- **Turn a pack off** to keep it in the profile without TF2 loading it.
-- **Copy to another profile** copies the saved pack without downloading it again.
+- Turn a pack's switch off to keep it in the profile without TF2 loading it.
+- **Add to another profile…** copies the saved pack without downloading it again.
 - **Check for updates** compares GameBanana packs with their listing.
 - A pack used by Casual setup can't be turned off or removed until you change that selection.
 

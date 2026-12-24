@@ -31,15 +31,27 @@ to the URL to jump to a screen. The Vite port defaults to 1420; set
 
 ## Checks
 
-CI runs these on every pull request.
+CI runs these on every pull request. Changes to the guide pages alone skip them.
 
 ```
+pnpm audit
 pnpm test
 pnpm check
+pnpm --filter @execs/desktop build
 cargo fmt --all --manifest-path apps/desktop/src-tauri/Cargo.toml --check
-cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --workspace --all-targets -- -D warnings
+cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --workspace --all-targets --locked -- -D warnings
 cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --workspace --locked
+cargo fmt --manifest-path tools/inventory-probe/Cargo.toml --check
+cargo clippy --manifest-path tools/inventory-probe/Cargo.toml --all-targets --locked -- -D warnings
+cargo test --manifest-path tools/inventory-probe/Cargo.toml --locked
+cargo audit --file apps/desktop/src-tauri/Cargo.lock --deny unsound
+cargo audit --file tools/inventory-probe/Cargo.lock --deny unsound
+node scripts/verify-pinned-huds.mjs
+python3 tools/proxy-probe.py
 ```
+
+`cargo audit` needs `cargo install cargo-audit`. The pinned HUD check downloads the
+pinned HUD archives. The proxy probe runs on Linux and needs Python's `cryptography`.
 
 ## Ground rules
 

@@ -10,12 +10,15 @@ apps/desktop/            Tauri app (the product)
   src-tauri/src/         Tauri crate `execs`: commands/ (IPC), net.rs, *_fetch.rs, gamebanana.rs, hud_stats.rs
   src-tauri/core/        `execs-core`: everything that touches disk, no Tauri/WebKit
 packages/cfglint/        Source cfg parser/linter (TS), used by the Files pane
+scripts/                 CI, release and package checks, fixture builders and the notices generator
+tools/inventory-probe/   Standalone Steam inventory probe, with its own Cargo.lock
+tools/proxy-probe.py     Loopback proxy and TLS check for the downloader, run by CI
 tools/promo/             Remotion promo video, README captures and release graphics; outside the pnpm workspace (`pnpm install --ignore-workspace`)
 docs/guide/              The user guide, one page per pane
 docs/media/              README images, screenshots and the promo GIF
 docs/RELEASE.md          Public vs dev, versioning, cadence, ship checklist
 CHANGELOG.md             User-facing notes; the release workflow reads this
-.github/workflows/       ci.yml (frontend, rust-linux, rust-windows), release.yml (tag → draft → verify → publish)
+.github/workflows/       ci.yml (frontend, inventory probe, Rust and pinned HUD checks on Linux and Windows), release.yml (tag → draft → verify → publish), and package smoke tests: development-package-smoke.yml, development-windows-package-smoke.yml, linux-native-smoke.yml
 ```
 
 Commands: `pnpm install`, `pnpm desktop:dev` (Tauri), `pnpm dev` (browser only, fixture data via `?preview=<state>`; states in `src/lib/preview.ts`), `pnpm test`, `pnpm check` (biome), and for Rust `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace --locked` with `--manifest-path apps/desktop/src-tauri/Cargo.toml`. CI runs all of these; keep them green. `.npmrc` `node-linker=hoisted` is required on Windows. Vite defaults to port 1420 (`EXECS_DEV_PORT` moves it; `tauri.conf.json` `devUrl` must match). Plain `package.json` scripts only; source and cfg fixtures use LF (`.gitattributes`).
@@ -228,49 +231,47 @@ The main window enables native page zoom with Ctrl + Plus / Minus and Ctrl + 0. 
 
 ## Compatibility and retained behavior
 
-These requirements originated in earlier releases and continue to constrain compatible changes.
+These rules keep existing profiles, exports and saved settings working.
 
-### 0.1.2 draft integrity
+### Drafts and autosave
 
 - Visited settings panes retain drafts until saved or explicitly discarded; hidden panes release keyboard capture, modals and audition playback. Pending autosaves pause profile changes and game launch. Files drafts stay in session memory keyed by profile and path.
 - Failed or refused autosaves remain pending, retry after TF2 unlocks, and preserve edits made during an in-flight save. Settings identity and cfg seeds publish only after a complete read; incomplete reads keep writes blocked until retry succeeds.
 - Managed cfg and autoexec updates execute together under the native write gate. Gameplay, crosshair and sound saves merge only their own commands into current bytes so deferred edits from different panes cannot overwrite each other.
 
-### 0.1.3 bind and integrity fixes
+### Binds, archives and HUD folders
 
-- Published 0.1.3 is based on the 0.1.2 tag through its maintenance branch; creator-profile and profile-scoped-preloader schema work remains on the minor track. Future patches start from the latest public maintenance baseline.
 - Binds records DOM right/middle buttons as Source `mouse2`/`mouse3`, retains profile-scoped drafts while TF2 runs, and synchronizes tracked removals from a complete post-absorb `config.cfg` read.
 - Absorb rechecks the live process before each restore, repair and config/Cloud mutation. Catalog matching keeps an imported HUD's local tree editable, Profile ZIPs refuse only entries over 8 MiB that expand more than 1100x, above deflate's own ceiling, so every deflated export imports. HUD and mod archives have no compression-ratio limit (flat textures exceed any fixed ratio); their declared and actual per-entry, total and file-count ceilings apply. ZIP reads Deflate and Deflate64 (Windows' built-in compression for large files); 7z LZMA/LZMA2 dictionaries are capped at 256 MiB because the decoder allocates the declared size.
 
 - Settings seeds reconcile before autosave effects run, so a reload that lifts a write lock cannot save the previous seed back over newly loaded settings. Busy transitions only defer a pending absorb; they do not create new external-change events. Pack prompts belong to the profile and complete snapshot that produced them.
 - A leading dash does not disable a HUD in Source. Replaced HUDs with changed or unowned files are preserved below `tf/custom/execs-hud-backups/<token>/<original-folder>/`, outside mounted HUD content roots and excluded from profile inventory. Exact profile-owned trees use existing verified library history without an extra live copy. Legacy profiles retain extra HUD files in the library while only their selected HUD projects live.
-- In 0.1.3, default-library preloader choices remain global. Profile-sourced particle patches are removed before a profile switch; stale source references reconcile under the write gate instead of becoming hidden, unremovable picks in another profile.
+- Profile-sourced particle patches are removed before a profile switch; stale source references reconcile under the write gate instead of becoming hidden, unremovable picks in another profile.
 
-### 0.1.4 crosshair update
+### Crosshair
 
-- Crosshair has one color owner. Color and display size autosave; custom asset changes use Build pack. Any change to mounted files (building or switching the pack off) requires its explicit action under the write gate.
+- Crosshair has one color owner. Color and display size autosave; custom asset changes wait for Apply changes. Any change to mounted files (building or switching the pack off) requires its explicit action under the write gate.
 - Inactive custom assets remain under `tf/custom/execs-crosshairs/inactive/`, where their `materials` and `scripts` trees are outside Source's mounted content roots. Deactivation and reactivation use the existing recoverable profile transaction, preserving designs, library assets and per-weapon assignments in exports. Old crosshair records default to active; optional scale and stock-selection metadata preserve inactive settings.
 - Custom display size uses `cl_crosshair_scale` (16–64), with original weapon-script width/height retained. Valve's HUD reader uses width/height for texture coordinates as well as display dimensions, so changing only those fields crops the image. Both stock and weapon-defined sprites apply the scale cvar; previews retain intrinsic dimensions at the player's real game resolution (see the true-size preview).
-- The designer retains old single-design parameters and accepts a named design map in the existing opaque design field. Textures remain untinted; the shared RGB cvars own color. The pending-save banner is removed; pending-save transition guards and the Files Save / Discard / Cancel contract remain.
+- The designer retains old single-design parameters and accepts a named design map in the existing opaque design field. Textures remain untinted; the shared RGB cvars own color. Pending saves guard profile changes and closing, and Files keeps its Save / Discard / Cancel choice.
 
-### 0.1.7 Hotfix 2 Files usability
+### Files editor
 
-- The Files pane usability rebuild shipped in `0.1.7+2`, displayed as 0.1.7 Hotfix 2. It did not change cfg ownership, save, draft, analysis or write-lock behavior.
 - Files is one editor workbench: the profile file list remains visible, the selected cfg stays in a stable editor, New cfg opens in the file list, and Problems and Help share one integrated tool panel. File info is not a separate surface; secondary actions live in file and editor menus. These tools never append unrelated surface cards that scroll the editor out of context.
-- Editor chrome uses familiar, compact actions. Paths and ownership detail stay available to assistive technology, tooltips and file info instead of repeating in the main view. Save stays visible, Discard appears only for an edited file, multi-draft Save all remains available, and detailed guidance stays behind the tool panel or disclosures.
+- Editor chrome uses familiar, compact actions. Paths and ownership detail stay available to assistive technology and tooltips instead of repeating in the main view. Save stays visible, Discard appears only for an edited file, multi-draft Save all remains available, and detailed guidance stays behind the tool panel or disclosures.
 - New cfg first asks whether the file runs at startup, for a class or as a helper. Class choices and helper naming appear only after that choice.
 - New cfg separates file name from location. Startup and class cfgs stay at the detected loader root; helpers may use the root, `helpers`, an existing safe folder or a validated custom subfolder. The resolved profile-relative path is visible, and an existing target changes the action to Open instead of pretending to create it.
 - Save as new cfg copies the current buffer into a unique user-owned path inside the active vanilla or mastercomfig cfg layer. It works for editable and provided read-only text cfgs, uses an absent-destination token, never overwrites a collision, transfers newer edits safely and keeps the original on-disk file unchanged. Ctrl+Shift+S and file/editor menus expose it; Ctrl+N opens New cfg.
 - Problems uses one compact scope control and scannable issue rows. Help keeps searchable command Details in a stable full-width content area. Opening a tool yields enough editor height to show useful content, and closing it restores the full editor.
-- Find is a two-row editor toolbar that toggles closed from the same control; match fragments use rounded neutral highlights and editor focus never outlines the CodeMirror content block. File info is not a persistent tool. Right-clicking a file exposes open, Save when applicable, Save as new cfg, problems, cfg references, copy path, owning pane, discard when dirty and New cfg; right-clicking the editor exposes history, copy/select, Find, wrap, Save, Save as new cfg, New cfg, Problems and Help with keyboard navigation and Escape dismissal.
+- Find is a two-row editor toolbar that toggles closed from the same control; match fragments use rounded neutral highlights and editor focus never outlines the CodeMirror content block. Right-clicking a file exposes open, Save when applicable, Save as new cfg, problems, cfg references, copy path, owning pane, discard when dirty and New cfg; right-clicking the editor exposes history, copy/select, Find, wrap, Save, Save as new cfg, New cfg, Problems and Help with keyboard navigation and Escape dismissal.
 
-### 0.1.8 Mods discovery and removal integrity
+### Mods discovery and removal
 
-- The 0.1.8 fixes retain the 0.2.0 profile-owned preloader schema here; older profiles and exports stay readable and no write target is added.
+- Casual setup choices belong to the profile. Older profiles and exports, which kept them globally, stay readable.
 - Direct removal and Absorb Update preflight the active profile's saved particle-source selections and refuse before changing its manifest, ignore list, live pack, preload state or snapshots. TF2-running refusal remains first; inactive profile libraries remain independently editable.
 - GameBanana discovery uses the canonical listing endpoint for browsing and name search. Search terms are limited to 128 Unicode scalars and reject commas because the upstream filter has no documented comma escape. The server-declared total is exact only when an installable category is selected; All-category pages retain stable safety filtering and describe the upstream total as an estimate.
 
-### 0.1.5 mutation outcomes
+### Save and import outcomes
 
 - Installed sound auditions read current bytes on each play, invalidate on profile or installed-record changes, and revoke their transient URLs. Draft ownership remains the stable profile/slot identity. Catalog assignment matches source hashes/tokens; legacy unknown identities do not match by display name.
 
@@ -278,13 +279,14 @@ These requirements originated in earlier releases and continue to constrain comp
 - Comfig controls and previews show the complete persisted snapshot. Failed preset, module and addon selections stay available to retry and never enter later write payloads as if saved.
 - Import picker cancellation remains `null` through the bridge and write runner. Cancelled imports skip reload and completion feedback; picker commands reserve no Saving indicator while the user is choosing.
 
-### 0.1.5 cfg integrity
+### Cfg safety
 
 - Cfg safety scanning includes dormant files and bind/alias payloads without changing derived settings. Settings evaluate only known startup entry points and invoked exec/alias chains in order; definitions do not execute their payloads, and executed unbind operations remove bindings. A shared command/exec budget bounds both passes; incomplete execution blocks derived settings writes while Files remains available.
 - Loose cfg startup and exec resolution uses immediate non-dot `tf/custom/<pack>/cfg` roots in case-insensitive ASCII mount-name order before `tf/cfg`; nested inactive/backup cfg folders do not become mounts. Case-colliding or unsupported mount order refuses inference. Derived saves stay blocked when a pack shadows the managed startup or settings files because native saves never rewrite provided packs.
 - A legacy manifest with multiple HUD roots and HUD cfg files does not establish which cfg trees project live. Derived settings remain blocked with Save current as… recovery until a complete mounted setup is captured; Files stays available and no frontend HUD projection is guessed.
 - Gameplay preserves `viewmodel_fov` throughout Source's 0.1–179.9 range without rounding incoming decimals. The viewmodel slider selects whole numbers once moved; it does not rewrite a fractional value loaded from cfg until that control changes. World FOV uses TF2's effective 75–90 control; lower saved values display 75 with an explanation and remain unchanged until that control is edited.
-### 0.1.5 pack and cfg integrity
+
+### HUD options, packs and cfg layers
 
 - HUD option apply stages the whole tree before publishing. Resource edits preserve untouched text spans and BOM/legacy bytes; logical `Resource/*.res` and `Scripts/*.res` include headers must be unambiguous. Folder choices use portable validated moves, and schema expressions resolve from one complete option/default snapshot without executing code.
 
@@ -292,18 +294,19 @@ These requirements originated in earlier releases and continue to constrain comp
 - Cfg-layer detection reads the mounted startup autoexec and core cfg through one bounded content check. The supported mastercomfig loader executes `comfig/comfig.cfg` followed by `overrides/autoexec.cfg`; addon names and leftover overrides are not loader evidence. Inventory preserves safe nested user cfgs and overrides in both layers. Managed binds/gameplay writes refuse a live/library loader mismatch until the external change is resolved.
 - Cfg inventory handles `user`, `app`, and `overrides` specially only when they are immediate `tf/cfg` children. The same names deeper in a user cfg tree remain literal profile content.
 
-### 0.1.6 creator imports
+### Creator imports
 
-- Creator cfg/custom ZIP imports originated in 0.1.6. Import review and confirmation remain independent of profile-owned preloaders; native profile compatibility and existing live write targets stay unchanged.
+- Import review and confirmation remain independent of profile-owned preloaders; native profile compatibility and existing live write targets stay unchanged.
 - Creator ZIPs may wrap cfg/custom trees or split custom folders. Review counts skipped unsupported files, discloses default config.cfg seeding and legacy hitsound relocation, and requires explicit trust for preserved cfg commands. Backend single-use reviews bind confirmation to the ZIP hash, install and write lock. Import never activates the new profile; native exports retain strict validation. TF2 Advanced Options definitions in cfg/user.scr are preserved byte-for-byte through creator import, capture, absorb, switch and export in both cfg layers; they are not parsed or rewritten as console cfg commands.
-### 0.1.6 HUD schema compatibility
+
+### HUD schema compatibility
 
 - HUD schemas reject duplicate control names. The pinned kbnhud schema corrects crosshair 2 and hitmarker font targets without changing saved keys. The pinned budhud schema keeps the YouTuber profile values that saved profiles hold. rayshud's Centered Team Select follows the value saved for Centered Class Select, whose name it once shared, until it is saved on its own. Both HypnotizeHUD catalog and legacy IDs resolve the same schema.
-- m0rehud Classic options were unavailable as a whole for the catalog m0rehud payload until the per-option dry run replaced that block. Log-based WriteFile controls, and WriteCfg controls whose file is not a console `.cfg`, remain visible with guidance but cannot be edited or write unconsumed snippets; existing values are retained.
+- Log-based WriteFile controls, and WriteCfg controls whose file is not a console `.cfg`, remain visible with guidance but cannot be edited or write unconsumed snippets; existing values are retained.
 
 ## Deadlock
 
-- **Shared shell:** Deadlock uses the same `ReadyHeader`, `WorkspaceShell` sidebar (`Performance`, `Binds`, `Gameplay`; `HUD`, `Sounds`; `Mods`, `Files`, `Launch`), utility links (`Guide`, `App settings`), `ClassTabs` sub-views (`Performance`: `Overview`, `Performance mods`, `Visuals`, `Engine & pacing`, `Import & cleanup`; `HUD`: `HP Bars`, `Crosshair`, `HUD mods`; `Sounds`: `Browse sound mods`, `Custom audio`; `Mods`: `Browse`, `Installed mods`, `Mod setup`), de-carded `PaneSection` rows, split `Files` editor, and `Launch` token-chip / Steam-sync layout as Team Fortress 2.
+- **Shared shell:** Deadlock uses the same `ReadyHeader`, `WorkspaceShell` sidebar (`Performance`, `Binds`, `Gameplay`; `HUD`, `Sounds`; `Mods`, `Files`, `Launch`), utility links (`Guide`, `App settings`), `ClassTabs` sub-views (`Performance`: `Overview`, `Performance mods`, `Visuals`, `Engine & pacing`, `Import & cleanup`; `HUD`: `HP Bars`, `Crosshair`, `HUD mods`; `Sounds`: `Browse sound mods`, `Custom audio`; `Mods`: `Browse`, `Installed mods`, `Import`, `Mod setup`), de-carded `PaneSection` rows, split `Files` editor, and `Launch` token-chip / Steam-sync layout as Team Fortress 2.
 - **Profiles and storage:** Deadlock stores its index, per-profile manifests, custom `gameinfo.gi` copies, user `.cfg` trees, stock `PGIVersion` baselines, user-config `.orig` baselines (`user-baselines/`), and content-addressed VPK blobs under `<data dir>/deadlock/`. Capturing a profile reads live `game/citadel/addons/pak01_dir.vpk`–`pak99_dir.vpk`, `mods.txt` titles, `game/citadel/gameinfo.gi`, user `.cfg` files in `game/citadel/cfg/`, and Steam app `1422450` launch options. Switching replaces only execs-managed addon slots, `gameinfo.gi`, user `.cfg` files, and active **Performance** overrides; Valve-shipped `citadel_*.cfg`, `*.vcfg`, and `video.txt` files appear in **Files** as read-only inspection entries (reading Steam `userdata/<account>/1422450/local/cfg/` first with `game/citadel/cfg/` fallback) so players cannot break Steam Cloud formatting by hand.
 - **Performance configurator (`Performance`):** Profiles store a preset (`stock`, `competitive`, `competitive_plus`), per-setting overrides, built-in performance mod toggles (`mods`), and optional safe extra `ConVars`. `Competitive` writes only verified active `setting.*` keys in `video.txt` and archive convars (`fps_max`, `rate`) in `machine_convars.vcfg` without touching `gameinfo.gi`; `Competitive+` adds verified match-safe `GameInfo/ConVars` (`cl_generate_postdataupdatepreserved`, `cloth_update`, `panorama_min_comp_layer_cache_cost`) alongside optional `r_aspectratio` FOV (106°–126° horizontal on 16:9), `mat_colorcorrection`, ragdoll duration (`0`–`5` s), health-bar tick spacing (including `Off` at `1000000`), fullscreen brightness (`r_fullscreen_gamma`), flash reduction (`r_light_sensitivity_mode`), and contextual DLSS/FSR quality and sharpness controls. **Performance mods** generates up to four original non-HUD `.vpk` addons directly from the player's installed `game/citadel/pak01_dir.vpk` via `deadlock/kv3.rs` and `deadlock/perf_mods.rs` (**Sound update cap**, **Particle pruning** in Standard or Reduced tracers mode, **Brighter lighting** preserving `postprocessing/gamestate/*`, and **Low detail map** truncating world `.vtex_c` mips to 64×64); each enabled pack is stored as a managed `PerfMod` entry in the profile's mod list with `builtforclient` tracking and one-click rebuild after Deadlock updates. All config patching uses an in-place KeyValues1 scanner (`deadlock/kv.rs`) that preserves comments, formatting, hardware/display keys (`VendorID`, `DeviceID`, resolution, monitor), `PGIVersion`, `citadel/addons` search paths, and versioned `$N` archive keys, while refusing to touch matchmaking-checked sections (`Engine2`, `MaterialSystem2`, `NetworkSystem`, `Particles`, `RenderSystem`, `SceneSystem`, `WorldRenderer`) or `gameinfo_cannot_override` ConVars. Pristine `.orig` backups and per-key ledgers restore files byte-exact on revert or surgically keep later in-game menu changes. **Import & cleanup** removes dead `setting.*` lines from `video.txt` and imports safe overrides from community `gameinfo.gi`, `video.txt`, `.cfg`, or `.zip` pack archives (installing selected `.vpk` files from a `.zip` as normal profile mods alongside reviewed config overrides) after a review modal.
 - **Binds (`Binds`):** Stores optional per-profile overrides (`deadlock/binds.rs`) for Deadlock in-game actions (primary/secondary keys and `ALT`/`SHIFT`/`CTRL` modifier chords across Movement, Combat, Abilities, Items & shop, Comms & pings, and Spectator & UI), Ability 1–4 and Active item quick-cast modes (`0`–`3`), Alternate cast mode (`0`–`2`), and custom Source 2 console binds (`key -> command`). Unset actions and modes display live values read from Steam Cloud `remote/cfg/citadelkeys_personal.lst` and `user_keys_0_slot0.vcfg` / `remote/user_keys.vcfg` without writing anything. Saving patches `KeyBindings/Keys/<Action>` blocks in place in `remote/cfg/citadelkeys_personal.lst` (preserving `Name`, `Version`, `AlgorithmicUpdateVersion`, `PingWheelOption`, and untouched actions), mirrors quick-cast modes (`cl_citadel_quickcast_ability1..4`, `cl_citadel_items_quickcast_mode`) into `machine_convars.vcfg`, and patches `config/bindings` identically into `local/cfg/user_keys_0_slot0.vcfg` and `remote/user_keys.vcfg` (preserving CRLF/LF and untouched binds), each backed by pristine `.orig` snapshots and managed ledgers for byte-exact or surgical Stock revert.
