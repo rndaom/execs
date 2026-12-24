@@ -123,7 +123,8 @@ export function ProfileMenu({
       }
     }
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && !event.defaultPrevented && detailsRef.current?.open) {
+        event.preventDefault();
         close(true);
       }
     }
