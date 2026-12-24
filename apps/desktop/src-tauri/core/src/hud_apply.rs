@@ -832,6 +832,29 @@ fn clamp_to_bounds(control: &HudControl, value: String) -> String {
     format_number(clamped)
 }
 
+/// Bring saved option values inside what each control accepts, so the stored
+/// record matches the files. A number that is blank or not a number falls back
+/// to the control's default.
+pub(crate) fn normalize_numeric_options(
+    schema: &HudSchema,
+    blocked: &BTreeMap<String, String>,
+    options: &mut BTreeMap<String, String>,
+) {
+    for control in schema.controls.values().flatten() {
+        if blocked.contains_key(&control.name) {
+            continue;
+        }
+        let Some(value) = options.get_mut(&control.name) else {
+            continue;
+        };
+        let is_number = value.trim().parse::<f64>().is_ok_and(f64::is_finite);
+        if normalize_type(&control.control_type) == "number" && !is_number {
+            value.clone_from(&control.value);
+        }
+        *value = clamp_to_bounds(control, std::mem::take(value));
+    }
+}
+
 fn json_to_f64(value: &serde_json::Value) -> Option<f64> {
     match value {
         serde_json::Value::Number(number) => number.as_f64(),

@@ -9,6 +9,7 @@ import {
   UploadSimple,
 } from "@phosphor-icons/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useOpenLink } from "../../hooks/useOpenLink";
 import type { Api } from "../../lib/api";
 import {
   type ComfigHitsound,
@@ -20,7 +21,6 @@ import {
   type DeadlockProfileDetail,
   type GameBananaSection,
   invokeErrorMessage,
-  openExternal,
 } from "../../lib/bridge";
 import {
   cloneHitsoundConfig,
@@ -108,6 +108,7 @@ export function DeadlockSoundsPane({
   onOpenInstalledMods?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
 }) {
+  const openLink = useOpenLink();
   const [view, setView] = useState<DeadlockSoundsView>(initialView);
   const [slotKind, setSlotKind] = useState<DeadlockHitsoundSlotKind>("body");
   const [draft, setDraft] = useState<DeadlockHitsoundConfig>(() =>
@@ -866,7 +867,7 @@ export function DeadlockSoundsPane({
                         <button
                           type="button"
                           className="text-ink-muted underline decoration-edge-strong underline-offset-2 hover:text-ink"
-                          onClick={() => void openExternal("https://comfig.app/hits/")}
+                          onClick={() => void openLink("https://comfig.app/hits/")}
                         >
                           comfig.app
                         </button>
