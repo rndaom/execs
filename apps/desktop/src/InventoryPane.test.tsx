@@ -275,6 +275,31 @@ it("refreshes on request while the draft has moves", async () => {
   });
 });
 
+it("drops items a refresh removed from the selection and closes their details", async () => {
+  await fixtureInteraction(async ({ box, api }) => {
+    const slot = '[aria-label="Scattergun, Unique, slot 1"]';
+    await act(async () => element(box, slot).click());
+    await clickButton(box, "Inspect");
+    expect(element(box, '[aria-label="Item details"]')).toBeTruthy();
+    const before = await api.getInventory();
+    vi.spyOn(api, "getInventory").mockResolvedValue({
+      ...before,
+      items: before.items.filter((item) => item.position !== 1),
+    });
+    await clickButton(box, "Refresh backpack");
+    expect(box.querySelector(slot)).toBeNull();
+    await act(async () =>
+      element(box, '[aria-label="Skull Cracked War Paint, Decorated, slot 2"]').dispatchEvent(
+        new MouseEvent("click", { bubbles: true, ctrlKey: true }),
+      ),
+    );
+    expect(box.querySelector('[aria-label="Item details"]')).toBeNull();
+    expect(box.textContent).toContain("1 selected");
+    expect(box.textContent).not.toContain("not on this page");
+    expect(element<HTMLButtonElement>(box, '[aria-label="Delete selected"]').disabled).toBe(false);
+  });
+});
+
 it("disables sorting during TF2 and prevents dragging compressed filter results", async () => {
   await fixtureInteraction(async ({ box, api, root }) => {
     await act(async () => root.render(<InventoryPane api={api} active running busy={false} />));

@@ -42,6 +42,8 @@ User-facing changes only. The release workflow publishes the matching
 - Inventory: an item with a draft move can't be favorited or protected until the move is undone;
   before, that blocked Undo, Redo and applying the draft.
 - Inventory: Refresh and Retry connection now work while the draft has unsaved moves.
+- Inventory: items that left the backpack no longer stay selected, and Inspect doesn't reopen by
+  itself.
 - HUD: an imported HUD that is also in the catalog now offers Match to catalog, so it can get
   updates. The button was missing for imported HUDs.
 - Mods: when a mod you import or download turns out to be a HUD, the file review now offers

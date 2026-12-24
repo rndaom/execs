@@ -585,6 +585,18 @@ export function InventoryPane({
     unavailableIcons.current.clear();
     setIcons({});
   }, [account, clearDrag]);
+  // A refresh can remove items; drop them from the selection and close their details.
+  useEffect(() => {
+    const present = new Set(snapshot?.items.map((entry) => entry.id));
+    setSelectedIds((ids) =>
+      ids.every((id) => present.has(id)) ? ids : ids.filter((id) => present.has(id)),
+    );
+    if (selectionAnchor.current && !present.has(selectionAnchor.current))
+      selectionAnchor.current = null;
+    if (selected && present.has(selected)) return;
+    setSelected(null);
+    setDetailsOpen(false);
+  }, [snapshot, selected]);
   useEffect(() => {
     if (!aboutOpen) return;
     const close = (event: Event) => {
