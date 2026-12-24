@@ -43,6 +43,8 @@ User-facing changes only. The release workflow publishes the matching
   changed, Apply, Restore stock files and profile switches work again instead of failing.
 - Casual setup: closing execs or losing power while it tidied up after an Apply no longer blocks
   every later change.
+- An interrupted Restore, HUD update or cfg save no longer leaves a profile that can't be opened,
+  and a HUD replacement that stops early leaves your existing HUD folder untouched.
 
 ## [0.3.0] - 2026-11-15
 
