@@ -407,13 +407,15 @@ fn baseline_entry_bytes(
         .get(rel)
         .ok_or_else(|| format!("{rel} is missing from {MISC_VPK}"))?;
     let live = read_particle_entry_bounded(&misc_vpk_path(tf2_root), entry)?;
-    let Some(patched) = state.patched.get(rel) else {
-        if !is_stock(&live, entry) {
-            return Err(format!(
-                "{rel} is not stock. Repair TF2 through Steam before applying mods."
-            ));
-        }
+    // Stock bytes in place are the baseline even for a tracked entry: a game
+    // update replaced the patch, and the snapshot describes the old file.
+    if is_stock(&live, entry) {
         return Ok(live);
+    }
+    let Some(patched) = state.patched.get(rel) else {
+        return Err(format!(
+            "{rel} is not stock. Repair TF2 through Steam before applying mods."
+        ));
     };
 
     let original = read_snapshot_bounded(data_dir, rel)
@@ -426,10 +428,7 @@ fn baseline_entry_bytes(
             "Could not prepare {rel}: its recovery snapshot no longer matches TF2's stock entry."
         ));
     }
-    if !is_stock(&live, entry)
-        && !patched.patched_sha256.is_empty()
-        && sha256_hex(&live) != patched.patched_sha256
-    {
+    if !patched.patched_sha256.is_empty() && sha256_hex(&live) != patched.patched_sha256 {
         return Err(format!(
             "Could not prepare {rel}: the installed selection changed outside execs."
         ));
@@ -1096,7 +1095,14 @@ fn apply_selection_transactional_in_memo(
         }
     };
     let mut touched_entries = plan.touched.clone();
-    touched_entries.extend(existing_state.patched.keys().cloned());
+    // An entry the game removed has no live bytes to put back.
+    touched_entries.extend(
+        existing_state
+            .patched
+            .keys()
+            .filter(|rel| entries.contains_key(*rel))
+            .cloned(),
+    );
 
     let mut transaction =
         PreloaderTransaction::begin(tf2_root, data_dir, &entries, &touched_entries)?;

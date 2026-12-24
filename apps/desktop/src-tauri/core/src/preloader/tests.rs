@@ -4583,3 +4583,240 @@ fn a_pristine_snapshot_the_game_outdated_is_discarded_not_written_back() {
     assert!(gameinfo_bypass_state(&root).unwrap().enabled);
     assert!(root.join("tf/custom").join(PRELOADER_VPK).is_file());
 }
+
+/// What a TF2 update can do to a particle file execs had patched: write new
+/// stock bytes over it at another size, at the same size, or drop the file.
+fn stock_updates() -> [(&'static str, Option<usize>); 3] {
+    [
+        ("resized", Some(40)),
+        ("replaced", Some(0)),
+        ("removed", None),
+    ]
+}
+
+/// Rebuild the archive as `fake_root` does, with the update applied to
+/// `water.pcf` and every other entry back at stock.
+fn update_stock_water(root: &Path, grow: Option<usize>) {
+    let vpk_path = root.join("tf").join(MISC_VPK);
+    let mut old_stock = tiny_pcf("water_effect", 9.0);
+    old_stock.resize(old_stock.len() + 64, b' ');
+    let mut disguise = tiny_pcf("spy_smoke", 3.0);
+    disguise.resize(disguise.len() + 32, b' ');
+    let mut files = BTreeMap::new();
+    if let Some(grow) = grow {
+        let mut new_stock = tiny_pcf("water_effect", 12.0);
+        new_stock.resize(old_stock.len() + grow, b' ');
+        files.insert("particles/water.pcf".to_string(), new_stock);
+    }
+    files.insert("particles/water_dx80.pcf".to_string(), old_stock);
+    files.insert("particles/disguise.pcf".to_string(), disguise);
+    write_split_vpk(&vpk_path, &files);
+}
+
+#[test]
+fn apply_works_after_an_update_replaced_a_patched_particle_file() {
+    for (update, grow) in stock_updates() {
+        let (root, data) = fake_root();
+        let zip_path = fake_mods_zip(root.parent().unwrap());
+        let vpk_path = root.join("tf").join(MISC_VPK);
+        apply_preloader_selection(&root, &data, &zip_path, &blue_water(), &[]).unwrap();
+        update_stock_water(&root, grow);
+
+        let addon = PreloaderSelection {
+            addons: vec!["Flat Look".into()],
+            ..Default::default()
+        };
+        apply_preloader_selection(&root, &data, &zip_path, &addon, &[])
+            .unwrap_or_else(|err| panic!("{update}: {err}"));
+        assert!(load_state(&data).unwrap().patched.is_empty(), "{update}");
+        assert!(!snapshot_path(&data, "particles/water.pcf").exists());
+
+        if grow.is_some() {
+            apply_preloader_selection(&root, &data, &zip_path, &blue_water(), &[])
+                .unwrap_or_else(|err| panic!("{update}: {err}"));
+            assert!(!entry_is_stock(&vpk_path, "particles/water.pcf"));
+            revert_preloader(&root, &data, &[]).unwrap();
+            assert!(entry_is_stock(&vpk_path, "particles/water.pcf"));
+        }
+    }
+}
+
+#[test]
+fn the_same_mods_reapply_after_an_update_replaced_a_patched_particle_file() {
+    for (update, grow) in stock_updates()
+        .into_iter()
+        .filter(|(_, grow)| grow.is_some())
+    {
+        let (root, data) = fake_root();
+        let zip_path = fake_mods_zip(root.parent().unwrap());
+        let vpk_path = root.join("tf").join(MISC_VPK);
+        apply_preloader_selection(&root, &data, &zip_path, &blue_water(), &[]).unwrap();
+        update_stock_water(&root, grow);
+        let updated_stock = entry_bytes(&vpk_path, "particles/water.pcf");
+
+        apply_preloader_selection(&root, &data, &zip_path, &blue_water(), &[])
+            .unwrap_or_else(|err| panic!("{update}: {err}"));
+        assert!(!entry_is_stock(&vpk_path, "particles/water.pcf"));
+        revert_preloader(&root, &data, &[]).unwrap();
+        assert_eq!(entry_bytes(&vpk_path, "particles/water.pcf"), updated_stock);
+    }
+}
+
+#[test]
+fn restore_works_after_an_update_replaced_a_patched_particle_file() {
+    for (update, grow) in stock_updates() {
+        let (root, data) = fake_root();
+        let zip_path = fake_mods_zip(root.parent().unwrap());
+        apply_preloader_selection(&root, &data, &zip_path, &blue_water(), &[]).unwrap();
+        update_stock_water(&root, grow);
+        let updated = std::fs::read(root.join("tf/tf2_misc_000.vpk")).unwrap();
+
+        revert_preloader(&root, &data, &[]).unwrap_or_else(|err| panic!("{update}: {err}"));
+        assert_eq!(
+            std::fs::read(root.join("tf/tf2_misc_000.vpk")).unwrap(),
+            updated,
+            "{update}: the updated files are already stock"
+        );
+        assert!(!snapshot_path(&data, "particles/water.pcf").exists());
+        assert!(!gameinfo_bypass_state(&root).unwrap().enabled);
+    }
+}
+
+#[test]
+fn a_profile_switch_works_after_an_update_replaced_a_patched_particle_file() {
+    for (update, grow) in stock_updates() {
+        crate::profile::with_profile_process_sampler(Vec::new, || {
+            let (root, data) = fake_root();
+            std::fs::create_dir_all(root.join("tf/cfg")).unwrap();
+            std::fs::write(root.join("tf/cfg/config.cfg"), b"sensitivity 2\n").unwrap();
+            let profiles = data.join("profiles");
+            let previous = crate::profile::save_current_as_to(
+                &profiles,
+                &root,
+                "Previous",
+                Vec::<String>::new(),
+                crate::profile::SaveCurrentOptions {
+                    launch_options: Some(""),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .active_profile_id
+            .unwrap();
+            let target = crate::profile::create_profile_record_to(
+                &profiles,
+                &root,
+                "Target",
+                Vec::<String>::new(),
+            )
+            .unwrap()
+            .profiles
+            .into_iter()
+            .find(|p| p.name == "Target")
+            .unwrap()
+            .id;
+            let zip = fake_mods_zip(&root);
+            apply_preloader_selection_with_sampler(
+                &root,
+                &data,
+                &zip,
+                &blue_water(),
+                &[],
+                &Vec::new,
+            )
+            .unwrap();
+            record_preload_profile(&data, &previous).unwrap();
+            update_stock_water(&root, grow);
+
+            crate::switch::switch_profile_to(
+                &profiles,
+                &root,
+                &target,
+                Vec::<String>::new(),
+                crate::absorb::AbsorbOptions::default(),
+                |_| {},
+            )
+            .unwrap_or_else(|err| panic!("{update}: {err:?}"));
+            assert!(load_state(&data).unwrap().patched.is_empty(), "{update}");
+        });
+    }
+}
+
+/// The apply that first meets a removed file can still fail, and must put the
+/// previous selection back exactly.
+#[test]
+fn a_failed_apply_rolls_back_past_a_removed_particle_file() {
+    let (root, data) = fake_root();
+    let zip_path = fake_mods_zip(root.parent().unwrap());
+    apply_preloader_selection(&root, &data, &zip_path, &blue_water(), &[]).unwrap();
+    update_stock_water(&root, None);
+    let before = installed_bytes(&root, &data);
+
+    let error = apply_preloader_selection_with_final_state_hook(
+        &root,
+        &data,
+        &zip_path,
+        &PreloaderSelection {
+            addons: vec!["Flat Look".into()],
+            ..Default::default()
+        },
+        &[],
+        &Vec::new,
+        &|| Err("injected failure".into()),
+    )
+    .unwrap_err();
+    assert!(error.contains("injected failure"), "{error}");
+    assert_eq!(installed_bytes(&root, &data), before);
+    assert_eq!(
+        preloader_transaction_status(&root, &data).unwrap(),
+        PreloaderTransactionStatus::None
+    );
+}
+
+#[test]
+fn a_steam_repair_reconciles_past_a_removed_particle_file() {
+    let (root, data) = fake_root();
+    let zip_path = fake_mods_zip(root.parent().unwrap());
+    apply_preloader_selection(&root, &data, &zip_path, &blue_water(), &[]).unwrap();
+    update_stock_water(&root, None);
+    let block_rollback = std::cell::Cell::new(false);
+    let sample = || {
+        if block_rollback.get() {
+            running_names()
+        } else {
+            Vec::new()
+        }
+    };
+    apply_preloader_selection_with_final_state_hook(
+        &root,
+        &data,
+        &zip_path,
+        &PreloaderSelection {
+            addons: vec!["Flat Look".into()],
+            ..Default::default()
+        },
+        &[],
+        &sample,
+        &|| {
+            block_rollback.set(true);
+            Err("leave prepared journal".into())
+        },
+    )
+    .unwrap_err();
+    block_rollback.set(false);
+    std::fs::write(
+        root.join("tf/gameinfo.txt"),
+        b"\"GameInfo\"\n{\n\ttype multiplayer_only\n}\n",
+    )
+    .unwrap();
+
+    assert!(
+        reconcile_preloader_after_steam_repair_with_sampler(&root, &data, &[], &sample).unwrap()
+    );
+    assert!(!load_state(&data)
+        .unwrap()
+        .patched
+        .contains_key("particles/water.pcf"));
+    apply_preloader_selection(&root, &data, &zip_path, &PreloaderSelection::default(), &[])
+        .unwrap();
+}

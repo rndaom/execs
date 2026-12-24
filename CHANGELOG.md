@@ -39,6 +39,8 @@ User-facing changes only. The release workflow publishes the matching
   Install as HUD. Before, the install was refused and you had to import the file again in HUD.
 - Mods: a HUD found on GameBanana can now be installed from its card with Install HUD. Open HUD
   used to lead to the HUD pane, where a HUD outside the HUD list could not be found.
+- Casual setup: when a TF2 update replaces or removes a particle file that Casual mods had
+  changed, Apply, Restore stock files and profile switches work again instead of failing.
 
 ## [0.3.0] - 2026-11-15
 
