@@ -1326,4 +1326,82 @@ describe("DeadlockWorkspace", () => {
     expect(box.textContent).not.toContain("Library is damaged.");
     expect(box.querySelector('[data-testid="deadlock-tab-gameplay"]')).not.toBeNull();
   });
+
+  function workspace(api: ReturnType<typeof createPreviewApi>, running: boolean) {
+    return (
+      <DeadlockWorkspace
+        api={api}
+        install={SAMPLE_INSTALL}
+        running={running}
+        busy={false}
+        error={null}
+        onDismissError={() => {}}
+        gameSwitcher={<div />}
+        appSettingsOpen={false}
+        initialTab="gameplay"
+        onLaunch={() => {}}
+        onChangeInstall={() => {}}
+        onOpenAppSettings={() => {}}
+        onCloseAppSettings={() => {}}
+      />
+    );
+  }
+
+  it("reads the setup again once Deadlock closes", async () => {
+    const api = createPreviewApi("deadlock-ready");
+    const read = vi.spyOn(api, "getDeadlockProfileDetail");
+    await act(async () => root.render(workspace(api, true)));
+    await flushUi();
+    expect(read).toHaveBeenCalledOnce();
+
+    await act(async () => root.render(workspace(api, false)));
+    await flushUi();
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not let an older read replace a rename", async () => {
+    const api = createPreviewApi("deadlock-ready");
+    await act(async () => root.render(workspace(api, true)));
+    await flushUi();
+
+    const stale = await api.getDeadlockLibrary();
+    let finishRead: (library: typeof stale) => void = () => {};
+    vi.spyOn(api, "getDeadlockLibrary").mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishRead = resolve;
+      }),
+    );
+    await act(async () => root.render(workspace(api, false)));
+
+    const activeId = stale.activeProfileId ?? "";
+    const name = () =>
+      box.querySelector('[data-testid="deadlock-profile-library"] summary strong')?.textContent;
+    await act(async () =>
+      box
+        .querySelector('[aria-haspopup="menu"][aria-label^="More actions"]')
+        ?.closest("li")
+        ?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })),
+    );
+    await act(async () =>
+      [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+        .find((item) => item.textContent === "Rename…")
+        ?.click(),
+    );
+    const input = box.querySelector<HTMLInputElement>('input[aria-label="New profile name"]');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
+        input,
+        "Ranked",
+      );
+      input?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => input?.form?.requestSubmit());
+    await flushUi();
+    expect(activeId).not.toBe("");
+    expect(name()).toBe("Ranked");
+
+    await act(async () => finishRead(stale));
+    await flushUi();
+    expect(name()).toBe("Ranked");
+  });
 });

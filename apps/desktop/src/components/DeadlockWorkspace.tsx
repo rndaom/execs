@@ -280,10 +280,19 @@ export function DeadlockWorkspace({
   const mountedRef = useRef(true);
   const activeWriteCountRef = useRef(0);
   const launchSyncSeqRef = useRef(0);
+  const stateSeqRef = useRef(0);
+  const refreshingRef = useRef(false);
+  const refreshDueRef = useRef(false);
   const apiRef = useRef(api);
   apiRef.current = api;
 
   const beginWrite = useCallback(() => {
+    // A read that started before this write would bring back the old values.
+    if (refreshingRef.current) {
+      refreshingRef.current = false;
+      stateSeqRef.current += 1;
+      refreshDueRef.current = true;
+    }
     activeWriteCountRef.current += 1;
     setLocalBusy(true);
   }, []);
@@ -346,12 +355,16 @@ export function DeadlockWorkspace({
   }, []);
 
   const refreshState = useCallback(async () => {
+    const seq = ++stateSeqRef.current;
+    refreshingRef.current = true;
+    refreshDueRef.current = false;
     try {
       const [nextLib, nextDetail] = await Promise.all([
         api.getDeadlockLibrary(),
         api.getDeadlockProfileDetail(),
       ]);
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || stateSeqRef.current !== seq) return;
+      refreshingRef.current = false;
       setLibrary(nextLib);
       setDetail(nextDetail);
       setLoadFailed(false);
@@ -371,7 +384,8 @@ export function DeadlockWorkspace({
         setLaunchSync(null);
       }
     } catch (err) {
-      if (mountedRef.current) {
+      if (mountedRef.current && stateSeqRef.current === seq) {
+        refreshingRef.current = false;
         setLocalError(invokeErrorMessage(err));
         setLoadFailed(true);
       }
@@ -401,6 +415,13 @@ export function DeadlockWorkspace({
     void install.path;
     void refreshState();
   }, [install.path, refreshState]);
+
+  const wasRunningRef = useRef(running);
+  useEffect(() => {
+    if (wasRunningRef.current && !running && library) refreshDueRef.current = true;
+    wasRunningRef.current = running;
+    if (refreshDueRef.current && !localBusy) void refreshState();
+  }, [running, library, localBusy, refreshState]);
 
   useEffect(() => {
     if (tab !== "launch" || !activeDetailId) return;
