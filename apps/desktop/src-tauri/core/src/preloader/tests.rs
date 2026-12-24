@@ -1832,6 +1832,48 @@ fn fake_mods_zip(dir: &Path) -> std::path::PathBuf {
     path
 }
 
+#[test]
+fn a_mod_with_its_own_dx8_particle_file_applies() {
+    let (root, data) = fake_root();
+    let zip_path = root.join("twins.zip");
+    let mut writer = zip::ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
+    let options = zip::write::SimpleFileOptions::default();
+    for (file, radius) in [("water.pcf", 4.0), ("water_dx80.pcf", 7.0)] {
+        writer
+            .start_file(
+                format!("mods/particles/Blue Water/actual_particles/{file}"),
+                options,
+            )
+            .unwrap();
+        writer.write_all(&tiny_pcf("water_effect", radius)).unwrap();
+    }
+    writer.finish().unwrap();
+    let selection = PreloaderSelection {
+        addons: Vec::new(),
+        particle_mods: vec!["Blue Water".into()],
+        profile_particle_mods: Vec::new(),
+    };
+
+    let report = apply_preloader_selection(&root, &data, &zip_path, &selection, &[]).unwrap();
+
+    assert_eq!(
+        report.patched_files,
+        ["particles/water.pcf", "particles/water_dx80.pcf"]
+    );
+    let archive = read_vpk_dir_file(&root.join("tf").join(MISC_VPK)).unwrap();
+    for (rel, radius) in [
+        ("particles/water.pcf", 4.0f32),
+        ("particles/water_dx80.pcf", 7.0),
+    ] {
+        let decoded = decode_pcf(archive.files.get(rel).unwrap()).unwrap();
+        assert_eq!(
+            decoded.elements[1].attr(b"radius").unwrap().value,
+            PcfValue::Float(radius.to_bits()),
+            "{rel}"
+        );
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 struct InstalledBytes {
     gameinfo: Vec<u8>,

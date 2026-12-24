@@ -798,9 +798,11 @@ fn plan_with_particle_baseline(
         let mut targets = vec![format!("particles/{}", item.target)];
         let stem = item.target.trim_end_matches(".pcf");
         if DX8_TWIN_STEMS.contains(&stem) {
-            let twin = format!("particles/{stem}_dx80.pcf");
-            if entries.contains_key(&twin) {
-                targets.push(twin);
+            let twin = format!("{stem}_dx80.pcf");
+            let rel = format!("particles/{twin}");
+            // A mod's own DX8 file wins over the copy made here.
+            if entries.contains_key(&rel) && !work.contains_key(&twin) {
+                targets.push(rel);
             }
         }
         for target in targets {

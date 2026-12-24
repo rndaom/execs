@@ -55,6 +55,7 @@ User-facing changes only. The release workflow publishes the matching
   error names the file.
 - Cfgs that bind or unbind the backslash key no longer stop settings from saving or binds from
   being copied to other profiles.
+- Casual setup applies particle mods that include their own DirectX 8 files.
 
 ## [0.3.0] - 2026-11-15
 
