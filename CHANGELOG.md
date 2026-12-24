@@ -70,6 +70,7 @@ User-facing changes only. The release workflow publishes the matching
 - Profiles: closing Compare while it re-checks no longer leaves the Switch button stuck on Checking…
 - The welcome tour starts from its first step when you open it again
 - Tab closes an open right-click menu instead of moving behind it
+- Screen readers now read a switch's description as well as its note
 - HUD: an imported HUD that is also in the catalog now offers Match to catalog, so it can get
   updates. The button was missing for imported HUDs.
 - Mods: when a mod you import or download turns out to be a HUD, the file review now offers
