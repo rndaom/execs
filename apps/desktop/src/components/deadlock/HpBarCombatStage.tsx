@@ -9,6 +9,7 @@ import {
   UsersThree,
 } from "@phosphor-icons/react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { Api } from "../../lib/api";
 import type { DeadlockHpBarConfig } from "../../lib/bridge";
 import {
   COMBAT_STAGE_BACKDROPS,
@@ -129,10 +130,12 @@ function unitIdForTeam(team: HpBarTeam): string {
 }
 
 export function HpBarCombatStage({
+  api,
   config,
   demoSignal,
   active = true,
 }: {
+  api?: Api;
   config: DeadlockHpBarConfig;
   demoSignal: CombatDemoSignal | null;
   active?: boolean;
@@ -499,6 +502,7 @@ export function HpBarCombatStage({
         {webglReady && !opened ? null : webglReady ? (
           <Suspense fallback={<div className="hpbar-3d-loading" aria-hidden="true" />}>
             <HpBarScene3D
+              api={api}
               config={config}
               units={targets}
               hpPool={hpPool}

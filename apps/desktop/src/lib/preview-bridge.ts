@@ -1903,6 +1903,10 @@ export function createPreviewApi(state: PreviewState): Api {
       profile.updatedAt = Date.now();
       return recomputeDeadlockProfile(profile, deadlockConfirmed?.clientVersion);
     },
+    async getDeadlockHideoutPreview() {
+      const { previewHideout } = await import("./preview-hideout");
+      return previewHideout();
+    },
     async setDeadlockHpBarsConfig(config: DeadlockHpBarConfig) {
       refuseIfDeadlockRunningInPreview();
       const { profile } = requireActiveDeadlockProfile();

@@ -1,8 +1,8 @@
-import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import type { Api } from "../../lib/api";
 import type { DeadlockHpBarConfig } from "../../lib/bridge";
 import type { CombatStageBackdropId, CombatStageViewMode } from "../../lib/deadlock-hpbars-ui";
 import { HpBarVisual } from "./HpBarVisual";
@@ -25,6 +25,7 @@ export type SceneUnitState = {
 };
 
 export default function HpBarScene3D({
+  api,
   config,
   units,
   hpPool,
@@ -37,6 +38,7 @@ export default function HpBarScene3D({
   onOrbitDirtyChange,
   onWebglUnavailable,
 }: {
+  api?: Api;
   config: DeadlockHpBarConfig;
   units: readonly SceneUnitState[];
   hpPool: number;
@@ -76,9 +78,9 @@ export default function HpBarScene3D({
       });
     }
     async function load() {
-      const bytes = await invoke<ArrayBuffer>("deadlock_hideout_preview");
+      const bytes = await api?.getDeadlockHideoutPreview();
       if (cancelled) return;
-      if (!bytes.byteLength) throw new Error("Missing Hideout");
+      if (!bytes?.byteLength) throw new Error("Missing Hideout");
       const loader = new GLTFLoader(
         new THREE.LoadingManager().setURLModifier((url) => {
           if (!url.startsWith("blob:")) throw new Error("Expected embedded textures");
@@ -97,7 +99,7 @@ export default function HpBarScene3D({
       cancelled = true;
       if (root) release(root);
     };
-  }, [onWebglUnavailable]);
+  }, [api, onWebglUnavailable]);
 
   useEffect(() => {
     const host = hostRef.current;
