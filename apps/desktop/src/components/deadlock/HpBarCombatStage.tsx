@@ -143,6 +143,8 @@ export function HpBarCombatStage({
   const [selectedUnitId, setSelectedUnitId] = useState<string>("near-enemy");
   const [targets, setTargets] = useState<TargetState[]>(() => initialTargets(900));
   const [webglReady, setWebglReady] = useState<boolean>(() => detectWebGLSupport());
+  const [opened, setOpened] = useState(active);
+  if (active && !opened) setOpened(true);
   const [orbitDirty, setOrbitDirty] = useState(false);
   const [cameraResetSeq, setCameraResetSeq] = useState(0);
 
@@ -494,7 +496,7 @@ export function HpBarCombatStage({
           ) : null}
         </div>
 
-        {webglReady ? (
+        {webglReady && !opened ? null : webglReady ? (
           <Suspense fallback={<div className="hpbar-3d-loading" aria-hidden="true" />}>
             <HpBarScene3D
               config={config}
