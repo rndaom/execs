@@ -148,7 +148,7 @@ jobs:
         if: needs.classify.outputs.docs_only != 'true'
         timeout-minutes: 5
         run: /usr/bin/python3 tools/proxy-probe.py
-      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2
         if: needs.classify.outputs.docs_only != 'true'
         with:
           tool: cargo-audit
