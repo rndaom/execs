@@ -56,6 +56,8 @@ User-facing changes only. The release workflow publishes the matching
   so and what to turn off.
 - Downloads: large downloads no longer fail after 10 or 30 minutes on a slow connection. A
   download now stops only when almost nothing has arrived for a minute.
+- Uninstall execs on Linux no longer offers to delete another app's AppImage when execs was
+  started from that app.
 
 ## [0.3.0] - 2026-11-15
 
