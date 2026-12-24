@@ -105,13 +105,13 @@ const TARGET_OPTIONS: { id: HitsoundKind; label: string }[] = [
   { id: "kill", label: "Kill sound" },
 ];
 
-/** Plural nouns for accessible names: "Use Electro for hits". */
 function forgetPicked(files: PickedHitsound[]) {
   for (const file of files) {
     forgetSoundUrl({ kind: "file", token: file.token, name: file.name });
   }
 }
 
+/** Plural nouns for accessible names: "Use Electro for hits". */
 const ROLE_NOUNS: Record<HitsoundKind, string> = { hit: "hits", kill: "kills" };
 
 /**
