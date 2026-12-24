@@ -1264,6 +1264,12 @@ pub fn apply_hero_settings_entries(
         .map(|e| (e.key.to_ascii_lowercase(), e.value))
         .collect();
 
+    let current_sha = sha256_hex(current.as_bytes());
+    // Once the file holds edits from outside execs, only a per-key restore is safe.
+    let untouched = state
+        .as_ref()
+        .is_none_or(|b| b.last_written_sha256.as_deref() == Some(current_sha.as_str()));
+
     // Snapshot pristine `.orig` before our first write.
     if state.is_none() {
         create_dir_all_within(&baselines_dir, &baselines_dir)
@@ -1335,7 +1341,7 @@ pub fn apply_hero_settings_entries(
         write_atomic_within(&base, &path, next.as_bytes())
             .map_err(|err| ProfileError::Io(err.to_string()))?;
     }
-    baseline.last_written_sha256 = Some(sha256_hex(next.as_bytes()));
+    baseline.last_written_sha256 = untouched.then(|| sha256_hex(next.as_bytes()));
     save_crosshair_baseline_state(&baselines_dir, Some(baseline))?;
     Ok(true)
 }
@@ -1545,5 +1551,73 @@ mod tests {
         assert!(reverted.contains("crosshair_pip_width = \"2\""));
         assert!(reverted.contains("crosshair_color_r = \"255\""));
         assert!(reverted.contains("mouse_sensitivity = \"2.1\""));
+    }
+    #[test]
+    fn stock_keeps_in_game_changes_made_before_a_later_apply() {
+        let tmp = TempDir::new().unwrap();
+        let data_dir = tmp.path().join("data");
+        let (steam_root, file) = setup_fake_steam(&tmp);
+        let steam_roots = [steam_root];
+        let mut custom = DeadlockCrosshairConfig {
+            enabled: true,
+            pip_width: 4,
+            ..DeadlockCrosshairConfig::default()
+        };
+        apply_crosshair_hero_settings(&data_dir, &steam_roots, &custom).unwrap();
+
+        let after_game = fs::read_to_string(&file).unwrap().replace(
+            "mouse_sensitivity = \"1.25\"",
+            "mouse_sensitivity = \"2.1\"",
+        );
+        fs::write(&file, after_game).unwrap();
+        for width in [5, 6] {
+            custom.pip_width = width;
+            apply_crosshair_hero_settings(&data_dir, &steam_roots, &custom).unwrap();
+        }
+
+        apply_crosshair_hero_settings(&data_dir, &steam_roots, &DeadlockCrosshairConfig::default())
+            .unwrap();
+        let reverted = fs::read_to_string(&file).unwrap();
+        assert!(reverted.contains("crosshair_pip_width = \"2\""));
+        assert!(reverted.contains("mouse_sensitivity = \"2.1\""));
+    }
+
+    #[test]
+    fn stock_deletes_a_file_execs_created_only_while_nothing_else_was_added() {
+        let custom = |pip_width| DeadlockCrosshairConfig {
+            enabled: true,
+            pip_width,
+            ..DeadlockCrosshairConfig::default()
+        };
+        for edited_in_game in [false, true] {
+            let tmp = TempDir::new().unwrap();
+            let data_dir = tmp.path().join("data");
+            let (steam_root, file) = setup_fake_steam(&tmp);
+            let steam_roots = [steam_root];
+            fs::remove_file(&file).unwrap();
+
+            apply_crosshair_hero_settings(&data_dir, &steam_roots, &custom(4)).unwrap();
+            if edited_in_game {
+                let text = fs::read_to_string(&file).unwrap();
+                let added =
+                    patch_hero_settings_base(&text, &[("mouse_sensitivity", "2.1".into())], &[])
+                        .unwrap();
+                fs::write(&file, added).unwrap();
+            }
+            apply_crosshair_hero_settings(&data_dir, &steam_roots, &custom(5)).unwrap();
+            apply_crosshair_hero_settings(
+                &data_dir,
+                &steam_roots,
+                &DeadlockCrosshairConfig::default(),
+            )
+            .unwrap();
+
+            assert_eq!(file.exists(), edited_in_game);
+            if edited_in_game {
+                let reverted = fs::read_to_string(&file).unwrap();
+                assert!(reverted.contains("mouse_sensitivity = \"2.1\""));
+                assert!(!reverted.contains("crosshair_pip_width"));
+            }
+        }
     }
 }

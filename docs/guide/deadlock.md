@@ -4,7 +4,7 @@ execs manages Deadlock profiles separately from Team Fortress 2, using `<data di
 
 ## Profiles
 
-Use the **Profile** menu next to the game switcher in the header to capture your current setup (`Save current as…`), start a blank profile (`New profile`), import a setup from another mod manager or community pack (`Import setup…`), switch between profiles, rename them, or delete them. Unsaved changes in Deadlock panes prompt before switching profiles, switching games, changing installs, or closing the window.
+Use the **Profile** menu next to the game switcher in the header to capture your current setup (`Save current as…`), start a blank profile (`New profile`), import a setup from another mod manager or community pack (`Import setup…`), switch between profiles, rename them, or delete them. Unsaved changes in Deadlock panes prompt before switching profiles, importing over the active profile, switching games, changing installs, or closing the window.
 
 ## Performance
 
@@ -22,7 +22,7 @@ The **Binds** pane stores per-profile Deadlock keybinds, casting modes, and cust
 
 - **Quick cast & alternate cast:** Set per-slot casting modes (**Default**, **Quick**, **Instant**, **Confirm**) for **Ability 1–4** and **Active items**, plus your **Alternate cast mode** (**Alt-cast button**, **Double tap**, **Press & hold**). execs flags when **Press & hold** conflicts with **Quick** cast (cast on release).
 - **In-game keybinds:** Filter by category (**Movement**, **Combat**, **Abilities**, **Items & shop**, **Comms & pings**, **Spectator & UI**) or search by name. Click any primary key cap — or **+ Alt** for a secondary bind — to record keyboard keys, modifier chords (`Alt + 1`, `Shift + Enter`), mouse buttons (`Mouse 1`–`Mouse 5`), or scroll wheel (`Esc` cancels). Same-context conflicts ask whether to replace or keep the current key.
-- **Custom console binds:** Bind any single-line Source 2 console command (`disconnect`, `toggleconsole`, `say_team …`) to a key, validated with Deadlock `.cfg` lint checks.
+- **Custom console binds:** Bind any single-line Source 2 console command (`disconnect`, `toggleconsole`, `say_team …`) to a key, validated with Deadlock `.cfg` lint checks. If the key already has an action or another command, execs asks before binding it.
 - **Safe patching and revert:** In-game binds and casting modes patch Steam Cloud's `remote/cfg/citadelkeys_personal.lst` (with quick-cast modes mirrored to `machine_convars.vcfg`), and custom console binds patch `local/cfg/user_keys_0_slot0.vcfg` and `remote/user_keys.vcfg` identically. Each managed bind shows an orange change dot and reset button; **Reset all** restores your `.orig` backups cleanly while keeping later in-game rebinds.
 
 ## Gameplay

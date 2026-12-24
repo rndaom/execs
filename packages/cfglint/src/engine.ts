@@ -50,6 +50,7 @@ interface ScanContext {
 }
 
 const MODULE_LINE_RE = /^([a-z0-9_]+)=([a-z0-9_.-]+)$/i;
+const NUMBER_PREFIX_RE = /^[ \t\v\f\r]*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)/i;
 const ENGINE_MENU_COMMANDS = new Set(["cancelselect", "escape"]);
 
 /**
@@ -65,12 +66,17 @@ function isModulesData(path: string): boolean {
   );
 }
 
+/** Source reads a convar's integer value as `(int)atof(text)`. Mirrored in the core import scanner. */
+function readsAsZero(value: string): boolean {
+  return Math.abs(Number(NUMBER_PREFIX_RE.exec(value)?.[1] ?? 0)) < 1;
+}
+
 export function lint(files: CfgFile[], opts: LintOptions = {}): LintResult {
   const findings: Finding[] = [];
   let safetyComplete = true;
   const seenFindings = new Set<string>();
   const moduleLevels: Record<string, string> = {};
-  const aliases = new Map<string, AliasDef>();
+  const aliases = new Map<string, Map<string, AliasDef>>();
   const externalAllow = new Set(
     (opts.externalExecAllowlist ?? DEFAULT_EXTERNAL_EXEC_ALLOWLIST).map((s) => s.toLowerCase()),
   );
@@ -196,6 +202,8 @@ export function lint(files: CfgFile[], opts: LintOptions = {}): LintResult {
   // A repeated alias/exec may visit the same large payload many times. Parse
   // each distinct payload once; the visit budget still counts every command.
   const payloadCache = new WeakMap<Command, Map<string, Command[]>>();
+  // Commands from a loader-defined alias, and from aliases those define.
+  const loaderCommands = new WeakSet<Command>();
   const sourceLines = new Map(
     files.map((file) => {
       const starts = [0];
@@ -214,13 +222,27 @@ export function lint(files: CfgFile[], opts: LintOptions = {}): LintResult {
     }
     return { line: low + 1, col: offset - starts[low] + 1 };
   }
-  function payloadCommands(payload: string, site: Command): Command[] {
+  function payloadCommands(payload: string, site: Command, loaderDefined = false): Command[] {
     let siteCache = payloadCache.get(site);
     if (!siteCache) {
       siteCache = new Map();
       payloadCache.set(site, siteCache);
     }
     let commands = siteCache.get(payload);
+    if (!commands && (loaderDefined || loaderCommands.has(site))) {
+      const { from, to, line, col } = site;
+      const at = { from, to, contentFrom: from, contentTo: to, line, col };
+      commands = parseCommands(payload, site.file).map((inner) => ({
+        ...inner,
+        from,
+        to,
+        line,
+        col,
+        tokens: inner.tokens.map((token) => ({ ...token, ...at })),
+      }));
+      for (const command of commands) loaderCommands.add(command);
+      siteCache.set(payload, commands);
+    }
     if (!commands) {
       // join(" ") matches the engine-facing payload model. Map every UTF-16
       // character back to its original token, including unquoted payloads.
@@ -260,8 +282,11 @@ export function lint(files: CfgFile[], opts: LintOptions = {}): LintResult {
 
   // ---- parse all files ------------------------------------------------------
   const parsed = new Map<string, { file: CfgFile; commands: Command[] }>();
+  const shadowed: { file: CfgFile; commands: Command[] }[] = [];
   for (const file of files) {
     const norm = normalizePath(file.path);
+    const previous = parsed.get(norm);
+    if (previous) shadowed.push(previous);
     parsed.set(norm, { file, commands: parseCommands(file.text, file.path) });
   }
 
@@ -292,14 +317,19 @@ export function lint(files: CfgFile[], opts: LintOptions = {}): LintResult {
     });
   }
 
-  // ---- alias table (pre-pass, last definition wins) -------------------------
-  for (const { commands } of parsed.values()) {
+  // ---- alias table (pre-pass) -----------------------------------------------
+  // The last definition wins in a player's own cfgs. Which one is live really
+  // depends on what ran before, so in someone else's cfgs every distinct
+  // definition stays: a harmless one must not hide a harmful one.
+  for (const { commands } of [...shadowed, ...parsed.values()]) {
     for (const cmd of commands) {
       if (cmd.name === "alias" && cmd.args.length >= 1) {
-        aliases.set(cmd.args[0].toLowerCase(), {
-          payload: cmd.args.slice(1).join(" "),
-          site: cmd,
-        });
+        const aliasName = cmd.args[0].toLowerCase();
+        const payload = cmd.args.slice(1).join(" ");
+        const definitions = aliases.get(aliasName) ?? new Map<string, AliasDef>();
+        if (trust !== "provided") definitions.clear();
+        definitions.set(`${cmd.file}\0${payload}`, { payload, site: cmd });
+        aliases.set(aliasName, definitions);
       }
     }
   }
@@ -415,7 +445,17 @@ export function lint(files: CfgFile[], opts: LintOptions = {}): LintResult {
       );
       return;
     }
-    if (name === "con_enable" && value === "0") {
+    if (name === "bindtoggle" && value === "escape" && cmd.args.length > 1) {
+      report(
+        "block",
+        "console-lockout",
+        "rebinding ESCAPE locks the player out of the menu",
+        cmd,
+        ctx.via,
+      );
+      return;
+    }
+    if (name === "con_enable" && value !== undefined && readsAsZero(value)) {
       // `con_enable` is archived by Source into config.cfg. A zero there is a
       // saved user preference, not a command smuggled into an executed script.
       if (isEngineManagedTopLevel) {
@@ -591,8 +631,8 @@ export function lint(files: CfgFile[], opts: LintOptions = {}): LintResult {
     if (BUILTIN_COMMANDS.has(name)) return;
 
     // Alias invocation — expand and rescan.
-    const aliasDef = aliases.get(name);
-    if (aliasDef) {
+    const definitions = aliases.get(name);
+    if (definitions) {
       if (aliasStack.includes(name) || aliasStack.length >= MAX_ALIAS_DEPTH) {
         report(
           "warn",
@@ -603,32 +643,35 @@ export function lint(files: CfgFile[], opts: LintOptions = {}): LintResult {
         );
         return;
       }
-      if (aliasExpansions >= MAX_ALIAS_EXPANSIONS) {
-        // Depth is bounded but breadth is not: a fan-out of aliases is
-        // exponential and this runs synchronously while the user types.
-        if (!aliasBudgetSpent) {
-          aliasBudgetSpent = true;
-          report(
-            "warn",
-            "alias-budget",
-            `alias expansion stopped after ${MAX_ALIAS_EXPANSIONS} steps — some payloads were not scanned`,
-            cmd,
-            ctx.via,
-          );
+      for (const aliasDef of definitions.values()) {
+        if (workExhausted) break;
+        if (aliasExpansions >= MAX_ALIAS_EXPANSIONS) {
+          // Depth is bounded but breadth is not: a fan-out of aliases is
+          // exponential and this runs synchronously while the user types.
+          if (!aliasBudgetSpent) {
+            aliasBudgetSpent = true;
+            report(
+              "warn",
+              "alias-budget",
+              `alias expansion stopped after ${MAX_ALIAS_EXPANSIONS} steps — some payloads were not scanned`,
+              cmd,
+              ctx.via,
+            );
+          }
+          return;
         }
-        return;
-      }
-      aliasExpansions++;
-      payloadOriginStack.push(aliasDef.site.file);
-      try {
-        scanPayload(
-          aliasDef.payload,
-          aliasDef.site,
-          { ...ctx, via: ctx.via ? `${ctx.via} → alias ${name}` : `alias ${name}` },
-          [...aliasStack, name],
-        );
-      } finally {
-        payloadOriginStack.pop();
+        aliasExpansions++;
+        payloadOriginStack.push(aliasDef.site.file);
+        try {
+          scanPayload(
+            aliasDef.payload,
+            aliasDef.site,
+            { ...ctx, via: ctx.via ? `${ctx.via} → alias ${name}` : `alias ${name}` },
+            [...aliasStack, name],
+          );
+        } finally {
+          payloadOriginStack.pop();
+        }
       }
       return;
     }
@@ -665,8 +708,7 @@ export function lint(files: CfgFile[], opts: LintOptions = {}): LintResult {
   }
 
   const visited = new Set<string>();
-  function walkFile(path: string, depth: number, chain: string[]): void {
-    const entry = parsed.get(path);
+  function walkFile(path: string, depth: number, chain: string[], entry = parsed.get(path)): void {
     if (!entry) return;
     const at = entry.commands[0];
     if (workExhausted || (at && !takeWork("exec", at))) return;
@@ -720,6 +762,13 @@ export function lint(files: CfgFile[], opts: LintOptions = {}): LintResult {
     if (!visited.has(path) && !isModules(path)) {
       walkFile(path, 0, [path]);
     }
+  }
+
+  // Lookup can select only one spelling, but every supplied file needs a safety scan.
+  for (const entry of shadowed) {
+    if (workExhausted) break;
+    const path = normalizePath(entry.file.path);
+    if (!isModules(path)) walkFile(path, 0, [path], entry);
   }
 
   // ---- actual supported startup execution ---------------------------------

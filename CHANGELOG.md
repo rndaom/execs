@@ -21,10 +21,31 @@ User-facing changes only. The release workflow publishes the matching
 
 ### Fixed
 
+- Deadlock: unsaved **Binds** and **Gameplay** changes stay on screen when another Deadlock setting is saved.
+- Deadlock: importing a setup asks what to do with unsaved changes before it replaces the active profile.
+- Deadlock: the **Launch options** field no longer locks and drops focus while it saves what you are typing.
+- Deadlock: a failed setup import shows its error in the import dialog instead of behind it.
+- Deadlock: tabbing through **Gameplay** number fields no longer turns untouched values into profile overrides.
+- Deadlock: the **HUD** Apply bar spans the whole page and covers the preview behind it, and number and search fields in **Gameplay** and **Binds** match the rest of the app.
+- Deadlock: when profiles cannot be loaded, execs shows the error and **Retry** instead of loading forever.
+- Deadlock: the 3D Hideout preview loads when you open **HP Bars** instead of on every Deadlock start.
+- Deadlock: the app reads your setup again when the game closes, so changes made in Deadlock show up. Unsaved edits are kept.
+- Deadlock: a folder you browse to is no longer replaced when the install scan finishes.
+- Deadlock: Escape in the profile menu leaves the rename field first, a blank name can no longer be saved, and the menu closes after you answer the unsaved-changes prompt.
+- Deadlock: a custom console bind now warns when its key is already in use, and **Binds** says why a key cannot be recorded. Screen readers hear which action each key button changes.
+- Deadlock: the 3D Hideout preview switches to the flat preview when the graphics driver resets, and loads again the next time you open **HP Bars**.
 - On Hyprland, execs no longer gets stuck on the startup logo or waits for another click to show the selected tab.
 - Deadlock UI: **Show in Mods** always returns to **Mods → Installed mods** even after visiting Browse or Mod setup, Performance config import review labels each matched ConVar with the file Apply actually edits (`machine_convars.vcfg` or `gameinfo.gi`), and deleting a `.cfg` file in **Files** clears its unsaved draft so recreating a file with the same name opens clean.
 - Deadlock safety and reliability: Deadlock profile writes and launches no longer wait on or trigger TF2 recovery, profile mutations enforce the Deadlock write lock and write live files before committing `manifest.json`, blob pruning aborts if any profile manifest cannot be read, stock `gameinfo.gi` with Performance ConVars is no longer misclassified as custom (and capturing/adopting strips execs perf markers while Reset to stock refuses when no stock backup exists), staged multi-VPK installs preserve extracted files across transient failures and cancel on unmount, unsaved Deadlock drafts prompt before switching profiles/games or closing the window, Launch Steam sync reports real write outcomes and refreshes on focus or **Check again**, late-transient auto-trim and sub-10 ms clips are handled cleanly in Sounds, case-colliding `.cfg` and `pakNN_dir.vpk` names stay deduplicated, mixed-case imported ConVars normalize cleanly, and Deadlock `.cfg` linting separates commands, convars, and `+/-` input actions without blocking valid Deadlock aliases on TF2-only command names.
 - Deadlock Performance mods: Brighter lighting now writes a valid 32×32×32 identity color-correction LUT and KV3 v5 blob end marker so world shading renders normally instead of falling back to magenta/black error shading; older Brighter lighting packs automatically flag for rebuild.
+- Deadlock: returning Performance, Binds, Gameplay or Crosshair to Stock no longer undoes settings you changed in the game between two applies.
+- Deadlock mods and archives with names such as `模组包` or `Café é` no longer fail to install or import.
+- Deadlock: if a Steam Cloud settings file can't be updated, Stock still restores your original local settings.
+- Deadlock: a setup import that fails no longer changes the mods, settings or config files saved in your active profile.
+- Deadlock: importing from Grimoire keeps every mod when several folders use the same `pakNN_dir.vpk` name.
+- Deadlock: nothing more is written if the game starts while mods are being copied, and an old mod or config file that cannot be removed is now reported.
+- Deadlock: the 3D Hideout preview still appears when execs cannot save its cached copy.
+- MP3 and Ogg sounds with a sample rate outside 8,000–192,000 Hz are refused with a clear message instead of using too much memory.
 - Linux: downloads and GameBanana catalog requests no longer fail with libcurl error 43 when the desktop process opens more than 1024 file descriptors.
 - Linux on Hyprland no longer shows a duplicate GTK titlebar beneath the compositor's window bar.
 - Mods: an outdated HUD can no longer be installed as a custom pack. The file review greys it out
@@ -91,6 +112,12 @@ User-facing changes only. The release workflow publishes the matching
   Install as HUD. Before, the install was refused and you had to import the file again in HUD.
 - Mods: a HUD found on GameBanana can now be installed from its card with Install HUD. Open HUD
   used to lead to the HUD pane, where a HUD outside the HUD list could not be found.
+- Files: when two cfgs differ only in upper and lower case (`Autoexec.cfg` and `autoexec.cfg`), both
+  are now checked for problems. Before, one was skipped.
+- Files and profile import: `bindtoggle escape` and other ways of writing `con_enable 0` (`00`,
+  `0.0`, `false`) are now caught. They take away the menu key or the console just the same.
+- Files: a problem caused by a mastercomfig preset or module line is now marked on that line, not
+  past the end of the file.
 
 ## [0.3.0] - 2026-11-15
 
