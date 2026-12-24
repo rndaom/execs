@@ -163,4 +163,39 @@ describe("DeadlockImportersPanel", () => {
     expect(onBeforeReplace).toHaveBeenCalledOnce();
     expect(onImported).toHaveBeenCalledOnce();
   });
+
+  it("shows a failed import inside the open review", async () => {
+    const api = createPreviewApi("deadlock-import");
+    vi.spyOn(api, "applyDeadlockSetupImport").mockRejectedValue({
+      code: "Io",
+      message: "Could not download Clean Lane HUD.",
+    });
+    const el = mount(
+      <DeadlockImportersPanel
+        api={api}
+        active
+        hasActiveProfile
+        running={false}
+        busy={false}
+        onImported={vi.fn()}
+      />,
+    );
+    const click = async (testId: string) => {
+      await act(async () =>
+        document.querySelector<HTMLElement>(`[data-testid="${testId}"]`)?.click(),
+      );
+    };
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(el.textContent).toContain("Deadlock Mod Manager");
+    await click("deadlock-inspect-manager-deadlockModManager");
+    await click("deadlock-import-confirm");
+
+    const alerts = Array.from(document.querySelectorAll('[role="alert"]')).filter((node) =>
+      node.textContent?.includes("Could not download Clean Lane HUD."),
+    );
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0].closest('[data-testid="deadlock-setup-import-modal"]')).not.toBeNull();
+  });
 });

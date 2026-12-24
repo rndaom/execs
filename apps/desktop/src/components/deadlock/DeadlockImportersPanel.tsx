@@ -111,6 +111,7 @@ export function DeadlockImportersPanel({
   async function closeReview() {
     if (applying) return;
     const stagingId = review?.stagingId;
+    setError(null);
     setReview(null);
     setDraft(null);
     setProgress(null);
@@ -208,7 +209,7 @@ export function DeadlockImportersPanel({
 
   return (
     <div data-testid="deadlock-importers-panel" className="max-w-[var(--content-max)]">
-      {error ? (
+      {error && !review ? (
         <OperationError message={error} onDismiss={() => setError(null)} className="mb-4" />
       ) : null}
 
@@ -732,6 +733,8 @@ export function DeadlockImportersPanel({
                 </div>
               </div>
             ) : null}
+
+            <OperationError message={error} onDismiss={() => setError(null)} />
 
             {applying && progress ? (
               <p className="t-meta">
