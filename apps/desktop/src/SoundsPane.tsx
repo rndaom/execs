@@ -595,6 +595,7 @@ export function SoundsPane({
                     trimEndMs={draft[kind].trimEndMs}
                     applyTrimSlice={draft[kind].choice.kind !== "installed"}
                     repeatDelaySeconds={kind === "hit" ? draft.repeatDelay : undefined}
+                    onTest={player.playTest}
                   />
                 </fieldset>
               ))}
