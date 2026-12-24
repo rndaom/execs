@@ -61,6 +61,7 @@ User-facing changes only. The release workflow publishes the matching
 - Setup: a TF2 folder picked with Browse stays selected when the install scan finishes.
 - App settings: cancelling the unsaved changes prompt during an uninstall frees the Uninstall
   buttons.
+- Binds: clicking a recording row again stops it, and a key's remove icon no longer binds Mouse 1.
 - HUD: an imported HUD that is also in the catalog now offers Match to catalog, so it can get
   updates. The button was missing for imported HUDs.
 - Mods: when a mod you import or download turns out to be a HUD, the file review now offers
