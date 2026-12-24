@@ -262,6 +262,19 @@ it("refuses to protect or favorite an item whose draft move is not undone", asyn
   });
 });
 
+it("refreshes on request while the draft has moves", async () => {
+  await fixtureInteraction(async ({ box, api }) => {
+    const read = vi.spyOn(api, "getInventory");
+    const source = element(box, '[aria-label="Scattergun, Unique, slot 1"]');
+    const transfer = dragTransfer();
+    await dispatchDrag(source, "dragstart", transfer);
+    await dispatchDrag(element(box, '[aria-label="Empty slot 30"]'), "drop", transfer);
+    await clickButton(box, "Refresh backpack");
+    expect(read).toHaveBeenCalledOnce();
+    expect(element(box, '[aria-label="Scattergun, Unique, slot 30"]')).toBeTruthy();
+  });
+});
+
 it("disables sorting during TF2 and prevents dragging compressed filter results", async () => {
   await fixtureInteraction(async ({ box, api, root }) => {
     await act(async () => root.render(<InventoryPane api={api} active running busy={false} />));

@@ -180,7 +180,8 @@ export function InventoryPane({
     api,
     active,
     running,
-    busy || dirty || applying || craftBusy || draggingIds.length > 0,
+    busy || applying || craftBusy || draggingIds.length > 0,
+    dirty,
   );
   const operationContext = useRef({ api, account: latestSnapshot?.steamId });
   operationContext.current = { api, account: latestSnapshot?.steamId };
@@ -1416,7 +1417,7 @@ export function InventoryPane({
               : "Refresh backpack. Steam briefly shows you playing TF2 while it reads."
           }
           data-testid="inventory-refresh"
-          disabled={loading || running || busy}
+          disabled={disabledOperation}
           onClick={() => void refresh()}
         >
           <ArrowClockwise size={16} aria-hidden="true" />
@@ -1488,7 +1489,7 @@ export function InventoryPane({
           <button
             type="button"
             className="btn btn-ghost"
-            disabled={loading || running || busy}
+            disabled={disabledOperation}
             onClick={() => void refresh()}
           >
             Retry connection
