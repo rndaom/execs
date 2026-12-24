@@ -296,14 +296,27 @@ export function ModsPane({
       // restore the affected VPK before its external verify job has ended.
       return;
     }
-    if (repair === "waiting" && Date.now() - repairStarted.current > REPAIR_TIMEOUT_MS) {
-      setRepair("timeout");
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      void onRefreshStatus().catch(() => {});
-    }, delay);
-    return () => window.clearTimeout(timer);
+    let timer = 0;
+    let live = true;
+    // A read that fails changes nothing here, so the next one is scheduled
+    // without waiting for a new status.
+    const schedule = () => {
+      if (!live) return;
+      if (repair === "waiting" && Date.now() - repairStarted.current > REPAIR_TIMEOUT_MS) {
+        setRepair("timeout");
+        return;
+      }
+      timer = window.setTimeout(() => {
+        void onRefreshStatus()
+          .catch(() => {})
+          .finally(schedule);
+      }, delay);
+    };
+    schedule();
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+    };
   }, [repair, payload, onRefreshStatus]);
 
   async function startRepair() {
