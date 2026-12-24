@@ -1970,11 +1970,14 @@ fn is_generic_pak_stem(stem: &str) -> bool {
 }
 
 fn strip_vpk_suffix(name: &str) -> &str {
-    if name.len() >= 4 && name[name.len() - 4..].eq_ignore_ascii_case(".vpk") {
-        &name[..name.len() - 4]
-    } else {
-        name
-    }
+    strip_suffix_ignore_case(name, ".vpk").unwrap_or(name)
+}
+
+fn strip_suffix_ignore_case<'a>(name: &'a str, suffix: &str) -> Option<&'a str> {
+    let split = name.len().checked_sub(suffix.len())?;
+    name.get(split..)?
+        .eq_ignore_ascii_case(suffix)
+        .then(|| &name[..split])
 }
 
 fn strip_mod_extension(file_name: &str) -> &str {
@@ -1984,8 +1987,8 @@ fn strip_mod_extension(file_name: &str) -> &str {
         .unwrap_or(file_name)
         .trim();
     for ext in [".vpk", ".zip", ".7z", ".rar"] {
-        if leaf.len() > ext.len() && leaf[leaf.len() - ext.len()..].eq_ignore_ascii_case(ext) {
-            return &leaf[..leaf.len() - ext.len()];
+        if let Some(stem) = strip_suffix_ignore_case(leaf, ext).filter(|s| !s.is_empty()) {
+            return stem;
         }
     }
     leaf
@@ -5156,6 +5159,27 @@ mod tests {
             derive_deadlock_mod_title(None, "custom_sound.vpk", "custom_sound.vpk", None, None, 1),
             "custom_sound"
         );
+    }
+
+    #[test]
+    fn derives_mod_title_from_names_outside_ascii() {
+        for title in ["模组包", "名前", "Café é"] {
+            assert_eq!(
+                derive_deadlock_mod_title(Some(title), "pak01_dir.vpk", "mod.zip", None, None, 1),
+                title
+            );
+        }
+        for (archive, title) in [
+            ("мод.7z", "мод"),
+            ("模组.7Z", "模组"),
+            ("模组包", "模组包"),
+            ("名前.zip", "名前"),
+        ] {
+            assert_eq!(
+                derive_deadlock_mod_title(None, "pak01_dir.vpk", archive, None, None, 1),
+                title
+            );
+        }
     }
 
     #[test]
