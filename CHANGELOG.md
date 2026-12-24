@@ -60,6 +60,8 @@ User-facing changes only. The release workflow publishes the matching
   started from that app.
 - Inventory item art that was cut off while saving is downloaded again instead of staying
   broken.
+- Install as HUD refuses a file that changed after you reviewed it, including one replaced on
+  GameBanana.
 
 ## [0.3.0] - 2026-11-15
 
