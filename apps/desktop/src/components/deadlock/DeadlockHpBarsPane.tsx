@@ -495,6 +495,7 @@ export function DeadlockHpBarsPane({
           <div className="hpbar-workbench">
             {/* Left column: sticky interactive 3D Hideout viewport */}
             <HpBarCombatStage
+              api={api}
               config={draft}
               demoSignal={demoSignal}
               active={active && hudTask === "hpbars"}
