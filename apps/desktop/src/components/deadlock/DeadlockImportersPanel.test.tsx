@@ -127,4 +127,40 @@ describe("DeadlockImportersPanel", () => {
     );
     expect(cfgCheckbox?.checked).toBe(false);
   });
+
+  it("imports into a separate profile without asking about unsaved edits", async () => {
+    const api = createPreviewApi("deadlock-import");
+    const onImported = vi.fn();
+    const onBeforeReplace = vi.fn();
+    const el = mount(
+      <DeadlockImportersPanel
+        api={api}
+        active
+        hasActiveProfile
+        running={false}
+        busy={false}
+        onBeforeReplace={onBeforeReplace}
+        onImported={onImported}
+      />,
+    );
+    const click = async (testId: string) => {
+      await act(async () =>
+        document.querySelector<HTMLElement>(`[data-testid="${testId}"]`)?.click(),
+      );
+    };
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(el.textContent).toContain("Deadlock Mod Manager");
+    await click("deadlock-inspect-manager-deadlockModManager");
+
+    await click("deadlock-import-confirm");
+    expect(onBeforeReplace).toHaveBeenCalledOnce();
+    expect(onImported).not.toHaveBeenCalled();
+
+    await click("deadlock-import-activate");
+    await click("deadlock-import-confirm");
+    expect(onBeforeReplace).toHaveBeenCalledOnce();
+    expect(onImported).toHaveBeenCalledOnce();
+  });
 });

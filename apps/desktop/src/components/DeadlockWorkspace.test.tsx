@@ -1231,4 +1231,64 @@ describe("DeadlockWorkspace", () => {
       box.querySelector<HTMLButtonElement>('[data-testid="deadlock-file-save"]')?.disabled,
     ).toBe(true);
   });
+
+  it("asks about unsaved edits before an import replaces the active profile", async () => {
+    const api = createPreviewApi("deadlock-import");
+    const applyImport = vi.spyOn(api, "applyDeadlockSetupImport");
+    const store = createSettingsDraftStore();
+    let proceed: (() => void | Promise<void>) | null = null;
+    const requestExit = vi.fn((next: () => void | Promise<void>) => {
+      proceed = next;
+    });
+    const click = async (selector: string) => {
+      await act(async () => document.querySelector<HTMLElement>(selector)?.click());
+      await flushUi();
+    };
+    await act(async () =>
+      root.render(
+        <DeadlockWorkspace
+          api={api}
+          install={SAMPLE_INSTALL}
+          running={false}
+          busy={false}
+          error={null}
+          onDismissError={() => {}}
+          gameSwitcher={<div />}
+          appSettingsOpen={false}
+          initialTab="mods"
+          initialModsTask="import"
+          settingsDraftStore={store}
+          requestExit={requestExit}
+          onLaunch={() => {}}
+          onChangeInstall={() => {}}
+          onOpenAppSettings={() => {}}
+          onCloseAppSettings={() => {}}
+        />,
+      ),
+    );
+    await flushUi();
+
+    await click("#deadlock-perf-view-mods");
+    await click('[data-testid="deadlock-perf-mod-sound-cap"]');
+    expect(store.getSnapshot().map((entry) => entry.label)).toEqual(["Performance"]);
+
+    await click('[data-testid="deadlock-inspect-manager-deadlockModManager"]');
+    await click('[data-testid="deadlock-import-confirm"]');
+    expect(requestExit).toHaveBeenCalledOnce();
+    expect(applyImport).not.toHaveBeenCalled();
+    expect(store.getSnapshot()).toHaveLength(1);
+
+    await click('[data-testid="deadlock-tab-gameplay"]');
+    expect(document.querySelector('[data-testid="deadlock-setup-import-modal"]')).toBeNull();
+    await click('[data-testid="deadlock-tab-mods"]');
+    expect(document.querySelector('[data-testid="deadlock-setup-import-modal"]')).not.toBeNull();
+
+    await act(async () => {
+      store.discard();
+      await proceed?.();
+    });
+    await flushUi();
+    expect(applyImport).toHaveBeenCalledOnce();
+    expect(document.querySelector('[data-testid="deadlock-setup-import-modal"]')).toBeNull();
+  });
 });

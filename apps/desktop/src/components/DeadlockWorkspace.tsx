@@ -1287,6 +1287,7 @@ export function DeadlockWorkspace({
                 onAdoptLiveGameinfo={handleAdoptLiveGameinfo}
                 onResetGameinfoToStock={handleResetGameinfoToStock}
                 onChangeInstall={() => guardExit(onChangeInstall)}
+                onBeforeSetupReplace={guardExit}
                 onSetupImported={handleSetupImported}
               />
             </div>

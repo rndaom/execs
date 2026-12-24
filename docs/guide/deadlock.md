@@ -4,7 +4,7 @@ execs manages Deadlock profiles separately from Team Fortress 2, using `<data di
 
 ## Profiles
 
-Use the **Profile** menu next to the game switcher in the header to capture your current setup (`Save current as…`), start a blank profile (`New profile`), import a setup from another mod manager or community pack (`Import setup…`), switch between profiles, rename them, or delete them. Unsaved changes in Deadlock panes prompt before switching profiles, switching games, changing installs, or closing the window.
+Use the **Profile** menu next to the game switcher in the header to capture your current setup (`Save current as…`), start a blank profile (`New profile`), import a setup from another mod manager or community pack (`Import setup…`), switch between profiles, rename them, or delete them. Unsaved changes in Deadlock panes prompt before switching profiles, importing over the active profile, switching games, changing installs, or closing the window.
 
 ## Performance
 
