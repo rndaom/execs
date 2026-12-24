@@ -6,6 +6,14 @@ execs manages Deadlock profiles separately from Team Fortress 2, using `<data di
 
 Use the **Profile** menu next to the game switcher in the header to capture your current setup (`Save current as…`), start a blank profile (`New profile`), import a setup from another mod manager or community pack (`Import setup…`), switch between profiles, rename them, or delete them. Unsaved changes in Deadlock panes prompt before switching profiles, importing over the active profile, switching games, changing installs, or closing the window.
 
+execs never deletes a mod it did not install. When a change would replace mods it finds in `game/citadel/addons/`, it saves them first and tells you where they went:
+
+- **No active profile:** your whole current setup is saved as a profile named **Previous setup**. Switch to it to get everything back.
+- **Active profile:** mods you added by hand join that profile, turned on, after your other mods. When you switch, they stay with the profile you are leaving.
+- **A mod file you replaced by hand:** your new file takes its place, and the old version stays in the list, turned off.
+
+If a mod cannot be saved, execs names the file and changes nothing. Saved mods take disk space until you remove them or delete the profile.
+
 ## Performance
 
 The **Performance** pane configures Deadlock presets, locally built performance packs, and individual settings on the active profile while Deadlock is closed, alongside your installed mods, organized into five views — **Overview**, **Performance mods**, **Visuals**, **Engine & pacing**, and **Import & cleanup**:

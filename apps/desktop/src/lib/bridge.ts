@@ -2110,6 +2110,14 @@ export type DeadlockProfileSummary = {
   updatedAt: number;
 };
 
+/** Mods found in the game folder that were saved before a change replaced them. */
+export type DeadlockKeptMods = {
+  count: number;
+  profileName: string;
+  /** They went into a new profile instead of the active one. */
+  newProfile: boolean;
+};
+
 export type DeadlockLibrary = {
   deadlockRoot: string;
   activeProfileId: string | null;
@@ -2117,6 +2125,7 @@ export type DeadlockLibrary = {
   clientVersion: string | null;
   gameinfo: DeadlockGameInfoCheck;
   liveAddonCount: number;
+  keptMods?: DeadlockKeptMods;
 };
 
 export type DeadlockPerfPreset = "stock" | "competitive" | "competitive_plus";
@@ -2393,6 +2402,7 @@ export type DeadlockProfileDetail = {
   gameplayStatus: DeadlockGameplayStatus;
   binds: DeadlockBindsConfig;
   bindsStatus: DeadlockBindsStatus;
+  keptMods?: DeadlockKeptMods;
 };
 
 export type DeadlockVideoCleanupResult = {

@@ -21,6 +21,7 @@ User-facing changes only. The release workflow publishes the matching
 
 ### Fixed
 
+- Deadlock: changing or switching profiles no longer deletes mods that execs did not install. Mods already in the game are saved as a **Previous setup** profile, and mods you add by hand later join the active profile. If one cannot be saved, nothing changes.
 - Deadlock: unsaved **Binds** and **Gameplay** changes stay on screen when another Deadlock setting is saved.
 - Deadlock: importing a setup asks what to do with unsaved changes before it replaces the active profile.
 - Deadlock: the **Launch options** field no longer locks and drops focus while it saves what you are typing.

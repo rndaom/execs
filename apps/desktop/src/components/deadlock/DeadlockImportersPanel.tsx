@@ -45,6 +45,7 @@ export function DeadlockImportersPanel({
   busy,
   onBeforeReplace,
   onImported,
+  onImportFailed,
 }: {
   api: Api;
   active: boolean;
@@ -54,6 +55,8 @@ export function DeadlockImportersPanel({
   /** Asks about unsaved edits before an import replaces the profile on screen. */
   onBeforeReplace?: (next: () => void) => void;
   onImported: (result: DeadlockSetupImportResult) => void;
+  /** Mods found in the game folder may already have joined the profile. */
+  onImportFailed?: () => void;
 }) {
   const [managers, setManagers] = useState<DetectedDeadlockManager[]>([]);
   const [scanning, setScanning] = useState(false);
@@ -183,6 +186,7 @@ export function DeadlockImportersPanel({
       onImported(result);
     } catch (err) {
       setError(invokeErrorMessage(err));
+      onImportFailed?.();
     } finally {
       setApplying(false);
       setProgress(null);

@@ -41,6 +41,7 @@ import {
   type DeadlockModsTask,
   type DeadlockTab,
   deadlockLaunchSyncWarning,
+  keptModsMessage,
 } from "../lib/deadlock-ui";
 import { guideUrl } from "../lib/guide";
 import type { ModInstallResult } from "../lib/mods-ui";
@@ -277,6 +278,7 @@ export function DeadlockWorkspace({
     ((outcome: "installed" | "cancelled" | { failed: string }) => void) | null
   >(null);
   const stagedInFlightRef = useRef(false);
+  const installKeptRef = useRef<string | null>(null);
   const mountedRef = useRef(true);
   const activeWriteCountRef = useRef(0);
   const launchSyncSeqRef = useRef(0);
@@ -582,8 +584,10 @@ export function DeadlockWorkspace({
     if (feedback) toast.startSave(feedback.source);
     try {
       const result = await fn();
+      const kept = keptModsMessage(result);
       if (feedback) {
-        if (feedback.quiet) toast.noteQuietSave();
+        if (kept) toast.finishSave(kept, feedback.source);
+        else if (feedback.quiet) toast.noteQuietSave();
         else toast.finishSave(feedback.success, feedback.source);
       }
       return result;
@@ -593,6 +597,8 @@ export function DeadlockWorkspace({
       if (feedback) {
         toast.failSave(message, feedback.failure ?? "Could not save", feedback.source);
       }
+      // Mods found in the game folder may already have joined the profile.
+      void refreshState();
       return null;
     } finally {
       endWrite();
@@ -712,6 +718,7 @@ export function DeadlockWorkspace({
     try {
       const next = await api.confirmDeadlockStagedMod(prompt.stagingId, selectedPaths);
       setDetail(next);
+      installKeptRef.current ??= keptModsMessage(next);
       stagedPromptRef.current = null;
       setStagedPrompt(null);
       stagedResolverRef.current?.("installed");
@@ -720,6 +727,7 @@ export function DeadlockWorkspace({
       const { code, message } = parseInvokeError(err);
       setLocalError(message);
       toast.failSave(message, "Could not install", "deadlock:mod-install");
+      void refreshState();
       if (code === "ImportReviewExpired" || code === "ProfileChanged") {
         stagedPromptRef.current = null;
         setStagedPrompt(null);
@@ -748,6 +756,7 @@ export function DeadlockWorkspace({
 
   async function handleImportMod() {
     setLocalError(null);
+    installKeptRef.current = null;
     let writing = true;
     beginWrite();
     try {
@@ -756,7 +765,7 @@ export function DeadlockWorkspace({
       if (outcome.kind === "installed") {
         setDetail(outcome.detail);
         await refreshState();
-        toast.finishSave("Mod imported", "deadlock:mod-import");
+        toast.finishSave(keptModsMessage(outcome.detail) ?? "Mod imported", "deadlock:mod-import");
         return;
       }
       writing = false;
@@ -765,13 +774,14 @@ export function DeadlockWorkspace({
       if (!mountedRef.current) return;
       if (picked === "installed") {
         await refreshState();
-        toast.finishSave("Mod imported", "deadlock:mod-install");
+        toast.finishSave(installKeptRef.current ?? "Mod imported", "deadlock:mod-install");
       }
     } catch (err) {
       if (!mountedRef.current) return;
       const message = invokeErrorMessage(err);
       setLocalError(message);
       toast.failSave(message, "Could not import", "deadlock:mod-import");
+      void refreshState();
     } finally {
       if (writing) endWrite();
     }
@@ -784,6 +794,7 @@ export function DeadlockWorkspace({
   ): Promise<ModInstallResult> {
     if (fileIds.length === 0) return true;
     setLocalError(null);
+    installKeptRef.current = null;
     let writing = true;
     beginWrite();
     let installedCount = 0;
@@ -803,6 +814,7 @@ export function DeadlockWorkspace({
         }
         if (outcome.kind === "installed") {
           setDetail(outcome.detail);
+          installKeptRef.current ??= keptModsMessage(outcome.detail);
           installedCount += 1;
           continue;
         }
@@ -824,7 +836,8 @@ export function DeadlockWorkspace({
       if (installedCount > 0) {
         await refreshState();
         toast.finishSave(
-          installedCount > 1 ? `Installed ${installedCount} files` : "Mod installed",
+          installKeptRef.current ??
+            (installedCount > 1 ? `Installed ${installedCount} files` : "Mod installed"),
           "deadlock:mod-install",
         );
       } else {
@@ -836,7 +849,7 @@ export function DeadlockWorkspace({
       const message = invokeErrorMessage(err);
       setLocalError(message);
       toast.failSave(message, "Could not install", "deadlock:mod-install");
-      if (installedCount > 0) await refreshState();
+      await refreshState();
       return { failed: message };
     } finally {
       if (writing) endWrite();
@@ -867,7 +880,9 @@ export function DeadlockWorkspace({
       source: "deadlock:mod-reorder",
       quiet: true,
     });
-    if (next) setDetail(next);
+    if (!next) return;
+    setDetail(next);
+    if (next.keptMods) await refreshState();
   }
 
   async function handleRemoveMod(modId: string) {
@@ -1102,10 +1117,9 @@ export function DeadlockWorkspace({
     const summary = sections
       ? `Imported into ${result.detail.name}: ${sections}`
       : `Imported into ${result.detail.name}`;
-    toast.finishSave(
-      skipped > 0 ? `${summary} (${skipped} mod(s) skipped)` : summary,
-      "deadlock:setup-import",
-    );
+    const imported = skipped > 0 ? `${summary} (${skipped} mod(s) skipped)` : summary;
+    const kept = keptModsMessage(result.library);
+    toast.finishSave(kept ? `${imported}. ${kept}` : imported, "deadlock:setup-import");
   }
 
   const trimmedSetup = setupName.trim();
@@ -1311,6 +1325,7 @@ export function DeadlockWorkspace({
                 onChangeInstall={() => guardExit(onChangeInstall)}
                 onBeforeSetupReplace={guardExit}
                 onSetupImported={handleSetupImported}
+                onSetupImportFailed={() => void refreshState()}
               />
             </div>
 

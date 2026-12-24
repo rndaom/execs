@@ -312,6 +312,18 @@ pub struct DeadlockLibrary {
     pub client_version: Option<String>,
     pub gameinfo: GameInfoCheck,
     pub live_addon_count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_mods: Option<DeadlockKeptMods>,
+}
+
+/// Mods found in the game folder that no profile had, saved before a change replaced them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeadlockKeptMods {
+    pub count: usize,
+    pub profile_name: String,
+    /// True when they went into a new profile instead of the active one.
+    pub new_profile: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -337,6 +349,8 @@ pub struct DeadlockProfileDetail {
     pub gameplay_status: DeadlockGameplayStatus,
     pub binds: DeadlockBindsConfig,
     pub binds_status: DeadlockBindsStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_mods: Option<DeadlockKeptMods>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -884,7 +898,7 @@ fn collect_user_cfgs_recursive(
                     .any(|(existing, _)| existing.eq_ignore_ascii_case(&rel_norm))
                 {
                     let text = read_small_text_bounded(&path, MAX_IMPORTED_CFG_BYTES)
-                        .map_err(|err| ProfileError::Io(err.to_string()))?;
+                        .map_err(|err| ProfileError::Io(format!("{rel_norm}: {err}")))?;
                     out.push((rel_norm, text));
                     if out.len() >= MAX_CFG_FILES_PER_PROFILE {
                         break;
@@ -1051,6 +1065,13 @@ where
         perf_targets.archive.insert(key, value);
     }
 
+    // Checking and copying mods can take minutes. A file that turns up meanwhile was never saved.
+    let at_start: BTreeSet<FileStamp> = scan_live_addon_slots(&root)?
+        .iter()
+        .filter_map(|(_, _, path)| file_stamp(path))
+        .collect();
+    let turned_up = |path: &Path| file_stamp(path).is_some_and(|stamp| !at_start.contains(&stamp));
+
     let enabled_mods: Vec<&DeadlockModRecord> = target.mods.iter().filter(|m| m.enabled).collect();
     if enabled_mods.len() > MAX_ADDON_SLOTS {
         return Err(ProfileError::Io(format!(
@@ -1129,7 +1150,18 @@ where
     if needed_bytes > 0 {
         crate::disk_space::ensure_space(&addons, needed_bytes)?;
     }
+    // Recorded before and after: a projection that stops partway leaves files from both sets.
+    let target_shas: BTreeSet<String> =
+        staged_blobs.iter().map(|(_, sha, _)| sha.clone()).collect();
+    let mut either_set = read_applied_mods(data_dir, &root).unwrap_or_default();
+    either_set.extend(target_shas.iter().cloned());
+    record_applied_mods(data_dir, &root, either_set)?;
     for (blob_path, dest, sha) in pending_copies {
+        if turned_up(&dest) {
+            return Err(ProfileError::Io(
+                "The addons folder changed while mods were being copied. Try again.".into(),
+            ));
+        }
         copy_verified_atomic_within(&root, blob_path, &dest, sha)
             .map_err(|err| ProfileError::Io(err.to_string()))?;
     }
@@ -1151,12 +1183,15 @@ where
                 } else {
                     false
                 };
-                if should_remove {
+                // A new file is saved by the next change instead.
+                if should_remove && !turned_up(&entry.path()) {
                     remove_stale_file_within(&root, &entry.path())?;
                 }
             }
         }
     }
+
+    let _ = record_applied_mods(data_dir, &root, target_shas);
 
     // Write gameinfo.gi if its bytes changed.
     let current_gi = read_live_gameinfo(&root)?;
@@ -1260,6 +1295,7 @@ pub fn load_deadlock_library_in(
         client_version,
         gameinfo,
         live_addon_count,
+        kept_mods: None,
     })
 }
 
@@ -1392,6 +1428,7 @@ pub fn load_deadlock_profile_detail_with_steam_in(
         gameplay_status,
         binds: manifest.binds,
         binds_status,
+        kept_mods: None,
     })
 }
 
@@ -1422,7 +1459,19 @@ where
     ensure_store_dirs(data_dir)?;
     let profile_name = validate_profile_name(name)?;
 
-    let live_gi = read_live_gameinfo(&root)?;
+    save_live_setup(data_dir, &root, steam_roots, &profile_name, true)?;
+    load_deadlock_library_in(data_dir, &root)
+}
+
+/// Saves everything Deadlock is using now as a new profile. Returns how many mods it holds.
+fn save_live_setup(
+    data_dir: &Path,
+    root: &Path,
+    steam_roots: &[PathBuf],
+    profile_name: &str,
+    activate: bool,
+) -> Result<usize, ProfileError> {
+    let live_gi = read_live_gameinfo(root)?;
     let _ = snapshot_stock_gameinfo(&deadlock_gameinfo_stock_dir(data_dir), &live_gi)?;
     let pgi = parse_pgi_version(&live_gi);
     let stock_baseline = pgi
@@ -1458,59 +1507,16 @@ where
             DeadlockPerfConfig::default()
         };
 
-    let mods_txt_path = live_addons_dir(&root).join("mods.txt");
-    let mods_txt_titles =
-        if mods_txt_path.exists() && validate_file_within(&root, &mods_txt_path).is_ok() {
-            read_small_text_bounded(&mods_txt_path, 256 * 1024)
-                .map(|text| parse_mods_txt_titles(&text))
-                .unwrap_or_default()
-        } else {
-            BTreeMap::new()
-        };
-
-    let slots = scan_live_addon_slots(&root)?;
-    let installed_at = now_millis() / 1000;
+    let titles = live_mods_txt_titles(root);
+    let slots = scan_live_addon_slots(root)?;
     let mut mods = Vec::with_capacity(slots.len());
     for (_, file_name, path) in slots {
-        let meta = fs::metadata(&path).map_err(|err| ProfileError::Io(err.to_string()))?;
-        if meta.len() > DEADLOCK_MAX_MOD_BYTES {
-            return Err(ProfileError::Io(oversized_mod_message_for(
-                GameId::Deadlock,
-                Some(meta.len()),
-            )));
-        }
-        let info = inspect_vpk_file(&path)?;
-        let sha = store_blob_file_and_index(data_dir, &path, &info.entry_paths)?;
-        let title = info
-            .title
-            .or_else(|| {
-                mods_txt_titles
-                    .get(&file_name.to_ascii_lowercase())
-                    .cloned()
-            })
-            .unwrap_or_else(|| {
-                file_name
-                    .strip_suffix(".vpk")
-                    .unwrap_or(&file_name)
-                    .to_string()
-            });
-        mods.push(DeadlockModRecord {
-            id: Uuid::new_v4().to_string(),
-            name: title,
-            author: info.author,
-            version: info.version,
-            built_for_client: info.built_for_client,
-            source: DeadlockModSource::External,
-            enabled: true,
-            blob_sha256: sha,
-            bytes: meta.len(),
-            files_count: info.entry_count,
-            original_name: file_name,
-            installed_at,
-        });
+        mods.push(record_live_mod(data_dir, &titles, file_name, &path)?);
     }
+    let mod_count = mods.len();
+    let live_shas = mods.iter().map(|m| m.blob_sha256.clone()).collect();
 
-    let user_cfgs = scan_user_cfg_files(&root)?;
+    let user_cfgs = scan_user_cfg_files(root)?;
     let launch_options =
         read_steam_launch_options_for_app_from(DEADLOCK_APP, steam_roots).unwrap_or_default();
 
@@ -1547,7 +1553,7 @@ where
         let manifest = DeadlockManifest {
             version: SCHEMA_VERSION,
             id: profile_id.clone(),
-            name: profile_name.clone(),
+            name: profile_name.to_string(),
             gameinfo_mode,
             gameinfo_pgi: pgi,
             has_custom_gameinfo: gameinfo_mode == GameInfoMode::Custom,
@@ -1569,11 +1575,13 @@ where
         let ts = now_millis();
         index.profiles.push(DeadlockProfileMeta {
             id: profile_id.clone(),
-            name: profile_name,
+            name: profile_name.to_string(),
             created_at: ts,
             updated_at: ts,
         });
-        index.active_profile_id = Some(profile_id);
+        if activate {
+            index.active_profile_id = Some(profile_id);
+        }
         save_index(data_dir, &index)?;
         Ok(())
     })();
@@ -1583,8 +1591,423 @@ where
         }
         return Err(err);
     }
+    if activate {
+        // Every live mod now belongs to this profile, so earlier records no longer apply.
+        let _ = record_applied_mods(data_dir, root, live_shas);
+    }
+    Ok(mod_count)
+}
 
-    load_deadlock_library_in(data_dir, &root)
+fn live_mods_txt_titles(root: &Path) -> BTreeMap<String, String> {
+    let path = live_addons_dir(root).join("mods.txt");
+    if !path.exists() || validate_file_within(root, &path).is_err() {
+        return BTreeMap::new();
+    }
+    read_small_text_bounded(&path, 256 * 1024)
+        .map(|text| parse_mods_txt_titles(&text))
+        .unwrap_or_default()
+}
+
+/// Stores a copy of one live addon and describes it as a mod.
+fn record_live_mod(
+    data_dir: &Path,
+    titles: &BTreeMap<String, String>,
+    file_name: String,
+    path: &Path,
+) -> Result<DeadlockModRecord, ProfileError> {
+    let save = || -> Result<_, ProfileError> {
+        let bytes = fs::metadata(path)
+            .map_err(|err| ProfileError::Io(err.to_string()))?
+            .len();
+        if bytes > DEADLOCK_MAX_MOD_BYTES {
+            return Err(ProfileError::Io(oversized_mod_message_for(
+                GameId::Deadlock,
+                Some(bytes),
+            )));
+        }
+        let info = inspect_vpk_file(path)?;
+        let sha = store_blob_file_and_index(data_dir, path, &info.entry_paths)?;
+        Ok((bytes, info, sha))
+    };
+    let (bytes, info, blob_sha256) = save().map_err(|err| could_not_save(&file_name, &err))?;
+    let name = info
+        .title
+        .or_else(|| titles.get(&file_name.to_ascii_lowercase()).cloned())
+        .unwrap_or_else(|| {
+            file_name
+                .strip_suffix(".vpk")
+                .unwrap_or(&file_name)
+                .to_string()
+        });
+    Ok(DeadlockModRecord {
+        id: Uuid::new_v4().to_string(),
+        name,
+        author: info.author,
+        version: info.version,
+        built_for_client: info.built_for_client,
+        source: DeadlockModSource::External,
+        enabled: true,
+        blob_sha256,
+        bytes,
+        files_count: info.entry_count,
+        original_name: file_name,
+        installed_at: now_millis() / 1000,
+    })
+}
+
+fn could_not_save(file_name: &str, err: &ProfileError) -> ProfileError {
+    let reason = match err {
+        ProfileError::Io(reason) => reason.trim_end_matches('.').to_string(),
+        other => other.message().trim_end_matches('.').to_string(),
+    };
+    ProfileError::Io(format!(
+        "{file_name} in the addons folder can't be saved ({reason}). Nothing was changed. Move the file out and try again."
+    ))
+}
+
+/// Which mods execs last put in the addons folder, so they are never mistaken for the player's own.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AppliedMods {
+    deadlock_root: String,
+    mods: BTreeSet<String>,
+}
+
+fn applied_mods_path(data_dir: &Path) -> PathBuf {
+    deadlock_profiles_dir(data_dir).join("applied.json")
+}
+
+/// `None` when nothing was recorded for this Deadlock folder.
+fn read_applied_mods(data_dir: &Path, root: &Path) -> Option<BTreeSet<String>> {
+    let text = read_small_text_bounded(&applied_mods_path(data_dir), 64 * 1024).ok()?;
+    let applied: AppliedMods = serde_json::from_str(&text).ok()?;
+    (applied.deadlock_root == root.to_string_lossy()).then_some(applied.mods)
+}
+
+fn record_applied_mods(
+    data_dir: &Path,
+    root: &Path,
+    mods: BTreeSet<String>,
+) -> Result<(), ProfileError> {
+    let bytes = serde_json::to_vec_pretty(&AppliedMods {
+        deadlock_root: root.to_string_lossy().to_string(),
+        mods,
+    })
+    .map_err(|err| ProfileError::Io(err.to_string()))?;
+    write_atomic_within(
+        &deadlock_profiles_dir(data_dir),
+        &applied_mods_path(data_dir),
+        &bytes,
+    )
+    .map_err(|err| ProfileError::Io(err.to_string()))
+}
+
+/// Name in lower case, size and modified time.
+type FileStamp = (String, u64, Option<std::time::SystemTime>);
+
+/// `None` when there is no regular file.
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    if metadata_is_link(&meta) || !meta.is_file() {
+        return None;
+    }
+    let name = path.file_name()?.to_string_lossy().to_ascii_lowercase();
+    Some((name, meta.len(), meta.modified().ok()))
+}
+
+struct LiveMod {
+    slot: u8,
+    file_name: String,
+    path: PathBuf,
+    sha: String,
+}
+
+fn hash_live_mods(root: &Path) -> Result<Vec<LiveMod>, ProfileError> {
+    scan_live_addon_slots(root)?
+        .into_iter()
+        .map(|(slot, file_name, path)| {
+            let sha = sha256_file(&path)
+                .map_err(|err| could_not_save(&file_name, &ProfileError::Io(err.to_string())))?;
+            Ok(LiveMod {
+                slot,
+                file_name,
+                path,
+                sha,
+            })
+        })
+        .collect()
+}
+
+/// Digests of live mods that a profile already holds or that execs put there itself.
+fn known_live_mods(
+    data_dir: &Path,
+    root: &Path,
+    index: &DeadlockIndex,
+    active: Option<&DeadlockManifest>,
+) -> BTreeSet<String> {
+    let shas = |manifest: &DeadlockManifest| -> Vec<String> {
+        let mods = manifest.mods.iter();
+        mods.map(|m| m.blob_sha256.clone()).collect()
+    };
+    let applied = read_applied_mods(data_dir, root);
+    let mut known: BTreeSet<String> = match (active, &applied) {
+        (Some(manifest), Some(_)) => shas(manifest).into_iter().collect(),
+        _ => {
+            let manifests = index.profiles.iter();
+            manifests
+                .filter_map(|meta| load_manifest(data_dir, &meta.id).ok())
+                .flat_map(|manifest| shas(&manifest))
+                .collect()
+        }
+    };
+    known.extend(applied.unwrap_or_default());
+    // Without a stored copy the file can't be put back, so it doesn't count.
+    let blobs = deadlock_blobs_dir(data_dir);
+    known.retain(|sha| is_valid_token(sha) && blobs.join(format!("{sha}.vpk")).is_file());
+    known
+}
+
+/// Whether execs put this mod in this Deadlock folder. Setups older than `applied.json` count as yes.
+fn was_applied(data_dir: &Path, root: &Path, sha: &str) -> bool {
+    match read_applied_mods(data_dir, root) {
+        Some(applied) => applied.contains(sha),
+        None => !applied_mods_path(data_dir).exists(),
+    }
+}
+
+/// Saves mods the player put in the addons folder by hand, before a change replaces that folder.
+/// They join the active profile, or a new "Previous setup" profile when none is active.
+fn keep_unknown_live_mods(
+    data_dir: &Path,
+    root: &Path,
+    steam_roots: &[PathBuf],
+) -> Result<Option<DeadlockKeptMods>, ProfileError> {
+    let index = load_index(data_dir)?;
+    let active = index.active_profile_id.as_deref();
+    if let Some(mut manifest) = active.and_then(|id| load_manifest(data_dir, id).ok()) {
+        return keep_in_active_profile(data_dir, root, &index, &mut manifest);
+    }
+
+    let live = hash_live_mods(root)?;
+    let known = known_live_mods(data_dir, root, &index, None);
+    if live.iter().all(|m| known.contains(&m.sha)) {
+        return Ok(None);
+    }
+    ensure_room_for(data_dir, live.iter().filter(|m| !known.contains(&m.sha)))?;
+    let taken = |name: &str| index.profiles.iter().any(|p| p.name == name);
+    let mut profile_name = "Previous setup".to_string();
+    let mut number = 2;
+    while taken(&profile_name) {
+        profile_name = format!("Previous setup {number}");
+        number += 1;
+    }
+    let count = save_live_setup(data_dir, root, steam_roots, &profile_name, false)?;
+    Ok(Some(DeadlockKeptMods {
+        count,
+        profile_name,
+        new_profile: true,
+    }))
+}
+
+fn ensure_room_for<'a>(
+    data_dir: &Path,
+    mods: impl Iterator<Item = &'a LiveMod>,
+) -> Result<(), ProfileError> {
+    let bytes = mods
+        .filter_map(|m| fs::metadata(&m.path).ok())
+        .fold(0u64, |acc, meta| acc.saturating_add(meta.len()));
+    if bytes == 0 {
+        return Ok(());
+    }
+    crate::disk_space::ensure_space(&deadlock_blobs_dir(data_dir), bytes)
+}
+
+fn keep_in_active_profile(
+    data_dir: &Path,
+    root: &Path,
+    index: &DeadlockIndex,
+    manifest: &mut DeadlockManifest,
+) -> Result<Option<DeadlockKeptMods>, ProfileError> {
+    let live = hash_live_mods(root)?;
+    let mut known = known_live_mods(data_dir, root, index, Some(manifest));
+    let live_shas: BTreeSet<&str> = live.iter().map(|m| m.sha.as_str()).collect();
+    let unknown: Vec<&LiveMod> = live
+        .iter()
+        .filter(|m| known.insert(m.sha.clone()))
+        .collect();
+    if unknown.is_empty() {
+        return Ok(None);
+    }
+    ensure_room_for(data_dir, unknown.iter().copied())?;
+
+    let slot_owners: Vec<String> = manifest
+        .mods
+        .iter()
+        .filter(|m| m.enabled)
+        .map(|m| m.id.clone())
+        .collect();
+    let titles = live_mods_txt_titles(root);
+    let mut replaced = BTreeSet::new();
+    let mut count = 0;
+    for found in &unknown {
+        let mut record = record_live_mod(data_dir, &titles, found.file_name.clone(), &found.path)?;
+        if manifest.mods.iter().any(|m| m.blob_sha256 == found.sha) {
+            // Already listed: only its stored copy was missing.
+            continue;
+        }
+        count += 1;
+        let owner = usize::from(found.slot)
+            .checked_sub(1)
+            .and_then(|slot| slot_owners.get(slot))
+            .filter(|id| replaced.insert((*id).clone()))
+            .and_then(|id| manifest.mods.iter().position(|m| m.id == *id))
+            .filter(|at| was_applied(data_dir, root, &manifest.mods[*at].blob_sha256));
+        if let Some(at) = owner {
+            // The file took this mod's place, unless the mod only moved to another slot.
+            if !live_shas.contains(manifest.mods[at].blob_sha256.as_str()) {
+                manifest.mods[at].enabled = false;
+            }
+        }
+        record.enabled = manifest.mods.iter().filter(|m| m.enabled).count() < MAX_ADDON_SLOTS;
+        manifest
+            .mods
+            .insert(owner.unwrap_or(manifest.mods.len()), record);
+    }
+    if count == 0 {
+        return Ok(None);
+    }
+    save_manifest(data_dir, manifest)?;
+    touch_profile_updated(data_dir, &manifest.id)?;
+    Ok(Some(DeadlockKeptMods {
+        count,
+        profile_name: manifest.name.clone(),
+        new_profile: false,
+    }))
+}
+
+/// Loads a profile to change it. Changing the active one rewrites the addons folder, so mods the
+/// player added there by hand join the profile first.
+fn load_manifest_for_edit(
+    data_dir: &Path,
+    root: &Path,
+    profile_id: &str,
+) -> Result<(DeadlockManifest, Option<DeadlockKeptMods>), ProfileError> {
+    let mut manifest = load_manifest(data_dir, profile_id)?;
+    let index = load_index(data_dir)?;
+    if index.active_profile_id.as_deref() != Some(profile_id) {
+        return Ok((manifest, None));
+    }
+    let kept = keep_in_active_profile(data_dir, root, &index, &mut manifest)?;
+    Ok((manifest, kept))
+}
+
+fn listed_mod_ids(data_dir: &Path, profile_id: &str) -> Result<BTreeSet<String>, ProfileError> {
+    let mods = load_manifest(data_dir, profile_id)?.mods;
+    Ok(mods.into_iter().map(|m| m.id).collect())
+}
+
+/// Mods that joined the profile from the game folder at the start of the change being made. When the
+/// player is adding the same file, the two are one mod.
+struct JustKept {
+    ids: BTreeSet<String>,
+    kept: Option<DeadlockKeptMods>,
+}
+
+impl JustKept {
+    fn new(
+        manifest: &DeadlockManifest,
+        before: &BTreeSet<String>,
+        kept: Option<DeadlockKeptMods>,
+    ) -> Self {
+        let ids = manifest.mods.iter().map(|m| m.id.clone());
+        Self {
+            ids: ids.filter(|id| !before.contains(id)).collect(),
+            kept,
+        }
+    }
+
+    /// How many of the enabled mods are about to be added again.
+    fn enabled_among(
+        &self,
+        manifest: &DeadlockManifest,
+        incoming: &[&DeadlockStagedVpk],
+    ) -> Result<usize, ProfileError> {
+        if self.ids.is_empty() {
+            return Ok(0);
+        }
+        let shas = incoming
+            .iter()
+            .map(|item| staged_sha(item))
+            .collect::<Result<BTreeSet<_>, _>>()?;
+        let mods = manifest.mods.iter();
+        Ok(mods
+            .filter(|m| m.enabled && self.ids.contains(&m.id) && shas.contains(&m.blob_sha256))
+            .count())
+    }
+
+    /// Adds the mod, in place of the copy found in the game folder if there is one.
+    fn add(&mut self, mods: &mut Vec<DeadlockModRecord>, record: DeadlockModRecord) {
+        let found = mods
+            .iter_mut()
+            .find(|m| m.blob_sha256 == record.blob_sha256 && self.ids.contains(&m.id));
+        let Some(found) = found else {
+            mods.push(record);
+            return;
+        };
+        self.ids.remove(&found.id);
+        *found = record;
+        self.kept = self.kept.take().filter(|kept| kept.count > 1);
+        if let Some(kept) = &mut self.kept {
+            kept.count -= 1;
+        }
+    }
+}
+
+fn staged_sha(item: &DeadlockStagedVpk) -> Result<String, ProfileError> {
+    match &item.payload {
+        DeadlockStagedSource::Bytes(bytes) => Ok(sha256_hex(bytes)),
+        DeadlockStagedSource::File { path, .. } => {
+            sha256_file(path).map_err(|err| ProfileError::Io(err.to_string()))
+        }
+    }
+}
+
+/// How many mods will be on after an import, where a file the profile already has isn't added again.
+fn enabled_after_import(
+    manifest: &DeadlockManifest,
+    incoming: &[(StagedImportModPayload, bool)],
+) -> Result<usize, ProfileError> {
+    let mods = manifest.mods.iter();
+    let mut after: Vec<(String, bool)> = mods.map(|m| (m.blob_sha256.clone(), m.enabled)).collect();
+    for (payload, enabled) in incoming {
+        for item in &payload.vpks {
+            let sha = staged_sha(item)?;
+            match after.iter_mut().find(|(known, _)| *known == sha) {
+                Some(existing) => existing.1 = *enabled,
+                None => after.push((sha, *enabled)),
+            }
+        }
+    }
+    Ok(after.iter().filter(|(_, enabled)| *enabled).count())
+}
+
+/// Adds just-kept mods to an order chosen before they were listed, each ahead of the mod it precedes
+/// in the profile.
+fn place_kept_mods(
+    ordered_ids: &[String],
+    mods: &[DeadlockModRecord],
+    kept: &BTreeSet<&str>,
+) -> Vec<String> {
+    let mut order = ordered_ids.to_vec();
+    for (at, record) in mods.iter().enumerate().rev() {
+        if !kept.contains(record.id.as_str()) || order.contains(&record.id) {
+            continue;
+        }
+        let next = mods.get(at + 1);
+        let place = next.and_then(|next| order.iter().position(|id| *id == next.id));
+        order.insert(place.unwrap_or(order.len()), record.id.clone());
+    }
+    order
 }
 
 pub fn create_deadlock_profile(
@@ -1611,6 +2034,11 @@ where
     refuse_if_game_running_among(GameId::Deadlock, process_names.clone())?;
     ensure_store_dirs(data_dir)?;
     let profile_name = validate_profile_name(name)?;
+    let kept_mods = if activate {
+        keep_unknown_live_mods(data_dir, &root, &discover_steam_roots())?
+    } else {
+        None
+    };
 
     let live_gi = read_live_gameinfo(&root)?;
     let _ = snapshot_stock_gameinfo(&deadlock_gameinfo_stock_dir(data_dir), &live_gi)?;
@@ -1691,7 +2119,10 @@ where
         }
         return Err(err);
     }
-    load_deadlock_library_in(data_dir, &root)
+    Ok(DeadlockLibrary {
+        kept_mods,
+        ..load_deadlock_library_in(data_dir, &root)?
+    })
 }
 
 pub fn switch_deadlock_profile(
@@ -1739,11 +2170,14 @@ where
     S: AsRef<str>,
 {
     let root = normalize_root(root)?;
+    refuse_if_game_running_among(GameId::Deadlock, process_names.clone())?;
     ensure_store_dirs(data_dir)?;
-    let mut index = load_index(data_dir)?;
-    if !index.profiles.iter().any(|p| p.id == profile_id) {
+    let known = load_index(data_dir)?.profiles;
+    if !known.iter().any(|p| p.id == profile_id) {
         return Err(ProfileError::Io("Deadlock profile not found.".into()));
     }
+    let kept_mods = keep_unknown_live_mods(data_dir, &root, steam_roots)?;
+    let mut index = load_index(data_dir)?;
     let target = load_manifest(data_dir, profile_id)?;
     let prev = index
         .active_profile_id
@@ -1758,7 +2192,10 @@ where
     index.deadlock_root = root.to_string_lossy().to_string();
     index.active_profile_id = Some(profile_id.to_string());
     save_index(data_dir, &index)?;
-    load_deadlock_library_in(data_dir, &root)
+    Ok(DeadlockLibrary {
+        kept_mods,
+        ..load_deadlock_library_in(data_dir, &root)?
+    })
 }
 
 pub fn rename_deadlock_profile(
@@ -1826,10 +2263,18 @@ where
     if index.profiles.len() == before {
         return Err(ProfileError::Io("Deadlock profile not found.".into()));
     }
-    if index.active_profile_id.as_deref() == Some(profile_id) {
+    let was_active = index.active_profile_id.as_deref() == Some(profile_id);
+    if was_active {
         index.active_profile_id = None;
     }
     save_index(data_dir, &index)?;
+    if was_active {
+        // Its mods stay in the game but no profile has them now, so the next change saves them.
+        let _ = remove_file_force_within(
+            &deadlock_profiles_dir(data_dir),
+            &applied_mods_path(data_dir),
+        );
+    }
 
     let dir = profile_dir(data_dir, profile_id)?;
     if dir.exists() {
@@ -2479,9 +2924,12 @@ where
         .filter(|s| chosen.contains(s.entry.archive_path.as_str()))
         .collect();
 
-    let previous_manifest = load_manifest(data_dir, profile_id)?;
+    let before = listed_mod_ids(data_dir, profile_id)?;
+    let (previous_manifest, kept_mods) = load_manifest_for_edit(data_dir, &root, profile_id)?;
     let mut manifest = previous_manifest.clone();
-    let current_enabled = manifest.mods.iter().filter(|m| m.enabled).count();
+    let mut just_kept = JustKept::new(&manifest, &before, kept_mods);
+    let current_enabled = manifest.mods.iter().filter(|m| m.enabled).count()
+        - just_kept.enabled_among(&manifest, &selected)?;
     if current_enabled + selected.len() > MAX_ADDON_SLOTS {
         return Err(ProfileError::Io(format!(
             "Installing {} mod(s) would exceed Deadlock's {MAX_ADDON_SLOTS}-addon limit.",
@@ -2522,7 +2970,7 @@ where
             .and_then(|n| n.to_str())
             .unwrap_or("mod.vpk")
             .to_string();
-        manifest.mods.push(DeadlockModRecord {
+        let record = DeadlockModRecord {
             id: Uuid::new_v4().to_string(),
             name: item.entry.title.clone(),
             author,
@@ -2535,7 +2983,8 @@ where
             files_count: item.entry.files_count,
             original_name,
             installed_at,
-        });
+        };
+        just_kept.add(&mut manifest.mods, record);
     }
 
     let index = load_index(data_dir)?;
@@ -2555,7 +3004,10 @@ where
     save_manifest(data_dir, &manifest)?;
     touch_profile_updated(data_dir, profile_id)?;
 
-    load_deadlock_profile_detail_in(data_dir, &root, profile_id)
+    Ok(DeadlockProfileDetail {
+        kept_mods: just_kept.kept,
+        ..load_deadlock_profile_detail_in(data_dir, &root, profile_id)?
+    })
 }
 
 pub fn install_deadlock_mod_bytes(
@@ -2638,7 +3090,7 @@ where
     let root = normalize_root(root)?;
     refuse_if_game_running_among(GameId::Deadlock, process_names.clone())?;
 
-    let previous_manifest = load_manifest(data_dir, profile_id)?;
+    let (previous_manifest, kept_mods) = load_manifest_for_edit(data_dir, &root, profile_id)?;
     let mut manifest = previous_manifest.clone();
     let target_exists = manifest.mods.iter().any(|m| m.id == mod_id);
     if !target_exists {
@@ -2677,7 +3129,10 @@ where
     save_manifest(data_dir, &manifest)?;
     touch_profile_updated(data_dir, profile_id)?;
 
-    load_deadlock_profile_detail_in(data_dir, &root, profile_id)
+    Ok(DeadlockProfileDetail {
+        kept_mods,
+        ..load_deadlock_profile_detail_in(data_dir, &root, profile_id)?
+    })
 }
 
 pub fn reorder_deadlock_mods(
@@ -2703,9 +3158,17 @@ where
     let root = normalize_root(root)?;
     refuse_if_game_running_among(GameId::Deadlock, process_names.clone())?;
 
-    let previous_manifest = load_manifest(data_dir, profile_id)?;
+    let before = listed_mod_ids(data_dir, profile_id)?;
+    let (previous_manifest, kept_mods) = load_manifest_for_edit(data_dir, &root, profile_id)?;
+    let kept_ids: BTreeSet<&str> = previous_manifest
+        .mods
+        .iter()
+        .map(|m| m.id.as_str())
+        .filter(|id| !before.contains(*id))
+        .collect();
     let mut manifest = previous_manifest.clone();
     let current_set: BTreeSet<&str> = manifest.mods.iter().map(|m| m.id.as_str()).collect();
+    let ordered_ids = place_kept_mods(ordered_ids, &manifest.mods, &kept_ids);
     let given_set: BTreeSet<&str> = ordered_ids.iter().map(String::as_str).collect();
     if ordered_ids.len() != manifest.mods.len() || current_set != given_set {
         return Err(ProfileError::Io(
@@ -2715,7 +3178,7 @@ where
 
     let mut by_id: BTreeMap<String, DeadlockModRecord> =
         manifest.mods.drain(..).map(|m| (m.id.clone(), m)).collect();
-    for id in ordered_ids {
+    for id in &ordered_ids {
         if let Some(m) = by_id.remove(id) {
             manifest.mods.push(m);
         }
@@ -2736,7 +3199,10 @@ where
     save_manifest(data_dir, &manifest)?;
     touch_profile_updated(data_dir, profile_id)?;
 
-    load_deadlock_profile_detail_in(data_dir, &root, profile_id)
+    Ok(DeadlockProfileDetail {
+        kept_mods,
+        ..load_deadlock_profile_detail_in(data_dir, &root, profile_id)?
+    })
 }
 
 pub fn remove_deadlock_mod(
@@ -2762,7 +3228,7 @@ where
     let root = normalize_root(root)?;
     refuse_if_game_running_among(GameId::Deadlock, process_names.clone())?;
 
-    let previous_manifest = load_manifest(data_dir, profile_id)?;
+    let (previous_manifest, kept_mods) = load_manifest_for_edit(data_dir, &root, profile_id)?;
     let mut manifest = previous_manifest.clone();
     let before = manifest.mods.len();
     manifest.mods.retain(|m| m.id != mod_id);
@@ -2800,7 +3266,10 @@ where
     touch_profile_updated(data_dir, profile_id)?;
     prune_unused_blobs(data_dir, &index);
 
-    load_deadlock_profile_detail_in(data_dir, &root, profile_id)
+    Ok(DeadlockProfileDetail {
+        kept_mods,
+        ..load_deadlock_profile_detail_in(data_dir, &root, profile_id)?
+    })
 }
 
 fn read_regular_text_within(base: &Path, path: &Path) -> Option<String> {
@@ -3325,7 +3794,7 @@ where
         .map(|(k, v)| (k.to_ascii_lowercase(), v))
         .collect();
 
-    let previous_manifest = load_manifest(data_dir, profile_id)?;
+    let (previous_manifest, kept_mods) = load_manifest_for_edit(data_dir, &root, profile_id)?;
     let mut manifest = previous_manifest.clone();
     reconcile_perf_mod_vpks(data_dir, &root, &mut manifest, &config.mods, false)?;
     manifest.performance = config;
@@ -3347,7 +3816,10 @@ where
     touch_profile_updated(data_dir, profile_id)?;
     prune_unused_blobs(data_dir, &index);
 
-    load_deadlock_profile_detail_with_steam_in(data_dir, &root, profile_id, steam_roots)
+    Ok(DeadlockProfileDetail {
+        kept_mods,
+        ..load_deadlock_profile_detail_with_steam_in(data_dir, &root, profile_id, steam_roots)?
+    })
 }
 
 pub fn set_deadlock_perf_config_in<I, S>(
@@ -3398,7 +3870,7 @@ where
     let root = normalize_root(root)?;
     refuse_if_game_running_among(GameId::Deadlock, sample_processes())?;
 
-    let previous_manifest = load_manifest(data_dir, profile_id)?;
+    let (previous_manifest, kept_mods) = load_manifest_for_edit(data_dir, &root, profile_id)?;
     let mut manifest = previous_manifest.clone();
     let mods_cfg = manifest.performance.mods.clone();
     reconcile_perf_mod_vpks(data_dir, &root, &mut manifest, &mods_cfg, true)?;
@@ -3420,7 +3892,10 @@ where
     touch_profile_updated(data_dir, profile_id)?;
     prune_unused_blobs(data_dir, &index);
 
-    load_deadlock_profile_detail_with_steam_in(data_dir, &root, profile_id, steam_roots)
+    Ok(DeadlockProfileDetail {
+        kept_mods,
+        ..load_deadlock_profile_detail_with_steam_in(data_dir, &root, profile_id, steam_roots)?
+    })
 }
 
 pub fn rebuild_deadlock_perf_mods_in<I, S>(
@@ -3577,7 +4052,7 @@ where
     refuse_if_game_running_among(GameId::Deadlock, sample_processes())?;
     validate_hitsound_config(&config)?;
 
-    let previous_manifest = load_manifest(data_dir, profile_id)?;
+    let (previous_manifest, kept_mods) = load_manifest_for_edit(data_dir, &root, profile_id)?;
     let mut manifest = previous_manifest.clone();
     let existing_idx = manifest
         .mods
@@ -3638,7 +4113,10 @@ where
     touch_profile_updated(data_dir, profile_id)?;
     prune_unused_blobs(data_dir, &index);
 
-    load_deadlock_profile_detail_with_steam_in(data_dir, &root, profile_id, steam_roots)
+    Ok(DeadlockProfileDetail {
+        kept_mods,
+        ..load_deadlock_profile_detail_with_steam_in(data_dir, &root, profile_id, steam_roots)?
+    })
 }
 
 pub fn set_deadlock_hpbars_config(
@@ -3700,7 +4178,7 @@ where
     refuse_if_game_running_among(GameId::Deadlock, current_processes())?;
     let normalized = validate_and_normalize_hp_bars_config(&config)?;
 
-    let previous_manifest = load_manifest(data_dir, profile_id)?;
+    let (previous_manifest, kept_mods) = load_manifest_for_edit(data_dir, &root, profile_id)?;
     let mut manifest = previous_manifest.clone();
     let existing_idx = manifest
         .mods
@@ -3762,7 +4240,10 @@ where
     touch_profile_updated(data_dir, profile_id)?;
     prune_unused_blobs(data_dir, &index);
 
-    load_deadlock_profile_detail_with_steam_in(data_dir, &root, profile_id, steam_roots)
+    Ok(DeadlockProfileDetail {
+        kept_mods,
+        ..load_deadlock_profile_detail_with_steam_in(data_dir, &root, profile_id, steam_roots)?
+    })
 }
 
 pub fn set_deadlock_crosshair_config(
@@ -3824,7 +4305,7 @@ where
     refuse_if_game_running_among(GameId::Deadlock, current_processes())?;
     let normalized = validate_and_normalize_crosshair_config(&config)?;
 
-    let previous_manifest = load_manifest(data_dir, profile_id)?;
+    let (previous_manifest, kept_mods) = load_manifest_for_edit(data_dir, &root, profile_id)?;
     let mut manifest = previous_manifest.clone();
     manifest.crosshair = normalized;
 
@@ -3845,7 +4326,10 @@ where
     save_manifest(data_dir, &manifest)?;
     touch_profile_updated(data_dir, profile_id)?;
 
-    load_deadlock_profile_detail_with_steam_in(data_dir, &root, profile_id, steam_roots)
+    Ok(DeadlockProfileDetail {
+        kept_mods,
+        ..load_deadlock_profile_detail_with_steam_in(data_dir, &root, profile_id, steam_roots)?
+    })
 }
 
 pub fn set_deadlock_gameplay_config(
@@ -3907,7 +4391,7 @@ where
     refuse_if_game_running_among(GameId::Deadlock, current_processes())?;
     let normalized = validate_and_normalize_gameplay_config(&config)?;
 
-    let previous_manifest = load_manifest(data_dir, profile_id)?;
+    let (previous_manifest, kept_mods) = load_manifest_for_edit(data_dir, &root, profile_id)?;
     let mut manifest = previous_manifest.clone();
     manifest.gameplay = normalized;
 
@@ -3928,7 +4412,10 @@ where
     save_manifest(data_dir, &manifest)?;
     touch_profile_updated(data_dir, profile_id)?;
 
-    load_deadlock_profile_detail_with_steam_in(data_dir, &root, profile_id, steam_roots)
+    Ok(DeadlockProfileDetail {
+        kept_mods,
+        ..load_deadlock_profile_detail_with_steam_in(data_dir, &root, profile_id, steam_roots)?
+    })
 }
 
 pub fn set_deadlock_binds_config(
@@ -3990,7 +4477,7 @@ where
     refuse_if_game_running_among(GameId::Deadlock, current_processes())?;
     let normalized = validate_and_normalize_binds_config(&config)?;
 
-    let previous_manifest = load_manifest(data_dir, profile_id)?;
+    let (previous_manifest, kept_mods) = load_manifest_for_edit(data_dir, &root, profile_id)?;
     let mut manifest = previous_manifest.clone();
     manifest.binds = normalized;
 
@@ -4011,7 +4498,10 @@ where
     save_manifest(data_dir, &manifest)?;
     touch_profile_updated(data_dir, profile_id)?;
 
-    load_deadlock_profile_detail_with_steam_in(data_dir, &root, profile_id, steam_roots)
+    Ok(DeadlockProfileDetail {
+        kept_mods,
+        ..load_deadlock_profile_detail_with_steam_in(data_dir, &root, profile_id, steam_roots)?
+    })
 }
 
 pub fn inspect_deadlock_config_import_for_profile(
@@ -4333,7 +4823,7 @@ where
     ensure_store_dirs(data_dir)?;
     refuse_if_game_running_among(GameId::Deadlock, sample_processes())?;
 
-    let previous_manifest = load_manifest(data_dir, profile_id)?;
+    let (previous_manifest, kept_mods) = load_manifest_for_edit(data_dir, &root, profile_id)?;
     let mut merged = merge_perf_import(
         &previous_manifest.performance,
         &overrides_patch,
@@ -4446,7 +4936,10 @@ where
     touch_profile_updated(data_dir, profile_id)?;
     prune_unused_blobs(data_dir, &index);
 
-    load_deadlock_profile_detail_with_steam_in(data_dir, &root, profile_id, steam_roots)
+    Ok(DeadlockProfileDetail {
+        kept_mods,
+        ..load_deadlock_profile_detail_with_steam_in(data_dir, &root, profile_id, steam_roots)?
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -4584,6 +5077,26 @@ where
     refuse_if_game_running_among(GameId::Deadlock, process_names.clone())?;
     ensure_store_dirs(data_dir)?;
 
+    let mut just_kept = JustKept {
+        ids: BTreeSet::new(),
+        kept: None,
+    };
+    match &commit.target {
+        DeadlockSetupImportTarget::CreateNew { name, activate } => {
+            validate_profile_name(name)?;
+            if *activate {
+                just_kept.kept = keep_unknown_live_mods(data_dir, &root, steam_roots)?;
+            }
+        }
+        DeadlockSetupImportTarget::ActiveProfile => {
+            if let Some(id) = load_index(data_dir)?.active_profile_id {
+                let before = listed_mod_ids(data_dir, &id)?;
+                let (current, kept) = load_manifest_for_edit(data_dir, &root, &id)?;
+                just_kept = JustKept::new(&current, &before, kept);
+            }
+        }
+    }
+
     let mut index = load_index(data_dir)?;
     index.version = SCHEMA_VERSION;
     index.deadlock_root = root.to_string_lossy().to_string();
@@ -4648,7 +5161,9 @@ where
         .map(|(m, _)| m.vpks.len())
         .sum();
     let existing_enabled = manifest.mods.iter().filter(|m| m.enabled).count();
-    if existing_enabled + incoming_enabled_vpks > MAX_ADDON_SLOTS {
+    if existing_enabled + incoming_enabled_vpks > MAX_ADDON_SLOTS
+        && enabled_after_import(&manifest, &commit.mods)? > MAX_ADDON_SLOTS
+    {
         return Err(ProfileError::Io(format!(
             "Importing these mods would exceed Deadlock's {MAX_ADDON_SLOTS}-addon limit."
         )));
@@ -4675,7 +5190,8 @@ where
                     store_blob_file_and_index(data_dir, path, &item.info.entry_paths)?
                 }
             };
-            if let Some(existing) = manifest.mods.iter_mut().find(|m| m.blob_sha256 == sha) {
+            let existing = manifest.mods.iter_mut().find(|m| m.blob_sha256 == sha);
+            if let Some(existing) = existing.filter(|m| !just_kept.ids.contains(&m.id)) {
                 existing.enabled = *enabled;
                 continue;
             }
@@ -4690,7 +5206,7 @@ where
                 .unwrap_or("mod.vpk")
                 .to_string();
             let author = item.info.author.clone().or_else(|| payload.author.clone());
-            manifest.mods.push(DeadlockModRecord {
+            let record = DeadlockModRecord {
                 id: Uuid::new_v4().to_string(),
                 name: title,
                 author,
@@ -4703,7 +5219,8 @@ where
                 files_count: item.entry.files_count,
                 original_name,
                 installed_at,
-            });
+            };
+            just_kept.add(&mut manifest.mods, record);
             imported_mods += 1;
         }
     }
@@ -4847,7 +5364,10 @@ where
     }
 
     prune_unused_blobs(data_dir, &index);
-    let library = load_deadlock_library_in(data_dir, &root)?;
+    let library = DeadlockLibrary {
+        kept_mods: just_kept.kept,
+        ..load_deadlock_library_in(data_dir, &root)?
+    };
     let detail =
         load_deadlock_profile_detail_with_steam_in(data_dir, &root, &profile_id, steam_roots)?;
     Ok(DeadlockSetupImportResult {
@@ -6605,7 +7125,7 @@ mod tests {
         {
             let vpk = make_vpk("Mod", "models/m.vmdl_c", b"M", "6895");
             let upper = root.join("game/citadel/addons/PAK01_DIR.VPK");
-            fs::write(&upper, b"stale").unwrap();
+            fs::write(&upper, &vpk).unwrap();
             install_deadlock_mod_bytes_in(
                 &data_dir,
                 &root,
@@ -7376,5 +7896,686 @@ mod tests {
         fs::set_permissions(&addons, fs::Permissions::from_mode(0o755)).unwrap();
 
         assert!(matches!(result, Err(ProfileError::Io(msg)) if msg.contains("pak01_dir.vpk")));
+    }
+
+    fn no_processes() -> Vec<String> {
+        Vec::new()
+    }
+
+    fn hand_mod(title: &str) -> Vec<u8> {
+        make_vpk(
+            title,
+            "panorama/styles/top.vcss_c",
+            title.as_bytes(),
+            "6895",
+        )
+    }
+
+    struct KeepFixture {
+        _tmp: tempfile::TempDir,
+        data_dir: PathBuf,
+        root: PathBuf,
+    }
+
+    impl KeepFixture {
+        fn new() -> Self {
+            let tmp = tempfile::tempdir().unwrap();
+            let data_dir = tmp.path().join("data");
+            let root = setup_deadlock_fixture(tmp.path(), "PGI_A", false);
+            Self {
+                _tmp: tmp,
+                data_dir,
+                root,
+            }
+        }
+
+        fn pak(&self, slot: u8) -> PathBuf {
+            self.root
+                .join("game/citadel/addons")
+                .join(format_pak_slot_name(slot))
+        }
+
+        fn drop_in(&self, slot: u8, title: &str) {
+            fs::write(self.pak(slot), hand_mod(title)).unwrap();
+        }
+
+        /// What is in the game folder, by slot.
+        fn live(&self) -> Vec<(u8, String)> {
+            scan_live_addon_slots(&self.root)
+                .unwrap()
+                .into_iter()
+                .map(|(slot, _, path)| (slot, inspect_vpk_file(&path).unwrap().title.unwrap()))
+                .collect()
+        }
+
+        fn create(&self, name: &str) -> DeadlockLibrary {
+            create_deadlock_profile_in(&self.data_dir, &self.root, name, true, no_processes())
+                .unwrap()
+        }
+
+        fn switch(&self, id: &str) -> DeadlockLibrary {
+            switch_deadlock_profile_with_steam_in(
+                &self.data_dir,
+                &self.root,
+                id,
+                &[],
+                no_processes(),
+            )
+            .unwrap()
+        }
+
+        fn install(&self, id: &str, title: &str) -> DeadlockProfileDetail {
+            install_deadlock_mod_bytes_in(
+                &self.data_dir,
+                &self.root,
+                id,
+                &format!("{title}.vpk"),
+                &hand_mod(title),
+                DeadlockModSource::Local {
+                    file_name: format!("{title}.vpk"),
+                },
+                no_processes(),
+            )
+            .unwrap()
+        }
+
+        fn delete(&self, id: &str) {
+            delete_deadlock_profile_in(&self.data_dir, &self.root, id, no_processes()).unwrap();
+        }
+
+        /// A profile's mods in order, with whether each is on.
+        fn mods(&self, id: &str) -> Vec<(String, bool)> {
+            let manifest = load_manifest(&self.data_dir, id).unwrap();
+            let mods = manifest.mods.into_iter();
+            mods.map(|m| (m.name, m.enabled)).collect()
+        }
+    }
+
+    fn profile_id(library: &DeadlockLibrary, name: &str) -> String {
+        let found = library.profiles.iter().find(|p| p.name == name);
+        found.unwrap().id.clone()
+    }
+
+    fn slots(titles: &[&str]) -> Vec<(u8, String)> {
+        (1..).zip(titles.iter().map(|t| t.to_string())).collect()
+    }
+
+    fn listed(mods: &[(&str, bool)]) -> Vec<(String, bool)> {
+        mods.iter().map(|(n, on)| (n.to_string(), *on)).collect()
+    }
+
+    fn kept_in(count: usize, profile_name: &str, new_profile: bool) -> Option<DeadlockKeptMods> {
+        Some(DeadlockKeptMods {
+            count,
+            profile_name: profile_name.to_string(),
+            new_profile,
+        })
+    }
+
+    #[test]
+    fn first_empty_profile_saves_the_mods_already_in_the_game() {
+        let fx = KeepFixture::new();
+        fx.drop_in(1, "One");
+        fx.drop_in(2, "Two");
+        fs::write(fx.root.join("game/citadel/cfg/autoexec.cfg"), "fps_max 1\n").unwrap();
+
+        let library = fx.create("Main");
+
+        assert_eq!(library.kept_mods, kept_in(2, "Previous setup", true));
+        assert_eq!(
+            library.active_profile_id,
+            Some(profile_id(&library, "Main"))
+        );
+        assert!(fx.live().is_empty());
+
+        let library = fx.switch(&profile_id(&library, "Previous setup"));
+        assert_eq!(library.kept_mods, None);
+        assert_eq!(fx.live(), slots(&["One", "Two"]));
+        assert_eq!(
+            fs::read_to_string(fx.root.join("game/citadel/cfg/autoexec.cfg")).unwrap(),
+            "fps_max 1\n"
+        );
+    }
+
+    #[test]
+    fn an_empty_addons_folder_saves_no_previous_setup() {
+        let fx = KeepFixture::new();
+        let library = fx.create("Main");
+        assert_eq!(library.kept_mods, None);
+        assert_eq!(library.profiles.len(), 1);
+    }
+
+    #[test]
+    fn a_profile_that_is_not_switched_to_leaves_the_game_folder_alone() {
+        let fx = KeepFixture::new();
+        fx.drop_in(1, "One");
+        let library =
+            create_deadlock_profile_in(&fx.data_dir, &fx.root, "Later", false, no_processes())
+                .unwrap();
+        assert_eq!(library.kept_mods, None);
+        assert_eq!(library.profiles.len(), 1);
+        assert_eq!(fx.live(), slots(&["One"]));
+    }
+
+    #[test]
+    fn importing_into_a_new_active_profile_saves_the_mods_already_in_the_game() {
+        let fx = KeepFixture::new();
+        fx.drop_in(1, "One");
+        let result = apply_deadlock_setup_import_in(
+            &fx.data_dir,
+            &fx.root,
+            empty_import(DeadlockSetupImportTarget::CreateNew {
+                name: "Imported".into(),
+                activate: true,
+            }),
+            &[],
+            no_processes(),
+        )
+        .unwrap();
+        assert_eq!(result.library.kept_mods, kept_in(1, "Previous setup", true));
+        assert_eq!(result.library.profiles.len(), 2);
+        assert!(fx.live().is_empty());
+        let previous = profile_id(&result.library, "Previous setup");
+        assert_eq!(fx.mods(&previous), listed(&[("One", true)]));
+    }
+
+    #[test]
+    fn importing_into_the_active_profile_keeps_hand_added_mods() {
+        let fx = KeepFixture::new();
+        let main = profile_id(&fx.create("Main"), "Main");
+        fx.drop_in(1, "Mine");
+        let result = apply_deadlock_setup_import_in(
+            &fx.data_dir,
+            &fx.root,
+            empty_import(DeadlockSetupImportTarget::ActiveProfile),
+            &[],
+            no_processes(),
+        )
+        .unwrap();
+        assert_eq!(result.library.kept_mods, kept_in(1, "Main", false));
+        assert_eq!(fx.mods(&main), listed(&[("Mine", true)]));
+        assert_eq!(fx.live(), slots(&["Mine"]));
+    }
+
+    #[test]
+    fn installing_a_mod_found_in_the_game_folder_lists_it_once() {
+        let fx = KeepFixture::new();
+        let main = profile_id(&fx.create("Main"), "Main");
+        fx.drop_in(5, "Mine");
+        fx.drop_in(6, "Other");
+        let detail = fx.install(&main, "Mine");
+        assert_eq!(detail.kept_mods, kept_in(1, "Main", false));
+        assert_eq!(fx.mods(&main), listed(&[("Mine", true), ("Other", true)]));
+        let mods = load_manifest(&fx.data_dir, &main).unwrap().mods;
+        assert!(matches!(mods[0].source, DeadlockModSource::Local { .. }));
+        assert_eq!(fx.live(), slots(&["Mine", "Other"]));
+
+        fx.drop_in(3, "Third");
+        assert_eq!(fx.install(&main, "Third").kept_mods, None);
+        assert_eq!(fx.live(), slots(&["Mine", "Other", "Third"]));
+    }
+
+    #[test]
+    fn importing_the_mods_in_the_game_folder_lists_them_once_with_their_details() {
+        let fx = KeepFixture::new();
+        let main = profile_id(&fx.create("Main"), "Main");
+        // More than half the limit, so counting them twice would go over it.
+        let titles: Vec<String> = (1..=60).map(|n| format!("Mod {n:02}")).collect();
+        let mut commit = empty_import(DeadlockSetupImportTarget::ActiveProfile);
+        for (slot, title) in (1..).zip(&titles) {
+            fx.drop_in(slot, title);
+            commit.mods.push((imported_mod(title), true));
+        }
+        let result = apply_deadlock_setup_import_in(
+            &fx.data_dir,
+            &fx.root,
+            commit.clone(),
+            &[],
+            no_processes(),
+        )
+        .unwrap();
+        assert_eq!(result.library.kept_mods, None);
+        assert_eq!(result.applied_sections, vec!["Mods (60)".to_string()]);
+        let mods = load_manifest(&fx.data_dir, &main).unwrap().mods;
+        assert_eq!(mods.len(), 60);
+        assert!(mods.iter().all(|m| m.author.as_deref() == Some("Maker")));
+        assert_eq!(fx.live().len(), 60);
+
+        // Importing them again changes nothing.
+        apply_deadlock_setup_import_in(&fx.data_dir, &fx.root, commit, &[], no_processes())
+            .unwrap();
+        assert_eq!(fx.mods(&main).len(), 60);
+    }
+
+    #[test]
+    fn retrying_a_failed_import_does_not_save_its_own_mods() {
+        let fx = KeepFixture::new();
+        let mut commit = empty_import(DeadlockSetupImportTarget::CreateNew {
+            name: "Imported".into(),
+            activate: true,
+        });
+        commit.mods.push((imported_mod("One"), true));
+        commit.mods.push((imported_mod("Two"), true));
+        let import = || {
+            apply_deadlock_setup_import_in(
+                &fx.data_dir,
+                &fx.root,
+                commit.clone(),
+                &[],
+                no_processes(),
+            )
+        };
+
+        let blocker = fx.root.join("game/citadel/addons/pak02_dir.vpk");
+        fs::create_dir_all(blocker.join("in the way")).unwrap();
+        import().unwrap_err();
+        assert_eq!(fx.live(), slots(&["One"]));
+
+        fs::remove_dir_all(&blocker).unwrap();
+        let result = import().unwrap();
+        assert_eq!(result.library.kept_mods, None);
+        assert_eq!(result.library.profiles.len(), 1);
+        assert_eq!(fx.live(), slots(&["One", "Two"]));
+    }
+
+    fn imported_mod(title: &str) -> StagedImportModPayload {
+        let bytes = hand_mod(title);
+        let mut info = inspect_vpk_bytes(&bytes).unwrap();
+        info.author = None;
+        StagedImportModPayload {
+            mod_key: title.to_string(),
+            display_name: title.to_string(),
+            author: Some("Maker".into()),
+            source: DeadlockModSource::Local {
+                file_name: format!("{title}.vpk"),
+            },
+            vpks: vec![DeadlockStagedVpk {
+                entry: DeadlockArchiveVpkEntry {
+                    archive_path: format!("{title}.vpk"),
+                    title: title.to_string(),
+                    bytes: bytes.len() as u64,
+                    files_count: info.entry_count,
+                    built_for_client: None,
+                },
+                payload: DeadlockStagedSource::Bytes(bytes),
+                info,
+            }],
+        }
+    }
+
+    #[test]
+    fn mods_in_another_deadlock_folder_do_not_turn_the_profile_off() {
+        let fx = KeepFixture::new();
+        let main = profile_id(&fx.create("Main"), "Main");
+        fx.install(&main, "One");
+
+        let moved = tempfile::tempdir().unwrap();
+        let root = setup_deadlock_fixture(moved.path(), "PGI_A", false);
+        fs::write(
+            root.join("game/citadel/addons/pak01_dir.vpk"),
+            hand_mod("Mine"),
+        )
+        .unwrap();
+        switch_deadlock_profile_with_steam_in(&fx.data_dir, &root, &main, &[], no_processes())
+            .unwrap();
+        assert_eq!(fx.mods(&main), listed(&[("One", true), ("Mine", true)]));
+    }
+
+    #[test]
+    fn a_mod_added_while_others_are_being_copied_is_not_removed() {
+        let fx = KeepFixture::new();
+        let main = profile_id(&fx.create("Main"), "Main");
+        fx.install(&main, "One");
+        let second = profile_id(&fx.create("Second"), "Second");
+
+        let target = load_manifest(&fx.data_dir, &main).unwrap();
+        let checks = std::cell::Cell::new(0);
+        project_live_deadlock_with(&fx.data_dir, &fx.root, None, &target, &[], || {
+            checks.set(checks.get() + 1);
+            if checks.get() == 2 {
+                fx.drop_in(7, "Late");
+            }
+            no_processes()
+        })
+        .unwrap();
+        assert_eq!(fx.live(), vec![(1, "One".into()), (7, "Late".into())]);
+
+        assert_eq!(fx.switch(&main).kept_mods, kept_in(1, "Second", false));
+        assert_eq!(fx.mods(&second), listed(&[("Late", true)]));
+    }
+
+    #[test]
+    fn a_listed_mod_whose_stored_copy_is_gone_is_saved_from_the_game_folder() {
+        let fx = KeepFixture::new();
+        let main = profile_id(&fx.create("Main"), "Main");
+        fx.install(&main, "One");
+        let sha = sha256_hex(&hand_mod("One"));
+        let blob = deadlock_blobs_dir(&fx.data_dir).join(format!("{sha}.vpk"));
+        fs::remove_file(&blob).unwrap();
+        assert_eq!(fx.switch(&main).kept_mods, None);
+        assert!(blob.is_file());
+        assert_eq!(fx.mods(&main), listed(&[("One", true)]));
+    }
+
+    fn empty_import(target: DeadlockSetupImportTarget) -> DeadlockSetupImportCommit {
+        DeadlockSetupImportCommit {
+            target,
+            mods: Vec::new(),
+            downloaded_mods: 0,
+            skipped_mods: Vec::new(),
+            crosshair: None,
+            perf_patch: None,
+            gameplay: None,
+            binds: None,
+            cfg_files: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn hand_added_mods_stay_with_the_profile_being_left() {
+        let fx = KeepFixture::new();
+        let main = profile_id(&fx.create("Main"), "Main");
+        fx.install(&main, "Installed");
+        fx.drop_in(7, "Mine");
+
+        let library = fx.create("Second");
+        assert_eq!(library.kept_mods, kept_in(1, "Main", false));
+        assert_eq!(library.profiles.len(), 2);
+        assert!(fx.live().is_empty());
+        assert!(fx.mods(&profile_id(&library, "Second")).is_empty());
+        assert_eq!(
+            fx.mods(&main),
+            listed(&[("Installed", true), ("Mine", true)])
+        );
+
+        assert_eq!(fx.switch(&main).kept_mods, None);
+        assert_eq!(fx.live(), slots(&["Installed", "Mine"]));
+    }
+
+    #[test]
+    fn a_mod_only_another_profile_has_joins_the_active_one() {
+        let fx = KeepFixture::new();
+        let main = profile_id(&fx.create("Main"), "Main");
+        fx.install(&main, "Shared");
+        let second = profile_id(&fx.create("Second"), "Second");
+        fx.drop_in(1, "Shared");
+
+        let library = fx.switch(&main);
+        assert_eq!(library.kept_mods, kept_in(1, "Second", false));
+        assert_eq!(fx.mods(&second), listed(&[("Shared", true)]));
+        assert_eq!(fx.mods(&main), listed(&[("Shared", true)]));
+    }
+
+    #[test]
+    fn changing_the_active_profile_keeps_hand_added_mods() {
+        let fx = KeepFixture::new();
+        let main = profile_id(&fx.create("Main"), "Main");
+        fx.drop_in(3, "Mine");
+
+        let detail = fx.install(&main, "Installed");
+        assert_eq!(detail.kept_mods, kept_in(1, "Main", false));
+        assert_eq!(fx.live(), slots(&["Mine", "Installed"]));
+        assert_eq!(fx.install(&main, "Another").kept_mods, None);
+
+        fx.drop_in(9, "Late");
+        let first = detail.mods[0].id.clone();
+        let detail = set_deadlock_mod_enabled_in(
+            &fx.data_dir,
+            &fx.root,
+            &main,
+            &first,
+            false,
+            no_processes(),
+        )
+        .unwrap();
+        assert_eq!(detail.kept_mods, kept_in(1, "Main", false));
+        assert_eq!(fx.live(), slots(&["Installed", "Another", "Late"]));
+    }
+
+    #[test]
+    fn changing_another_profile_does_not_touch_hand_added_mods() {
+        let fx = KeepFixture::new();
+        let main = profile_id(&fx.create("Main"), "Main");
+        let second = profile_id(&fx.create("Second"), "Second");
+        fx.drop_in(1, "Mine");
+
+        assert_eq!(fx.install(&main, "Installed").kept_mods, None);
+        assert_eq!(fx.mods(&main), listed(&[("Installed", true)]));
+        assert!(fx.mods(&second).is_empty());
+        assert_eq!(fx.live(), slots(&["Mine"]));
+    }
+
+    #[test]
+    fn a_replaced_mod_gives_up_its_place_and_is_turned_off() {
+        let fx = KeepFixture::new();
+        let main = profile_id(&fx.create("Main"), "Main");
+        fx.install(&main, "One");
+        fx.install(&main, "Two");
+        fx.drop_in(1, "Mine");
+
+        assert_eq!(
+            fx.switch(&main).kept_mods,
+            kept_in(1, "Main", false),
+            "applying the active profile again also saves first"
+        );
+        assert_eq!(
+            fx.mods(&main),
+            listed(&[("Mine", true), ("One", false), ("Two", true)])
+        );
+        assert_eq!(fx.live(), slots(&["Mine", "Two"]));
+    }
+
+    #[test]
+    fn moving_mods_by_hand_does_not_duplicate_or_turn_them_off() {
+        let fx = KeepFixture::new();
+        let main = profile_id(&fx.create("Main"), "Main");
+        fx.install(&main, "One");
+        fx.install(&main, "Two");
+        fs::rename(fx.pak(1), fx.pak(5)).unwrap();
+        assert_eq!(fx.switch(&main).kept_mods, None);
+        assert_eq!(fx.live(), slots(&["One", "Two"]));
+
+        fs::rename(fx.pak(1), fx.pak(5)).unwrap();
+        fx.drop_in(1, "Mine");
+        assert_eq!(fx.switch(&main).kept_mods, kept_in(1, "Main", false));
+        assert_eq!(fx.live(), slots(&["Mine", "One", "Two"]));
+    }
+
+    #[test]
+    fn two_copies_of_one_hand_added_mod_are_kept_once() {
+        let fx = KeepFixture::new();
+        let main = profile_id(&fx.create("Main"), "Main");
+        fx.drop_in(1, "Mine");
+        fx.drop_in(4, "Mine");
+        assert_eq!(fx.switch(&main).kept_mods, kept_in(1, "Main", false));
+        assert_eq!(fx.live(), slots(&["Mine"]));
+    }
+
+    #[test]
+    fn reordering_keeps_mods_the_new_order_does_not_know_about() {
+        let fx = KeepFixture::new();
+        let main = profile_id(&fx.create("Main"), "Main");
+        fx.install(&main, "One");
+        let mods = fx.install(&main, "Two").mods;
+        fx.drop_in(1, "Mine");
+        fx.drop_in(8, "Late");
+
+        let order = vec![mods[1].id.clone(), mods[0].id.clone()];
+        let detail =
+            reorder_deadlock_mods_in(&fx.data_dir, &fx.root, &main, &order, no_processes())
+                .unwrap();
+        assert_eq!(detail.kept_mods, kept_in(2, "Main", false));
+        assert_eq!(
+            fx.mods(&main),
+            listed(&[
+                ("Two", true),
+                ("Mine", true),
+                ("One", false),
+                ("Late", true)
+            ])
+        );
+
+        let incomplete = vec![mods[1].id.clone()];
+        assert!(reorder_deadlock_mods_in(
+            &fx.data_dir,
+            &fx.root,
+            &main,
+            &incomplete,
+            no_processes()
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn a_mod_that_cannot_be_saved_stops_the_change() {
+        let fx = KeepFixture::new();
+        fx.drop_in(1, "Fine");
+        fs::write(fx.pak(2), "not a vpk").unwrap();
+
+        let failed =
+            create_deadlock_profile_in(&fx.data_dir, &fx.root, "Main", true, no_processes());
+        assert!(matches!(failed, Err(ProfileError::Io(msg)) if msg.contains("pak02_dir.vpk")));
+        let library = load_deadlock_library_in(&fx.data_dir, &fx.root).unwrap();
+        assert!(library.profiles.is_empty());
+        assert!(fx.pak(1).exists());
+
+        fs::remove_file(fx.pak(2)).unwrap();
+        let main = profile_id(&fx.create("Main"), "Main");
+        let second = profile_id(&fx.create("Second"), "Second");
+        fx.drop_in(1, "Fine too");
+        fs::write(fx.pak(2), "not a vpk").unwrap();
+        let failed = switch_deadlock_profile_with_steam_in(
+            &fx.data_dir,
+            &fx.root,
+            &main,
+            &[],
+            no_processes(),
+        );
+        assert!(matches!(failed, Err(ProfileError::Io(msg)) if msg.contains("pak02_dir.vpk")));
+        let library = load_deadlock_library_in(&fx.data_dir, &fx.root).unwrap();
+        assert_eq!(library.active_profile_id, Some(second.clone()));
+        assert!(fx.mods(&second).is_empty());
+        assert!(fx.pak(1).exists());
+        assert_eq!(fs::read_to_string(fx.pak(2)).unwrap(), "not a vpk");
+    }
+
+    #[test]
+    fn nothing_is_saved_while_deadlock_runs() {
+        let fx = KeepFixture::new();
+        let main = profile_id(&fx.create("Main"), "Main");
+        fx.drop_in(1, "Mine");
+        let refused = switch_deadlock_profile_with_steam_in(
+            &fx.data_dir,
+            &fx.root,
+            &main,
+            &[],
+            vec!["deadlock.exe"],
+        );
+        assert!(matches!(refused, Err(ProfileError::DeadlockRunning)));
+        assert!(fx.mods(&main).is_empty());
+    }
+
+    #[test]
+    fn a_change_that_stopped_partway_is_not_taken_for_hand_added_mods() {
+        let fx = KeepFixture::new();
+        let main = profile_id(&fx.create("Main"), "Main");
+        fx.install(&main, "One");
+        fx.install(&main, "Two");
+        let second = profile_id(&fx.create("Second"), "Second");
+        fx.install(&second, "Three");
+
+        // Deadlock starts once the first file of the other profile is in place.
+        let target = load_manifest(&fx.data_dir, &main).unwrap();
+        let copied = fx.pak(2);
+        let stopped =
+            project_live_deadlock_with(&fx.data_dir, &fx.root, None, &target, &[], || {
+                if copied.exists() {
+                    vec!["deadlock.exe"]
+                } else {
+                    Vec::new()
+                }
+            });
+        assert!(stopped.is_err());
+        assert_eq!(fx.live(), slots(&["One", "Two"]));
+
+        assert_eq!(fx.switch(&main).kept_mods, None);
+        assert_eq!(fx.mods(&second), listed(&[("Three", true)]));
+    }
+
+    #[test]
+    fn a_removed_mod_put_back_by_hand_is_kept() {
+        let fx = KeepFixture::new();
+        let main = profile_id(&fx.create("Main"), "Main");
+        let id = fx.install(&main, "One").mods[0].id.clone();
+        remove_deadlock_mod_in(&fx.data_dir, &fx.root, &main, &id, no_processes()).unwrap();
+        fx.drop_in(1, "One");
+        assert_eq!(fx.switch(&main).kept_mods, kept_in(1, "Main", false));
+        assert_eq!(fx.live(), slots(&["One"]));
+    }
+
+    #[test]
+    fn mods_left_by_a_deleted_active_profile_are_saved() {
+        let fx = KeepFixture::new();
+        let library = fx.create("Main");
+        let main = profile_id(&library, "Main");
+        fx.install(&main, "One");
+        fx.delete(&main);
+        assert_eq!(fx.live(), slots(&["One"]));
+
+        let library = fx.create("Fresh");
+        assert_eq!(library.kept_mods, kept_in(1, "Previous setup", true));
+
+        // A second time, the name is taken.
+        let fresh = profile_id(&library, "Fresh");
+        fx.install(&fresh, "Other");
+        fx.delete(&fresh);
+        let library = fx.create("Fresh");
+        assert_eq!(library.kept_mods, kept_in(1, "Previous setup 2", true));
+    }
+
+    #[test]
+    fn mods_every_profile_already_has_are_not_saved_again() {
+        let fx = KeepFixture::new();
+        let main = profile_id(&fx.create("Main"), "Main");
+        fx.install(&main, "One");
+        let second = profile_id(&fx.create("Second"), "Second");
+        fx.delete(&second);
+        fx.drop_in(1, "One");
+        let library = fx.create("Third");
+        assert_eq!(library.kept_mods, None);
+        assert_eq!(library.profiles.len(), 2);
+    }
+
+    #[test]
+    fn setups_from_before_applied_mods_were_recorded_are_recognised() {
+        let fx = KeepFixture::new();
+        let main = profile_id(&fx.create("Main"), "Main");
+        fx.install(&main, "One");
+        let second = profile_id(&fx.create("Second"), "Second");
+        fs::remove_file(applied_mods_path(&fx.data_dir)).unwrap();
+        fx.drop_in(1, "One");
+        assert_eq!(fx.switch(&main).kept_mods, None);
+        assert!(fx.mods(&second).is_empty());
+    }
+
+    #[test]
+    fn hand_added_mods_past_the_limit_are_kept_turned_off() {
+        let fx = KeepFixture::new();
+        let main = profile_id(&fx.create("Main"), "Main");
+        fx.install(&main, "One");
+        let mut manifest = load_manifest(&fx.data_dir, &main).unwrap();
+        for n in 1..MAX_ADDON_SLOTS {
+            let mut copy = manifest.mods[0].clone();
+            copy.id = format!("copy-{n}");
+            manifest.mods.push(copy);
+        }
+        save_manifest(&fx.data_dir, &manifest).unwrap();
+        fx.drop_in(99, "Mine");
+
+        assert_eq!(fx.switch(&main).kept_mods, kept_in(1, "Main", false));
+        let mods = fx.mods(&main);
+        assert_eq!(mods.len(), MAX_ADDON_SLOTS + 1);
+        assert!(mods.contains(&("Mine".to_string(), false)));
+        assert_eq!(fx.live().len(), MAX_ADDON_SLOTS);
     }
 }
