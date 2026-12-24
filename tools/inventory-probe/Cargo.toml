@@ -9,7 +9,7 @@ publish = false
 [workspace]
 
 [dependencies]
-libloading = "0.8"
+libloading = "0.9"
 prost = "0.13"
 sysinfo = "0.40"
 serde = { version = "1", features = ["derive"] }
