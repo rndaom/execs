@@ -47,6 +47,26 @@ describe("case and quoting evasion", () => {
   });
 });
 
+describe("alias redefinition", () => {
+  const boom = 'alias boom "quit"\nbind w boom';
+
+  it("does not let a later definition hide a dangerous bind", () => {
+    expect(ids(one(`${boom}\nalias boom "echo safe"`))).toContain("block:disruptive-bind");
+  });
+
+  it("does not let a dormant file hide a dangerous bind", () => {
+    const files = [...one(boom), { path: "unused.cfg", text: 'alias boom "echo safe"' }];
+    expect(ids(files)).toContain("block:disruptive-bind");
+    expect(ids([...files].reverse())).toContain("block:disruptive-bind");
+  });
+
+  it("keeps using the last definition in the player's own cfg", () => {
+    expect(ids(one(`${boom}\nalias boom "echo safe"`), { trust: "self" })).not.toContain(
+      "warn:disruptive-bind",
+    );
+  });
+});
+
 describe("exec resolution edge cases", () => {
   it("resolves exec with explicit .cfg extension", () => {
     const files: CfgFile[] = [

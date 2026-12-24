@@ -76,7 +76,7 @@ export function lint(files: CfgFile[], opts: LintOptions = {}): LintResult {
   let safetyComplete = true;
   const seenFindings = new Set<string>();
   const moduleLevels: Record<string, string> = {};
-  const aliases = new Map<string, AliasDef>();
+  const aliases = new Map<string, Map<string, AliasDef>>();
   const externalAllow = new Set(
     (opts.externalExecAllowlist ?? DEFAULT_EXTERNAL_EXEC_ALLOWLIST).map((s) => s.toLowerCase()),
   );
@@ -301,14 +301,19 @@ export function lint(files: CfgFile[], opts: LintOptions = {}): LintResult {
     });
   }
 
-  // ---- alias table (pre-pass, last definition wins) -------------------------
-  for (const { commands } of parsed.values()) {
+  // ---- alias table (pre-pass) -----------------------------------------------
+  // The last definition wins in a player's own cfgs. Which one is live really
+  // depends on what ran before, so in someone else's cfgs every distinct
+  // definition stays: a harmless one must not hide a harmful one.
+  for (const { commands } of [...shadowed, ...parsed.values()]) {
     for (const cmd of commands) {
       if (cmd.name === "alias" && cmd.args.length >= 1) {
-        aliases.set(cmd.args[0].toLowerCase(), {
-          payload: cmd.args.slice(1).join(" "),
-          site: cmd,
-        });
+        const aliasName = cmd.args[0].toLowerCase();
+        const payload = cmd.args.slice(1).join(" ");
+        const definitions = aliases.get(aliasName) ?? new Map<string, AliasDef>();
+        if (trust !== "provided") definitions.clear();
+        definitions.set(`${cmd.file}\0${payload}`, { payload, site: cmd });
+        aliases.set(aliasName, definitions);
       }
     }
   }
@@ -610,8 +615,8 @@ export function lint(files: CfgFile[], opts: LintOptions = {}): LintResult {
     if (BUILTIN_COMMANDS.has(name)) return;
 
     // Alias invocation — expand and rescan.
-    const aliasDef = aliases.get(name);
-    if (aliasDef) {
+    const definitions = aliases.get(name);
+    if (definitions) {
       if (aliasStack.includes(name) || aliasStack.length >= MAX_ALIAS_DEPTH) {
         report(
           "warn",
@@ -622,32 +627,35 @@ export function lint(files: CfgFile[], opts: LintOptions = {}): LintResult {
         );
         return;
       }
-      if (aliasExpansions >= MAX_ALIAS_EXPANSIONS) {
-        // Depth is bounded but breadth is not: a fan-out of aliases is
-        // exponential and this runs synchronously while the user types.
-        if (!aliasBudgetSpent) {
-          aliasBudgetSpent = true;
-          report(
-            "warn",
-            "alias-budget",
-            `alias expansion stopped after ${MAX_ALIAS_EXPANSIONS} steps — some payloads were not scanned`,
-            cmd,
-            ctx.via,
-          );
+      for (const aliasDef of definitions.values()) {
+        if (workExhausted) break;
+        if (aliasExpansions >= MAX_ALIAS_EXPANSIONS) {
+          // Depth is bounded but breadth is not: a fan-out of aliases is
+          // exponential and this runs synchronously while the user types.
+          if (!aliasBudgetSpent) {
+            aliasBudgetSpent = true;
+            report(
+              "warn",
+              "alias-budget",
+              `alias expansion stopped after ${MAX_ALIAS_EXPANSIONS} steps — some payloads were not scanned`,
+              cmd,
+              ctx.via,
+            );
+          }
+          return;
         }
-        return;
-      }
-      aliasExpansions++;
-      payloadOriginStack.push(aliasDef.site.file);
-      try {
-        scanPayload(
-          aliasDef.payload,
-          aliasDef.site,
-          { ...ctx, via: ctx.via ? `${ctx.via} → alias ${name}` : `alias ${name}` },
-          [...aliasStack, name],
-        );
-      } finally {
-        payloadOriginStack.pop();
+        aliasExpansions++;
+        payloadOriginStack.push(aliasDef.site.file);
+        try {
+          scanPayload(
+            aliasDef.payload,
+            aliasDef.site,
+            { ...ctx, via: ctx.via ? `${ctx.via} → alias ${name}` : `alias ${name}` },
+            [...aliasStack, name],
+          );
+        } finally {
+          payloadOriginStack.pop();
+        }
       }
       return;
     }
