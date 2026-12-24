@@ -796,6 +796,8 @@ pub fn apply_gameplay_user_convars(
         local_loc.as_ref(),
         &wanted,
     )?;
+    // The Cloud copy can still fail; the local file must stay restorable.
+    save_user_convars_baselines(&baselines_dir, &state)?;
     let remote_ok = apply_single_user_convars_file(
         &baselines_dir,
         REMOTE_USER_CONVARS_BACKUP_NAME,
@@ -1344,5 +1346,38 @@ mod tests {
                 original.replace("\"1.25\"", "\"2.1\"")
             );
         }
+    }
+
+    #[test]
+    fn stock_restores_the_local_file_after_a_failed_cloud_write() {
+        let tmp = TempDir::new().unwrap();
+        let (data_dir, game_root, steam_root, local, remote) = setup_steam_userdata(&tmp);
+        let steam_roots = [steam_root];
+        let config = DeadlockGameplayConfig {
+            camera_fov: Some(104),
+            ..Default::default()
+        };
+        let apply = |cfg: &DeadlockGameplayConfig| {
+            apply_gameplay_user_convars(&data_dir, &game_root, &steam_roots, cfg)
+        };
+
+        fs::write(&remote, "\"config\"\n{\n").unwrap();
+        apply(&config).unwrap_err();
+        assert_ne!(
+            fs::read_to_string(&local).unwrap(),
+            SAMPLE_LOCAL_USER_CONVARS
+        );
+
+        fs::write(&remote, SAMPLE_REMOTE_USER_CONVARS).unwrap();
+        apply(&config).unwrap();
+        apply(&DeadlockGameplayConfig::default()).unwrap();
+        assert_eq!(
+            fs::read_to_string(&local).unwrap(),
+            SAMPLE_LOCAL_USER_CONVARS
+        );
+        assert_eq!(
+            fs::read_to_string(&remote).unwrap(),
+            SAMPLE_REMOTE_USER_CONVARS
+        );
     }
 }

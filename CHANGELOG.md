@@ -27,6 +27,7 @@ User-facing changes only. The release workflow publishes the matching
 - Deadlock Performance mods: Brighter lighting now writes a valid 32×32×32 identity color-correction LUT and KV3 v5 blob end marker so world shading renders normally instead of falling back to magenta/black error shading; older Brighter lighting packs automatically flag for rebuild.
 - Deadlock: returning Performance, Binds, Gameplay or Crosshair to Stock no longer undoes settings you changed in the game between two applies.
 - Deadlock mods and archives with names such as `模组包` or `Café é` no longer fail to install or import.
+- Deadlock: if a Steam Cloud settings file can't be updated, Stock still restores your original local settings.
 - Linux: downloads and GameBanana catalog requests no longer fail with libcurl error 43 when the desktop process opens more than 1024 file descriptors.
 - Linux on Hyprland no longer shows a duplicate GTK titlebar beneath the compositor's window bar.
 - Mods: an outdated HUD can no longer be installed as a custom pack. The file review greys it out

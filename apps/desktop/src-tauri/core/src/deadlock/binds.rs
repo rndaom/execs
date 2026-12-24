@@ -1030,6 +1030,8 @@ pub fn apply_deadlock_user_keys(
         local_loc.as_ref(),
         &config.console_binds,
     )?;
+    // The Cloud copy can still fail; the local file must stay restorable.
+    save_user_keys_baselines(&baselines_dir, &state)?;
     let remote_ok = apply_single_user_keys_file(
         &baselines_dir,
         REMOTE_USER_KEYS_BACKUP_NAME,
@@ -1557,5 +1559,32 @@ mod tests {
             assert!(restored.contains("\"F7\"\t\t\"retry\""));
             assert!(!restored.contains("F8"));
         }
+    }
+
+    #[test]
+    fn stock_restores_the_local_file_after_a_failed_cloud_write() {
+        let tmp = TempDir::new().unwrap();
+        let (data_dir, game_root, steam_root, _, local, remote) = setup_steam_binds(&tmp);
+        let steam_roots = [steam_root];
+        let config = DeadlockBindsConfig {
+            console_binds: BTreeMap::from([("F8".to_string(), "disconnect".to_string())]),
+            ..Default::default()
+        };
+        let apply = |cfg: &DeadlockBindsConfig| {
+            apply_deadlock_user_keys(&data_dir, &game_root, &steam_roots, cfg)
+        };
+
+        fs::write(&remote, "\"config\"\n{\n").unwrap();
+        apply(&config).unwrap_err();
+        assert_ne!(fs::read_to_string(&local).unwrap(), SAMPLE_LOCAL_USER_KEYS);
+
+        fs::write(&remote, SAMPLE_REMOTE_USER_KEYS).unwrap();
+        apply(&config).unwrap();
+        apply(&DeadlockBindsConfig::default()).unwrap();
+        assert_eq!(fs::read_to_string(&local).unwrap(), SAMPLE_LOCAL_USER_KEYS);
+        assert_eq!(
+            fs::read_to_string(&remote).unwrap(),
+            SAMPLE_REMOTE_USER_KEYS
+        );
     }
 }
