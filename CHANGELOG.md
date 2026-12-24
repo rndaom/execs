@@ -72,6 +72,7 @@ User-facing changes only. The release workflow publishes the matching
 - Tab closes an open right-click menu instead of moving behind it
 - Screen readers now read a switch's description as well as its note
 - Pressing Escape to close a menu or App settings no longer also dismisses the error behind it
+- Restore points: a slow Compare no longer reopens over a Restore or Delete form
 - HUD: an imported HUD that is also in the catalog now offers Match to catalog, so it can get
   updates. The button was missing for imported HUDs.
 - Mods: when a mod you import or download turns out to be a HUD, the file review now offers
