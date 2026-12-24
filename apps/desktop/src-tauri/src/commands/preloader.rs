@@ -256,6 +256,17 @@ fn status_after_committed_change(root: &Path) -> Result<PreloaderStatusPayload, 
     })
 }
 
+/// Remember which profile needs preload cleanup, never while TF2 runs.
+fn record_preload_intent(
+    data_dir: &Path,
+    profile_id: &str,
+    running: &[String],
+) -> Result<(), CommandError> {
+    execs_core::refuse_if_running_among(running)?;
+    execs_core::preloader::record_preload_profile(data_dir, profile_id)?;
+    Ok(())
+}
+
 /// The one Casual-preload switch for the active profile (Mods pane).
 #[tauri::command]
 pub async fn set_profile_preload(
@@ -277,10 +288,7 @@ pub async fn set_profile_preload(
             // Bookkeeping comes first: a later profile-write failure leaves a
             // harmless retry entry instead of an enabled cfg revert can no
             // longer discover.
-            execs_core::preloader::record_preload_profile(
-                &execs_core::execs_data_dir(),
-                &profile_id,
-            )?;
+            record_preload_intent(&execs_core::execs_data_dir(), &profile_id, &initial_names)?;
         }
         execs_core::set_profile_preload(&root, &profile_id, enabled)?;
         status_after_committed_change(&root)
@@ -465,10 +473,7 @@ pub async fn apply_preloader_mods(
         // fail in Casual with no durable record of which profile needs it.
         if has_content {
             let profile_id = active_profile_id(&root)?;
-            execs_core::preloader::record_preload_profile(
-                &execs_core::execs_data_dir(),
-                &profile_id,
-            )?;
+            record_preload_intent(&execs_core::execs_data_dir(), &profile_id, &initial_names)?;
             execs_core::ensure_profile_preload(&root, &profile_id)?;
             // A committed profile mutation may still have cleanup work after
             // publishing its new state. Finish that journal before creating
@@ -479,7 +484,7 @@ pub async fn apply_preloader_mods(
         execs_core::preloader::capture_installed_selections(
             &execs_core::profiles_dir(),
             &root,
-            &initial_names,
+            &execs_core::process_lock::live_process_names(),
         )?;
         let profile = execs_core::preloader::ProfileContext {
             profiles: execs_core::profiles_dir(),
@@ -498,7 +503,7 @@ pub async fn apply_preloader_mods(
         execs_core::preloader::capture_installed_selections(
             &execs_core::profiles_dir(),
             &root,
-            &initial_names,
+            &execs_core::process_lock::live_process_names(),
         )?;
         Ok(report)
     })
@@ -669,7 +674,8 @@ pub async fn revert_preloader(
         }
         let mut failures = Vec::new();
         for profile_id in profiles {
-            if let Err(err) = execs_core::preloader::clear_saved_profile_selection(&execs_core::profiles_dir(), &root, &profile_id, &initial_names) {
+            let running = execs_core::process_lock::live_process_names();
+            if let Err(err) = execs_core::preloader::clear_saved_profile_selection(&execs_core::profiles_dir(), &root, &profile_id, &running) {
                 failures.push(format!("{profile_id}: {}", err.message()));
                 continue;
             }
@@ -701,9 +707,9 @@ pub async fn revert_preloader(
 #[cfg(test)]
 mod tests {
     use super::{
-        refuse_new_library_choices, refuse_repair_cancel_unless_stably_closed,
-        refuse_repair_cancel_while_processes_run, repair_surface_paths,
-        MAX_REPAIR_DIRECTORY_ENTRIES, MAX_REPAIR_SNAPSHOT_PATH_BYTES,
+        record_preload_intent, refuse_new_library_choices,
+        refuse_repair_cancel_unless_stably_closed, refuse_repair_cancel_while_processes_run,
+        repair_surface_paths, MAX_REPAIR_DIRECTORY_ENTRIES, MAX_REPAIR_SNAPSHOT_PATH_BYTES,
     };
     use execs_core::preloader::PreloaderSelection;
 
@@ -770,6 +776,29 @@ mod tests {
         // refuse cancellation.
         let error = refuse_repair_cancel_unless_stably_closed(&[], &steam).unwrap_err();
         assert_eq!(error.code, "SteamRunning");
+    }
+
+    #[test]
+    fn preload_bookkeeping_is_not_written_while_tf2_runs() {
+        let data = std::env::temp_dir().join(format!(
+            "execs-preload-intent-{}",
+            execs_core::hash::random_token()
+        ));
+        std::fs::create_dir_all(&data).unwrap();
+        let game = vec![if cfg!(windows) {
+            "tf_win64.exe".to_string()
+        } else {
+            "tf_linux64".to_string()
+        }];
+        let error = record_preload_intent(&data, "profile-a", &game).unwrap_err();
+        assert_eq!(error.code, "GameRunning");
+        assert_eq!(std::fs::read_dir(&data).unwrap().count(), 0);
+        record_preload_intent(&data, "profile-a", &[]).unwrap();
+        assert_eq!(
+            execs_core::preloader::preload_profiles(&data).unwrap(),
+            ["profile-a"]
+        );
+        std::fs::remove_dir_all(data).unwrap();
     }
 
     #[test]
