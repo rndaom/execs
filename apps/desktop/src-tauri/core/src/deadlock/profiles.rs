@@ -5685,19 +5685,22 @@ mod tests {
         // Import custom WAV audio clips for body hit, headshot, and heavy melee.
         let body_wav = super::super::vsnd::encode_mono_44100_wav(
             &super::super::vsnd::test_sine_wave(1400.0, 70),
-        );
+        )
+        .unwrap();
         let body_asset =
             import_deadlock_hitsound_audio_in(&data_dir, "body.wav", &body_wav).unwrap();
 
         let head_wav = super::super::vsnd::encode_mono_44100_wav(
             &super::super::vsnd::test_sine_wave(2200.0, 90),
-        );
+        )
+        .unwrap();
         let head_asset =
             import_deadlock_hitsound_audio_in(&data_dir, "headshot.wav", &head_wav).unwrap();
 
         let melee_wav = super::super::vsnd::encode_mono_44100_wav(
             &super::super::vsnd::test_sine_wave(340.0, 140),
-        );
+        )
+        .unwrap();
         let melee_asset =
             import_deadlock_hitsound_audio_in(&data_dir, "heavy-melee.wav", &melee_wav).unwrap();
 
