@@ -58,6 +58,8 @@ User-facing changes only. The release workflow publishes the matching
   download now stops only when almost nothing has arrived for a minute.
 - Uninstall execs on Linux no longer offers to delete another app's AppImage when execs was
   started from that app.
+- Inventory item art that was cut off while saving is downloaded again instead of staying
+  broken.
 
 ## [0.3.0] - 2026-11-15
 
