@@ -127,7 +127,7 @@ export function GameplayPane({
         </div>
         <Tf2FovPreview
           worldFov={draft.fov_desired}
-          weaponFov={draft.viewmodel_fov}
+          weaponFov={seeded.viewmodel_fov}
           imageSrc={TF2_FOV_PREVIEW_SRC}
         />
       </div>

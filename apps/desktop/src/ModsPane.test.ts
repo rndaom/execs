@@ -4,7 +4,12 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AutosavePending } from "./hooks/useAutosave";
 import type { Api } from "./lib/api";
-import { PREVIEW_MODS_CATALOG, PREVIEW_MODS_STATUS, PREVIEW_PROFILE_MODS } from "./lib/mods-ui";
+import {
+  PREVIEW_MODS_CATALOG,
+  PREVIEW_MODS_STATUS,
+  PREVIEW_PROFILE_MODS,
+  REPAIR_POLL_MS,
+} from "./lib/mods-ui";
 import { ModsPane, type ModsPaneProps } from "./ModsPane";
 
 const appState = vi.hoisted(() => ({ running: false, busy: false }));
@@ -290,6 +295,30 @@ describe("ModsPane profile particle containment", () => {
       particleMods: ["Square_Series"],
       profileParticleMods: [],
     });
+  });
+
+  it("keeps checking on a repair after one status read fails", async () => {
+    let tick = () => {};
+    vi.spyOn(window, "setTimeout").mockImplementation(((run: () => void, delay?: number) => {
+      if (delay === REPAIR_POLL_MS) tick = run;
+      return 1;
+    }) as typeof window.setTimeout);
+    const onRefreshStatus = vi.fn(async () => {});
+    onRefreshStatus.mockRejectedValueOnce(new Error("file is locked"));
+    const payload = {
+      ...PREVIEW_MODS_STATUS,
+      repairInProgress: true,
+      status: { ...PREVIEW_MODS_STATUS.status, untrackedModified: ["tf2_misc_dir.vpk"] },
+    };
+    await act(async () =>
+      root.render(createElement(ModsPane, props({ payload, onRefreshStatus }))),
+    );
+    for (let count = 1; count <= 2; count += 1) {
+      const run = tick;
+      tick = () => {};
+      await act(async () => run());
+      expect(onRefreshStatus).toHaveBeenCalledTimes(count);
+    }
   });
 
   it("keeps the launch-hook retry available even when no selection is dirty", async () => {

@@ -362,7 +362,9 @@ export function modSourceUrl(source: ModSource): string | null {
   // Imported profile metadata is untrusted. Never pass its stored URL to the
   // opener while labelling it as GameBanana; derive the canonical page from
   // the numeric id Rust already deserialized instead.
-  return source.kind === "gamebanana" ? `https://gamebanana.com/mods/${source.id}` : null;
+  if (source.kind !== "gamebanana") return null;
+  const section = gameBananaSectionOf(source.url) === "sound" ? "sounds" : "mods";
+  return `https://gamebanana.com/${section}/${source.id}`;
 }
 
 /** Where a pack came from, then how big it is. */

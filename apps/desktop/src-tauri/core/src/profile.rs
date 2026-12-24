@@ -2256,19 +2256,9 @@ where
     })();
     if let Err(err) = commit {
         return match recover_profile_mutation_to(profiles_dir, tf2_root, profile_id) {
-            Ok(())
-                if mutation_committed_as_requested(
-                    profiles_dir,
-                    profile_id,
-                    &manifest,
-                    &new_index,
-                )? && journal.live_renames.iter().all(|rename| {
-                    // A live-only repair can have identical old/new metadata
-                    // (including index timestamps within one clock tick).
-                    // A rolled-back directory move must not report success.
-                    validate_dir_within(tf2_root, &profile_live_path(tf2_root, &rename.to)).is_ok()
-                }) =>
-            {
+            // A live-only repair can have identical old/new metadata, so only
+            // recovery itself knows which way the journal went.
+            Ok(ProfileMutationRecovery::RolledForward) => {
                 // Atomic publication can succeed even when the following
                 // directory durability sync reports an error. Recovery has
                 // validated and rolled the committed state forward; report
@@ -2276,7 +2266,9 @@ where
                 // appears to contradict already-committed bytes.
                 Ok(ProfileMutationResult { manifest, hashes })
             }
-            Ok(()) => Err(err),
+            Ok(_) => Err(err),
+            // The journal stays, so recovery runs once the game has quit.
+            Err(ProfileError::GameRunning) if err == ProfileError::GameRunning => Err(err),
             Err(recovery) => Err(ProfileError::Io(format!(
                 "{} Recovery also failed: {}",
                 err.message(),
@@ -2307,31 +2299,6 @@ fn prune_committed_vpk_caches(tf2_root: &Path, journal: &ProfileMutationJournal)
             );
         }
     }
-}
-
-fn mutation_committed_as_requested(
-    profiles_dir: &Path,
-    profile_id: &str,
-    expected_manifest: &ProfileManifest,
-    expected_index: &LibraryIndex,
-) -> Result<bool, ProfileError> {
-    if load_manifest_raw(profiles_dir, profile_id)? != *expected_manifest {
-        return Ok(false);
-    }
-    let current_index = load_index(profiles_dir)?.ok_or(ProfileError::NotInitialized)?;
-    let expected_summary = expected_index
-        .profiles
-        .iter()
-        .find(|profile| profile.id == profile_id);
-    let current_summary = current_index
-        .profiles
-        .iter()
-        .find(|profile| profile.id == profile_id);
-    Ok(current_summary == expected_summary
-        && current_index.active_profile_id == expected_index.active_profile_id
-        && current_index.interrupted_profile_id == expected_index.interrupted_profile_id
-        && current_index.pending_switch == expected_index.pending_switch
-        && current_index.pending_live_handoff == expected_index.pending_live_handoff)
 }
 
 fn merge_profile_index_delta(
@@ -2752,7 +2719,9 @@ fn prepare_live_changes(
         .collect();
     let inactive_huds = crate::hud::inactive_hud_packs(new_manifest);
     for file in &new_manifest.files {
-        if crate::absorb::pack_key(&file.path).is_some_and(|pack| inactive_huds.contains(&pack)) {
+        if crate::absorb::pack_key(&file.path)
+            .is_some_and(|pack| crate::hud::is_inactive_hud(&inactive_huds, &pack))
+        {
             continue;
         }
         if live_renames
@@ -2980,6 +2949,26 @@ fn hashes_match(left: &Option<String>, right: &Option<String>) -> bool {
     }
 }
 
+/// Whether `path` is in a directory whose planned rename has not happened (or
+/// was already undone). Its files are the player's originals, not ours.
+fn is_in_unmoved_live_dir(
+    tf2_root: &Path,
+    renames: &[ProfileLiveRename],
+    path: &str,
+) -> Result<bool, ProfileError> {
+    for rename in renames {
+        if path_is_below(path, &rename.from) {
+            let to = profile_live_path(tf2_root, &checked_live_pack_dir(&rename.to)?);
+            return match fs::symlink_metadata(&to) {
+                Ok(_) => Ok(false),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(true),
+                Err(err) => Err(ProfileError::Io(err.to_string())),
+            };
+        }
+    }
+    Ok(false)
+}
+
 fn rollback_live_changes(
     profiles_dir: &Path,
     tf2_root: &Path,
@@ -2990,6 +2979,9 @@ fn rollback_live_changes(
     }
     refuse_writes(profile_live_process_names())?;
     for change in journal.live_changes.iter().rev() {
+        if is_in_unmoved_live_dir(tf2_root, &journal.live_renames, &change.path)? {
+            continue;
+        }
         let destination = profile_live_path(tf2_root, &change.path);
         let current = current_live_hash(tf2_root, &destination)?;
         if hashes_match(&current, &change.old_sha256) {
@@ -3808,7 +3800,13 @@ fn derived_profile_file_changes(
 
 fn validate_journal_file_delta(journal: &ProfileMutationJournal) -> Result<(), ProfileError> {
     let expected = derived_profile_file_changes(&journal.old_manifest, &journal.new_manifest)?;
-    if journal.file_changes == expected {
+    // Files written back to TF2 without changing in the library are recorded
+    // too. Both directions restore the same bytes for them.
+    let changed = journal.file_changes.iter().filter(|change| {
+        let old = manifest_entry(&journal.old_manifest, &change.old_path);
+        old.is_none() || old != manifest_entry(&journal.new_manifest, &change.new_path)
+    });
+    if changed.eq(&expected) {
         return Ok(());
     }
     // Compatibility with the first journal format, which recorded one path
@@ -4231,6 +4229,11 @@ fn preflight_profile_mutation_recovery(
         journal.committed,
     )?;
     for change in &journal.live_changes {
+        if !journal.committed
+            && is_in_unmoved_live_dir(tf2_root, &journal.live_renames, &change.path)?
+        {
+            continue;
+        }
         let destination = profile_live_path(tf2_root, &change.path);
         let current = optional_regular_hash_within(tf2_root, &destination)?;
         if !hashes_match(&current, &change.old_sha256)
@@ -4474,6 +4477,13 @@ fn preflight_profile_mutation_recovery(
     Ok(())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProfileMutationRecovery {
+    Clean,
+    RolledBack,
+    RolledForward,
+}
+
 /// Roll back an incomplete per-profile payload transaction, or finish cleanup
 /// for one whose commit marker was made durable. Call only after the write lock
 /// has been checked by the public mutation entry point.
@@ -4481,13 +4491,13 @@ pub(crate) fn recover_profile_mutation_to(
     profiles_dir: &Path,
     tf2_root: &Path,
     profile_id: &str,
-) -> Result<(), ProfileError> {
+) -> Result<ProfileMutationRecovery, ProfileError> {
     let current_index = load_index(profiles_dir)?.ok_or(ProfileError::NotInitialized)?;
     let Some(validated) =
         read_validated_profile_mutation(profiles_dir, tf2_root, &current_index, profile_id)?
     else {
         sweep_orphan_mutation_data(profiles_dir, profile_id);
-        return Ok(());
+        return Ok(ProfileMutationRecovery::Clean);
     };
     let journal = validated.journal;
     let confirmed_live_root = validated.confirmed_live_root;
@@ -4593,7 +4603,11 @@ pub(crate) fn recover_profile_mutation_to(
         remove_file_force_within(profiles_dir, &journal_path)
             .map_err(|e| ProfileError::Io(e.to_string()))?;
     }
-    Ok(())
+    Ok(if journal.committed {
+        ProfileMutationRecovery::RolledForward
+    } else {
+        ProfileMutationRecovery::RolledBack
+    })
 }
 
 /// The one manifest writer. Every path that changes a profile manifest goes
@@ -6007,6 +6021,173 @@ mod tests {
         assert_eq!(load_index(&profiles).unwrap().unwrap(), old_index);
         assert!(!journal.exists());
         cleanup(&dir);
+    }
+
+    #[test]
+    fn a_game_that_stays_open_mid_commit_is_reported_as_running() {
+        let dir = crate::test_temp_dir();
+        let profiles = dir.join("execs/profiles");
+        let root = dir.join("Team Fortress 2");
+        write_live(&root.join("tf/steam.inf"), "appID=440\n");
+        let library = create_profile_record_to(&profiles, &root, "A", unlocked()).unwrap();
+        let id = library.profiles[0].id.clone();
+        set_active_profile_to(&profiles, &root, &id, unlocked()).unwrap();
+        let rel = "tf/cfg/autoexec.cfg";
+        put_exclusive_file_to(&profiles, &root, &id, rel, b"old", unlocked()).unwrap();
+        let live = profile_live_path(&root, rel);
+        write_live(&live, "old");
+        let journal = mutation_journal_file(&profiles, &id);
+        let sampled_journal = journal.clone();
+
+        let result = with_profile_process_sampler(
+            move || {
+                if sampled_journal.is_file() {
+                    vec![tf2_name().to_string()]
+                } else {
+                    Vec::new()
+                }
+            },
+            || {
+                mutate_profile_files_to(
+                    &profiles,
+                    &root,
+                    &id,
+                    &[(rel.into(), FileSource::Bytes(b"new"))],
+                    &[],
+                    ProfileLiveProjection::MirrorIfActive,
+                    unlocked(),
+                    |_| Ok(()),
+                )
+            },
+        );
+
+        assert_eq!(result.unwrap_err(), ProfileError::GameRunning);
+        assert!(journal.is_file());
+        assert_eq!(fs::read(live).unwrap(), b"old");
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn interrupted_write_back_of_unchanged_files_recovers() {
+        let dir = crate::test_temp_dir();
+        let profiles = dir.join("execs/profiles");
+        let root = dir.join("Team Fortress 2");
+        write_live(&root.join("tf/steam.inf"), "appID=440\n");
+        let library = create_profile_record_to(&profiles, &root, "A", unlocked()).unwrap();
+        let id = library.profiles[0].id.clone();
+        set_active_profile_to(&profiles, &root, &id, unlocked()).unwrap();
+        let rel = "tf/custom/pack/file.txt";
+        let write_back = || {
+            mutate_profile_files_with_live_renames_checked_to(
+                &profiles,
+                &root,
+                &id,
+                &[(rel.into(), FileSource::Bytes(b"saved"))],
+                &[],
+                &[],
+                unlocked(),
+                |_| Ok(()),
+                Some(&|| Ok(())),
+            )
+        };
+        write_back().unwrap();
+        let live = root.join(rel);
+        let stored = exclusive_file_path(&profiles, &id, rel);
+        let journal = mutation_journal_file(&profiles, &id);
+
+        for recovery_blocked in [false, true] {
+            write_live(&live, "drift");
+            let sampled_live = live.clone();
+            let sampled_journal = journal.clone();
+            let fired = std::cell::Cell::new(false);
+            let result = with_profile_process_sampler(
+                move || {
+                    let written = sampled_journal.is_file()
+                        && fs::read(&sampled_live).ok().as_deref() == Some(b"saved");
+                    let first = written && !fired.replace(true);
+                    if first || (recovery_blocked && fired.get()) {
+                        vec![tf2_name().to_string()]
+                    } else {
+                        Vec::new()
+                    }
+                },
+                write_back,
+            );
+            assert!(result.is_err());
+            assert_eq!(journal.is_file(), recovery_blocked);
+            let recovered = recover_profile_mutation_to(&profiles, &root, &id).unwrap();
+            assert_eq!(
+                recovered,
+                if recovery_blocked {
+                    ProfileMutationRecovery::RolledBack
+                } else {
+                    ProfileMutationRecovery::Clean
+                }
+            );
+            assert_eq!(fs::read(&live).unwrap(), b"drift");
+            assert_eq!(fs::read(&stored).unwrap(), b"saved");
+            assert!(!journal.exists());
+        }
+
+        write_back().unwrap();
+        assert_eq!(fs::read(&live).unwrap(), b"saved");
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn rollback_before_a_live_rename_keeps_the_original_directory() {
+        for original in ["old info", "new info"] {
+            let dir = crate::test_temp_dir();
+            let profiles = dir.join("execs/profiles");
+            let root = dir.join("Team Fortress 2");
+            write_live(&root.join("tf/steam.inf"), "appID=440\n");
+            let library = create_profile_record_to(&profiles, &root, "A", unlocked()).unwrap();
+            let id = library.profiles[0].id.clone();
+            set_active_profile_to(&profiles, &root, &id, unlocked()).unwrap();
+            let info = root.join("tf/custom/hud/info.vdf");
+            let extra = root.join("tf/custom/hud/extra.res");
+            write_live(&info, original);
+            write_live(&extra, "extra");
+            let journal = mutation_journal_file(&profiles, &id);
+            let sampled_journal = journal.clone();
+            let fired = std::cell::Cell::new(false);
+
+            let result = with_profile_process_sampler(
+                move || {
+                    if sampled_journal.is_file() && !fired.replace(true) {
+                        vec![tf2_name().to_string()]
+                    } else {
+                        Vec::new()
+                    }
+                },
+                || {
+                    mutate_profile_files_with_live_renames_to(
+                        &profiles,
+                        &root,
+                        &id,
+                        &[(
+                            "tf/custom/hud/info.vdf".into(),
+                            FileSource::Bytes(b"new info"),
+                        )],
+                        &[],
+                        &[ProfileLiveRename {
+                            from: "tf/custom/hud".into(),
+                            to: "tf/custom/-hud".into(),
+                        }],
+                        unlocked(),
+                        |_| Ok(()),
+                    )
+                },
+            );
+
+            assert_eq!(result.unwrap_err(), ProfileError::GameRunning);
+            assert_eq!(fs::read(&info).unwrap(), original.as_bytes());
+            assert_eq!(fs::read(&extra).unwrap(), b"extra");
+            assert!(!root.join("tf/custom/-hud").exists());
+            assert!(load_manifest(&profiles, &id).unwrap().files.is_empty());
+            assert!(!journal.exists());
+            cleanup(&dir);
+        }
     }
 
     #[test]

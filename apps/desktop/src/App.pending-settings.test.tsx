@@ -353,3 +353,64 @@ it("can keep or adopt Steam options without replacing them", async () => {
   await click("Save Steam options to profile and launch");
   expect(api.launchTf2).toHaveBeenCalledExactlyOnceWith(false, "adopt-review", true);
 });
+
+it("keeps execs open while an update installs or TF2 is being launched", async () => {
+  const lifecycle = vi.spyOn(api, "getLifecycleStatus");
+  lifecycle.mockResolvedValue({
+    launchingTf2: false,
+    installingUpdate: true,
+    steamVerification: false,
+  });
+  await act(async () => vi.advanceTimersByTimeAsync(5001));
+  await act(async () => close({ preventDefault: vi.fn() }));
+  expect(button("Continue").disabled).toBe(true);
+  await click("Cancel");
+
+  lifecycle.mockResolvedValue({
+    launchingTf2: false,
+    installingUpdate: false,
+    steamVerification: false,
+  });
+  await act(async () => vi.advanceTimersByTimeAsync(5001));
+  vi.mocked(api.launchTf2).mockReturnValue(new Promise(() => {}));
+  await click("Launch TF2");
+  await act(async () => close({ preventDefault: vi.fn() }));
+  expect(button("Continue").disabled).toBe(true);
+  expect(native.destroy).not.toHaveBeenCalled();
+});
+
+it("frees the uninstall controls when the pending changes review is cancelled", async () => {
+  const uninstall = vi.spyOn(api, "uninstallExecs");
+  await clickId("settings-tab-crosshair");
+  await clickId("crosshair-shape-shape-dot");
+  await clickId("app-settings-open");
+  await clickId("uninstall-start");
+  await clickId("uninstall-confirm");
+  expect(button("Uninstalling…").disabled).toBe(true);
+  await click("Cancel");
+  expect(element<HTMLButtonElement>('[data-testid="uninstall-start"]').disabled).toBe(false);
+  expect(box.textContent).not.toContain("Uninstalling…");
+  expect(uninstall).not.toHaveBeenCalled();
+});
+
+it("asks about unsaved changes before tidying up again, then reloads the profiles", async () => {
+  const tidyUp = vi.spyOn(api, "tidyUpAgain");
+  await clickId("settings-tab-crosshair");
+  await clickId("crosshair-shape-shape-dot");
+  await clickId("app-settings-open");
+  await clickId("storage-tidy-up");
+  expect(tidyUp).not.toHaveBeenCalled();
+
+  vi.mocked(api.getProfileLibrary).mockClear();
+  await click("Discard and continue");
+  expect(tidyUp).toHaveBeenCalledOnce();
+  expect(api.getProfileLibrary).toHaveBeenCalled();
+});
+
+it("reports a guide page the system cannot open", async () => {
+  vi.stubGlobal("__TAURI_INTERNALS__", {
+    invoke: vi.fn().mockRejectedValue("No browser found"),
+  });
+  await clickId("guide-open");
+  expect(box.textContent).toContain("No browser found");
+});

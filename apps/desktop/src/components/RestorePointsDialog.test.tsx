@@ -93,6 +93,31 @@ async function render(api: ReturnType<typeof fakeApi>, running = false) {
 }
 
 describe("restore points dialog", () => {
+  it("drops a slow comparison once something else is open", async () => {
+    const api = fakeApi();
+    const result = await api.compareRestorePoint();
+    let finish = (_: typeof result) => {};
+    api.compareRestorePoint.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    await render(api);
+    const compared = () => document.querySelector('[data-testid="restore-point-compare"]');
+
+    await act(async () => button("Compare")?.click());
+    await act(async () => button("Compare")?.click());
+    await act(async () => finish(result));
+    expect(compared()).toBeNull();
+
+    await act(async () => button("Compare")?.click());
+    await act(async () => button("Restore…")?.click());
+    await act(async () => finish(result));
+    expect(compared()).toBeNull();
+    expect(document.querySelector('[data-testid="restore-point-confirm"]')).not.toBeNull();
+  });
+
   it("saves a named restore point and lists it", async () => {
     const api = fakeApi([]);
     await render(api);

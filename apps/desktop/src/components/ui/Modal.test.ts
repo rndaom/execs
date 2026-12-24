@@ -209,6 +209,26 @@ it("uses current Escape and Enter callbacks without reopening or moving focus", 
   expect(nextApply).toHaveBeenCalledOnce();
 });
 
+it("passes keys it does not handle to its controls and skips hidden ones", async () => {
+  const onKeyDown = vi.fn();
+  await act(async () =>
+    root.render(
+      h(
+        Modal,
+        { open: true, title: "Search", onClose: closePane, onDefaultAction: applyPane },
+        h("div", { hidden: true }, h("button", { type: "button" }, "Hidden")),
+        h("input", { "data-testid": "search", onKeyDown }),
+        h("button", { type: "button", "data-testid": "last" }, "Close"),
+      ),
+    ),
+  );
+  expect(document.activeElement).toBe(element("search"));
+  await key("Enter");
+  await key("Tab");
+  expect(onKeyDown.mock.calls.map(([event]) => event.key)).toEqual(["Enter", "Tab"]);
+  expect(applyPane).not.toHaveBeenCalled();
+});
+
 it("focuses a designated safe action without moving it ahead of the dialog's content", async () => {
   const cancel = createRef<HTMLButtonElement>();
   await act(async () =>

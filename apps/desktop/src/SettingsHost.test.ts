@@ -10,12 +10,15 @@ import { SettingsHost } from "./SettingsHost";
 const capture = vi.hoisted(() => ({
   panes: {} as Record<string, any>,
   status: null as any,
+  running: [] as boolean[],
   toast: {
     deferDraft: vi.fn(),
     resolveDraft: vi.fn(),
     startSave: vi.fn(),
     finishSave: vi.fn(),
     failSave: vi.fn(),
+    clearSource: vi.fn(),
+    noteQuietSave: vi.fn(),
   },
 }));
 vi.mock("./components/ui/Toast", () => ({ useToast: () => capture.toast }));
@@ -23,6 +26,7 @@ vi.mock("./hooks/useAppStatus", () => ({
   useAppStatus: () => ({ error: null }),
   AppStatusProvider: ({ children, value }: any) => {
     capture.status = value;
+    capture.running.push(value.running);
     return children;
   },
 }));
@@ -113,6 +117,7 @@ beforeEach(() => {
   root = createRoot(container);
   capture.panes = {};
   capture.status = null;
+  capture.running = [];
   api = {
     getFilesContext: vi.fn(async () => {
       const d = await api.getActiveProfileDetail();
@@ -633,6 +638,37 @@ describe("settings snapshot integrity", () => {
     });
     await render({ running: true });
     expect(surface().hasAttribute("inert")).toBe(false);
+  });
+  it("keeps drafts locked after TF2 quits until config.cfg changes are loaded", async () => {
+    await render({ running: true });
+    const pending = deferred<any>();
+    api.getComfigState.mockReturnValueOnce(pending.promise);
+    capture.running = [];
+    const onBindSyncHandled = vi.fn();
+    await render({ running: false, refreshKey: 2, bindSyncRequest: 1, onBindSyncHandled });
+    expect(capture.running).not.toContain(false);
+    await act(async () => pending.resolve(null));
+    expect(onBindSyncHandled).toHaveBeenCalledWith(1);
+    expect(capture.status.running).toBe(false);
+  });
+  it("queues a save made while an earlier save reloads", async () => {
+    await render({ tab: "gameplay" });
+    capture.toast.failSave.mockClear();
+    const reloading = deferred<any>();
+    api.getComfigState.mockReturnValueOnce(reloading.promise);
+    let first!: Promise<boolean>;
+    let second!: Promise<boolean>;
+    await act(async () => {
+      first = capture.panes.gameplay.onSave("fov_desired 75");
+    });
+    expect(api.writeManagedCfg).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      second = capture.panes.gameplay.onSave("fov_desired 80");
+    });
+    await act(async () => reloading.resolve(null));
+    await act(async () => expect(await Promise.all([first, second])).toEqual([true, true]));
+    expect(api.writeManagedCfg).toHaveBeenCalledTimes(2);
+    expect(capture.toast.failSave).not.toHaveBeenCalled();
   });
   it("keeps a failed replacement snapshot inaccessible until retry succeeds", async () => {
     await render();

@@ -177,6 +177,18 @@ describe("Files editor model isolation", () => {
     expect(editor().state.doc.toString()).toBe("echo hi");
     expect(props.onChange).toHaveBeenLastCalledWith("echo hi");
   });
+  it("keeps the saved selection when a file is reopened without a position", () => {
+    props = { ...props, target: { id: 1 } };
+    render();
+    act(() => editor().dispatch({ selection: { anchor: 2, head: 6 } }));
+    props = { ...props, path: "cfg/other.cfg", value: "other", target: { id: 2 } };
+    render();
+    props = { ...props, path: "cfg/autoexec.cfg", value: "echo hi", target: { id: 3 } };
+    render();
+    expect(editor().state.selection.main.anchor).toBe(2);
+    expect(editor().state.selection.main.head).toBe(6);
+    expect(editor().hasFocus).toBe(true);
+  });
   it("restores document scroll before hiding can erase layout, together with draft history and selection", () => {
     const renderPane = () =>
       act(() =>
@@ -399,6 +411,36 @@ describe("Files editor model isolation", () => {
     render();
     expect(editor().state.doc.toString()).toBe("discarded");
     expect(undo(editor())).toBe(false);
+  });
+  it("resets Undo and Find after an external discard", () => {
+    render();
+    const button = (label: string) => {
+      const found = [...document.querySelectorAll<HTMLButtonElement>("button")].find((item) =>
+        item.textContent?.startsWith(label),
+      );
+      if (!found) throw new Error(`Missing ${label}`);
+      return found;
+    };
+    act(() => editor().dispatch({ changes: { from: 0, insert: "draft " } }));
+    props = { ...props, value: "draft echo hi" };
+    render();
+    act(() => button("Find").click());
+    act(() => {
+      editor().contentDOM.dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          clientX: 24,
+          clientY: 24,
+        }),
+      );
+    });
+    expect(button("Undo").disabled).toBe(false);
+    expect(button("Find").getAttribute("aria-pressed")).toBe("true");
+    props = { ...props, value: "echo hi" };
+    render();
+    expect(button("Undo").disabled).toBe(true);
+    expect(button("Find").getAttribute("aria-pressed")).toBe("false");
   });
   it("toggles Find from the same button and exposes editor actions on right-click", () => {
     render();

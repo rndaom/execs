@@ -174,12 +174,14 @@ it("closes profile actions before the Profiles menu and restores each opener on 
   expect(document.activeElement).toBe(opener);
   expect(escapeEvent.defaultPrevented).toBe(true);
 
-  await act(async () =>
-    document.activeElement?.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
-    ),
-  );
+  const closeMenu = new KeyboardEvent("keydown", {
+    key: "Escape",
+    bubbles: true,
+    cancelable: true,
+  });
+  await act(async () => document.activeElement?.dispatchEvent(closeMenu));
   expect(menu()?.open).toBe(false);
+  expect(closeMenu.defaultPrevented).toBe(true);
   expect(document.activeElement).toBe(menu()?.querySelector("summary"));
 });
 

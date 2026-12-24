@@ -55,20 +55,25 @@ export function SwitchRow({
   testId?: string;
   onChange: (next: boolean) => void;
 }) {
+  const descriptionId = description ? `${id}-description` : undefined;
   const noteId = note ? `${id}-note` : undefined;
   return (
     <div className="min-h-11 border-b border-edge py-3 last:border-b-0">
       <div className="flex items-start justify-between gap-4">
         <span className="min-w-0">
           <span className="t-row block">{label}</span>
-          {description ? <span className="t-meta mt-0.5 block">{description}</span> : null}
+          {description ? (
+            <span id={descriptionId} className="t-meta mt-0.5 block">
+              {description}
+            </span>
+          ) : null}
         </span>
         <Switch
           checked={checked}
           disabled={disabled}
           label={label}
           testId={testId}
-          describedBy={noteId}
+          describedBy={[descriptionId, noteId].filter(Boolean).join(" ") || undefined}
           onChange={onChange}
         />
       </div>

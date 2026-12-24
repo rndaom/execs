@@ -242,6 +242,98 @@ it("keeps favorites in place and undoes draft moves from the keyboard", async ()
   });
 });
 
+it("refuses to protect or favorite an item whose draft move is not undone", async () => {
+  await fixtureInteraction(async ({ box }) => {
+    const source = element(box, '[aria-label="Scattergun, Unique, slot 1"]');
+    const transfer = dragTransfer();
+    await act(async () => source.click());
+    await dispatchDrag(source, "dragstart", transfer);
+    await dispatchDrag(element(box, '[aria-label="Empty slot 30"]'), "drop", transfer);
+    for (const name of ["Protect selected", "Favorite selected"]) {
+      await clickButton(box, name);
+      expect(element(box, `[aria-label="${name}"]`).getAttribute("aria-pressed")).toBe("false");
+      expect(box.textContent).toContain("Undo this item's move before");
+    }
+    await clickButton(box, "Undo draft");
+    await clickButton(box, "Protect selected");
+    expect(element(box, '[aria-label="Protect selected"]').getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+  });
+});
+
+it("refreshes on request while the draft has moves", async () => {
+  await fixtureInteraction(async ({ box, api }) => {
+    const read = vi.spyOn(api, "getInventory");
+    const source = element(box, '[aria-label="Scattergun, Unique, slot 1"]');
+    const transfer = dragTransfer();
+    await dispatchDrag(source, "dragstart", transfer);
+    await dispatchDrag(element(box, '[aria-label="Empty slot 30"]'), "drop", transfer);
+    await clickButton(box, "Refresh backpack");
+    expect(read).toHaveBeenCalledOnce();
+    expect(element(box, '[aria-label="Scattergun, Unique, slot 30"]')).toBeTruthy();
+  });
+});
+
+it("drops items a refresh removed from the selection and closes their details", async () => {
+  await fixtureInteraction(async ({ box, api }) => {
+    const slot = '[aria-label="Scattergun, Unique, slot 1"]';
+    await act(async () => element(box, slot).click());
+    await clickButton(box, "Inspect");
+    expect(element(box, '[aria-label="Item details"]')).toBeTruthy();
+    const before = await api.getInventory();
+    vi.spyOn(api, "getInventory").mockResolvedValue({
+      ...before,
+      items: before.items.filter((item) => item.position !== 1),
+    });
+    await clickButton(box, "Refresh backpack");
+    expect(box.querySelector(slot)).toBeNull();
+    await act(async () =>
+      element(box, '[aria-label="Skull Cracked War Paint, Decorated, slot 2"]').dispatchEvent(
+        new MouseEvent("click", { bubbles: true, ctrlKey: true }),
+      ),
+    );
+    expect(box.querySelector('[aria-label="Item details"]')).toBeNull();
+    expect(box.textContent).toContain("1 selected");
+    expect(box.textContent).not.toContain("not on this page");
+    expect(element<HTMLButtonElement>(box, '[aria-label="Delete selected"]').disabled).toBe(false);
+  });
+});
+
+it("starts from the fresh backpack when returning to an account without draft moves", async () => {
+  await fixtureInteraction(async ({ box, api }) => {
+    const first = await api.getInventory();
+    const read = vi.spyOn(api, "getInventory");
+    read.mockResolvedValue({ ...first, steamId: "76561190000000002" });
+    await clickButton(box, "Refresh backpack");
+    read.mockResolvedValue({ ...first, items: first.items.slice(1) });
+    await clickButton(box, "Refresh backpack");
+    expect(box.textContent).not.toContain("This backpack changed after the draft began.");
+  });
+});
+
+it("ignores keyboard undo while the draft is stale, like the Undo button", async () => {
+  await fixtureInteraction(async ({ box, api }) => {
+    const first = await api.getInventory();
+    const transfer = dragTransfer();
+    await dispatchDrag(
+      element(box, '[aria-label="Scattergun, Unique, slot 1"]'),
+      "dragstart",
+      transfer,
+    );
+    await dispatchDrag(element(box, '[aria-label="Empty slot 30"]'), "drop", transfer);
+    vi.spyOn(api, "getInventory").mockResolvedValue({ ...first, items: first.items.slice(1) });
+    await clickButton(box, "Refresh backpack");
+    expect(element<HTMLButtonElement>(box, '[aria-label="Undo draft"]').disabled).toBe(true);
+    await act(async () =>
+      element(box, '[aria-label="Backpack items"]').dispatchEvent(
+        new KeyboardEvent("keydown", { key: "z", bubbles: true, ctrlKey: true }),
+      ),
+    );
+    expect(element(box, '[aria-label="Scattergun, Unique, slot 30"]')).toBeTruthy();
+  });
+});
+
 it("disables sorting during TF2 and prevents dragging compressed filter results", async () => {
   await fixtureInteraction(async ({ box, api, root }) => {
     await act(async () => root.render(<InventoryPane api={api} active running busy={false} />));

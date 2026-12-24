@@ -286,6 +286,7 @@ export function useAutosave({
       cancel();
       state.current = { ...state.current, dirty: false, due: false };
       failed.current = false;
+      attempted.current = undefined;
       report();
       return;
     }

@@ -152,3 +152,16 @@ it("returns to the current install from the finder with Keep current install", a
     true,
   );
 });
+
+it("holds the TF2 launch until unsaved Files edits are reviewed", async () => {
+  const launch = () => box.querySelector<HTMLButtonElement>('[data-testid="launch-tf2"]');
+  expect(launch()?.disabled).toBe(false);
+  await edit();
+  expect(launch()?.disabled).toBe(true);
+  expect(
+    document.getElementById(launch()?.getAttribute("aria-describedby") ?? "")?.textContent,
+  ).toContain("Files: unsaved changes");
+  await click("Review changes");
+  await click("Save and continue");
+  expect(launch()?.disabled).toBe(false);
+});

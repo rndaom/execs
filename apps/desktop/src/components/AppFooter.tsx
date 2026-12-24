@@ -1,7 +1,7 @@
 import type { AppUpdateState } from "../hooks/useAppUpdate";
 import { useCopyFeedback } from "../hooks/useCopyFeedback";
+import { useOpenLink } from "../hooks/useOpenLink";
 import type { Api } from "../lib/api";
-import { openExternal } from "../lib/bridge";
 import { copyButtonLabel } from "../lib/copy-ui";
 import type { GameId } from "../lib/game";
 import { appVersionCopy, releaseVersionCopy, updateCheckButtonLabel } from "../lib/updater-ui";
@@ -32,6 +32,7 @@ export function AppFooter({
   pinned: boolean;
   onSettings?: () => void;
 }) {
+  const openLink = useOpenLink();
   const diagnostics = useCopyFeedback();
 
   async function copyDiagnostics() {
@@ -86,7 +87,7 @@ export function AppFooter({
         <button
           type="button"
           data-testid="app-report-bug"
-          onClick={() => void openExternal(ISSUES_URL)}
+          onClick={() => void openLink(ISSUES_URL)}
           className={LINK_CLASS}
         >
           Report a bug

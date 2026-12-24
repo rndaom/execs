@@ -483,6 +483,33 @@ function ProfileFilesPane({
     }
     setPanel(null);
   }
+  const shortcuts = useRef<(event: KeyboardEvent) => void>(() => {});
+  shortcuts.current = (event) => {
+    if (
+      event.defaultPrevented ||
+      !(event.ctrlKey || event.metaKey) ||
+      event.altKey ||
+      document.querySelector('[aria-modal="true"]')
+    )
+      return;
+    const key = event.key.toLowerCase();
+    if (key === "s") {
+      event.preventDefault();
+      if (event.shiftKey) {
+        if (canOpenSaveAs) openSaveAs();
+      } else if (canSaveShortcut) void save();
+    } else if (key === "n" && !event.shiftKey) {
+      event.preventDefault();
+      openNewCfg();
+    }
+  };
+  // The editor handles these itself while it has focus.
+  useEffect(() => {
+    if (!active) return;
+    const onKeyDown = (event: KeyboardEvent) => shortcuts.current(event);
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [active]);
   const status = running
     ? "TF2 running · Save locked"
     : !editable

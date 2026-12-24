@@ -61,7 +61,10 @@ function focusFirst(node: HTMLElement, preferred?: HTMLElement | null) {
     preferred.focus();
     return;
   }
-  (node.querySelector<HTMLElement>(FOCUSABLE) ?? node).focus();
+  const first = Array.from(node.querySelectorAll<HTMLElement>(FOCUSABLE)).find(
+    (element) => !element.closest("[hidden], [inert]"),
+  );
+  (first ?? node).focus();
 }
 
 /**
@@ -138,11 +141,14 @@ export function Modal({
     function onKeyDown(event: KeyboardEvent) {
       if (stack.at(-1) !== entry) return;
       const container = entry.node;
-      if (!["Escape", "Enter", "Tab"].includes(event.key)) return;
       // Closing the top dialog must not deliver the same key to the next one.
-      event.stopImmediatePropagation();
-      if (event.key === "Escape") {
+      // Keys the dialog leaves alone still reach the controls inside it.
+      function consume() {
         event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+      if (event.key === "Escape") {
+        consume();
         callbacks.current.onClose();
         return;
       }
@@ -154,7 +160,7 @@ export function Modal({
           active instanceof HTMLAnchorElement ||
           (active instanceof HTMLInputElement && active.type !== "checkbox");
         if (!interactive && callbacks.current.onDefaultAction) {
-          event.preventDefault();
+          consume();
           callbacks.current.onDefaultAction();
         }
         return;
@@ -166,20 +172,20 @@ export function Modal({
         (element) => element.offsetParent !== null || element === doc.activeElement,
       );
       if (focusable.length === 0) {
-        event.preventDefault();
+        consume();
         container.focus();
         return;
       }
       const start = focusable[0];
       const end = focusable[focusable.length - 1];
       if (!container.contains(doc.activeElement) || doc.activeElement === container) {
-        event.preventDefault();
+        consume();
         (event.shiftKey ? end : start).focus();
       } else if (!event.shiftKey && doc.activeElement === end) {
-        event.preventDefault();
+        consume();
         start.focus();
       } else if (event.shiftKey && doc.activeElement === start) {
-        event.preventDefault();
+        consume();
         end.focus();
       }
     }

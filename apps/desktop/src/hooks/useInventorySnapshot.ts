@@ -10,7 +10,14 @@ const MIN_RECONNECT_MS = 30_000;
  * TF2 while it lasts. Reads happen when Inventory is opened, after TF2 closes
  * and on Refresh, never on a timer; a failed read retries with backoff.
  */
-export function useInventorySnapshot(api: Api, active: boolean, running: boolean, busy: boolean) {
+export function useInventorySnapshot(
+  api: Api,
+  active: boolean,
+  running: boolean,
+  busy: boolean,
+  /** Holds automatic reads only; an explicit refresh still runs. */
+  paused = false,
+) {
   const [snapshot, setSnapshot] = useState<InventorySnapshot | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -97,6 +104,7 @@ export function useInventorySnapshot(api: Api, active: boolean, running: boolean
         !active ||
         running ||
         busy ||
+        paused ||
         inFlight.current ||
         document.visibilityState === "hidden" ||
         !document.hasFocus()
@@ -119,7 +127,7 @@ export function useInventorySnapshot(api: Api, active: boolean, running: boolean
       window.removeEventListener("blur", tick);
       document.removeEventListener("visibilitychange", tick);
     };
-  }, [active, running, busy, refresh]);
+  }, [active, running, busy, paused, refresh]);
 
   const replaceSnapshot = useCallback((next: InventorySnapshot) => {
     revision.current++;

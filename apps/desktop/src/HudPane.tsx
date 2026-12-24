@@ -22,16 +22,16 @@ import { Loading, Spinner } from "./components/ui/Spinner";
 import { Switch } from "./components/ui/Switch";
 import { useAppStatus, useCanWrite } from "./hooks/useAppStatus";
 import { AutosaveActivity, useAutosave } from "./hooks/useAutosave";
+import { useOpenLink } from "./hooks/useOpenLink";
 import { draftRecordKey, useSeededDraft } from "./hooks/useSeededDraft";
 import type { Api } from "./lib/api";
-import {
-  type HudAlbumImage,
-  type HudCatalogEntry,
-  type HudSchemaControl,
-  type HudSchemaView,
-  type HudStat,
-  type HudUiState,
-  openExternal,
+import type {
+  HudAlbumImage,
+  HudCatalogEntry,
+  HudSchemaControl,
+  HudSchemaView,
+  HudStat,
+  HudUiState,
 } from "./lib/bridge";
 import { hexToRgb, rgbToHex } from "./lib/color";
 import {
@@ -156,6 +156,7 @@ export function HudPane({
   onOpenMods?: () => void;
   onDismissModsImportHint?: () => void;
 }) {
+  const openLink = useOpenLink();
   const { running, busy, setError } = useAppStatus();
   const active = useContext(AutosaveActivity);
   const currentActivity = useRef(active);
@@ -759,7 +760,7 @@ export function HudPane({
                         ) : null}
                         <button
                           type="button"
-                          onClick={() => void openExternal(entry.comfigUrl)}
+                          onClick={() => void openLink(entry.comfigUrl)}
                           aria-label={`${hudDisplayName(entry)} on comfig.app`}
                           title="Open on comfig.app"
                           className="btn btn-quiet p-2"
@@ -776,7 +777,7 @@ export function HudPane({
                               ? selectSurface("installed")
                               : installable
                                 ? requestInstall(entry)
-                                : void openExternal(entry.repo)
+                                : void openLink(entry.repo)
                           }
                           className="btn btn-ghost ml-auto"
                         >
@@ -814,7 +815,7 @@ export function HudPane({
         Catalog by{" "}
         <button
           type="button"
-          onClick={() => void openExternal("https://github.com/mastercomfig/hud-db")}
+          onClick={() => void openLink("https://github.com/mastercomfig/hud-db")}
           className="text-ink-muted underline decoration-edge-strong underline-offset-2 hover:text-ink"
         >
           hud-db
@@ -822,7 +823,7 @@ export function HudPane({
         · stats by{" "}
         <button
           type="button"
-          onClick={() => void openExternal("https://tf2huds.dev/huds")}
+          onClick={() => void openLink("https://tf2huds.dev/huds")}
           className="text-ink-muted underline decoration-edge-strong underline-offset-2 hover:text-ink"
         >
           TF2 HUDs
@@ -830,7 +831,7 @@ export function HudPane({
         · options by{" "}
         <button
           type="button"
-          onClick={() => void openExternal("https://github.com/CriticalFlaw/TF2HUD.Editor")}
+          onClick={() => void openLink("https://github.com/CriticalFlaw/TF2HUD.Editor")}
           className="text-ink-muted underline decoration-edge-strong underline-offset-2 hover:text-ink"
         >
           TF2HUD.Editor
@@ -871,7 +872,7 @@ export function HudPane({
             <button
               type="button"
               className="btn btn-quiet mr-auto"
-              onClick={() => void openExternal(detailsEntry.comfigUrl)}
+              onClick={() => void openLink(detailsEntry.comfigUrl)}
             >
               Source page <ArrowSquareOut size={14} />
             </button>
@@ -892,7 +893,7 @@ export function HudPane({
                 if (entry.id.toLowerCase() === installedId?.toLowerCase())
                   selectSurface("installed");
                 else if (canInstallHud(entry)) requestInstall(entry);
-                else void openExternal(entry.repo);
+                else void openLink(entry.repo);
               }}
             >
               {detailsEntry.id.toLowerCase() === installedId?.toLowerCase()
@@ -1210,6 +1211,7 @@ function HudLightbox({
   onPick: (index: number) => void;
   onClose: () => void;
 }) {
+  const openLink = useOpenLink();
   const { entry, index } = viewer;
   const active = useContext(AutosaveActivity);
   const [album, setAlbum] = useState<HudAlbumImage[] | null>(null);
@@ -1331,11 +1333,7 @@ function HudLightbox({
             </button>
           ) : null}
           {albumUrl && albumFailed ? (
-            <button
-              type="button"
-              onClick={() => void openExternal(albumUrl)}
-              className="btn btn-ghost"
-            >
+            <button type="button" onClick={() => void openLink(albumUrl)} className="btn btn-ghost">
               Open album
               <ArrowSquareOut size={12} />
             </button>
@@ -1515,6 +1513,7 @@ function HudOptionControl({
   onChange: (value: string) => void;
 }) {
   const inputId = `hud-opt-${control.name}`;
+  const [typed, setTyped] = useState<string | null>(null);
   if (control.controlType === "checkbox") {
     return (
       <div className="hud-option">
@@ -1565,8 +1564,8 @@ function HudOptionControl({
     );
   }
   if (control.controlType === "number") {
-    // The schema's own bounds — respected on the way out, not just advertised:
-    // `min`/`max` alone do not stop a typed value from being applied.
+    // Autosave runs while the field still has focus, so only complete values
+    // within the schema's bounds leave it. Blur shows what was kept.
     const minimum = Number(control.minimum);
     const maximum = Number(control.maximum);
     return (
@@ -1576,13 +1575,14 @@ function HudOptionControl({
           id={inputId}
           data-testid={inputId}
           type="number"
-          value={value}
+          value={typed ?? value}
           min={control.minimum}
           max={control.maximum}
-          onChange={(event) => onChange(event.target.value)}
-          onBlur={(event) => {
-            const raw = Number(event.target.value);
-            if (!Number.isFinite(raw)) {
+          onChange={(event) => {
+            const text = event.target.value;
+            setTyped(text);
+            const raw = Number(text);
+            if (text.trim() === "" || !Number.isFinite(raw)) {
               return;
             }
             let next = raw;
@@ -1592,10 +1592,9 @@ function HudOptionControl({
             if (Number.isFinite(maximum)) {
               next = Math.min(maximum, next);
             }
-            if (next !== raw) {
-              onChange(String(next));
-            }
+            onChange(next === raw ? text : String(next));
           }}
+          onBlur={() => setTyped(null)}
           className="field w-20 px-2 py-1.5 text-[13px] text-ink focus:outline-none disabled:opacity-50"
         />
       </label>

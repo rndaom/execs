@@ -80,8 +80,10 @@ export function GameSwitcher({
     if (items.length === 0) return;
     event.preventDefault();
     const current = items.indexOf(document.activeElement as HTMLButtonElement);
-    const delta = event.key === "ArrowDown" ? 1 : -1;
-    const next = (current + delta + items.length) % items.length;
+    const next =
+      event.key === "ArrowDown"
+        ? (current + 1) % items.length
+        : (Math.max(current, 0) - 1 + items.length) % items.length;
     items[next]?.focus();
   }
 

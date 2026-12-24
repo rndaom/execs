@@ -42,6 +42,8 @@ export type AppSettingsPaneProps = {
   /** Replays the first-run welcome tour; absent before a profile is active. */
   onShowWelcome?: () => void;
   uninstallBlockedReason?: string | null;
+  tidyBlockedReason?: string | null;
+  onTidyUp?: (run: () => Promise<void>) => void;
 };
 
 function SettingsSection({
@@ -86,6 +88,8 @@ export function AppSettingsPane({
   onUninstall,
   onShowWelcome,
   uninstallBlockedReason = null,
+  tidyBlockedReason,
+  onTidyUp,
 }: AppSettingsPaneProps) {
   const gameLabels = GAME_LABELS[game];
   const installation = useCopyFeedback();
@@ -286,6 +290,8 @@ export function AppSettingsPane({
             api={api}
             ready={ready}
             backupsEnabled={game === "tf2" && Boolean(confirmedRoot)}
+            tidyBlockedReason={tidyBlockedReason}
+            onTidyUp={onTidyUp}
           />
         </SettingsSection>
 

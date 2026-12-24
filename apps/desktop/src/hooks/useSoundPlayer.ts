@@ -1,10 +1,12 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Api } from "../lib/api";
 import type { HitsoundPick } from "../lib/bridge";
+import { stopTestSounds } from "../lib/tf2-sound-tester";
 import { AutosaveActivity } from "./useAutosave";
 
 /** Immutable source auditions only. Installed slots are read afresh each time. */
 const urls = new Map<string, string>();
+const MAX_URLS = 32;
 
 function keyOf(pick: HitsoundPick): string {
   return JSON.stringify(pick);
@@ -12,7 +14,10 @@ function keyOf(pick: HitsoundPick): string {
 
 /** A picked file is stashed per token; drop its URL when it is replaced. */
 export function forgetSoundUrl(pick: HitsoundPick) {
-  const key = keyOf(pick);
+  forgetUrl(keyOf(pick));
+}
+
+function forgetUrl(key: string) {
   const url = urls.get(key);
   if (url) {
     URL.revokeObjectURL(url);
@@ -36,6 +41,8 @@ function isInterrupted(err: unknown): boolean {
 export type SoundPlayer = {
   /** Play one pick at a 0–100 volume; a second call stops the first. */
   play: (pick: HitsoundPick, volume: number) => void;
+  /** Run a pitch test in place of whatever is playing, until it ends or is stopped. */
+  playTest: (id: string, run: () => Promise<void>) => void;
   /**
    * A 0–100 preview level applied on top of every pick's own volume, so a
    * loud clip can be auditioned quietly. It changes a sound already playing
@@ -71,6 +78,7 @@ export function useSoundPlayer(api: Api, installedIdentity: string): SoundPlayer
     audioRef.current = audio;
     return () => {
       requestRef.current += 1;
+      stopTestSounds();
       audio.pause();
       if (installedUrl.current) {
         URL.revokeObjectURL(installedUrl.current);
@@ -83,6 +91,7 @@ export function useSoundPlayer(api: Api, installedIdentity: string): SoundPlayer
 
   const stop = useCallback(() => {
     requestRef.current += 1;
+    stopTestSounds();
     audioRef.current?.pause();
     if (installedUrl.current) {
       URL.revokeObjectURL(installedUrl.current);
@@ -126,6 +135,8 @@ export function useSoundPlayer(api: Api, installedIdentity: string): SoundPlayer
           installedUrl.current = url;
         } else {
           urls.set(key, url);
+          const [oldest] = urls.keys();
+          if (urls.size > MAX_URLS) forgetUrl(oldest);
         }
         return url;
       };
@@ -159,13 +170,31 @@ export function useSoundPlayer(api: Api, installedIdentity: string): SoundPlayer
     [api, stop],
   );
 
+  const playTest = useCallback(
+    (id: string, run: () => Promise<void>) => {
+      stop();
+      const request = ++requestRef.current;
+      setError(null);
+      setPlaying(id);
+      void run()
+        .catch((err) => {
+          if (request === requestRef.current)
+            setError(err instanceof Error ? err.message : "Could not play that sound.");
+        })
+        .finally(() => {
+          if (request === requestRef.current) setPlaying(null);
+        });
+    },
+    [stop],
+  );
+
   const setPreviewVolume = useCallback((volume: number) => {
     previewLevel.current = Math.min(1, Math.max(0, volume / 100));
     const audio = audioRef.current;
     if (audio) audio.volume = pickLevel.current * previewLevel.current;
   }, []);
 
-  return { play, stop, setPreviewVolume, playing, error };
+  return { play, playTest, stop, setPreviewVolume, playing, error };
 }
 
 export function soundKey(pick: HitsoundPick): string {

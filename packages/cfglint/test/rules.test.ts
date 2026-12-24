@@ -262,6 +262,14 @@ describe("clean configs and metadata", () => {
     expect(allCvars).not.toContain("fov_desired");
   });
 
+  it("drops defaults written as a different number", () => {
+    const cvars = (source: string) =>
+      lint(one(source)).summary.flatMap((section) => section.entries.map((entry) => entry.cvar));
+    expect(cvars("r_drawviewmodel 1.0\nviewmodel_fov 54.0\nfov_desired 75.0\n")).toEqual([]);
+    expect(cvars("fov_desired 75.5\n")).toEqual(["fov_desired"]);
+    expect(cvars('r_drawviewmodel ""\n')).toEqual(["r_drawviewmodel"]);
+  });
+
   it("builds the summary lazily and caches it", () => {
     const result = lint(one("r_shadows 0"));
     expect(result.summary).toBe(result.summary);

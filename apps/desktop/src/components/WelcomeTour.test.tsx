@@ -64,6 +64,14 @@ describe("WelcomeTour", () => {
     expect(props.onClose).toHaveBeenCalledOnce();
   });
 
+  it("starts from the first step when reopened", async () => {
+    await show();
+    for (let step = 0; step < 3; step += 1) await act(async () => q("welcome-next")?.click());
+    await show({ open: false });
+    await show();
+    expect(title()).toBe("Your setup is saved");
+  });
+
   it("can be skipped from the first step", async () => {
     const props = await show();
     await act(async () => q("welcome-skip")?.click());
