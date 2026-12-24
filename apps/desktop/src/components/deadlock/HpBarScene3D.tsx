@@ -116,8 +116,11 @@ export default function HpBarScene3D({
     gl.domElement.style.width = "100%";
     gl.domElement.style.height = "100%";
     host.append(gl.domElement);
+    const lost = () => onWebglUnavailable?.();
+    gl.domElement.addEventListener("webglcontextlost", lost);
     setRenderer(gl);
     return () => {
+      gl.domElement.removeEventListener("webglcontextlost", lost);
       gl.dispose();
       gl.domElement.remove();
     };

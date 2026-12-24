@@ -112,7 +112,9 @@ function detectWebGLSupport(): boolean {
   }
   try {
     const canvas = document.createElement("canvas");
-    return Boolean(canvas.getContext("webgl2") || canvas.getContext("webgl"));
+    const gl = canvas.getContext("webgl2") ?? canvas.getContext("webgl");
+    gl?.getExtension("WEBGL_lose_context")?.loseContext();
+    return gl !== null;
   } catch {
     return false;
   }
@@ -148,6 +150,9 @@ export function HpBarCombatStage({
   const [webglReady, setWebglReady] = useState<boolean>(() => detectWebGLSupport());
   const [opened, setOpened] = useState(active);
   if (active && !opened) setOpened(true);
+  useEffect(() => {
+    if (active) setWebglReady((ready) => ready || detectWebGLSupport());
+  }, [active]);
   const [orbitDirty, setOrbitDirty] = useState(false);
   const [cameraResetSeq, setCameraResetSeq] = useState(0);
 
