@@ -33,6 +33,8 @@ User-facing changes only. The release workflow publishes the matching
   packs with that pack marked, instead of only opening Mods.
 - HUD and Viewmodels: importing something that belongs in Mods now says so and offers Open Mods,
   instead of only failing.
+- Settings panes: changing a setting back to a value it had earlier now saves, even if the setting
+  was changed somewhere else in between.
 - HUD: an imported HUD that is also in the catalog now offers Match to catalog, so it can get
   updates. The button was missing for imported HUDs.
 - Mods: when a mod you import or download turns out to be a HUD, the file review now offers
