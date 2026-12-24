@@ -803,3 +803,34 @@ it("installs a sound picked over a dormant boosted one without its boost", async
     await pane.close();
   }
 });
+
+it("treats a picked sound as saved once the profile holds it", async () => {
+  const hash = "b".repeat(128);
+  const onSave = vi.fn(async (_text: string, _pack: unknown) => true);
+  const saved = {
+    record: { hit: { name: "Bell", source: "comfig" as const, hash, boost: 0 } },
+    effective: { tf_dingalingaling: "1" },
+    onSave,
+  };
+  const pane = await renderSounds({}, { onSave });
+  try {
+    await act(async () =>
+      pane.find<HTMLButtonElement>(`sounds-assign-hit-comfig:${hash}`)?.click(),
+    );
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 800)));
+    expect(onSave).toHaveBeenCalledOnce();
+    await pane.render(saved);
+
+    await act(async () => pane.find<HTMLInputElement>("sounds-kill-enabled")?.click());
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 800)));
+    expect(onSave).toHaveBeenCalledTimes(2);
+    expect(onSave.mock.calls[1]?.[1]).toBeNull();
+
+    const effective = { ...saved.effective, tf_dingalingaling_lasthit: "1" };
+    await pane.render({ ...saved, effective });
+    await pane.render({ ...saved, effective, record: null });
+    expect(pane.find("sounds-hit-name")?.textContent).not.toBe("Bell");
+  } finally {
+    await pane.close();
+  }
+});

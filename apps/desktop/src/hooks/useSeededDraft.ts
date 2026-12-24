@@ -51,8 +51,12 @@ export function useSeededDraft<T>(
   // State (rather than render-time ref mutation) also keeps discarded renders
   // from advancing the baseline.
   if (state.seeded !== next || state.recordKey !== recordKey) {
-    const dirty = serialize(state.draft) !== state.seeded;
-    const reseed = shouldReseedFor(state.seeded, next, dirty, state.recordKey !== recordKey);
+    const serialized = serialize(state.draft);
+    const dirty = serialized !== state.seeded;
+    // A draft that matches the new seed was just saved: take the saved form of it.
+    const reseed =
+      serialized === next ||
+      shouldReseedFor(state.seeded, next, dirty, state.recordKey !== recordKey);
     current = {
       draft: reseed ? seed : state.draft,
       // An acknowledged save advances the baseline while newer edits remain.

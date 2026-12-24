@@ -300,26 +300,32 @@ export function sameChoice(a: SoundChoice, b: SoundChoice): boolean {
   }
 }
 
+/** The same sound reads the same whether it was just picked or is already installed. */
+function choiceIdentity(choice: SoundChoice): unknown[] {
+  switch (choice.kind) {
+    case "stock":
+      return ["stock", choice.effect];
+    case "community":
+      return ["community", choice.id];
+    case "file":
+      return ["file", choice.picked.token];
+    case "comfig":
+      return ["comfig", choice.hash];
+    default: {
+      const { source, name, hash, token } = choice.entry;
+      if (source === "community") return [source, name];
+      const id = source === "file" ? token : hash;
+      return id ? [source, id] : ["installed", source, name];
+    }
+  }
+}
+
 export function serializeSoundsDraft(draft: SoundsDraft): string {
   const slot = (value: SlotDraft) =>
     JSON.stringify([
       value.enabled,
       value.boost,
-      value.choice.kind,
-      value.choice.kind === "stock"
-        ? value.choice.effect
-        : value.choice.kind === "community"
-          ? value.choice.id
-          : value.choice.kind === "file"
-            ? value.choice.picked.token
-            : value.choice.kind === "comfig"
-              ? value.choice.hash
-              : [
-                  value.choice.entry.source,
-                  value.choice.entry.name,
-                  value.choice.entry.hash,
-                  value.choice.entry.token,
-                ],
+      choiceIdentity(value.choice),
       value.volume,
       value.trimStartMs ?? 0,
       value.trimEndMs ?? null,
