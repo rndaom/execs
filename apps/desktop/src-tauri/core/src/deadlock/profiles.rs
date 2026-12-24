@@ -4745,6 +4745,7 @@ where
 
     let prof_dir = profile_dir(data_dir, &profile_id)?;
     let mut projected_live = false;
+    let mut replaced_cfgs: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::new();
     let commit_res: Result<(), ProfileError> = (|| {
         if !validated_cfgs.is_empty() {
             let cfg_root = prof_dir.join("cfg");
@@ -4754,6 +4755,12 @@ where
                 if let Some(parent) = dst.parent() {
                     fs::create_dir_all(parent).map_err(|err| ProfileError::Io(err.to_string()))?;
                 }
+                let previous = match fs::read(&dst) {
+                    Ok(previous) => Some(previous),
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+                    Err(err) => return Err(ProfileError::Io(err.to_string())),
+                };
+                replaced_cfgs.push((dst.clone(), previous));
                 write_atomic_within(&cfg_root, &dst, bytes)
                     .map_err(|err| ProfileError::Io(err.to_string()))?;
                 if !manifest
@@ -4791,6 +4798,19 @@ where
     })();
 
     if let Err(err) = commit_res {
+        if !is_new {
+            // Before live is projected again: it reads the .cfg files from the profile.
+            let cfg_root = prof_dir.join("cfg");
+            for (path, previous) in replaced_cfgs.iter().rev() {
+                let _ = match previous {
+                    Some(bytes) => write_atomic_within(&cfg_root, path, bytes),
+                    None => remove_file_force_within(&cfg_root, path),
+                };
+            }
+            if let Some(prev_manifest) = previous_active.as_ref() {
+                let _ = save_manifest(data_dir, prev_manifest);
+            }
+        }
         if projected_live {
             if let Some(prev_manifest) = previous_active.as_ref() {
                 let _ = project_live_deadlock_with(
@@ -7185,5 +7205,79 @@ mod tests {
         assert!(root.join("game/citadel/addons/pak01_dir.vpk").is_file());
         assert!(!root.join("game/citadel/addons/pak02_dir.vpk").exists());
         assert!(root.join("game/citadel/cfg/autoexec.cfg").is_file());
+    }
+
+    #[test]
+    fn failed_setup_import_leaves_the_active_profile_unchanged() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let data_dir = dir.join("data");
+        let root = setup_deadlock_fixture(dir, "6895", false);
+        let import = |target, cfg_files: &[(&str, &str)], fov| {
+            apply_deadlock_setup_import_in(
+                &data_dir,
+                &root,
+                DeadlockSetupImportCommit {
+                    target,
+                    mods: Vec::new(),
+                    downloaded_mods: 0,
+                    skipped_mods: Vec::new(),
+                    crosshair: None,
+                    perf_patch: None,
+                    gameplay: Some(DeadlockGameplayConfig {
+                        camera_fov: Some(fov),
+                        ..Default::default()
+                    }),
+                    binds: None,
+                    cfg_files: cfg_files
+                        .iter()
+                        .map(|(path, text)| DeadlockImportCfgEntry {
+                            path: path.to_string(),
+                            text: text.to_string(),
+                            line_count: 1,
+                        })
+                        .collect(),
+                },
+                &[],
+                Vec::<String>::new(),
+            )
+        };
+        let id = import(
+            DeadlockSetupImportTarget::CreateNew {
+                name: "Main".to_string(),
+                activate: true,
+            },
+            &[("autoexec.cfg", "fps_max 240\n")],
+            100,
+        )
+        .unwrap()
+        .detail
+        .id;
+        let profile = profile_dir(&data_dir, &id).unwrap();
+        let manifest = fs::read_to_string(profile.join("manifest.json")).unwrap();
+
+        let addons = root.join("game/citadel/addons");
+        fs::remove_dir_all(&addons).unwrap();
+        fs::write(&addons, "").unwrap();
+        assert!(import(
+            DeadlockSetupImportTarget::ActiveProfile,
+            &[
+                ("autoexec.cfg", "fps_max 60\n"),
+                ("extra.cfg", "fps_max 30\n"),
+                ("autoexec.cfg", "fps_max 10\n"),
+            ],
+            110,
+        )
+        .is_err());
+
+        assert_eq!(
+            fs::read_to_string(profile.join("manifest.json")).unwrap(),
+            manifest
+        );
+        assert_eq!(
+            fs::read_to_string(profile.join("cfg/autoexec.cfg")).unwrap(),
+            "fps_max 240\n"
+        );
+        assert!(!profile.join("cfg/extra.cfg").exists());
     }
 }
