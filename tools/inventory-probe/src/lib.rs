@@ -8,7 +8,7 @@ pub use operation::{
     reconcile_operation, same_inventory, Operation, OperationMove, OperationRequest,
     OperationResult, OperationStatus,
 };
-pub use operation_wire::MAX_POSITION_MOVES;
+pub use operation_wire::{displayed_position, MAX_POSITION_MOVES};
 pub use protocol::{EquippedState, InventoryItem, ItemAttribute, Snapshot};
 
 /// Called only in a dedicated process, before Tauri or any worker is initialized.

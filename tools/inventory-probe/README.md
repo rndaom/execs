@@ -43,8 +43,9 @@ failed read keeps the last snapshot marked stale with Retry.
   eligibility/loadout fields and complete bounded SO bytes preserve evidence and
   unknown fields; an omitted protobuf default remains distinguishable from presence.
 - The initial cache must match the connected account and provide capacity,
-  unique item identities, and valid non-colliding placed slots. Missing data
-  fails instead of becoming an empty backpack. IDs cross JSON as strings.
+  and unique item identities. Missing data fails instead of becoming an empty
+  backpack. An item in a taken or out-of-range slot is shown as unplaced, and
+  operations on that backpack are refused. IDs cross JSON as strings.
 - `core/src/inventory.rs` reads the installed `items_game.txt`, English
   localization, and bounded artwork from `tf2_textures_dir.vpk`. Icons load in
   bounded batches using suitable VTF mip levels. Installed metadata and bounded
@@ -75,7 +76,7 @@ The transport currently targets x64; native Linux connectivity is not verified.
 
 ## Tests
 
-Automated tests cover ownership, duplicate identities and slots, incomplete
+Automated tests cover ownership, duplicate identities, overlapping slots, incomplete
 capacity, 64-bit string identities, malformed envelopes, prefab inheritance,
 icon path limits, pagination and search, and failed-refresh snapshot clearing.
 Fake sessions cover operations end to end; they don't replace trying a build

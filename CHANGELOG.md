@@ -42,6 +42,9 @@ User-facing changes only. The release workflow publishes the matching
 - Uninstall: deleting execs data now waits until Deadlock is closed too, says that the saved
   Deadlock originals are deleted, and keeps the data if the TF2 folder is missing while
   gameinfo.txt may still be changed.
+- Inventory: a backpack where Steam lists two items in the same slot, or an item past the last
+  slot, now loads. Those items show as unplaced, and moving, crafting and deleting stay off for
+  that backpack.
 
 ## [0.3.0] - 2026-11-15
 

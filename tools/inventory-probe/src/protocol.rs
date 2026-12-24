@@ -1,5 +1,6 @@
 //! Independently declared TF2 wire fields with bounded authoritative cache evidence.
 //! Wire references and limitations are documented in ../README.md.
+use crate::operation_wire;
 use prost::Message;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -366,14 +367,12 @@ pub fn snapshot(body: &[u8], steam_id: u64) -> Result<Snapshot, String> {
             return Err("Incomplete or duplicate authoritative item attributes".into());
         }
         let value = item.inventory.ok_or("Missing position")?;
-        let position = if value & (1 << 30) != 0 {
-            0
-        } else {
-            value & 0xffff
+        // An item in a taken or out-of-range slot is shown as unplaced. Its raw
+        // position no longer matches, so operations on this backpack still refuse.
+        let position = match operation_wire::displayed_position(value) {
+            slot if slot > capacity || !positions.insert(slot) => 0,
+            slot => slot,
         };
-        if position > capacity || (position != 0 && !positions.insert(position)) {
-            return Err("Invalid or duplicate backpack slot".into());
-        }
         items.push(InventoryItem {
             id: item.id.ok_or("Missing ID")?.to_string(),
             definition: item.definition.ok_or("Missing item definition")?,
@@ -555,8 +554,26 @@ mod tests {
         assert!(serde_json::to_string(&result)
             .unwrap()
             .contains("\"18446744073709551615\""));
-        c.objects[0].data.push(item(2, 301).encode_to_vec());
-        assert!(snapshot(&c.encode_to_vec(), USER).is_err());
+    }
+
+    #[test]
+    fn overlapping_and_out_of_range_slots_load_as_unplaced_items() {
+        let mut c = cache(vec![item(1, 301), item(2, 301), item(3, 351), item(4, 350)]);
+        c.objects.push(ObjectType {
+            kind: Some(7),
+            data: vec![Account {
+                additional_slots: 50,
+                trial: false,
+            }
+            .encode_to_vec()],
+        });
+        let result = snapshot(&c.encode_to_vec(), USER).unwrap();
+        let slots: Vec<_> = result
+            .items
+            .iter()
+            .map(|item| (item.position, item.raw_position))
+            .collect();
+        assert_eq!(slots, [(301, 301), (0, 301), (0, 351), (350, 350)]);
     }
 
     #[test]

@@ -648,6 +648,14 @@ mod tests {
     }
 
     #[test]
+    fn a_backpack_with_overlapping_slots_cannot_start_an_operation() {
+        let mut request = layout();
+        request.baseline = snapshot(1, &[(1, 5000, 1), (2, 5001, 1)]);
+        assert_eq!(request.baseline.items[1].position, 0);
+        assert!(Session::new(request).is_err());
+    }
+
+    #[test]
     fn move_requires_new_complete_cache_and_unchanged_unrelated_bytes() {
         let request = layout();
         let mut session = Session::new(request.clone()).unwrap();
