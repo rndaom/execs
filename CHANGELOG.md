@@ -45,6 +45,8 @@ User-facing changes only. The release workflow publishes the matching
   every later change.
 - An interrupted Restore, HUD update or cfg save no longer leaves a profile that can't be opened,
   and a HUD replacement that stops early leaves your existing HUD folder untouched.
+- Tidying up no longer deletes the older Casual mod library while a profile from an earlier
+  version still needs it.
 
 ## [0.3.0] - 2026-11-15
 
