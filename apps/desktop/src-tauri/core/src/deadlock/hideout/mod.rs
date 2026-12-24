@@ -41,6 +41,14 @@ fn cache_key(citadel: &Path) -> Option<String> {
 /// Returns the preview scene for the Deadlock install's `game/citadel` folder, built
 /// from the game's own files and cached as `hideout.glb` in `cache_dir`.
 pub fn load_or_build(citadel: &Path, cache_dir: &Path) -> Result<Vec<u8>, String> {
+    load_or_build_with(citadel, cache_dir, build)
+}
+
+fn load_or_build_with(
+    citadel: &Path,
+    cache_dir: &Path,
+    build: impl FnOnce(&Path) -> Result<Vec<u8>, String>,
+) -> Result<Vec<u8>, String> {
     static BUILDING: Mutex<()> = Mutex::new(());
     let _guard = BUILDING
         .lock()
@@ -56,8 +64,9 @@ pub fn load_or_build(citadel: &Path, cache_dir: &Path) -> Result<Vec<u8>, String
     let bytes = build(citadel)?;
     // The key is written last, so an interrupted write is rebuilt next time.
     let _ = std::fs::remove_file(&key_path);
-    crate::hash::write_atomic(&glb_path, &bytes).map_err(|e| e.to_string())?;
-    crate::hash::write_atomic(&key_path, key.as_bytes()).map_err(|e| e.to_string())?;
+    // Without a cache the scene is only slower to open next time.
+    let _ = crate::hash::write_atomic(&glb_path, &bytes)
+        .and_then(|()| crate::hash::write_atomic(&key_path, key.as_bytes()));
     Ok(bytes)
 }
 
@@ -96,6 +105,18 @@ mod tests {
         assert_eq!(
             load_or_build(game.path(), cache.path()).unwrap(),
             b"cached scene"
+        );
+    }
+
+    #[test]
+    fn shows_a_new_scene_that_cannot_be_cached() {
+        let game = fake_install();
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache");
+        std::fs::write(&cache, b"not a folder").unwrap();
+        assert_eq!(
+            load_or_build_with(game.path(), &cache, |_| Ok(b"scene".to_vec())).unwrap(),
+            b"scene"
         );
     }
 
