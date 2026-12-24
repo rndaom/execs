@@ -36,6 +36,8 @@ failed read keeps the last snapshot marked stale with Retry.
 - The operation session ends within 45 seconds and reads at most 32 MiB of stdin.
   `reconcile_operation` can compare a persisted intent with a later complete snapshot
   without sending anything; an unchanged snapshot cannot prove a write was refused.
+  `settle_operation` is for the player's own Reconcile: a complete, current snapshot
+  of the same account closes the intent whether or not the change shows in it.
 - The signed-in persona name and avatar are read through Steam Friends and Utils
   in the same bounded helper session. Missing presentation data remains optional;
   avatars cross IPC as bounded PNG data URLs, with no web-profile request.

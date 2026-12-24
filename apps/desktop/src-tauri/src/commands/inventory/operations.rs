@@ -586,7 +586,7 @@ pub async fn reconcile_inventory_operation(
                 "Sign into the account that owns this pending operation.",
             ));
         }
-        let result = execs_inventory_probe::reconcile_operation(&intent.request, &after);
+        let result = execs_inventory_probe::settle_operation(&intent.request, &after);
         finish(&root, &mut journal, result)
     })
     .await

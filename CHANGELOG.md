@@ -47,6 +47,9 @@ User-facing changes only. The release workflow publishes the matching
   that backpack.
 - Inventory: a craft that Steam refuses is reported right away. Before, execs waited 45 seconds
   and then blocked other backpack changes on that account.
+- Inventory: Reconcile now always clears an unclear operation once your current backpack has
+  loaded. Before, an operation that never went through, or an item drop or trade in the
+  meantime, blocked backpack changes on that account for good.
 
 ## [0.3.0] - 2026-11-15
 

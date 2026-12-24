@@ -17,7 +17,7 @@ Both change your Steam backpack permanently, and neither can be undone.
 - **Craft** combines, smelts or crafts a random hat from plain metal, one recipe at a time, and shows exactly which items it uses. Random hats need a premium TF2 account; Steam picks the hat.
 - **Delete** removes one item after a confirmation.
 
-If Steam's answer is unclear, execs keeps the operation pending and asks you to **Reconcile**, which reads your backpack again instead of repeating it.
+If Steam's answer is unclear, execs keeps the operation pending and asks you to **Reconcile**, which reads your backpack again instead of repeating it. Once execs has read your current backpack you can make changes again, even if the operation never went through or other items changed in the meantime.
 
 **History** lists operations made from this PC; it isn't Steam's transaction history.
 

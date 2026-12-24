@@ -565,6 +565,29 @@ pub fn reconcile_operation(request: &OperationRequest, after: &Snapshot) -> Oper
     }
 }
 
+/// Close a pending intent the player asked to reconcile. A complete, current
+/// backpack settles it even when the exact change is missing or other items
+/// changed since: nothing is sent, and any new operation is reviewed against this
+/// backpack. Another account or an incomplete or older cache keeps it unknown.
+pub fn settle_operation(request: &OperationRequest, after: &Snapshot) -> OperationResult {
+    let result = reconcile_operation(request, after);
+    let before = &request.baseline;
+    let current = after.steam_id == request.steam_id
+        && index(after).is_ok()
+        && version(before).is_ok_and(|old| version(after).is_ok_and(|new| new >= old));
+    if matches!(result.status, OperationStatus::Confirmed) || !current {
+        return result;
+    }
+    OperationResult::failed(
+        false,
+        if same_inventory(before, after) {
+            "The backpack is unchanged, so the operation was not applied. Nothing was replayed."
+        } else {
+            "The backpack does not match the exact pending change. Check it before making another; nothing was replayed."
+        },
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -834,6 +857,44 @@ mod tests {
         let outcome = reconcile_operation(&req, &foreign);
         assert_eq!(outcome.status, OperationStatus::Unknown);
         assert!(outcome.snapshot.is_none());
+    }
+
+    #[test]
+    fn reconciling_settles_unapplied_and_drifted_operations() {
+        let req = layout();
+        let mut req_at_two = req.clone();
+        req_at_two.baseline.cache_version = Some("2".into());
+        let applied = snapshot(2, &[(1, 5000, 3), (2, 5001, 2)]);
+        let settled = settle_operation(&req, &applied);
+        assert_eq!(settled.status, OperationStatus::Confirmed);
+        assert!(settled.snapshot.is_some());
+
+        let unapplied = snapshot(2, &[(1, 5000, 1), (2, 5001, 2)]);
+        let drifted = snapshot(2, &[(1, 5000, 3), (2, 5001, 2), (7, 13, 7)]);
+        let mut expanded = applied.clone();
+        expanded.capacity += 100;
+        for after in [&req.baseline, &unapplied, &drifted, &expanded] {
+            let settled = settle_operation(&req, after);
+            assert_eq!(settled.status, OperationStatus::Refused);
+            assert!(settled.snapshot.is_none());
+        }
+
+        let mut foreign = unapplied.clone();
+        foreign.steam_id = (USER + 1).to_string();
+        let mut incomplete = unapplied.clone();
+        incomplete.items[0].raw_item.clear();
+        let mut unversioned = unapplied.clone();
+        unversioned.cache_version = None;
+        for after in [&foreign, &incomplete, &unversioned] {
+            assert_eq!(
+                settle_operation(&req, after).status,
+                OperationStatus::Unknown
+            );
+        }
+        assert_eq!(
+            settle_operation(&req_at_two, &req.baseline).status,
+            OperationStatus::Unknown
+        );
     }
 
     #[test]
