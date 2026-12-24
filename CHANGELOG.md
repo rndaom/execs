@@ -47,6 +47,7 @@ User-facing changes only. The release workflow publishes the matching
   and a HUD replacement that stops early leaves your existing HUD folder untouched.
 - Tidying up no longer deletes the older Casual mod library while a profile from an earlier
   version still needs it.
+- Restore points of profiles that keep more than one HUD can be restored.
 
 ## [0.3.0] - 2026-11-15
 

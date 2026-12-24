@@ -546,10 +546,23 @@ where
     validate_payload_with_trust(&mut payload, trust_creator)?;
     let hud_roots = creator::payload_huds(&payload)?;
     let selected_hud = if hud_roots.len() > 1 {
-        review
-            .and_then(|review| review.selected_hud.clone())
-            .ok_or(ProfileError::HudReviewRequired)
-            .map(Some)?
+        match review {
+            Some(review) => review.selected_hud.clone(),
+            // execs' own export already records which HUD was in use.
+            None if own_export => payload
+                .manifest
+                .hud_selected_root
+                .as_ref()
+                .and_then(|used| {
+                    hud_roots
+                        .iter()
+                        .find(|root| root.eq_ignore_ascii_case(used))
+                })
+                .cloned(),
+            None => None,
+        }
+        .ok_or(ProfileError::HudReviewRequired)
+        .map(Some)?
     } else {
         hud_roots.first().cloned()
     };
@@ -3168,6 +3181,31 @@ mod tests {
                 .map(|hud| hud.name.as_str())
                 .collect::<Vec<_>>(),
             ["Alpha"]
+        );
+
+        // Someone else's archive still asks; a restore point keeps its HUD.
+        assert_eq!(
+            import_profile_with_review(&profiles, &root, &native, unlocked(), None).unwrap_err(),
+            ProfileError::HudReviewRequired
+        );
+        let restored =
+            import_profile_named_from(&profiles, &root, &native, unlocked(), "Restored").unwrap();
+        let restored_id = &restored
+            .profiles
+            .iter()
+            .find(|profile| profile.name == "Restored")
+            .unwrap()
+            .id;
+        let manifest = load_manifest(&profiles, restored_id).unwrap();
+        assert_eq!(manifest.hud_selected_root.as_deref(), Some("Zeta"));
+        assert_eq!(
+            fs::read(exclusive_file_path(
+                &profiles,
+                restored_id,
+                "tf/custom/Alpha/info.vdf"
+            ))
+            .unwrap(),
+            first
         );
         cleanup(&dir);
     }
