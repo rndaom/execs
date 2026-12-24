@@ -637,6 +637,11 @@ fn apply_single_user_convars_file(
         *slot = None;
     }
 
+    // Once the file holds edits from outside execs, only a per-key restore is safe.
+    let untouched = slot
+        .as_ref()
+        .is_none_or(|b| b.last_written_sha256.as_deref() == Some(current_sha.as_str()));
+
     // Fast byte-exact restore when clearing all managed keys and file is unchanged.
     if wanted.is_empty() {
         if let Some(baseline) = slot.as_ref() {
@@ -765,7 +770,7 @@ fn apply_single_user_convars_file(
         }
         *slot = None;
     } else {
-        baseline.last_written_sha256 = Some(sha256_hex(next_text.as_bytes()));
+        baseline.last_written_sha256 = untouched.then(|| sha256_hex(next_text.as_bytes()));
     }
 
     Ok(true)
@@ -1305,5 +1310,39 @@ mod tests {
         assert_eq!(status.live.auto_queue_build, Some(false));
         assert_eq!(status.live.telemetry_fps_show, Some(2));
         assert_eq!(status.live.telemetry_net_detailed, Some(false));
+    }
+    #[test]
+    fn stock_keeps_in_game_changes_made_before_a_later_apply() {
+        let tmp = TempDir::new().unwrap();
+        let (data_dir, game_root, steam_root, local_uc, remote_uc) = setup_steam_userdata(&tmp);
+        let steam_roots = [steam_root];
+        let apply = |camera_fov| {
+            let cfg = DeadlockGameplayConfig {
+                camera_fov,
+                ..Default::default()
+            };
+            apply_gameplay_user_convars(&data_dir, &game_root, &steam_roots, &cfg).unwrap();
+        };
+
+        apply(Some(104));
+        for path in [&local_uc, &remote_uc] {
+            let edited = fs::read_to_string(path)
+                .unwrap()
+                .replace("\"1.25\"", "\"2.1\"");
+            fs::write(path, edited).unwrap();
+        }
+        apply(Some(102));
+        apply(Some(100));
+        apply(None);
+
+        for (path, original) in [
+            (&local_uc, SAMPLE_LOCAL_USER_CONVARS),
+            (&remote_uc, SAMPLE_REMOTE_USER_CONVARS),
+        ] {
+            assert_eq!(
+                fs::read_to_string(path).unwrap(),
+                original.replace("\"1.25\"", "\"2.1\"")
+            );
+        }
     }
 }

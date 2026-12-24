@@ -667,6 +667,11 @@ pub fn apply_deadlock_keybinds_file(
         state = None;
     }
 
+    // Once the file holds edits from outside execs, only a per-key restore is safe.
+    let untouched = state
+        .as_ref()
+        .is_none_or(|b| b.last_written_sha256.as_deref() == Some(current_sha.as_str()));
+
     // Fast byte-exact restore when reverting to Stock and file is unchanged since our write.
     if wanted.is_empty() {
         let Some(baseline) = state.as_ref() else {
@@ -772,7 +777,7 @@ pub fn apply_deadlock_keybinds_file(
         write_atomic_within(&base, &path, next.as_bytes())
             .map_err(|err| ProfileError::Io(err.to_string()))?;
     }
-    baseline.last_written_sha256 = Some(sha256_hex(next.as_bytes()));
+    baseline.last_written_sha256 = untouched.then(|| sha256_hex(next.as_bytes()));
     save_keybinds_baseline(&baselines_dir, Some(baseline))?;
     Ok(true)
 }
@@ -874,6 +879,11 @@ fn apply_single_user_keys_file(
     if slot.as_ref().is_some_and(|b| b.path != path_str) {
         *slot = None;
     }
+
+    // Once the file holds edits from outside execs, only a per-key restore is safe.
+    let untouched = slot
+        .as_ref()
+        .is_none_or(|b| b.last_written_sha256.as_deref() == Some(current_sha.as_str()));
 
     if wanted.is_empty() {
         if let Some(baseline) = slot.as_ref() {
@@ -995,7 +1005,7 @@ fn apply_single_user_keys_file(
         }
         *slot = None;
     } else {
-        baseline.last_written_sha256 = Some(sha256_hex(next_text.as_bytes()));
+        baseline.last_written_sha256 = untouched.then(|| sha256_hex(next_text.as_bytes()));
     }
 
     Ok(true)
@@ -1482,5 +1492,70 @@ mod tests {
             fs::read_to_string(&remote_uk).unwrap(),
             SAMPLE_REMOTE_USER_KEYS
         );
+    }
+    #[test]
+    fn stock_keeps_in_game_rebinds_made_before_a_later_apply() {
+        let tmp = TempDir::new().unwrap();
+        let (data_dir, _, steam_root, kb_path, _, _) = setup_steam_binds(&tmp);
+        let steam_roots = [steam_root];
+        let bind_ability1 = |key: &str| DeadlockBindsConfig {
+            actions: BTreeMap::from([(
+                "Ability1".to_string(),
+                DeadlockActionBind {
+                    key: key.to_string(),
+                    ..Default::default()
+                },
+            )]),
+            ..Default::default()
+        };
+
+        apply_deadlock_keybinds_file(&data_dir, &steam_roots, &bind_ability1("Q")).unwrap();
+        let edited = fs::read_to_string(&kb_path)
+            .unwrap()
+            .replace("\"MOUSE4\"", "\"F\"");
+        fs::write(&kb_path, edited).unwrap();
+        for key in ["E", "R"] {
+            apply_deadlock_keybinds_file(&data_dir, &steam_roots, &bind_ability1(key)).unwrap();
+        }
+        apply_deadlock_keybinds_file(&data_dir, &steam_roots, &DeadlockBindsConfig::default())
+            .unwrap();
+
+        let after = parse_keybinds_file_actions(&fs::read_to_string(&kb_path).unwrap()).unwrap();
+        assert_eq!(after.get("Ability1").unwrap().key, "1");
+        assert_eq!(after.get("AbilityMelee").unwrap().key, "F");
+    }
+
+    #[test]
+    fn stock_keeps_in_game_console_binds_made_before_a_later_apply() {
+        let tmp = TempDir::new().unwrap();
+        let (data_dir, game_root, steam_root, _, local_uk, remote_uk) = setup_steam_binds(&tmp);
+        let steam_roots = [steam_root];
+        let apply = |command: Option<&str>| {
+            let cfg = DeadlockBindsConfig {
+                console_binds: command
+                    .map(|c| ("F8".to_string(), c.to_string()))
+                    .into_iter()
+                    .collect(),
+                ..Default::default()
+            };
+            apply_deadlock_user_keys(&data_dir, &game_root, &steam_roots, &cfg).unwrap();
+        };
+
+        apply(Some("disconnect"));
+        for path in [&local_uk, &remote_uk] {
+            let edited = fs::read_to_string(path)
+                .unwrap()
+                .replace("\"toggleconsole\"", "\"retry\"");
+            fs::write(path, edited).unwrap();
+        }
+        apply(Some("quit"));
+        apply(Some("status"));
+        apply(None);
+
+        for path in [&local_uk, &remote_uk] {
+            let restored = fs::read_to_string(path).unwrap();
+            assert!(restored.contains("\"F7\"\t\t\"retry\""));
+            assert!(!restored.contains("F8"));
+        }
     }
 }
