@@ -499,6 +499,12 @@ pub fn sanitize_hud_id(id: &str) -> Result<String, ProfileError> {
     Ok(id)
 }
 
+/// A HUD id names a folder in `tf/custom/`. A version such as `2.0` is fine;
+/// `..`, a leading or trailing dot, or a name TF2 would read as a VPK is not.
+pub fn hud_id_dots_are_safe(id: &str) -> bool {
+    !id.starts_with('.') && !id.ends_with('.') && !id.contains("..") && !id.ends_with(".vpk")
+}
+
 /// Legacy profiles stay readable so the explicit folder repair can migrate
 /// them. New installation additionally enforces Source's mount-name policy.
 pub(crate) fn sanitize_stored_hud_id(id: &str) -> Result<String, ProfileError> {
@@ -506,9 +512,10 @@ pub(crate) fn sanitize_stored_hud_id(id: &str) -> Result<String, ProfileError> {
     if id.is_empty()
         || id.starts_with('-')
         || is_stock_custom_pack(&id)
+        || !hud_id_dots_are_safe(&id)
         || id
             .chars()
-            .any(|ch| !(ch.is_ascii_alphanumeric() || ch == '-' || ch == '_'))
+            .any(|ch| !(ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.')))
     {
         return Err(ProfileError::Io(
             "Give that HUD a valid folder name.".into(),
@@ -2505,6 +2512,16 @@ mod tests {
         assert_eq!(hud_id_from_name("--!!"), "custom-hud");
         assert_eq!(hud_id_from_name("flawhud_2024"), "flawhud_2024");
         assert!(sanitize_hud_id(&hud_id_from_name("weird name?")).is_ok());
+    }
+
+    #[test]
+    fn hud_ids_may_hold_a_version_but_no_unsafe_dots() {
+        assert_eq!(sanitize_hud_id("m0re-black-2.0").unwrap(), "m0re-black-2.0");
+        for id in [
+            ".", "..", ".hud", "hud.", "a..b", "hud.vpk", "HUD.VPK", "../hud", "a/b",
+        ] {
+            assert!(sanitize_hud_id(id).is_err(), "{id}");
+        }
     }
 
     #[test]

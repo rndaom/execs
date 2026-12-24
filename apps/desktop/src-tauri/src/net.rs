@@ -28,19 +28,21 @@ const USER_AGENT: &str = concat!(
     " (+https://github.com/rndaom/execs)"
 );
 
-/// Bulk downloads (release VPKs, HUD zips, the 81 MB mod library). Ten
-/// minutes covers a slow link; a stalled connection still fails instead of
-/// pinning the UI's busy state forever.
+/// Bulk downloads, from HUD zips to multi-gigabyte mod archives. A slow link
+/// may take hours, so a download under `STALL_BYTES_PER_SECOND` for
+/// `STALL_TIMEOUT` is what fails; the total only stops an endless trickle.
 const DOWNLOAD_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
-const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
-/// Large file-streamed downloads (multi-gigabyte Deadlock mod archives) get a
-/// wider overall window while still timing out stalled transfers.
-const LARGE_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(1800);
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(6 * 60 * 60);
+const STALL_BYTES_PER_SECOND: u32 = 1024;
+const STALL_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// JSON APIs and small text documents. The HUD catalog fans ~200 of these out
 /// across 12 workers, so a slow one must give up quickly.
 const API_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const API_TIMEOUT: Duration = Duration::from_secs(20);
+/// Connect limit while another vetted address is left to try, so one that
+/// silently drops traffic (often broken IPv6) does not use up the request.
+const FALLBACK_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// DNS is checked before a socket is opened so a host supplied by an API or
 /// redirect cannot point the desktop client at loopback or the local network.
@@ -436,7 +438,20 @@ fn ip_is_private_or_special(ip: IpAddr) -> bool {
     }
 }
 
+/// VPNs and proxies in fake-IP mode answer every DNS lookup from this range.
+fn ip_is_fake_dns_answer(ip: IpAddr) -> bool {
+    matches!(ip, IpAddr::V4(ip) if matches!(ip.octets(), [198, 18 | 19, _, _]))
+}
+
 fn public_socket_addrs(addresses: Vec<SocketAddr>) -> Result<Vec<SocketAddr>, std::io::Error> {
+    if addresses
+        .iter()
+        .any(|address| ip_is_fake_dns_answer(address.ip()))
+    {
+        return Err(std::io::Error::other(
+            "Your VPN or proxy answers DNS with fake addresses. Turn off its fake-IP mode, then try again.",
+        ));
+    }
     if addresses.is_empty()
         || addresses
             .iter()
@@ -447,6 +462,37 @@ fn public_socket_addrs(addresses: Vec<SocketAddr>) -> Result<Vec<SocketAddr>, st
         ));
     }
     Ok(addresses)
+}
+
+/// Alternate IPv4 and IPv6, starting with the resolver's first choice, so a
+/// broken family costs one attempt.
+fn alternate_families(addresses: Vec<SocketAddr>) -> Vec<SocketAddr> {
+    let first_is_v6 = addresses.first().is_some_and(SocketAddr::is_ipv6);
+    let (first, second): (Vec<_>, Vec<_>) = addresses
+        .into_iter()
+        .partition(|address| address.is_ipv6() == first_is_v6);
+    let mut second = second.into_iter();
+    let mut ordered = Vec::new();
+    for address in first {
+        ordered.push(address);
+        ordered.extend(second.next());
+    }
+    ordered.extend(second);
+    ordered
+}
+
+/// Start later requests to this host with the address that just answered.
+fn prefer_cached_address(url: &reqwest::Url, address: SocketAddr) {
+    let (Some(host), Some(port)) = (url.host_str(), url.port_or_known_default()) else {
+        return;
+    };
+    if let Ok(mut cache) = dns_cache().lock() {
+        if let Some((_, addresses)) = cache.get_mut(&(host.to_string(), port)) {
+            if let Some(index) = addresses.iter().position(|known| *known == address) {
+                addresses[..=index].rotate_right(1);
+            }
+        }
+    }
 }
 
 type DnsKey = (String, u16);
@@ -551,6 +597,7 @@ fn validated_destination_addrs(url: &reqwest::Url) -> Result<Vec<SocketAddr>, St
 pub struct Client {
     connect_timeout: Duration,
     total_timeout: Duration,
+    stall_timeout: Duration,
     idle: Arc<Mutex<Vec<(ConnectionKey, Easy)>>>,
     #[cfg(test)]
     fixture: Option<FixtureTransport>,
@@ -651,6 +698,7 @@ fn build(connect: Duration, total: Duration) -> Client {
     Client {
         connect_timeout: connect,
         total_timeout: total,
+        stall_timeout: STALL_TIMEOUT,
         idle: Arc::new(Mutex::new(Vec::new())),
         #[cfg(test)]
         fixture: None,
@@ -708,8 +756,8 @@ impl TransferFailure {
         }
     }
 
-    fn from_perform(err: curl::Error) -> Self {
-        let retryable = err.is_couldnt_connect();
+    fn from_perform(err: curl::Error, connecting: bool) -> Self {
+        let retryable = err.is_couldnt_connect() || (connecting && err.is_operation_timedout());
         Self {
             message: curl_error(err),
             retryable,
@@ -923,6 +971,10 @@ fn transfer_one_to(
     easy.connect_timeout(client.connect_timeout.min(remaining))
         .map_err(curl_setup_error)?;
     easy.timeout(remaining).map_err(curl_setup_error)?;
+    easy.low_speed_limit(STALL_BYTES_PER_SECOND)
+        .map_err(curl_setup_error)?;
+    easy.low_speed_time(client.stall_timeout)
+        .map_err(curl_setup_error)?;
     easy.ssl_verify_peer(true).map_err(curl_setup_error)?;
     easy.ssl_verify_host(true).map_err(curl_setup_error)?;
     easy.proxy_ssl_verify_peer(true).map_err(curl_setup_error)?;
@@ -1019,7 +1071,9 @@ fn transfer_one_to(
     if let Err(err) = performed {
         if !state.redirect_abort {
             cleanup_transfer_file(&mut state);
-            return Err(TransferFailure::from_perform(err));
+            let connecting =
+                state.status.is_none() && easy.appconnect_time().is_ok_and(|time| time.is_zero());
+            return Err(TransferFailure::from_perform(err, connecting));
         }
     }
     let status_code = easy.response_code().map_err(|err| {
@@ -1150,9 +1204,19 @@ fn send_get_unmapped_to(
         let mut last_error = None;
         let mut last_retryable = false;
         let mut response = None;
-        for address in addresses {
+        let addresses = alternate_families(addresses);
+        for (index, address) in addresses.iter().copied().enumerate() {
+            let left = (addresses.len() - index) as u32;
+            let mut attempt = client.clone();
+            if left > 1 {
+                let share = deadline.saturating_duration_since(Instant::now()) / left;
+                attempt.connect_timeout = client
+                    .connect_timeout
+                    .min(FALLBACK_CONNECT_TIMEOUT)
+                    .min(share);
+            }
             match transfer_one_to(
-                client,
+                &attempt,
                 &current,
                 address,
                 deadline,
@@ -1161,6 +1225,9 @@ fn send_get_unmapped_to(
                 progress.as_deref_mut(),
             ) {
                 Ok(received) => {
+                    if index > 0 {
+                        prefer_cached_address(&current, address);
+                    }
                     response = Some(received);
                     break;
                 }
@@ -1421,16 +1488,11 @@ fn download_to_file_or_status_inner(
         .map_err(|_| "The download URL is not valid.".to_string())?;
     let source = source_for_url(&parsed)
         .ok_or_else(|| "The download host is not on the app's allowlist.".to_string())?;
-    let timeout = if max_bytes > 512 * MIB {
-        LARGE_DOWNLOAD_TIMEOUT
-    } else {
-        DOWNLOAD_TIMEOUT
-    };
     let response = send_get_to(
         &client()?,
         url,
         source,
-        Some(timeout),
+        Some(DOWNLOAD_TIMEOUT),
         max_bytes,
         BodySink::File(dest_path),
         progress,
@@ -1918,6 +1980,57 @@ mod tests {
     }
 
     #[test]
+    fn fake_dns_answers_stay_blocked_and_name_the_vpn() {
+        for address in ["198.18.0.1:443", "198.19.255.254:443"] {
+            let error = public_socket_addrs(vec![address.parse().unwrap()]).unwrap_err();
+            assert!(error.to_string().contains("fake-IP mode"), "{error}");
+        }
+        let error = public_socket_addrs(vec!["10.0.0.1:443".parse().unwrap()]).unwrap_err();
+        assert!(error.to_string().contains("private or reserved"), "{error}");
+    }
+
+    /// `None` when nothing connects in time, so a proxy thread always ends.
+    fn accept_within(listener: &TcpListener, limit: Duration) -> Option<std::net::TcpStream> {
+        listener.set_nonblocking(true).unwrap();
+        let deadline = Instant::now() + limit;
+        loop {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    stream.set_nonblocking(false).unwrap();
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(3)))
+                        .unwrap();
+                    return Some(stream);
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                    if Instant::now() >= deadline {
+                        return None;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(err) => panic!("{err}"),
+            }
+        }
+    }
+
+    fn read_connect(stream: &mut std::net::TcpStream) -> String {
+        let mut request = Vec::new();
+        while !request.ends_with(b"\r\n\r\n") {
+            let mut chunk = [0u8; 256];
+            let count = stream.read(&mut chunk).unwrap();
+            assert!(count > 0 && request.len() < 4096);
+            request.extend_from_slice(&chunk[..count]);
+        }
+        String::from_utf8(request).unwrap()
+    }
+
+    #[test]
+    fn a_proxy_nothing_connects_to_stops_waiting() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        assert!(accept_within(&listener, Duration::from_millis(50)).is_none());
+    }
+
+    #[test]
     fn curl_connect_proxy_receives_only_a_vetted_numeric_target() {
         for (address, authority) in [
             ("1.1.1.1:443", "1.1.1.1:443"),
@@ -1926,25 +2039,17 @@ mod tests {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let port = listener.local_addr().unwrap().port();
             let proxy = std::thread::spawn(move || {
-                let (mut stream, _) = listener.accept().unwrap();
-                stream
-                    .set_read_timeout(Some(Duration::from_secs(3)))
-                    .unwrap();
-                let mut request = Vec::new();
-                while !request.ends_with(b"\r\n\r\n") {
-                    let mut chunk = [0u8; 256];
-                    let count = stream.read(&mut chunk).unwrap();
-                    assert!(count > 0 && request.len() < 4096);
-                    request.extend_from_slice(&chunk[..count]);
-                }
+                let mut stream = accept_within(&listener, Duration::from_secs(10))?;
+                let request = read_connect(&mut stream);
                 stream
                     .write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
                     .unwrap();
-                String::from_utf8(request).unwrap()
+                Some(request)
             });
             let client = Client {
                 connect_timeout: Duration::from_secs(2),
                 total_timeout: Duration::from_secs(3),
+                stall_timeout: STALL_TIMEOUT,
                 idle: Arc::new(Mutex::new(Vec::new())),
                 fixture: Some(FixtureTransport {
                     addresses: vec![address.parse().unwrap()],
@@ -1954,14 +2059,17 @@ mod tests {
                     ca_path: None,
                 }),
             };
-            let _ = send_get(
+            let result = send_get(
                 &client,
                 "https://api.github.com/repos/o/r",
                 RemoteSource::GitHubApi,
                 None,
                 1024,
             );
-            let request = proxy.join().unwrap();
+            let request = proxy
+                .join()
+                .unwrap()
+                .unwrap_or_else(|| panic!("nothing reached the proxy: {result:?}"));
             assert!(
                 request.starts_with(&format!("CONNECT {authority} HTTP/1.1\r\n")),
                 "{request}"
@@ -1972,6 +2080,142 @@ mod tests {
             );
             assert!(!request.contains("CONNECT api.github.com:443"), "{request}");
         }
+    }
+
+    #[test]
+    fn a_connect_timeout_moves_on_to_the_next_address() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let proxy = std::thread::spawn(move || {
+            let mut stalled = Vec::new();
+            let mut targets = Vec::new();
+            for answer in [false, true] {
+                let mut stream = accept_within(&listener, Duration::from_secs(10))?;
+                let request = read_connect(&mut stream);
+                targets.push(request.split(' ').nth(1).unwrap().to_string());
+                if answer {
+                    stream
+                        .write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
+                        .unwrap();
+                }
+                stalled.push(stream);
+            }
+            Some(targets)
+        });
+        let client = Client {
+            connect_timeout: Duration::from_millis(300),
+            total_timeout: Duration::from_secs(8),
+            stall_timeout: STALL_TIMEOUT,
+            idle: Arc::new(Mutex::new(Vec::new())),
+            fixture: Some(FixtureTransport {
+                addresses: vec![
+                    "[2606:4700:4700::1111]:443".parse().unwrap(),
+                    "1.1.1.1:443".parse().unwrap(),
+                ],
+                addresses_by_host: HashMap::new(),
+                proxy: Some(format!("http://127.0.0.1:{port}")),
+                no_proxy: Some(String::new()),
+                ca_path: None,
+            }),
+        };
+        let error = send_get(
+            &client,
+            "https://api.github.com/repos/o/r",
+            RemoteSource::GitHubApi,
+            None,
+            1024,
+        )
+        .unwrap_err();
+        assert_eq!(
+            proxy.join().unwrap().expect(&error),
+            ["[2606:4700:4700::1111]:443", "1.1.1.1:443"]
+        );
+        assert_eq!(error, "The configured proxy refused the connection (502).");
+    }
+
+    #[test]
+    fn address_attempts_alternate_families_and_remember_what_answered() {
+        let parse = |list: &[&str]| -> Vec<SocketAddr> {
+            list.iter()
+                .map(|address| address.parse().unwrap())
+                .collect()
+        };
+        let resolved = parse(&[
+            "[2606::1]:443",
+            "[2606::2]:443",
+            "1.1.1.1:443",
+            "1.0.0.1:443",
+        ]);
+        let ordered = alternate_families(resolved.clone());
+        assert_eq!(
+            ordered,
+            parse(&[
+                "[2606::1]:443",
+                "1.1.1.1:443",
+                "[2606::2]:443",
+                "1.0.0.1:443"
+            ])
+        );
+
+        let url = reqwest::Url::parse("https://address-order.test/x").unwrap();
+        let key = ("address-order.test".to_string(), 443);
+        dns_cache()
+            .lock()
+            .unwrap()
+            .insert(key.clone(), (Instant::now(), resolved));
+        prefer_cached_address(&url, "1.1.1.1:443".parse().unwrap());
+        let cached = dns_cache().lock().unwrap().remove(&key).unwrap().1;
+        assert_eq!(
+            cached,
+            parse(&[
+                "1.1.1.1:443",
+                "[2606::1]:443",
+                "[2606::2]:443",
+                "1.0.0.1:443"
+            ])
+        );
+    }
+
+    #[test]
+    fn a_stalled_download_fails_long_before_the_total_limit() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let (done, finished) = std::sync::mpsc::channel::<()>();
+        let server = std::thread::spawn(move || {
+            let mut stream = accept_within(&listener, Duration::from_secs(10)).unwrap();
+            read_connect(&mut stream);
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\npart")
+                .unwrap();
+            let _ = finished.recv_timeout(Duration::from_secs(30));
+        });
+        let client = Client {
+            connect_timeout: Duration::from_secs(5),
+            total_timeout: Duration::from_secs(60),
+            stall_timeout: Duration::from_secs(1),
+            idle: Arc::new(Mutex::new(Vec::new())),
+            fixture: Some(FixtureTransport {
+                addresses: vec![address],
+                addresses_by_host: HashMap::new(),
+                proxy: None,
+                no_proxy: Some("*".into()),
+                ca_path: None,
+            }),
+        };
+        let started = Instant::now();
+        let error = transfer_one(
+            &client,
+            &reqwest::Url::parse(&format!("http://stalled.test:{}/x", address.port())).unwrap(),
+            address,
+            started + client.total_timeout,
+            1024,
+        )
+        .unwrap_err();
+        drop(done);
+        server.join().unwrap();
+        assert!(error.message.contains("timed out"), "{}", error.message);
+        assert!(!error.retryable);
+        assert!(started.elapsed() < Duration::from_secs(20));
     }
 
     /// Run with tools/proxy-probe.py.
@@ -1994,6 +2238,7 @@ mod tests {
             } else {
                 Duration::from_secs(5)
             },
+            stall_timeout: STALL_TIMEOUT,
             idle: Arc::new(Mutex::new(Vec::new())),
             fixture: Some(FixtureTransport {
                 addresses: if case == "no_proxy" {
@@ -2149,6 +2394,7 @@ mod tests {
         let client = Client {
             connect_timeout: Duration::from_secs(2),
             total_timeout: Duration::from_secs(3),
+            stall_timeout: STALL_TIMEOUT,
             idle: Arc::new(Mutex::new(Vec::new())),
             fixture: Some(FixtureTransport {
                 addresses: vec!["127.0.0.1:443".parse().unwrap()],
@@ -2553,26 +2799,18 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let proxy = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            stream
-                .set_read_timeout(Some(Duration::from_secs(3)))
-                .unwrap();
-            let mut request = Vec::new();
-            while !request.ends_with(b"\r\n\r\n") {
-                let mut chunk = [0u8; 256];
-                let count = stream.read(&mut chunk).unwrap();
-                assert!(count > 0 && request.len() < 4096);
-                request.extend_from_slice(&chunk[..count]);
-            }
+            let mut stream = accept_within(&listener, Duration::from_secs(10))?;
+            let request = read_connect(&mut stream);
             stream
                 .write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
                 .unwrap();
-            String::from_utf8(request).unwrap()
+            Some(request)
         });
 
         let client = Client {
             connect_timeout: Duration::from_secs(2),
             total_timeout: Duration::from_secs(3),
+            stall_timeout: STALL_TIMEOUT,
             idle: Arc::new(Mutex::new(Vec::new())),
             fixture: Some(FixtureTransport {
                 addresses: vec!["1.1.1.1:443".parse().unwrap()],
@@ -2590,7 +2828,10 @@ mod tests {
             1024,
         )
         .unwrap_err();
-        let request = proxy.join().unwrap();
+        let request = proxy
+            .join()
+            .unwrap()
+            .unwrap_or_else(|| panic!("nothing reached the proxy: {err}"));
         drop(filler_fds);
 
         assert!(

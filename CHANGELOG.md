@@ -112,6 +112,33 @@ User-facing changes only. The release workflow publishes the matching
   Install as HUD. Before, the install was refused and you had to import the file again in HUD.
 - Mods: a HUD found on GameBanana can now be installed from its card with Install HUD. Open HUD
   used to lead to the HUD pane, where a HUD outside the HUD list could not be found.
+- Uninstall: deleting execs data now waits until Deadlock is closed too, says that the saved
+  Deadlock originals are deleted, and keeps the data if the TF2 folder is missing while
+  gameinfo.txt may still be changed.
+- Inventory: a backpack where Steam lists two items in the same slot, or an item past the last
+  slot, now loads. Those items show as unplaced, and moving, crafting and deleting stay off for
+  that backpack.
+- Inventory: a craft that Steam refuses is reported right away. Before, execs waited 45 seconds
+  and then blocked other backpack changes on that account.
+- Inventory: Reconcile now always clears an unclear operation once your current backpack has
+  loaded. Before, an operation that never went through, or an item drop or trade in the
+  meantime, blocked backpack changes on that account for good.
+- Downloads: when one of a site's addresses does not answer, such as on a network with broken
+  IPv6, execs now tries the next one. Before, every online feature failed with a timeout.
+- Downloads: when a VPN or proxy blocks downloads with its fake-IP DNS mode, the error now says
+  so and what to turn off.
+- Downloads: large downloads no longer fail after 10 or 30 minutes on a slow connection. A
+  download now stops only when almost nothing has arrived for a minute.
+- Uninstall execs on Linux no longer offers to delete another app's AppImage when execs was
+  started from that app.
+- Inventory item art that was cut off while saving is downloaded again instead of staying
+  broken.
+- Install as HUD refuses a file that changed after you reviewed it, including one replaced on
+  GameBanana.
+- HUD showcases that link a single Imgur image with extra text after the file name show it
+  again.
+- HUD downloads and views show for more HUDs, including those with an underscore in their id.
+- The HUD catalog shows HUDs with a dot in their id, such as m0re-black-2.0.
 - Casual setup: when a TF2 update replaces or removes a particle file that Casual mods had
   changed, Apply, Restore stock files and profile switches work again instead of failing.
 - Casual setup: closing execs or losing power while it tidied up after an Apply no longer blocks

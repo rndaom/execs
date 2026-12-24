@@ -227,3 +227,22 @@ it("separates Deadlock and TF2 copy inside App settings", async () => {
   expect(container.textContent).toContain("Your TF2 setup stays as it is.");
   expect(container.textContent).not.toContain("Deadlock");
 });
+
+it("warns that deleting execs data also deletes the saved Deadlock originals", async () => {
+  const api = createPreviewApi("empty");
+  vi.spyOn(api, "getUninstallInfo").mockResolvedValue({
+    install: { kind: "appImage", path: "/home/user/execs.AppImage" },
+    dataDirectory: "/home/user/.local/share/execs",
+    casual: { patchedFiles: 0, gameinfoBypassed: false },
+  });
+  await renderSettings({ api, onUninstall: vi.fn() });
+  await act(async () =>
+    container.querySelector<HTMLElement>('[data-testid="uninstall-delete-data"]')?.click(),
+  );
+  await act(async () =>
+    container.querySelector<HTMLElement>('[data-testid="uninstall-start"]')?.click(),
+  );
+  expect(document.querySelector('[data-testid="uninstall-review"]')?.textContent).toContain(
+    "the original Deadlock files execs saved are deleted",
+  );
+});

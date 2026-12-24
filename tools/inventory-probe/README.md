@@ -29,11 +29,15 @@ failed read keeps the last snapshot marked stale with Retry.
   game-closed guards before sending. The pre-send SDK queue is drained. Confirmation
   requires a newer account-bound complete cache and exact expected changes, including
   unchanged unrelated raw item bytes. Craft also requires a successful matching
-  response; delete requires the matching destroy event. All post-send errors are
-  unknown outcomes, never automatic retries. The parent owns review and journaling.
+  response; delete requires the matching destroy event. A craft Steam rejects is
+  refused once a complete cache read after the reply shows no change. All other
+  post-send errors are unknown outcomes, never automatic retries. The parent owns
+  review and journaling.
 - The operation session ends within 45 seconds and reads at most 32 MiB of stdin.
   `reconcile_operation` can compare a persisted intent with a later complete snapshot
   without sending anything; an unchanged snapshot cannot prove a write was refused.
+  `settle_operation` is for the player's own Reconcile: a complete, current snapshot
+  of the same account closes the intent whether or not the change shows in it.
 - The signed-in persona name and avatar are read through Steam Friends and Utils
   in the same bounded helper session. Missing presentation data remains optional;
   avatars cross IPC as bounded PNG data URLs, with no web-profile request.
@@ -43,8 +47,9 @@ failed read keeps the last snapshot marked stale with Retry.
   eligibility/loadout fields and complete bounded SO bytes preserve evidence and
   unknown fields; an omitted protobuf default remains distinguishable from presence.
 - The initial cache must match the connected account and provide capacity,
-  unique item identities, and valid non-colliding placed slots. Missing data
-  fails instead of becoming an empty backpack. IDs cross JSON as strings.
+  and unique item identities. Missing data fails instead of becoming an empty
+  backpack. An item in a taken or out-of-range slot is shown as unplaced, and
+  operations on that backpack are refused. IDs cross JSON as strings.
 - `core/src/inventory.rs` reads the installed `items_game.txt`, English
   localization, and bounded artwork from `tf2_textures_dir.vpk`. Icons load in
   bounded batches using suitable VTF mip levels. Installed metadata and bounded
@@ -75,7 +80,7 @@ The transport currently targets x64; native Linux connectivity is not verified.
 
 ## Tests
 
-Automated tests cover ownership, duplicate identities and slots, incomplete
+Automated tests cover ownership, duplicate identities, overlapping slots, incomplete
 capacity, 64-bit string identities, malformed envelopes, prefab inheritance,
 icon path limits, pagination and search, and failed-refresh snapshot clearing.
 Fake sessions cover operations end to end; they don't replace trying a build

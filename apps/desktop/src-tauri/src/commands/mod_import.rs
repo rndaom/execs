@@ -312,12 +312,7 @@ fn selected_packs(
         // Re-read every local source, including unselected choices, before installing anything.
         if let Some((path, folder)) = &input.local {
             let current = read_local(path, *folder)?;
-            if current.fingerprint != input.prepared.fingerprint {
-                return Err(CommandError::new(
-                    "ImportSourceChanged",
-                    "The mod files changed after review. Choose them again.",
-                ));
-            }
+            ensure_reviewed(&current.fingerprint, &input.prepared.fingerprint)?;
         }
         let prefix = format!("{index}:");
         let selected: Vec<_> = ids
@@ -409,19 +404,15 @@ fn hud_from_review(
         .inputs
         .get(index)
         .ok_or_else(|| CommandError::unknown("That mod choice is no longer available."))?;
+    let reviewed = &input.prepared.fingerprint;
     if let Some((path, folder)) = &input.local {
-        if read_local(path, *folder)?.fingerprint != input.prepared.fingerprint {
-            return Err(CommandError::new(
-                "ImportSourceChanged",
-                "The mod files changed after review. Choose them again.",
-            ));
-        }
         let name = path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
         let extracted = if *folder {
-            execs_core::hud_tree_from_dir(path)
+            ensure_reviewed(&read_local(path, true)?.fingerprint, reviewed)?;
+            execs_core::hud_tree_from_dir(path).map_err(super::hud::hud_input_error)?
         } else {
             let limit = crate::hud_fetch::HUD_ZIP_MAX_BYTES;
             let bytes = super::shared::read_bounded_file(
@@ -429,9 +420,9 @@ fn hud_from_review(
                 limit,
                 super::shared::archive_too_large(limit),
             )?;
-            execs_core::extract_hud_archive(&bytes)
+            extract_reviewed_hud(&bytes, reviewed)?
         };
-        return Ok((name, extracted.map_err(super::hud::hud_input_error)?.tree));
+        return Ok((name, extracted.tree));
     }
     let remote = pending
         .remote
@@ -440,8 +431,27 @@ fn hud_from_review(
     let pick =
         gamebanana::download_file_in(remote.section, remote.id, remote.file_id, FileUse::Hud)?;
     let bytes = gamebanana::download_pick(&pick)?;
-    let extracted = execs_core::extract_hud_archive(&bytes).map_err(super::hud::hud_input_error)?;
+    let extracted = extract_reviewed_hud(&bytes, reviewed)?;
     Ok((remote.title.clone(), extracted.tree))
+}
+
+/// Unpack the same bytes that were checked against the review.
+fn extract_reviewed_hud(
+    bytes: &[u8],
+    reviewed: &str,
+) -> Result<execs_core::hud::ExtractedHud, CommandError> {
+    ensure_reviewed(&execs_core::hash::sha256_hex(bytes), reviewed)?;
+    execs_core::extract_hud_archive(bytes).map_err(super::hud::hud_input_error)
+}
+
+fn ensure_reviewed(current: &str, reviewed: &str) -> Result<(), CommandError> {
+    if current != reviewed {
+        return Err(CommandError::new(
+            "ImportSourceChanged",
+            "The mod files changed after review. Choose them again.",
+        ));
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -524,6 +534,16 @@ mod tests {
         fs::write(&path, vpk(2)).unwrap();
         let error = selected_packs(prepared, &["0:0".into()]).unwrap_err();
         assert_eq!(error.code, "ImportSourceChanged");
+    }
+
+    #[test]
+    fn a_hud_archive_that_differs_from_the_review_is_not_unpacked() {
+        let reviewed = execs_core::hash::sha256_hex(b"reviewed archive");
+        let error = extract_reviewed_hud(b"replaced archive", &reviewed).unwrap_err();
+        assert_eq!(error.code, "ImportSourceChanged");
+        // The reviewed bytes get past the check and fail only as an archive.
+        let error = extract_reviewed_hud(b"reviewed archive", &reviewed).unwrap_err();
+        assert_ne!(error.code, "ImportSourceChanged");
     }
 
     #[test]

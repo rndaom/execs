@@ -81,10 +81,21 @@ fn registered_uninstall_string() -> Option<String> {
         .ok()
 }
 
-/// An AppImage sets `$APPIMAGE` to its own absolute path.
-pub fn verified_appimage(appimage: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+/// An AppImage sets `$APPIMAGE` to its own absolute path and `$APPDIR` to its
+/// mount. Programs it starts inherit both, so the running executable must be
+/// inside that mount.
+pub fn verified_appimage(
+    appimage: Option<&std::ffi::OsStr>,
+    appdir: Option<&std::ffi::OsStr>,
+    current_exe: &Path,
+) -> Option<PathBuf> {
     let path = PathBuf::from(appimage?);
-    (path.is_absolute() && is_regular_file(&path)).then_some(path)
+    let appdir = Path::new(appdir?);
+    let mount = fs::canonicalize(appdir).ok()?;
+    let running_inside = appdir.is_absolute()
+        && mount.parent().is_some()
+        && fs::canonicalize(current_exe).ok()?.starts_with(&mount);
+    (running_inside && path.is_absolute() && is_regular_file(&path)).then_some(path)
 }
 
 /// dpkg lists every file a package installed, one absolute path per line.
@@ -107,7 +118,11 @@ pub fn detect_install(current_exe: &Path) -> InstallKind {
     }
     #[cfg(not(windows))]
     {
-        if let Some(path) = verified_appimage(std::env::var_os("APPIMAGE").as_deref()) {
+        if let Some(path) = verified_appimage(
+            std::env::var_os("APPIMAGE").as_deref(),
+            std::env::var_os("APPDIR").as_deref(),
+            current_exe,
+        ) {
             return InstallKind::AppImage {
                 path: path.to_string_lossy().to_string(),
             };
@@ -203,15 +218,25 @@ mod tests {
         let dir = crate::test_temp_dir();
         let image = dir.join("execs.AppImage");
         fs::write(&image, b"\x7fELF").unwrap();
+        let mount = dir.join("mount");
+        let exe = mount.join("usr/bin/execs");
+        fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        fs::write(&exe, b"\x7fELF").unwrap();
+        let installed = dir.join("installed-execs");
+        fs::write(&installed, b"\x7fELF").unwrap();
+        let (image_var, mount_var) = (Some(image.as_os_str()), Some(mount.as_os_str()));
         assert_eq!(
-            verified_appimage(Some(image.as_os_str())),
+            verified_appimage(image_var, mount_var, &exe),
             Some(image.clone())
         );
-        assert_eq!(
-            verified_appimage(Some(std::ffi::OsStr::new("relative"))),
-            None
-        );
-        assert_eq!(verified_appimage(None), None);
+        let relative = Some(std::ffi::OsStr::new("relative"));
+        assert_eq!(verified_appimage(relative, mount_var, &exe), None);
+        assert_eq!(verified_appimage(None, mount_var, &exe), None);
+        // Inherited from another AppImage that started this copy of execs.
+        assert_eq!(verified_appimage(image_var, mount_var, &installed), None);
+        assert_eq!(verified_appimage(image_var, None, &installed), None);
+        let root = Some(std::ffi::OsStr::new("/"));
+        assert_eq!(verified_appimage(image_var, root, &installed), None);
         assert!(deb_owns(
             "/usr/share/doc/execs\n/usr/bin/execs\n",
             Path::new("/usr/bin/execs")
