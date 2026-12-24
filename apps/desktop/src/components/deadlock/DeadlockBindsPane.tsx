@@ -82,8 +82,11 @@ export function DeadlockBindsPane({
   onSaveBinds: (config: DeadlockBindsConfig) => Promise<void>;
   onDirtyChange?: (dirty: boolean) => void;
 }) {
-  const saved = detail.binds;
-  const live = detail.bindsStatus.live;
+  const saved = useMemo(() => cloneDeadlockBindsConfig(detail.binds), [detail.binds]);
+  const live = useMemo(
+    () => cloneDeadlockBindsConfig(detail.bindsStatus.live),
+    [detail.bindsStatus.live],
+  );
   const [draft, setDraft] = useSeededDraft(saved, serializeDeadlockBindsConfig, detail.id);
   const [saving, setSaving] = useState(false);
   const [groupId, setGroupId] = useState<string>("all");

@@ -52,6 +52,7 @@ User-facing changes only. The release workflow publishes the matching
 
 ### Fixed
 
+- A HUD with a dropdown that lists no choices no longer turns the whole window blank.
 - Linux on Hyprland: execs no longer gets stuck on the startup logo, waits for another click to
   show the tab you picked, or shows a second titlebar.
 - Linux: downloads and GameBanana browsing no longer fail with libcurl error 43 when execs has

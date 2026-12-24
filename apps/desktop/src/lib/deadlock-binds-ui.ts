@@ -475,7 +475,11 @@ export const DEADLOCK_QUICK_CAST_SLOTS: ReadonlyArray<{
   { field: "itemQuickCast", label: "Active items" },
 ];
 
-export function emptyDeadlockBindsConfig(): DeadlockBindsConfig {
+/** A binds config whose maps are always present. */
+export type DeadlockBindsDraft = DeadlockBindsConfig &
+  Required<Pick<DeadlockBindsConfig, "actions" | "consoleBinds">>;
+
+export function emptyDeadlockBindsConfig(): DeadlockBindsDraft {
   return { actions: {}, consoleBinds: {} };
 }
 
@@ -488,7 +492,7 @@ export function cloneDeadlockActionBind(bind: DeadlockActionBind): DeadlockActio
   };
 }
 
-export function cloneDeadlockBindsConfig(config: DeadlockBindsConfig): DeadlockBindsConfig {
+export function cloneDeadlockBindsConfig(config: DeadlockBindsConfig): DeadlockBindsDraft {
   const actions: Record<string, DeadlockActionBind> = {};
   for (const [k, v] of Object.entries(config.actions ?? {})) {
     actions[k] = cloneDeadlockActionBind(v);

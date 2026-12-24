@@ -912,7 +912,8 @@ export type HudSchemaControl = {
   label: string;
   controlType: string;
   value: string;
-  choices: HudSchemaChoice[];
+  /** Left out when the control has none. */
+  choices?: HudSchemaChoice[];
   minimum?: string;
   maximum?: string;
 };
@@ -2347,15 +2348,16 @@ export type DeadlockActionBind = {
   modifier2?: string;
 };
 
+/** Empty maps are left out of what the app sends. */
 export type DeadlockBindsConfig = {
-  actions: Record<string, DeadlockActionBind>;
+  actions?: Record<string, DeadlockActionBind>;
   abilityQuickCast1?: number;
   abilityQuickCast2?: number;
   abilityQuickCast3?: number;
   abilityQuickCast4?: number;
   itemQuickCast?: number;
   altCastMode?: number;
-  consoleBinds: Record<string, string>;
+  consoleBinds?: Record<string, string>;
 };
 
 export type DeadlockBindsStatus = {
