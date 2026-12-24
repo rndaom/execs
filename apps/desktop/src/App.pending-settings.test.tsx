@@ -392,3 +392,17 @@ it("frees the uninstall controls when the pending changes review is cancelled", 
   expect(box.textContent).not.toContain("Uninstalling…");
   expect(uninstall).not.toHaveBeenCalled();
 });
+
+it("asks about unsaved changes before tidying up again, then reloads the profiles", async () => {
+  const tidyUp = vi.spyOn(api, "tidyUpAgain");
+  await clickId("settings-tab-crosshair");
+  await clickId("crosshair-shape-shape-dot");
+  await clickId("app-settings-open");
+  await clickId("storage-tidy-up");
+  expect(tidyUp).not.toHaveBeenCalled();
+
+  vi.mocked(api.getProfileLibrary).mockClear();
+  await click("Discard and continue");
+  expect(tidyUp).toHaveBeenCalledOnce();
+  expect(api.getProfileLibrary).toHaveBeenCalled();
+});

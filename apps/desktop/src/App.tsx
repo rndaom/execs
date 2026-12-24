@@ -488,6 +488,14 @@ export function App({
     }
   }, [profiles, firstRun, draftName]);
 
+  const { setLibrary } = profiles;
+  const refreshAfterTidy = useCallback(() => {
+    setTidyRevision((revision) => revision + 1);
+    void api
+      .getProfileLibrary()
+      .then(setLibrary)
+      .catch(() => {});
+  }, [api, setLibrary]);
   const tidy = useStartupTidy(
     api,
     {
@@ -499,13 +507,7 @@ export function App({
       running: lock.running,
       busy: busy || progress.state.active,
     },
-    () => {
-      setTidyRevision((revision) => revision + 1);
-      void api
-        .getProfileLibrary()
-        .then(profiles.setLibrary)
-        .catch(() => {});
-    },
+    refreshAfterTidy,
   );
   const verifyAfterTidy = useCallback(() => {
     void api
@@ -518,7 +520,6 @@ export function App({
       .catch((err) => setError(invokeErrorMessage(err), "tidy:verify"));
   }, [api, setError, navigateSettings, lifecycle]);
   const reviewLibraryMove = useCallback(() => api.reviewLibraryMove(), [api]);
-  const { setLibrary } = profiles;
   const moveLibrary = useCallback(async () => {
     setBusy(true);
     try {
@@ -806,6 +807,19 @@ export function App({
             : anyBusy || progress.state.active
               ? "Wait for the current operation to finish."
               : null
+        }
+        tidyBlockedReason={
+          lock.running
+            ? "Close TF2 before tidying up."
+            : anyBusy || progress.state.active
+              ? "Wait for the current operation to finish."
+              : null
+        }
+        onTidyUp={(run) =>
+          filesExit.request(async () => {
+            await run();
+            refreshAfterTidy();
+          })
         }
         changeInstallDisabled={anyBusy || lock.running || progress.state.active}
         changeInstallReason={

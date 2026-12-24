@@ -114,4 +114,20 @@ describe("app data storage", () => {
       "execs tidied up after the update: removed 1 unused sound cache.",
     );
   });
+
+  it("does not offer the tidy-up again while TF2 runs", async () => {
+    const api = {
+      getStorageUsage: vi.fn(async () => report(0, 0)),
+      clearDownloadCaches: vi.fn(),
+      tidyUpAgain: vi.fn(),
+    };
+    await act(async () =>
+      root.render(
+        <StorageUsage api={api} backupsEnabled tidyBlockedReason="Close TF2 before tidying up." />,
+      ),
+    );
+    const button = node.querySelector<HTMLButtonElement>('[data-testid="storage-tidy-up"]');
+    expect(button?.disabled).toBe(true);
+    expect(button?.title).toBe("Close TF2 before tidying up.");
+  });
 });
