@@ -65,6 +65,13 @@ describe("ToastProvider completion lifetime", () => {
     expect(visible()).toBeNull();
   });
 
+  it("keeps a longer notice up long enough to read", () => {
+    expect(toastLingerMs({ kind: "saved", message: "Mod enabled" })).toBe(TOAST_SAVED_MS);
+    expect(
+      toastLingerMs({ kind: "saved", message: "Added 2 mods from the game folder to Main" }),
+    ).toBeGreaterThan(TOAST_SAVED_MS);
+  });
+
   it("fades a failure after its reading time, holding it while the pointer rests on it", async () => {
     await act(async () => toast.failSave("disk full", "Could not save Sounds", "sounds"));
     const linger = toastLingerMs({ kind: "error", message: "Could not save Sounds — disk full" });

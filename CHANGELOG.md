@@ -11,7 +11,8 @@ User-facing changes only. The release workflow publishes the matching
   with its own profiles and colors. As with TF2, files change only while the game is closed.
 - Deadlock profiles: save your current setup, start from stock, and switch, rename or delete
   setups. Settings you never touched stay as Deadlock has them, and a reset puts back only what
-  execs changed.
+  execs changed. Mods you added to the game yourself are saved into a profile before a change would
+  replace them.
 - Deadlock Mods: install mods from GameBanana or your own VPK, ZIP, 7z and RAR files, up to 4 GB
   each. You can pick several files from one listing, change the load order, and see which mod wins
   when two change the same file. HUD mods missing parts that the current Deadlock needs are marked.

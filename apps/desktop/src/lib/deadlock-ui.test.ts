@@ -3,6 +3,7 @@ import {
   deadlockForbiddenTokens,
   deadlockInstalledFileIds,
   hasLaunchToken,
+  keptModsMessage,
   lintDeadlockCfgFiles,
   moveModId,
   toggleLaunchToken,
@@ -109,5 +110,16 @@ describe("deadlock-ui helpers", () => {
     ]);
     expect([...(map.get("mod:900001") ?? [])]).toEqual([11]);
     expect(map.size).toBe(1);
+  });
+
+  it("says where mods found in the game folder were saved", () => {
+    expect(
+      keptModsMessage({ keptMods: { count: 3, profileName: "Previous setup", newProfile: true } }),
+    ).toBe("Saved 3 existing mods as Previous setup");
+    expect(
+      keptModsMessage({ keptMods: { count: 1, profileName: "Main", newProfile: false } }),
+    ).toBe("Added 1 mod from the game folder to Main");
+    expect(keptModsMessage({})).toBeNull();
+    expect(keptModsMessage(undefined)).toBeNull();
   });
 });

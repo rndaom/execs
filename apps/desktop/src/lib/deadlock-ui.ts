@@ -3,6 +3,7 @@ import { sourceKeyFromCode } from "./binds-ui";
 import type {
   DeadlockCfgFile,
   DeadlockGameInfoMode,
+  DeadlockKeptMods,
   DeadlockLaunchSyncStatus,
   DeadlockModSource,
   DeadlockModView,
@@ -345,4 +346,14 @@ export function deadlockInstalledFileIds(
     set.add(mod.source.fileId);
   }
   return byMod;
+}
+
+/** The notice for mods saved from the game folder, or null when a change saved none. */
+export function keptModsMessage(result: unknown): string | null {
+  const kept = (result as { keptMods?: DeadlockKeptMods } | null | undefined)?.keptMods;
+  if (!kept) return null;
+  const mods = kept.count === 1 ? "mod" : "mods";
+  return kept.newProfile
+    ? `Saved ${kept.count} existing ${mods} as ${kept.profileName}`
+    : `Added ${kept.count} ${mods} from the game folder to ${kept.profileName}`;
 }

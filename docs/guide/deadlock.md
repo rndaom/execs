@@ -21,6 +21,14 @@ A setting you haven't touched shows the value Deadlock has now, and execs leaves
 
 execs edits your existing settings files instead of replacing them and backs up the originals first. Changes you make later in Deadlock's own menus stay, and a reset puts back only what execs changed.
 
+execs never deletes a mod it did not install. When a change would replace mods it finds in `game/citadel/addons/`, it saves them first and tells you where they went:
+
+- **No active profile:** your whole current setup is saved as a profile named **Previous setup**. Switch to it to get everything back.
+- **Active profile:** mods you added by hand join that profile, turned on, after your other mods. When you switch, they stay with the profile you are leaving.
+- **A mod file you replaced by hand:** your new file takes its place, and the old version stays in the list, turned off.
+
+If a mod cannot be saved, execs names the file and changes nothing. Saved mods take disk space until you remove them or delete the profile.
+
 ## Performance
 
 - **Overview** has three presets. **Stock** undoes execs's changes. **Competitive** favours clarity and FPS and changes only your settings files. **Competitive+** also edits `gameinfo.gi`, using only settings that matchmaking allows. Below them, **Aspect ratio** changes your field of view, with a preview.

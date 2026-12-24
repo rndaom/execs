@@ -69,6 +69,7 @@ export function DeadlockModsPane({
   onChangeInstall,
   onBeforeSetupReplace,
   onSetupImported,
+  onSetupImportFailed,
 }: {
   api: Api;
   active: boolean;
@@ -99,6 +100,7 @@ export function DeadlockModsPane({
   onChangeInstall: () => void;
   onBeforeSetupReplace?: (next: () => void) => void;
   onSetupImported: (result: DeadlockSetupImportResult) => void;
+  onSetupImportFailed?: () => void;
 }) {
   const openLink = useOpenLink();
   const [uncontrolledTask, setUncontrolledTask] = useState<DeadlockModsTask>(initialTask);
@@ -434,6 +436,7 @@ export function DeadlockModsPane({
             busy={busy}
             onBeforeReplace={onBeforeSetupReplace}
             onImported={onSetupImported}
+            onImportFailed={onSetupImportFailed}
           />
         </div>
 

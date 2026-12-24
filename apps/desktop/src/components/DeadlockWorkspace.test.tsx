@@ -8,6 +8,7 @@ import { createFilesDraftStore } from "../lib/files-drafts";
 import { createPreviewApi } from "../lib/preview-bridge";
 import { createSettingsDraftStore } from "../lib/settings-drafts";
 import { DeadlockWorkspace } from "./DeadlockWorkspace";
+import { ToastProvider } from "./ui/Toast";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -1446,5 +1447,28 @@ describe("DeadlockWorkspace", () => {
     await flushUi();
     expect((await api.getDeadlockLibrary()).profiles.map((p) => p.name)).toContain("Fresh");
     expect(box.querySelector('[data-testid="deadlock-menu-new-name"]')).toBeNull();
+  });
+
+  it("says when a change saved mods it found in the game folder", async () => {
+    const api = createPreviewApi("deadlock-ready");
+    const setEnabled = api.setDeadlockModEnabled.bind(api);
+    vi.spyOn(api, "setDeadlockModEnabled").mockImplementation(async (id, enabled) => ({
+      ...(await setEnabled(id, enabled)),
+      keptMods: { count: 2, profileName: "Main", newProfile: false },
+    }));
+    await act(async () =>
+      root.render(
+        <ToastProvider>
+          <DeadlockWorkspace
+            {...workspace(api, false).props}
+            initialTab="mods"
+            initialModsTask="installed"
+          />
+        </ToastProvider>,
+      ),
+    );
+    await flushUi();
+    await click('[data-testid="deadlock-mod-toggle-dl-mod-3"]');
+    expect(document.body.textContent).toContain("Added 2 mods from the game folder to Main");
   });
 });

@@ -170,6 +170,7 @@ describe("DeadlockImportersPanel", () => {
       code: "Io",
       message: "Could not download Clean Lane HUD.",
     });
+    const onImportFailed = vi.fn();
     const el = mount(
       <DeadlockImportersPanel
         api={api}
@@ -178,6 +179,7 @@ describe("DeadlockImportersPanel", () => {
         running={false}
         busy={false}
         onImported={vi.fn()}
+        onImportFailed={onImportFailed}
       />,
     );
     const click = async (testId: string) => {
@@ -196,6 +198,7 @@ describe("DeadlockImportersPanel", () => {
       node.textContent?.includes("Could not download Clean Lane HUD."),
     );
     expect(alerts).toHaveLength(1);
+    expect(onImportFailed).toHaveBeenCalledOnce();
     expect(alerts[0].closest('[data-testid="deadlock-setup-import-modal"]')).not.toBeNull();
   });
 });

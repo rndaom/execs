@@ -22,6 +22,8 @@ export const TOAST_SAVING_DELAY_MS = 400;
 
 /** How long "Saved" stands before it fades. */
 export const TOAST_SAVED_MS = 1600;
+/** Longer notices stay up long enough to read. */
+const TOAST_SAVED_MS_PER_CHAR = 70;
 /** A locked draft remains pending after this brief notice disappears. */
 export const TOAST_DEFERRED_MS = 2400;
 /**
@@ -166,7 +168,9 @@ export function toastStep(state: ToastState, event: ToastEvent): ToastState {
  * sidebar dot, and the next attempt reports again.
  */
 export function toastLingerMs(toast: Toast | null): number | null {
-  if (toast?.kind === "saved") return TOAST_SAVED_MS;
+  if (toast?.kind === "saved") {
+    return Math.max(TOAST_SAVED_MS, toast.message.length * TOAST_SAVED_MS_PER_CHAR);
+  }
   if (toast?.kind === "deferred") return TOAST_DEFERRED_MS;
   if (toast?.kind === "error") {
     return Math.min(
