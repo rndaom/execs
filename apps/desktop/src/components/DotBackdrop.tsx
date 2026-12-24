@@ -79,9 +79,8 @@ export function DotBackdrop({ game = "tf2" }: { game?: GameId }) {
         : token("--color-brand-tf2", "#d98449");
     const faint = token("--color-ink-faint", "#ada59e");
     const page = token("--color-bg", "#100f0e");
-    const still = reducedMotion();
     const fade =
-      !still && typeof frameElement.animate === "function"
+      !reducedMotion() && typeof frameElement.animate === "function"
         ? frameElement.animate([{ opacity: 0 }, { opacity: 1 }], {
             duration: 320,
             easing: "cubic-bezier(0.2, 0, 0, 1)",
@@ -243,6 +242,11 @@ export function DotBackdrop({ game = "tf2" }: { game?: GameId }) {
         textMoved = false;
         paintMask();
       }
+      const still = reducedMotion();
+      if (still && stir.active.length > 0) {
+        stir = createStir(layout.dots.length);
+        paintField();
+      }
       const stirring = !still && stepStir(layout, stir, pointer, now, dt);
       if (stirring || drawn) paintStir();
       if (stirring || following || textMoved) frame = requestAnimationFrame(tick);
@@ -255,7 +259,7 @@ export function DotBackdrop({ game = "tf2" }: { game?: GameId }) {
     }
 
     function onPointerMove(event: PointerEvent) {
-      if (!element || !context || still) return;
+      if (!element || !context || reducedMotion()) return;
       const bounds = element.getBoundingClientRect();
       const x = event.clientX - bounds.left;
       const y = event.clientY - bounds.top;
