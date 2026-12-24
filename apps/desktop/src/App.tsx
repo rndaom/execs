@@ -400,8 +400,13 @@ export function App({
     if (filesVersion >= 0 && filesDraftStore.hasDirty(changedProfileId)) tabs.add("files");
     return tabs;
   }, [tf2SettingsDrafts, filesVersion, filesDraftStore, changedProfileId]);
+  const filesPending = filesVersion >= 0 && filesDraftStore.hasDirty(changedProfileId);
+  const draftsPending = settingsPending || filesPending;
   const pendingPanes = [
-    ...new Set(tf2SettingsDrafts.map((entry) => SETTINGS_TAB_LABELS[entry.tab])),
+    ...new Set([
+      ...tf2SettingsDrafts.map((entry) => SETTINGS_TAB_LABELS[entry.tab]),
+      ...(filesPending ? [SETTINGS_TAB_LABELS.files] : []),
+    ]),
   ].join(", ");
   const failedPanes = [
     ...new Set(
@@ -427,7 +432,7 @@ export function App({
                   ? "Wait for the current settings write to finish."
                   : busy || settingsBusy
                     ? "Wait for the current operation to finish."
-                    : settingsPending
+                    : draftsPending
                       ? `${failedPanes || pendingPanes}: ${failedPanes ? "save failed" : "unsaved changes"}. Review changes before launching TF2.`
                       : null;
 
@@ -902,14 +907,14 @@ export function App({
         recoveryTargetId={recoveryTargetId}
         launchBlockReason={launchBlockReason}
         launchBlockAction={
-          settingsPending
+          draftsPending
             ? "Review changes"
             : preloaderRecovery || lifecycle.steamVerification
               ? "Open Mods"
               : undefined
         }
         onLaunchBlocked={
-          settingsPending
+          draftsPending
             ? () => filesExit.request(() => {})
             : preloaderRecovery || lifecycle.steamVerification
               ? () => navigateSettings("mods")

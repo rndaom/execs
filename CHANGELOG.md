@@ -37,6 +37,8 @@ User-facing changes only. The release workflow publishes the matching
   was changed somewhere else in between.
 - Closing execs or changing profile now waits while execs launches a game or installs an update, and
   unsaved edits can't be written while Steam starts TF2 or verifies its files.
+- Files: launching TF2 with unsaved edits now stops and offers Review changes, so the game never
+  starts without them unnoticed.
 - HUD: an imported HUD that is also in the catalog now offers Match to catalog, so it can get
   updates. The button was missing for imported HUDs.
 - Mods: when a mod you import or download turns out to be a HUD, the file review now offers
