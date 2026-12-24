@@ -54,6 +54,7 @@ User-facing changes only. The release workflow publishes the matching
 - Sounds: adding another file stops the one still playing
 - Files: going back to a file keeps your place and selection instead of jumping to the cursor.
 - Files: Undo, Find and Copy reset as soon as an edit is discarded or the file reloads.
+- Files: typing right after Save no longer reports a change made outside execs.
 - HUD: an imported HUD that is also in the catalog now offers Match to catalog, so it can get
   updates. The button was missing for imported HUDs.
 - Mods: when a mod you import or download turns out to be a HUD, the file review now offers

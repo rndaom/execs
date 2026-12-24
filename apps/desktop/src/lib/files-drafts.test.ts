@@ -194,6 +194,22 @@ describe("source-bound retained documents", () => {
     });
     expect(store.dirty()[0].expected?.sha256).not.toBe("external");
   });
+  it("keeps typing after a save free of conflicts until the reload arrives", () => {
+    const store = createFilesDraftStore();
+    const before = token("one");
+    store.read("a", "cfg", "original", before);
+    store.edit("a", "cfg", "saved");
+    store.acknowledge("a", "cfg", "saved", token("two"));
+    expect(store.read("a", "cfg", "original", before)).toBe("saved");
+    store.edit("a", "cfg", "saved and more");
+    expect(store.read("a", "cfg", "original", before)).toBe("saved and more");
+    expect(store.state("a", "cfg")).toMatchObject({ dirty: true, conflict: false });
+
+    store.read("a", "cfg", "saved", token("two"));
+    expect(store.state("a", "cfg")).toMatchObject({ dirty: true, conflict: false });
+    store.read("a", "cfg", "original", token("one"));
+    expect(store.state("a", "cfg")).toMatchObject({ dirty: true, conflict: true });
+  });
   it("captures all profile documents and revisions independently of later edits", () => {
     const store = createFilesDraftStore();
     store.read("a", "one", "old", token("one"));
