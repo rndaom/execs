@@ -1720,21 +1720,19 @@ export function SettingsHost({
   if (visible && profileId && tab !== "inventory") visited.current.tabs.add(tab);
   if (visible && tab === "files" && filesInspection) visited.current.tabs.add("files");
 
+  const status = {
+    error,
+    setError: onError,
+    dismissError,
+    busy,
+    // A reload caused by this host's own write must not look like TF2
+    // starting. Autosave keeps accepting newer drafts during that reload;
+    // the queue serializes their writes when the first one finishes.
+    running: running || (!queueBusy && (loading || loadError !== null)),
+  };
+
   return (
-    <AppStatusProvider
-      value={{
-        error,
-        setError: onError,
-        dismissError,
-        busy,
-        // A reload caused by this host's own write must not look like TF2
-        // starting. Autosave keeps accepting newer drafts during that reload;
-        // the queue serializes their writes when the first one finishes.
-        running:
-          running ||
-          (!queueBusy && (loading || (filesLimited && usesCfgState(tab)) || loadError !== null)),
-      }}
-    >
+    <AppStatusProvider value={status}>
       {modImport.review ? (
         <ModImportDialog
           key={modImport.review.token}
@@ -1869,7 +1867,14 @@ export function SettingsHost({
               CFG controls are unavailable until the listed file can be read.
             </p>
           ) : (
-            pane(paneTab, visible && tab === paneTab)
+            <AppStatusProvider
+              value={{
+                ...status,
+                running: status.running || (filesLimited && usesCfgState(paneTab)),
+              }}
+            >
+              {pane(paneTab, visible && tab === paneTab)}
+            </AppStatusProvider>
           )}
         </SettingsDraftBoundary>
       ))}

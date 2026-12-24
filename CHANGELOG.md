@@ -78,6 +78,8 @@ User-facing changes only. The release workflow publishes the matching
 - The dot background stays still as soon as Reduced motion is on
 - If the TF2 folder or profile changes while settings load, execs now asks you to retry instead of
   listing files as unreadable
+- Opening Files to review an unreadable cfg no longer shows a false save error for the pane you
+  left, and other panes keep saving
 - HUD: an imported HUD that is also in the catalog now offers Match to catalog, so it can get
   updates. The button was missing for imported HUDs.
 - Mods: when a mod you import or download turns out to be a HUD, the file review now offers
