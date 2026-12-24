@@ -57,13 +57,13 @@ User-facing changes only. The release workflow publishes the matching
   being copied to other profiles.
 - Casual setup applies particle mods that include their own DirectX 8 files.
 - When TF2 starts while a profile is being updated, execs says the game is running instead of
-  showing   a generic write error.
+  showing a generic write error.
 - Windows: a kept HUD that is not in use is no longer reported as removed when its folder name has
   capital letters.
 - A spare `mastercomfig-base.vpk` inside another folder in `tf/custom` is no longer mistaken for
-  the   one in use.
+  the one in use.
 - Copying a mod named after a game folder, such as Sound or Materials, to another profile no
-  longer   creates a folder TF2 cannot load as a mod.
+  longer creates a folder TF2 cannot load as a mod.
 - A HUD archive with another `info.vdf` in one of the HUD's own folders can be imported.
 
 ## [0.3.0] - 2026-11-15
