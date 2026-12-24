@@ -50,6 +50,7 @@ interface ScanContext {
 }
 
 const MODULE_LINE_RE = /^([a-z0-9_]+)=([a-z0-9_.-]+)$/i;
+const NUMBER_PREFIX_RE = /^[ \t\v\f\r]*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)/i;
 const ENGINE_MENU_COMMANDS = new Set(["cancelselect", "escape"]);
 
 /**
@@ -63,6 +64,11 @@ function isModulesData(path: string): boolean {
     path === "overrides/modules.cfg" ||
     path.endsWith("/overrides/modules.cfg")
   );
+}
+
+/** Source reads a convar's integer value as `(int)atof(text)`. Mirrored in the core import scanner. */
+function readsAsZero(value: string): boolean {
+  return Math.abs(Number(NUMBER_PREFIX_RE.exec(value)?.[1] ?? 0)) < 1;
 }
 
 export function lint(files: CfgFile[], opts: LintOptions = {}): LintResult {
@@ -418,7 +424,17 @@ export function lint(files: CfgFile[], opts: LintOptions = {}): LintResult {
       );
       return;
     }
-    if (name === "con_enable" && value === "0") {
+    if (name === "bindtoggle" && value === "escape" && cmd.args.length > 1) {
+      report(
+        "block",
+        "console-lockout",
+        "rebinding ESCAPE locks the player out of the menu",
+        cmd,
+        ctx.via,
+      );
+      return;
+    }
+    if (name === "con_enable" && value !== undefined && readsAsZero(value)) {
       // `con_enable` is archived by Source into config.cfg. A zero there is a
       // saved user preference, not a command smuggled into an executed script.
       if (isEngineManagedTopLevel) {

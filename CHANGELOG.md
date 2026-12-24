@@ -41,6 +41,8 @@ User-facing changes only. The release workflow publishes the matching
   used to lead to the HUD pane, where a HUD outside the HUD list could not be found.
 - Files: when two cfgs differ only in upper and lower case (`Autoexec.cfg` and `autoexec.cfg`), both
   are now checked for problems. Before, one was skipped.
+- Files and profile import: `bindtoggle escape` and other ways of writing `con_enable 0` (`00`,
+  `0.0`, `false`) are now caught. They take away the menu key or the console just the same.
 
 ## [0.3.0] - 2026-11-15
 
