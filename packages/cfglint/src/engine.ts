@@ -260,8 +260,11 @@ export function lint(files: CfgFile[], opts: LintOptions = {}): LintResult {
 
   // ---- parse all files ------------------------------------------------------
   const parsed = new Map<string, { file: CfgFile; commands: Command[] }>();
+  const shadowed: { file: CfgFile; commands: Command[] }[] = [];
   for (const file of files) {
     const norm = normalizePath(file.path);
+    const previous = parsed.get(norm);
+    if (previous) shadowed.push(previous);
     parsed.set(norm, { file, commands: parseCommands(file.text, file.path) });
   }
 
@@ -665,8 +668,7 @@ export function lint(files: CfgFile[], opts: LintOptions = {}): LintResult {
   }
 
   const visited = new Set<string>();
-  function walkFile(path: string, depth: number, chain: string[]): void {
-    const entry = parsed.get(path);
+  function walkFile(path: string, depth: number, chain: string[], entry = parsed.get(path)): void {
     if (!entry) return;
     const at = entry.commands[0];
     if (workExhausted || (at && !takeWork("exec", at))) return;
@@ -720,6 +722,13 @@ export function lint(files: CfgFile[], opts: LintOptions = {}): LintResult {
     if (!visited.has(path) && !isModules(path)) {
       walkFile(path, 0, [path]);
     }
+  }
+
+  // Lookup can select only one spelling, but every supplied file needs a safety scan.
+  for (const entry of shadowed) {
+    if (workExhausted) break;
+    const path = normalizePath(entry.file.path);
+    if (!isModules(path)) walkFile(path, 0, [path], entry);
   }
 
   // ---- actual supported startup execution ---------------------------------

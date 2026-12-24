@@ -2,6 +2,19 @@ import { describe, expect, it } from "vitest";
 import { lint } from "../src/engine.ts";
 
 describe("deadlock cfglint mode", () => {
+  it.each(["", "tf/cfg/"])("scans both spellings of %sautoexec.cfg", (prefix) => {
+    const result = lint(
+      [
+        { path: `${prefix}Autoexec.cfg`, text: "connect 127.0.0.1" },
+        { path: `${prefix}autoexec.cfg`, text: "unbindall" },
+      ],
+      { game: prefix ? "tf2" : "deadlock", trust: "provided", bundleRelativeExec: !prefix },
+    );
+    expect(result.findings.map((finding) => finding.ruleId)).toEqual(
+      expect.arrayContaining(["execution-search-path", "connect-redirect", "unbindall"]),
+    );
+  });
+
   it("accepts Source 2 and Deadlock convars without unknown-command noise", () => {
     const res = lint(
       [
