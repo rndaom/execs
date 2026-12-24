@@ -9,12 +9,14 @@ import { useNativeCloseGuard } from "./useNativeCloseGuard";
 
 export function useFilesExitGuard(
   store: FilesDraftStore,
-  running: boolean,
+  gameRunning: boolean,
   busy = false,
   suppliedSettings?: SettingsDraftStore,
   onOpenPane?: (tab: SettingsTab) => void,
   game: GameId = "tf2",
+  maintenance: string | null = null,
 ) {
+  const running = gameRunning || maintenance !== null;
   const [localSettings] = useState(createSettingsDraftStore);
   const settings = suppliedSettings ?? localSettings;
   const settingsDrafts = useSyncExternalStore(settings.subscribe, settings.getSnapshot);
@@ -89,7 +91,9 @@ export function useFilesExitGuard(
             (draft) => saver.current?.(draft) ?? Promise.resolve(false),
           ))
         ) {
-          setError("Drafts kept. Close TF2 and resolve any save errors before continuing.");
+          setError(
+            `Drafts kept. Close ${gameLabel} and resolve any save errors before continuing.`,
+          );
           return;
         }
       } else if (!save) {
@@ -224,7 +228,9 @@ export function useFilesExitGuard(
           <p className="t-body mt-3">Wait for the current operation to finish before continuing.</p>
         ) : null}
         {running && hasDrafts ? (
-          <p className="t-body mt-3">Close {gameLabel} to save. Your drafts are kept.</p>
+          <p className="t-body mt-3">
+            {maintenance ?? `Close ${gameLabel} to save. Your drafts are kept.`}
+          </p>
         ) : null}
         <div className="mt-5 flex flex-wrap justify-end gap-3">
           {!hasExplicitDrafts ? (

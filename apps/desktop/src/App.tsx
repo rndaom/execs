@@ -256,7 +256,9 @@ export function App({
     filesDraftStore,
     activeGame === "deadlock" ? deadlockLock.running : lock.running,
     busy ||
+      launching ||
       launchingDeadlock ||
+      lifecycle.installingUpdate ||
       hudReviewBusy ||
       appSettings.saving ||
       progress.state.active ||
@@ -264,6 +266,7 @@ export function App({
     settingsDraftStore,
     reviewSettings,
     activeGame,
+    activeGame === "tf2" ? maintenanceCopy : null,
   );
   const anyBusy =
     busy ||
