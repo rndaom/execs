@@ -67,6 +67,7 @@ User-facing changes only. The release workflow publishes the matching
 - HUD: number options are kept within their limits as you type and are never saved empty.
 - Mods: the GameBanana link on an installed sound pack opens the sound's page instead of an
   unrelated mod
+- Profiles: closing Compare while it re-checks no longer leaves the Switch button stuck on Checking…
 - HUD: an imported HUD that is also in the catalog now offers Match to catalog, so it can get
   updates. The button was missing for imported HUDs.
 - Mods: when a mod you import or download turns out to be a HUD, the file review now offers
