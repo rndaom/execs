@@ -62,6 +62,8 @@ User-facing changes only. The release workflow publishes the matching
   capital letters.
 - A spare `mastercomfig-base.vpk` inside another folder in `tf/custom` is no longer mistaken for
   the   one in use.
+- Copying a mod named after a game folder, such as Sound or Materials, to another profile no
+  longer   creates a folder TF2 cannot load as a mod.
 
 ## [0.3.0] - 2026-11-15
 

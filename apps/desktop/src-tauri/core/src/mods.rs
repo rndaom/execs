@@ -1135,12 +1135,14 @@ where
     }
     let bytes = saved_mod_bytes(profiles, &source, record)?;
     let mut next = record.clone();
-    next.id = unique_mod_id(
-        &mod_id_from_name(&record.name),
-        &taken_pack_identities(root, &target),
-    );
     let original = record.inactive_pack.as_deref().unwrap_or(&record.pack);
-    let target_pack = if original.to_ascii_lowercase().ends_with(".vpk") {
+    let is_vpk = original.to_ascii_lowercase().ends_with(".vpk");
+    let mut base = mod_id_from_name(&record.name);
+    if !is_vpk && crate::custom_folders::is_reserved_source_folder(&base) {
+        base = format!("mod-{base}");
+    }
+    next.id = unique_mod_id(&base, &taken_pack_identities(root, &target));
+    let target_pack = if is_vpk {
         format!("{}.vpk", next.id)
     } else {
         next.id.clone()
@@ -1162,7 +1164,7 @@ where
             "The destination profile already owns that inactive container.".into(),
         ));
     }
-    let content = if original.to_ascii_lowercase().ends_with(".vpk") {
+    let content = if is_vpk {
         ModContent::Vpk(bytes[0].1.clone())
     } else {
         ModContent::Tree(
@@ -1731,6 +1733,43 @@ mod tests {
             assert_eq!(mod_update_available(date, 1_800_000_000), None);
         }
         assert_eq!(mod_update_available("2026-09-28T00:00:00Z", 0), None);
+    }
+
+    #[test]
+    fn copied_loose_mods_avoid_source_reserved_names() {
+        let (area, profiles, root, id) = setup();
+        let installed = install_mod_to(
+            &profiles,
+            &root,
+            &id,
+            "Sound.zip",
+            ModContent::Tree(vec![("sound/a.wav".into(), b"wav".to_vec())]),
+            ModSource::Local,
+            unlocked(),
+        )
+        .unwrap();
+        let record = installed.mods[0].clone();
+        for (name, enabled) in [("On", true), ("Off", false)] {
+            set_mod_enabled_to(&profiles, &root, &id, &record.id, enabled, unlocked()).unwrap();
+            let library =
+                crate::profile::create_profile_record_to(&profiles, &root, name, unlocked())
+                    .unwrap();
+            let target = library
+                .profiles
+                .iter()
+                .find(|profile| profile.name == name)
+                .unwrap()
+                .id
+                .clone();
+            let copied =
+                copy_mod_to_profile_to(&profiles, &root, &id, &record.id, &target, unlocked())
+                    .unwrap();
+            let copy = &copied.mods[0];
+            let pack = copy.inactive_pack.as_deref().unwrap_or(&copy.pack);
+            assert!(pack.starts_with("mod-sound"), "{pack}");
+            assert_eq!(copy.name, record.name);
+        }
+        cleanup(&area);
     }
 
     #[test]
