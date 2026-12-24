@@ -4003,9 +4003,29 @@ fn a_corrupt_backup_refuses_the_active_gameinfo_toggle() {
     std::fs::write(&backup, b"corrupted").unwrap();
 
     let err = set_gameinfo_bypass(&root, &data, false, &[]).unwrap_err();
-    assert!(err.contains("does not match the active bypass"), "{err}");
+    assert!(err.contains("does not match its backup"), "{err}");
     assert_eq!(std::fs::read(&path).unwrap(), before);
     assert!(!crate::hash::part_path(&path).exists());
+}
+
+#[test]
+fn turning_the_bypass_off_after_an_outside_edit_says_how_to_recover() {
+    let (root, data) = fake_root();
+    let path = root.join("tf/gameinfo.txt");
+    let stock = std::fs::read(&path).unwrap();
+    set_gameinfo_bypass(&root, &data, true, &[]).unwrap();
+    let mut edited = std::fs::read(&path).unwrap();
+    edited.extend_from_slice(b"// edited elsewhere\n");
+    std::fs::write(&path, &edited).unwrap();
+
+    let err = set_gameinfo_bypass(&root, &data, false, &[]).unwrap_err();
+    assert!(err.contains("Verify TF2's files in Steam"), "{err}");
+    assert!(!err.contains("Disable the bypass"), "{err}");
+    assert_eq!(std::fs::read(&path).unwrap(), edited);
+
+    std::fs::write(&path, &stock).unwrap();
+    set_gameinfo_bypass(&root, &data, false, &[]).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), stock);
 }
 
 /// mtime moves whenever we patch (and when restores half-fail); only a

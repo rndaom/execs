@@ -50,6 +50,7 @@ User-facing changes only. The release workflow publishes the matching
 - Restore points of profiles that keep more than one HUD can be restored.
 - Installing a HUD no longer mixes its files into a mod that uses the same folder name. execs asks
   you to remove the mod first.
+- When `gameinfo.txt` was edited while Material bypass was on, the error now says how to recover.
 
 ## [0.3.0] - 2026-11-15
 
