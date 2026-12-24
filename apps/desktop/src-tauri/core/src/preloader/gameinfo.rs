@@ -204,7 +204,7 @@ pub(crate) fn refresh_gameinfo_backup(
                 || toggled_gameinfo(&existing, true).as_deref() != Some(bytes)
             {
                 return Err(
-                    "The pristine gameinfo.txt backup is missing or does not match the active bypass; refusing to overwrite it. Disable the bypass or verify game files in Steam before retrying."
+                    "gameinfo.txt does not match its backup. Verify TF2's files in Steam, then try again."
                         .into(),
                 );
             }
@@ -379,7 +379,7 @@ pub(crate) fn preflight_gameinfo_bypass(
             || toggled_gameinfo(&backup, true).as_deref() != Some(bytes.as_slice())
         {
             return Err(
-                "The pristine gameinfo.txt backup is missing or does not match the active bypass; refusing to overwrite it. Disable the bypass or verify game files in Steam before retrying."
+                "gameinfo.txt does not match its backup. Verify TF2's files in Steam, then try again."
                     .into(),
             );
         }

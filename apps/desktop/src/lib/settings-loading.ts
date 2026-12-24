@@ -45,35 +45,37 @@ export async function readSettingsSnapshot(
   const missing: string[] = [];
   let wasLimited = candidates.limited;
   for (const file of candidates.files) {
+    let content: Awaited<ReturnType<Api["readProfileFile"]>>;
     try {
-      const content = await api.readProfileFile(file.path);
-      if (isStale()) return;
-      if (
-        content.source &&
-        context &&
-        (content.source.profileId !== context.profileId ||
-          content.source.root !== context.root ||
-          content.source.layer !== context.layer)
-      )
-        throw new Error("The Files source identity changed during loading.");
-      if (content.text === null) {
-        if (content.source?.sha256 === null && content.source.librarySha256 !== null) {
-          inspectedFiles.push({ path: content.path, text: "", source: content.source });
-        }
-        missing.push(file.path);
-        continue;
-      }
-      const nextTotal = addEditorTextToBudget(totalBytes, content.text);
-      if (nextTotal === null) {
-        wasLimited = true;
-        break;
-      }
-      totalBytes = nextTotal;
-      inspectedFiles.push({ path: content.path, text: content.text, source: content.source });
+      content = await api.readProfileFile(file.path);
     } catch {
       if (isStale()) return;
       missing.push(file.path);
+      continue;
     }
+    if (isStale()) return;
+    if (
+      content.source &&
+      context &&
+      (content.source.profileId !== context.profileId ||
+        content.source.root !== context.root ||
+        content.source.layer !== context.layer)
+    )
+      throw new Error("The Files source identity changed during loading.");
+    if (content.text === null) {
+      if (content.source?.sha256 === null && content.source.librarySha256 !== null) {
+        inspectedFiles.push({ path: content.path, text: "", source: content.source });
+      }
+      missing.push(file.path);
+      continue;
+    }
+    const nextTotal = addEditorTextToBudget(totalBytes, content.text);
+    if (nextTotal === null) {
+      wasLimited = true;
+      break;
+    }
+    totalBytes = nextTotal;
+    inspectedFiles.push({ path: content.path, text: content.text, source: content.source });
   }
 
   const incomplete = wasLimited || missing.length > 0;

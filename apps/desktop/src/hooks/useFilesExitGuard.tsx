@@ -9,12 +9,14 @@ import { useNativeCloseGuard } from "./useNativeCloseGuard";
 
 export function useFilesExitGuard(
   store: FilesDraftStore,
-  running: boolean,
+  gameRunning: boolean,
   busy = false,
   suppliedSettings?: SettingsDraftStore,
   onOpenPane?: (tab: SettingsTab) => void,
   game: GameId = "tf2",
+  maintenance: string | null = null,
 ) {
+  const running = gameRunning || maintenance !== null;
   const [localSettings] = useState(createSettingsDraftStore);
   const settings = suppliedSettings ?? localSettings;
   const settingsDrafts = useSyncExternalStore(settings.subscribe, settings.getSnapshot);
@@ -23,13 +25,17 @@ export function useFilesExitGuard(
   latest.current = { running, busy };
   const saver = useRef<((draft: DirtyFileDraft) => Promise<boolean>) | null>(null);
   const action = useRef<(() => void | Promise<void>) | null>(null);
+  const cancelled = useRef<(() => void) | undefined>(undefined);
   const saving = useRef(false);
   const [open, setOpen] = useState(false);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
-  function request(next: () => void | Promise<void>, native = false) {
-    if (action.current || saving.current) return;
+  function request(next: () => void | Promise<void>, native = false, onCancel?: () => void) {
+    if (action.current || saving.current) {
+      onCancel?.();
+      return;
+    }
     const current = latest.current;
     const pendingSettings = settings.getSnapshot();
     if (
@@ -46,6 +52,7 @@ export function useFilesExitGuard(
       return;
     }
     action.current = next;
+    cancelled.current = onCancel;
     setError(null);
     setOpen(true);
     // Native close saves ordinary unlocked autosaves immediately. Files retain
@@ -65,6 +72,8 @@ export function useFilesExitGuard(
     if (saving.current) return;
     action.current = null;
     setOpen(false);
+    cancelled.current?.();
+    cancelled.current = undefined;
   }
   async function finish(save: boolean, awaitSettings = false) {
     if (saving.current || latest.current.busy || (settings.isWriting() && !awaitSettings)) return;
@@ -89,7 +98,9 @@ export function useFilesExitGuard(
             (draft) => saver.current?.(draft) ?? Promise.resolve(false),
           ))
         ) {
-          setError("Drafts kept. Close TF2 and resolve any save errors before continuing.");
+          setError(
+            `Drafts kept. Close ${gameLabel} and resolve any save errors before continuing.`,
+          );
           return;
         }
       } else if (!save) {
@@ -224,7 +235,9 @@ export function useFilesExitGuard(
           <p className="t-body mt-3">Wait for the current operation to finish before continuing.</p>
         ) : null}
         {running && hasDrafts ? (
-          <p className="t-body mt-3">Close {gameLabel} to save. Your drafts are kept.</p>
+          <p className="t-body mt-3">
+            {maintenance ?? `Close ${gameLabel} to save. Your drafts are kept.`}
+          </p>
         ) : null}
         <div className="mt-5 flex flex-wrap justify-end gap-3">
           {!hasExplicitDrafts ? (

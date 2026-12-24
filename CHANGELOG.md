@@ -21,10 +21,31 @@ User-facing changes only. The release workflow publishes the matching
 
 ### Fixed
 
+- Deadlock: unsaved **Binds** and **Gameplay** changes stay on screen when another Deadlock setting is saved.
+- Deadlock: importing a setup asks what to do with unsaved changes before it replaces the active profile.
+- Deadlock: the **Launch options** field no longer locks and drops focus while it saves what you are typing.
+- Deadlock: a failed setup import shows its error in the import dialog instead of behind it.
+- Deadlock: tabbing through **Gameplay** number fields no longer turns untouched values into profile overrides.
+- Deadlock: the **HUD** Apply bar spans the whole page and covers the preview behind it, and number and search fields in **Gameplay** and **Binds** match the rest of the app.
+- Deadlock: when profiles cannot be loaded, execs shows the error and **Retry** instead of loading forever.
+- Deadlock: the 3D Hideout preview loads when you open **HP Bars** instead of on every Deadlock start.
+- Deadlock: the app reads your setup again when the game closes, so changes made in Deadlock show up. Unsaved edits are kept.
+- Deadlock: a folder you browse to is no longer replaced when the install scan finishes.
+- Deadlock: Escape in the profile menu leaves the rename field first, a blank name can no longer be saved, and the menu closes after you answer the unsaved-changes prompt.
+- Deadlock: a custom console bind now warns when its key is already in use, and **Binds** says why a key cannot be recorded. Screen readers hear which action each key button changes.
+- Deadlock: the 3D Hideout preview switches to the flat preview when the graphics driver resets, and loads again the next time you open **HP Bars**.
 - On Hyprland, execs no longer gets stuck on the startup logo or waits for another click to show the selected tab.
 - Deadlock UI: **Show in Mods** always returns to **Mods → Installed mods** even after visiting Browse or Mod setup, Performance config import review labels each matched ConVar with the file Apply actually edits (`machine_convars.vcfg` or `gameinfo.gi`), and deleting a `.cfg` file in **Files** clears its unsaved draft so recreating a file with the same name opens clean.
 - Deadlock safety and reliability: Deadlock profile writes and launches no longer wait on or trigger TF2 recovery, profile mutations enforce the Deadlock write lock and write live files before committing `manifest.json`, blob pruning aborts if any profile manifest cannot be read, stock `gameinfo.gi` with Performance ConVars is no longer misclassified as custom (and capturing/adopting strips execs perf markers while Reset to stock refuses when no stock backup exists), staged multi-VPK installs preserve extracted files across transient failures and cancel on unmount, unsaved Deadlock drafts prompt before switching profiles/games or closing the window, Launch Steam sync reports real write outcomes and refreshes on focus or **Check again**, late-transient auto-trim and sub-10 ms clips are handled cleanly in Sounds, case-colliding `.cfg` and `pakNN_dir.vpk` names stay deduplicated, mixed-case imported ConVars normalize cleanly, and Deadlock `.cfg` linting separates commands, convars, and `+/-` input actions without blocking valid Deadlock aliases on TF2-only command names.
 - Deadlock Performance mods: Brighter lighting now writes a valid 32×32×32 identity color-correction LUT and KV3 v5 blob end marker so world shading renders normally instead of falling back to magenta/black error shading; older Brighter lighting packs automatically flag for rebuild.
+- Deadlock: returning Performance, Binds, Gameplay or Crosshair to Stock no longer undoes settings you changed in the game between two applies.
+- Deadlock mods and archives with names such as `模组包` or `Café é` no longer fail to install or import.
+- Deadlock: if a Steam Cloud settings file can't be updated, Stock still restores your original local settings.
+- Deadlock: a setup import that fails no longer changes the mods, settings or config files saved in your active profile.
+- Deadlock: importing from Grimoire keeps every mod when several folders use the same `pakNN_dir.vpk` name.
+- Deadlock: nothing more is written if the game starts while mods are being copied, and an old mod or config file that cannot be removed is now reported.
+- Deadlock: the 3D Hideout preview still appears when execs cannot save its cached copy.
+- MP3 and Ogg sounds with a sample rate outside 8,000–192,000 Hz are refused with a clear message instead of using too much memory.
 - Linux: downloads and GameBanana catalog requests no longer fail with libcurl error 43 when the desktop process opens more than 1024 file descriptors.
 - Linux on Hyprland no longer shows a duplicate GTK titlebar beneath the compositor's window bar.
 - Mods: an outdated HUD can no longer be installed as a custom pack. The file review greys it out
@@ -33,6 +54,58 @@ User-facing changes only. The release workflow publishes the matching
   packs with that pack marked, instead of only opening Mods.
 - HUD and Viewmodels: importing something that belongs in Mods now says so and offers Open Mods,
   instead of only failing.
+- Settings panes: changing a setting back to a value it had earlier now saves, even if the setting
+  was changed somewhere else in between.
+- Closing execs or changing profile now waits while execs launches a game or installs an update, and
+  unsaved edits can't be written while Steam starts TF2 or verifies its files.
+- Files: launching TF2 with unsaved edits now stops and offers Review changes, so the game never
+  starts without them unnoticed.
+- Inventory: an item with a draft move can't be favorited or protected until the move is undone;
+  before, that blocked Undo, Redo and applying the draft.
+- Inventory: Refresh and Retry connection now work while the draft has unsaved moves.
+- Inventory: items that left the backpack no longer stay selected, and Inspect doesn't reopen by
+  itself.
+- Inventory: switching Steam accounts and back no longer locks the organizer when nothing was moved.
+- Sounds: Stop now silences pitch tests, they no longer overlap other previews, and a sound that
+  can't be read shows an error instead of a stand-in ding.
+- Sounds: a new sound no longer picks up the hidden Boost of a saved sound it replaces
+- Sounds: a sound you picked counts as saved once it is, so Copy to other profiles works and Remove
+  sound files stays removed
+- Sounds: trimming no longer uses the previous sound's waveform while a new one loads
+- Sounds: adding another file stops the one still playing
+- Files: going back to a file keeps your place and selection instead of jumping to the cursor.
+- Files: Undo, Find and Copy reset as soon as an edit is discarded or the file reloads.
+- Files: typing right after Save no longer reports a change made outside execs.
+- Files: Ctrl+S, Ctrl+Shift+S and Ctrl+N work anywhere in the pane, not only in the editor.
+- GameBanana: only one download runs at a time, and its progress stays when you leave the pane and
+  come back.
+- Setup: a TF2 folder picked with Browse stays selected when the install scan finishes.
+- App settings: cancelling the unsaved changes prompt during an uninstall frees the Uninstall
+  buttons.
+- Binds: clicking a recording row again stops it, and a key's remove icon no longer binds Mouse 1.
+- Gameplay: the Weapon FOV shown in the preview follows changes made in Viewmodels or Files.
+- The tidy-up summary after an update no longer goes missing when execs is busy at that moment.
+- HUD: number options are kept within their limits as you type and are never saved empty.
+- Mods: the GameBanana link on an installed sound pack opens the sound's page instead of an
+  unrelated mod
+- Profiles: closing Compare while it re-checks no longer leaves the Switch button stuck on Checking…
+- The welcome tour starts from its first step when you open it again
+- Tab closes an open right-click menu instead of moving behind it
+- Screen readers now read a switch's description as well as its note
+- Pressing Escape to close a menu or App settings no longer also dismisses the error behind it
+- Restore points: a slow Compare no longer reopens over a Restore or Delete form
+- Mods: waiting for Steam to verify game files keeps checking after one failed read instead of
+  staying on Verifying…
+- The dot background stays still as soon as Reduced motion is on
+- If the TF2 folder or profile changes while settings load, execs now asks you to retry instead of
+  listing files as unreadable
+- Opening Files to review an unreadable cfg no longer shows a false save error for the pane you
+  left, and other panes keep saving
+- Edits made while TF2 was running now save once it closes, and quick edits in two panes no longer
+  fail with "another change is still saving"
+- App settings: Tidy up again waits until TF2 is closed, asks about unsaved changes first, and
+  refreshes your profiles afterwards
+- Links that your system cannot open now show an error instead of doing nothing
 - HUD: an imported HUD that is also in the catalog now offers Match to catalog, so it can get
   updates. The button was missing for imported HUDs.
 - Mods: when a mod you import or download turns out to be a HUD, the file review now offers
@@ -66,6 +139,32 @@ User-facing changes only. The release workflow publishes the matching
   again.
 - HUD downloads and views show for more HUDs, including those with an underscore in their id.
 - The HUD catalog shows HUDs with a dot in their id, such as m0re-black-2.0.
+- Casual setup: when a TF2 update replaces or removes a particle file that Casual mods had
+  changed, Apply, Restore stock files and profile switches work again instead of failing.
+- Casual setup: closing execs or losing power while it tidied up after an Apply no longer blocks
+  every later change.
+- An interrupted Restore, HUD update or cfg save no longer leaves a profile that can't be opened,
+  and a HUD replacement that stops early leaves your existing HUD folder untouched.
+- Tidying up no longer deletes the older Casual mod library while a profile from an earlier
+  version still needs it.
+- Restore points of profiles that keep more than one HUD can be restored.
+- Installing a HUD no longer mixes its files into a mod that uses the same folder name. execs asks
+  you to remove the mod first.
+- When `gameinfo.txt` was edited while Material bypass was on, the error now says how to recover.
+- When a linked folder or an unusual file name in TF2's folder stops a save or profile switch, the
+  error names the file.
+- Cfgs that bind or unbind the backslash key no longer stop settings from saving or binds from
+  being copied to other profiles.
+- Casual setup applies particle mods that include their own DirectX 8 files.
+- When TF2 starts while a profile is being updated, execs says the game is running instead of
+  showing a generic write error.
+- Windows: a kept HUD that is not in use is no longer reported as removed when its folder name has
+  capital letters.
+- A spare `mastercomfig-base.vpk` inside another folder in `tf/custom` is no longer mistaken for
+  the one in use.
+- Copying a mod named after a game folder, such as Sound or Materials, to another profile no
+  longer creates a folder TF2 cannot load as a mod.
+- A HUD archive with another `info.vdf` in one of the HUD's own folders can be imported.
 - Files: when two cfgs differ only in upper and lower case (`Autoexec.cfg` and `autoexec.cfg`), both
   are now checked for problems. Before, one was skipped.
 - Files and profile import: `bindtoggle escape` and other ways of writing `con_enable 0` (`00`,

@@ -10,11 +10,11 @@ import { PaneSection } from "./components/ui/PaneSection";
 import { Segmented } from "./components/ui/Segmented";
 import { SwitchRow } from "./components/ui/Switch";
 import { useAppStatus } from "./hooks/useAppStatus";
+import { useOpenLink } from "./hooks/useOpenLink";
 import {
   type ComfigPreset,
   type OfficialAddon,
   openEmbeddedPage,
-  openExternal,
   type ProfileDetail,
 } from "./lib/bridge";
 import {
@@ -161,6 +161,7 @@ export function ComfigPane({
   /** Opens New profile, starting from the current setup, to try mastercomfig. */
   onTryComfig?: () => void;
 }) {
+  const openLink = useOpenLink();
   const { running, busy } = useAppStatus();
   // These are explicit writes. Keep the selected controls and preview on the
   // persisted snapshot until the host confirms it with a complete reload.
@@ -537,7 +538,7 @@ export function ComfigPane({
             Packages by{" "}
             <button
               type="button"
-              onClick={() => void openExternal("https://comfig.app")}
+              onClick={() => void openLink("https://comfig.app")}
               className="text-ink-muted underline decoration-edge-strong underline-offset-2 hover:text-ink"
             >
               mastercomfig
@@ -545,7 +546,7 @@ export function ComfigPane({
             , not affiliated with execs ·{" "}
             <button
               type="button"
-              onClick={() => void openExternal("https://docs.comfig.app/latest/support_me/")}
+              onClick={() => void openLink("https://docs.comfig.app/latest/support_me/")}
               className="text-ink-muted underline decoration-edge-strong underline-offset-2 hover:text-ink"
             >
               Donate

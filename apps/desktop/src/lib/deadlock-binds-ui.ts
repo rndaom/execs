@@ -522,6 +522,16 @@ export function cloneDeadlockBindsConfig(config: DeadlockBindsConfig): DeadlockB
   };
 }
 
+/** Key order carries no meaning, so equal configs always serialize the same. */
+export function serializeDeadlockBindsConfig(config: DeadlockBindsConfig): string {
+  const { actions, consoleBinds, ...casting } = cloneDeadlockBindsConfig(config);
+  const sorted = <T>(entries: Record<string, T>) =>
+    Object.keys(entries)
+      .sort()
+      .map((key) => [key, entries[key]]);
+  return JSON.stringify([sorted(actions), sorted(consoleBinds), casting]);
+}
+
 export function countManagedDeadlockBinds(config: DeadlockBindsConfig): number {
   let count =
     Object.keys(config.actions ?? {}).length + Object.keys(config.consoleBinds ?? {}).length;
@@ -670,6 +680,19 @@ export function findDeadlockActionConflicts(
       eff.key2 === key &&
       (eff.modifier2 ?? undefined) === normMod;
     return hitPrimary || hitSecondary;
+  });
+}
+
+/** In-match actions already on a key pressed without a modifier. */
+export function findDeadlockKeyActions(
+  key: string,
+  draft: DeadlockBindsConfig,
+  live: DeadlockBindsConfig,
+): DeadlockBindActionDef[] {
+  return DEADLOCK_BIND_ACTIONS.filter((action) => {
+    if (action.context !== "gameplay") return false;
+    const eff = effectiveActionBind(action, draft, live);
+    return (eff.key === key && !eff.modifier) || (eff.key2 === key && !eff.modifier2);
   });
 }
 

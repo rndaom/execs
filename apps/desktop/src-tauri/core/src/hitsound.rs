@@ -44,8 +44,8 @@ const TARGET_RATE: u32 = 44100;
 /// 8–192 kHz; a header claiming 8 Hz is a corrupt or hostile file, and the
 /// resampler would try to expand it by thousands of times (an 8 MB file at
 /// "8 Hz" asks for tens of gigabytes and aborts the process).
-const MIN_SAMPLE_RATE: u32 = 8_000;
-const MAX_SAMPLE_RATE: u32 = 192_000;
+pub(crate) const MIN_SAMPLE_RATE: u32 = 8_000;
+pub(crate) const MAX_SAMPLE_RATE: u32 = 192_000;
 
 /// Longest clip this app converts. A hit sound is a fraction of a second;
 /// 30 s of stereo 16-bit 44.1 kHz is 5.3 MB, inside [`HITSOUND_MAX_BYTES`],
@@ -724,7 +724,7 @@ fn convert_to_pcm16_shaped(
             resample_linear(&lane, info.sample_rate, rate)
         })
         .collect();
-    Ok(encode_pcm16(&resampled, rate))
+    encode_pcm16(&resampled, rate)
 }
 
 /// Refuse a clip longer than [`MAX_HITSOUND_SECONDS`] before anything is
@@ -815,21 +815,27 @@ fn resample_linear(samples: &[f32], from: u32, to: u32) -> Vec<f32> {
     out
 }
 
-pub(crate) fn encode_pcm16(channels: &[Vec<f32>], rate: u32) -> Vec<u8> {
-    let channel_count = channels.len() as u16;
+pub(crate) fn encode_pcm16(channels: &[Vec<f32>], rate: u32) -> Result<Vec<u8>, String> {
+    const TOO_LARGE: &str = "That clip is too large for a WAV file.";
+    let channel_count = u16::try_from(channels.len()).map_err(|_| TOO_LARGE)?;
     let frames = channels.first().map(Vec::len).unwrap_or(0);
-    let block_align = channel_count * 2;
-    let data_len = (frames as u32) * u32::from(block_align);
+    let block_align = channel_count.checked_mul(2).ok_or(TOO_LARGE)?;
+    let byte_rate = rate.checked_mul(u32::from(block_align)).ok_or(TOO_LARGE)?;
+    let data_len = u32::try_from(frames)
+        .ok()
+        .and_then(|frames| frames.checked_mul(u32::from(block_align)))
+        .ok_or(TOO_LARGE)?;
+    let riff_len = data_len.checked_add(36).ok_or(TOO_LARGE)?;
     let mut out = Vec::with_capacity(44 + data_len as usize);
     out.extend_from_slice(b"RIFF");
-    out.extend_from_slice(&(36 + data_len).to_le_bytes());
+    out.extend_from_slice(&riff_len.to_le_bytes());
     out.extend_from_slice(b"WAVE");
     out.extend_from_slice(b"fmt ");
     out.extend_from_slice(&16u32.to_le_bytes());
     out.extend_from_slice(&WAVE_FORMAT_PCM.to_le_bytes());
     out.extend_from_slice(&channel_count.to_le_bytes());
     out.extend_from_slice(&rate.to_le_bytes());
-    out.extend_from_slice(&(rate * u32::from(block_align)).to_le_bytes());
+    out.extend_from_slice(&byte_rate.to_le_bytes());
     out.extend_from_slice(&block_align.to_le_bytes());
     out.extend_from_slice(&16u16.to_le_bytes());
     out.extend_from_slice(b"data");
@@ -840,7 +846,7 @@ pub(crate) fn encode_pcm16(channels: &[Vec<f32>], rate: u32) -> Vec<u8> {
             out.extend_from_slice(&sample.to_le_bytes());
         }
     }
-    out
+    Ok(out)
 }
 
 // ---------------------------------------------------------------------------
@@ -937,7 +943,7 @@ fn decode_ms_adpcm(bytes: &[u8], info: &WavInfo) -> Result<Vec<u8>, String> {
     if out[0].is_empty() {
         return Err("That ADPCM WAV holds no samples.".into());
     }
-    Ok(encode_pcm16(&out, info.sample_rate))
+    encode_pcm16(&out, info.sample_rate)
 }
 
 fn read_i16(bytes: &[u8], at: usize) -> i16 {
@@ -2408,6 +2414,12 @@ mod tests {
     }
 
     #[test]
+    fn refuses_a_wav_header_that_would_overflow() {
+        assert!(encode_pcm16(&[vec![0.0], vec![0.0]], u32::MAX).is_err());
+        assert!(encode_pcm16(&vec![Vec::new(); 40_000], 44_100).is_err());
+    }
+
+    #[test]
     fn inspects_waveform_and_trims_leading_trailing_silence() {
         // 500 ms clip at 44.1 kHz: 150 ms silence, 200 ms tone, 150 ms silence.
         let sr = 44_100u32;
@@ -2418,7 +2430,7 @@ mod tests {
         for (i, sample) in samples[start..end].iter_mut().enumerate() {
             *sample = (2.0 * std::f32::consts::PI * 880.0 * i as f32 / sr as f32).sin() * 0.7;
         }
-        let wav = encode_pcm16(&[samples], sr);
+        let wav = encode_pcm16(&[samples], sr).unwrap();
 
         let wf = inspect_hitsound_waveform(&wav).unwrap();
         assert_eq!(wf.duration_ms, 500);

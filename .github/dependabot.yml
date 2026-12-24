@@ -20,6 +20,19 @@ updates:
       - dependency-name: "sha2"
         versions: [">=0.11.0"]
 
+  - package-ecosystem: "cargo"
+    directory: "/tools/inventory-probe"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 3
+    groups:
+      inventory-probe-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
   - package-ecosystem: "npm"
     directory: "/"
     schedule:
@@ -40,9 +53,25 @@ updates:
       # Incompatible with @vitejs/plugin-react 4.x and safari13 worker transpilation.
       - dependency-name: "vite"
         versions: [">=8.0.0"]
+      # 6.x needs vite 8.
+      - dependency-name: "@vitejs/plugin-react"
+        versions: [">=6.0.0"]
       # jsdom >=30.1 changes [hidden] focusability and 31.x changes CSSOM serialization in existing tests.
       - dependency-name: "jsdom"
         versions: [">=30.1.0"]
+
+  - package-ecosystem: "npm"
+    directory: "/tools/promo"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 3
+    groups:
+      promo-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
 
   - package-ecosystem: "github-actions"
     directory: "/"

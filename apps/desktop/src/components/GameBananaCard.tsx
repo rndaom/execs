@@ -37,6 +37,7 @@ export function GameBananaCard({
   meta,
   installed,
   locked,
+  installBusy = false,
   running,
   installState,
   installProgress,
@@ -54,6 +55,8 @@ export function GameBananaCard({
   meta: string;
   installed: boolean;
   locked: boolean;
+  /** Another GameBanana download is running. Unlike `locked`, it also holds sound cards. */
+  installBusy?: boolean;
   running: boolean;
   installState: GameBananaInstallState;
   installProgress?: GameBananaInstallProgress;
@@ -280,7 +283,7 @@ export function GameBananaCard({
               className={`btn ${failed ? "btn-primary" : "btn-quiet"} gap-1.5`}
               aria-label={failed ? `Retry ${mod.name}` : `Browse files for ${mod.name}`}
               aria-describedby={failed ? failureId : undefined}
-              disabled={working || locked}
+              disabled={working || locked || installBusy}
               onClick={onInstall}
             >
               {failed ? <ArrowClockwise size={15} /> : null}
@@ -311,7 +314,7 @@ export function GameBananaCard({
             className={`btn ${failed ? "btn-primary" : "btn-ghost"} ml-auto gap-1.5`}
             aria-label={`${installLabel} ${mod.name}`}
             aria-describedby={failed ? failureId : undefined}
-            disabled={working || (locked && !soundSlot)}
+            disabled={working || installBusy || (locked && !soundSlot)}
             onClick={onInstall}
           >
             {failed ? <ArrowClockwise size={15} /> : null}

@@ -256,7 +256,9 @@ export function App({
     filesDraftStore,
     activeGame === "deadlock" ? deadlockLock.running : lock.running,
     busy ||
+      launching ||
       launchingDeadlock ||
+      lifecycle.installingUpdate ||
       hudReviewBusy ||
       appSettings.saving ||
       progress.state.active ||
@@ -264,6 +266,7 @@ export function App({
     settingsDraftStore,
     reviewSettings,
     activeGame,
+    activeGame === "tf2" ? maintenanceCopy : null,
   );
   const anyBusy =
     busy ||
@@ -397,8 +400,13 @@ export function App({
     if (filesVersion >= 0 && filesDraftStore.hasDirty(changedProfileId)) tabs.add("files");
     return tabs;
   }, [tf2SettingsDrafts, filesVersion, filesDraftStore, changedProfileId]);
+  const filesPending = filesVersion >= 0 && filesDraftStore.hasDirty(changedProfileId);
+  const draftsPending = settingsPending || filesPending;
   const pendingPanes = [
-    ...new Set(tf2SettingsDrafts.map((entry) => SETTINGS_TAB_LABELS[entry.tab])),
+    ...new Set([
+      ...tf2SettingsDrafts.map((entry) => SETTINGS_TAB_LABELS[entry.tab]),
+      ...(filesPending ? [SETTINGS_TAB_LABELS.files] : []),
+    ]),
   ].join(", ");
   const failedPanes = [
     ...new Set(
@@ -424,7 +432,7 @@ export function App({
                   ? "Wait for the current settings write to finish."
                   : busy || settingsBusy
                     ? "Wait for the current operation to finish."
-                    : settingsPending
+                    : draftsPending
                       ? `${failedPanes || pendingPanes}: ${failedPanes ? "save failed" : "unsaved changes"}. Review changes before launching TF2.`
                       : null;
 
@@ -480,6 +488,14 @@ export function App({
     }
   }, [profiles, firstRun, draftName]);
 
+  const { setLibrary } = profiles;
+  const refreshAfterTidy = useCallback(() => {
+    setTidyRevision((revision) => revision + 1);
+    void api
+      .getProfileLibrary()
+      .then(setLibrary)
+      .catch(() => {});
+  }, [api, setLibrary]);
   const tidy = useStartupTidy(
     api,
     {
@@ -491,13 +507,7 @@ export function App({
       running: lock.running,
       busy: busy || progress.state.active,
     },
-    () => {
-      setTidyRevision((revision) => revision + 1);
-      void api
-        .getProfileLibrary()
-        .then(profiles.setLibrary)
-        .catch(() => {});
-    },
+    refreshAfterTidy,
   );
   const verifyAfterTidy = useCallback(() => {
     void api
@@ -510,7 +520,6 @@ export function App({
       .catch((err) => setError(invokeErrorMessage(err), "tidy:verify"));
   }, [api, setError, navigateSettings, lifecycle]);
   const reviewLibraryMove = useCallback(() => api.reviewLibraryMove(), [api]);
-  const { setLibrary } = profiles;
   const moveLibrary = useCallback(async () => {
     setBusy(true);
     try {
@@ -721,13 +730,17 @@ export function App({
             })
           }
           onUninstall={(deleteData, onError) =>
-            filesExit.request(async () => {
-              try {
-                await api.uninstallExecs(deleteData);
-              } catch (err) {
-                onError(invokeErrorMessage(err));
-              }
-            })
+            filesExit.request(
+              async () => {
+                try {
+                  await api.uninstallExecs(deleteData);
+                } catch (err) {
+                  onError(invokeErrorMessage(err));
+                }
+              },
+              false,
+              () => onError(""),
+            )
           }
           uninstallBlockedReason={
             deadlockLock.running
@@ -776,13 +789,17 @@ export function App({
             : undefined
         }
         onUninstall={(deleteData, onError) =>
-          filesExit.request(async () => {
-            try {
-              await api.uninstallExecs(deleteData);
-            } catch (err) {
-              onError(invokeErrorMessage(err));
-            }
-          })
+          filesExit.request(
+            async () => {
+              try {
+                await api.uninstallExecs(deleteData);
+              } catch (err) {
+                onError(invokeErrorMessage(err));
+              }
+            },
+            false,
+            () => onError(""),
+          )
         }
         uninstallBlockedReason={
           lock.running
@@ -790,6 +807,19 @@ export function App({
             : anyBusy || progress.state.active
               ? "Wait for the current operation to finish."
               : null
+        }
+        tidyBlockedReason={
+          lock.running
+            ? "Close TF2 before tidying up."
+            : anyBusy || progress.state.active
+              ? "Wait for the current operation to finish."
+              : null
+        }
+        onTidyUp={(run) =>
+          filesExit.request(async () => {
+            await run();
+            refreshAfterTidy();
+          })
         }
         changeInstallDisabled={anyBusy || lock.running || progress.state.active}
         changeInstallReason={
@@ -899,14 +929,14 @@ export function App({
         recoveryTargetId={recoveryTargetId}
         launchBlockReason={launchBlockReason}
         launchBlockAction={
-          settingsPending
+          draftsPending
             ? "Review changes"
             : preloaderRecovery || lifecycle.steamVerification
               ? "Open Mods"
               : undefined
         }
         onLaunchBlocked={
-          settingsPending
+          draftsPending
             ? () => filesExit.request(() => {})
             : preloaderRecovery || lifecycle.steamVerification
               ? () => navigateSettings("mods")
@@ -967,7 +997,10 @@ export function App({
                           update.version,
                           import.meta.env.DEV,
                         ),
-                      ).catch(() => {})
+                      ).then(
+                        () => setError(null, "guide:open"),
+                        (err) => setError(invokeErrorMessage(err), "guide:open"),
+                      )
                     }
                   >
                     <BookOpen size={16} aria-hidden="true" />

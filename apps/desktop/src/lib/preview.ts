@@ -72,6 +72,10 @@ export const PREVIEW_STATES = [
   "deadlock-gameinfo-mismatch",
   "deadlock-locked",
   "deadlock-missing",
+  "deadlock-first-profile",
+  "deadlock-no-active",
+  "deadlock-choose-mods",
+  "deadlock-quitting",
 ] as const;
 
 export type PreviewState = (typeof PREVIEW_STATES)[number];
@@ -163,6 +167,10 @@ export function previewGame(state: PreviewState): GameId {
     case "deadlock-gameinfo-mismatch":
     case "deadlock-locked":
     case "deadlock-missing":
+    case "deadlock-first-profile":
+    case "deadlock-no-active":
+    case "deadlock-choose-mods":
+    case "deadlock-quitting":
       return "deadlock";
     default:
       return "tf2";
@@ -187,7 +195,11 @@ export function previewDeadlockInstalls(state: PreviewState): DeadlockInstall[] 
     state === "deadlock-files" ||
     state === "deadlock-gameinfo-mismatch" ||
     state === "deadlock-locked" ||
-    state === "deadlock-missing"
+    state === "deadlock-missing" ||
+    state === "deadlock-first-profile" ||
+    state === "deadlock-no-active" ||
+    state === "deadlock-choose-mods" ||
+    state === "deadlock-quitting"
   ) {
     return [DEADLOCK_ONE];
   }
@@ -209,7 +221,11 @@ export function previewDeadlockConfirmed(state: PreviewState): DeadlockInstall |
     state === "deadlock-launch" ||
     state === "deadlock-files" ||
     state === "deadlock-gameinfo-mismatch" ||
-    state === "deadlock-locked"
+    state === "deadlock-locked" ||
+    state === "deadlock-first-profile" ||
+    state === "deadlock-no-active" ||
+    state === "deadlock-choose-mods" ||
+    state === "deadlock-quitting"
     ? DEADLOCK_ONE
     : null;
 }
@@ -231,6 +247,7 @@ export function previewDeadlockTab(state: PreviewState): DeadlockTab {
     case "deadlock-import":
     case "deadlock-gameinfo-mismatch":
     case "deadlock-locked":
+    case "deadlock-choose-mods":
       return "mods";
     case "deadlock-launch":
       return "launch";
@@ -251,6 +268,7 @@ export function previewDeadlockModsTask(state: PreviewState): DeadlockModsTask {
   switch (state) {
     case "deadlock-mods":
     case "deadlock-locked":
+    case "deadlock-choose-mods":
       return "installed";
     case "deadlock-import":
       return "import";
@@ -262,7 +280,7 @@ export function previewDeadlockModsTask(state: PreviewState): DeadlockModsTask {
 }
 
 export function previewDeadlockLocked(state: PreviewState): boolean {
-  return state === "deadlock-locked";
+  return state === "deadlock-locked" || state === "deadlock-quitting";
 }
 
 export function previewInstalls(state: PreviewState): Tf2Install[] {

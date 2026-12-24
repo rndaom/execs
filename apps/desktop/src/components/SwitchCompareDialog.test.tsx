@@ -50,12 +50,13 @@ async function render(
   onCompare: (id: string) => Promise<ProfileComparison>,
   onSwitch = vi.fn(),
   switchDisabled = false,
+  targetId: string | null = "b",
 ) {
   const onClose = vi.fn();
   await act(async () =>
     root.render(
       <SwitchCompareDialog
-        targetId="b"
+        targetId={targetId}
         activeId="a"
         switchDisabled={switchDisabled}
         onCompare={onCompare}
@@ -91,6 +92,20 @@ describe("switch comparison dialog", () => {
     expect(onSwitch).not.toHaveBeenCalled();
     expect(document.querySelector('[data-testid="switch-compare-stale"]')).not.toBeNull();
     expect(document.body.textContent).toContain("toonhud");
+  });
+
+  it("can switch again after closing during the re-check", async () => {
+    const onCompare = vi.fn(async () => comparison("r1"));
+    await render(onCompare);
+    onCompare.mockReturnValueOnce(new Promise(() => {}));
+    await act(async () => confirmButton()?.click());
+    expect(confirmButton()?.disabled).toBe(true);
+
+    await render(onCompare, vi.fn(), false, null);
+    const { onSwitch } = await render(onCompare);
+    expect(confirmButton()?.disabled).toBe(false);
+    await act(async () => confirmButton()?.click());
+    expect(onSwitch).toHaveBeenCalledWith("b");
   });
 
   it("refuses a blocked target and a disabled switch", async () => {

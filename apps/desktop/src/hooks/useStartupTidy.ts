@@ -16,24 +16,27 @@ export function useStartupTidy(
   const asked = useRef(false);
   const changed = useRef(onChanged);
   changed.current = onChanged;
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   useEffect(() => {
     if (!ready || running || busy || asked.current) return;
     asked.current = true;
-    let live = true;
     api
       .runAutomaticTidyUp()
       .then((next) => {
         if (!next) return;
         // Profile files may have changed underneath the open panes.
         changed.current();
-        if (live) setReport(next);
+        if (mounted.current) setReport(next);
       })
       .catch(() => {
         // The tidy-up is best effort; the next start asks again.
       });
-    return () => {
-      live = false;
-    };
   }, [api, ready, running, busy]);
   const dismiss = useCallback(() => setReport(null), []);
   return { report, dismiss };

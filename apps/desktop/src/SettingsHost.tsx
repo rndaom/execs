@@ -15,6 +15,7 @@ import { AutosaveActivity } from "./hooks/useAutosave";
 import { useHudResources } from "./hooks/useHudResources";
 import { useInventoryDraftGuard } from "./hooks/useInventoryDraftGuard";
 import { useModImportReview } from "./hooks/useModImportReview";
+import { useOpenLink } from "./hooks/useOpenLink";
 import type { SetOperationError } from "./hooks/useOperationErrors";
 import { InventoryPane } from "./InventoryPane";
 import { LaunchPane } from "./LaunchPane";
@@ -137,6 +138,7 @@ export function SettingsHost({
 }) {
   const { error, dismissError } = useAppStatus();
   const toast = useToast();
+  const openLink = useOpenLink(api.openExternal);
   const [queueBusy, setQueueBusy] = useState(false);
   const [loadedDetail, setDetail] = useState<ProfileDetail | null>(null);
   const [files, setFiles] = useState<CfgText[]>([]);
@@ -157,6 +159,11 @@ export function SettingsHost({
   } | null>(null);
   const [loading, setLoading] = useState(true);
   const loadBlocked = useRef(true);
+  /** The reload inputs whose load has finished; null while one is owed. */
+  const [settledLoadKey, setSettledLoadKey] = useState<string | null>(null);
+  const loadKey = JSON.stringify([refreshKey, bindSyncRequest, running, externalBusy]);
+  // Known in the render that asks for the reload, before its effect starts it.
+  const awaitingReload = !externalBusy && settledLoadKey !== loadKey;
   const detailRef = useRef<ProfileDetail | null>(null);
   const launchRef = useRef(recommendedLaunchOptions());
   const launchSeedRef = useRef(recommendedLaunchOptions());
@@ -269,6 +276,7 @@ export function SettingsHost({
   const inputsBlocked =
     !filesCloseReady ||
     externalBusy ||
+    awaitingReload ||
     (!queueBusy && (loadBlocked.current || loading || loadError !== null));
   const layer = detail?.layer ?? "comfig";
   // Part of every pane's draft key: switching profiles must discard the drafts
@@ -463,15 +471,18 @@ export function SettingsHost({
           if (syncBinds && complete && bindSyncRequest !== null) {
             onBindSyncHandled(bindSyncRequest);
           }
+          setSettledLoadKey(loadKey);
         }
       })
       .catch((err) => {
         if (!cancelled) {
           onError(err instanceof Error ? err.message : "Could not load settings.", "settings:read");
+          setSettledLoadKey(loadKey);
         }
       });
     return () => {
       cancelled = true;
+      setSettledLoadKey(null);
       loadRequest.current += 1;
       loadBlocked.current = true;
     };
@@ -612,9 +623,11 @@ export function SettingsHost({
   ): Promise<boolean> {
     // The queue already serializes settings work — refusing a second write
     // because one is in flight silently dropped clicks the panes had already
-    // applied optimistically. Only an *external* operation still blocks, and
-    // it says so instead of no-oping.
-    if (externalBusy || (loadBlocked.current && !options?.filesRecovery)) {
+    // applied optimistically. An *external* operation or a reload outside the
+    // queue still blocks, and it says so instead of no-oping. A queued write's
+    // own reload does not: the next write waits its turn behind it.
+    const reloadBlocks = loadBlocked.current && (awaitingReload || !settingsBusyQueue.active);
+    if (externalBusy || (reloadBlocks && !options?.filesRecovery)) {
       options?.onFailure?.("Another change is still saving. Try again in a moment.");
       toast.failSave("another change is still saving", copy?.failure, copy?.source, false);
       return false;
@@ -1531,7 +1544,7 @@ export function SettingsHost({
           }}
           onRefreshStatus={refreshModsStatus}
           onOpenRepo={() => {
-            void api.openExternal(PRELOADER_REPO_URL);
+            void openLink(PRELOADER_REPO_URL);
           }}
           onImportArchive={async () => {
             setModsHudImportRequired(null);
@@ -1720,21 +1733,19 @@ export function SettingsHost({
   if (visible && profileId && tab !== "inventory") visited.current.tabs.add(tab);
   if (visible && tab === "files" && filesInspection) visited.current.tabs.add("files");
 
+  const status = {
+    error,
+    setError: onError,
+    dismissError,
+    busy,
+    // A reload caused by this host's own write must not look like TF2
+    // starting. Autosave keeps accepting newer drafts during that reload;
+    // the queue serializes their writes when the first one finishes.
+    running: running || awaitingReload || (!queueBusy && (loading || loadError !== null)),
+  };
+
   return (
-    <AppStatusProvider
-      value={{
-        error,
-        setError: onError,
-        dismissError,
-        busy,
-        // A reload caused by this host's own write must not look like TF2
-        // starting. Autosave keeps accepting newer drafts during that reload;
-        // the queue serializes their writes when the first one finishes.
-        running:
-          running ||
-          (!queueBusy && (loading || (filesLimited && usesCfgState(tab)) || loadError !== null)),
-      }}
-    >
+    <AppStatusProvider value={status}>
       {modImport.review ? (
         <ModImportDialog
           key={modImport.review.token}
@@ -1869,7 +1880,14 @@ export function SettingsHost({
               CFG controls are unavailable until the listed file can be read.
             </p>
           ) : (
-            pane(paneTab, visible && tab === paneTab)
+            <AppStatusProvider
+              value={{
+                ...status,
+                running: status.running || (filesLimited && usesCfgState(paneTab)),
+              }}
+            >
+              {pane(paneTab, visible && tab === paneTab)}
+            </AppStatusProvider>
           )}
         </SettingsDraftBoundary>
       ))}

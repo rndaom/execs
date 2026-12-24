@@ -67,6 +67,7 @@ export function DeadlockModsPane({
   onAdoptLiveGameinfo,
   onResetGameinfoToStock,
   onChangeInstall,
+  onBeforeSetupReplace,
   onSetupImported,
 }: {
   api: Api;
@@ -96,6 +97,7 @@ export function DeadlockModsPane({
   onAdoptLiveGameinfo: () => Promise<void>;
   onResetGameinfoToStock: () => Promise<void>;
   onChangeInstall: () => void;
+  onBeforeSetupReplace?: (next: () => void) => void;
   onSetupImported: (result: DeadlockSetupImportResult) => void;
 }) {
   const [uncontrolledTask, setUncontrolledTask] = useState<DeadlockModsTask>(initialTask);
@@ -248,7 +250,10 @@ export function DeadlockModsPane({
                   storageKey="deadlock-mod-conflicts"
                   summary={
                     <span className="flex items-center gap-2">
-                      <span className="badge badge-warn">{detail.conflicts.length} overlaps</span>
+                      <span className="badge badge-warn">
+                        {detail.conflicts.length}{" "}
+                        {detail.conflicts.length === 1 ? "overlap" : "overlaps"}
+                      </span>
                       <span className="t-row">Shared asset paths between enabled mods</span>
                     </span>
                   }
@@ -426,6 +431,7 @@ export function DeadlockModsPane({
             hasActiveProfile={library?.activeProfileId != null}
             running={running}
             busy={busy}
+            onBeforeReplace={onBeforeSetupReplace}
             onImported={onSetupImported}
           />
         </div>

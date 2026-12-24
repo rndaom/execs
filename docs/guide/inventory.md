@@ -6,7 +6,7 @@ It loads when you open the pane, after TF2 closes, and when you press **Refresh*
 
 ## Arranging
 
-Drag items, select several with Ctrl or Shift, or use the sort menu. Every change is a draft until you **Review changes** and apply it; **Undo** and **Redo** work on the draft. Clear search filters before dragging. Favorite or protected items never move.
+Drag items, select several with Ctrl or Shift, or use the sort menu. Every change is a draft until you **Review changes** and apply it; **Undo** and **Redo** work on the draft. Clear search filters before dragging. Favorite or protected items never move; undo an item's draft move before you mark it.
 
 Restoring a saved layout only changes the draft. New and protected items keep their place.
 

@@ -128,6 +128,10 @@ export function countManagedGameplayFields(config: DeadlockGameplayConfig): numb
   return count;
 }
 
+export function serializeDeadlockGameplayConfig(config: DeadlockGameplayConfig): string {
+  return JSON.stringify(cloneDeadlockGameplayConfig(config));
+}
+
 export function deadlockGameplayConfigsEqual(
   a: DeadlockGameplayConfig,
   b: DeadlockGameplayConfig,

@@ -38,14 +38,14 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      - name: Test containment, authentic archive and failure boundaries
+      - name: Windows package script tests
         run: node --test scripts/windows-package-*.test.mjs
       - name: Authentic public NSIS, production WebView2, native export and normal close
         timeout-minutes: 12
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/windows-package-smoke.mjs
-      - name: Retain capability evidence only
+      - name: Upload logs and screenshots
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

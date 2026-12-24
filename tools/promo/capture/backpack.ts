@@ -3,8 +3,8 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 /**
- * A promo backpack for the Inventory pane's simulator, built from the owner's
- * own Inventory art cache (`<data dir>/inventory-art`, Valve's public item
+ * A promo backpack for the Inventory pane's simulator, built from a local
+ * Inventory art cache (`<data dir>/inventory-art`, Valve's public item
  * renders and Steam text for their items). No Steam name, avatar, account or
  * item ID reaches the page: IDs are synthetic, lines that name a player
  * ("Crafted by …") are dropped, and so is anything the player wrote: custom

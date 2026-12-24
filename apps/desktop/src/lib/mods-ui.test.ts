@@ -302,6 +302,9 @@ describe("your mods", () => {
     expect(modSourceUrl({ kind: "gamebanana", id: 7, url: "https://evil.example/fake" })).toBe(
       "https://gamebanana.com/mods/7",
     );
+    expect(
+      modSourceUrl({ kind: "gamebanana", id: 7, url: "https://gamebanana.com/sounds/7" }),
+    ).toBe("https://gamebanana.com/sounds/7");
   });
 
   it("looks up what came from GameBanana", () => {

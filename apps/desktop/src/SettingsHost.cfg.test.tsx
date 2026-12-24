@@ -58,6 +58,7 @@ function fixture(
   const writeManagedCfg = vi.fn(async (path: string, text: string) => {
     files[path] = text;
   });
+  const readProfileFile = vi.fn(async (path: string) => ({ path, text: files[path] }));
   const api = {
     getFilesContext: vi.fn(async () => ({ profileId: "A", root: "fixture", layer })),
     getActiveProfileDetail: vi.fn(async () => ({
@@ -66,7 +67,7 @@ function fixture(
       files: Object.keys(files).map((path) => ({ path })),
       launchOptions,
     })),
-    readProfileFile: vi.fn(async (path: string) => ({ path, text: files[path] })),
+    readProfileFile,
     getComfigState: vi.fn(async () => null),
     getProfileLaunchOptions: vi.fn(async () => launchOptions),
     getHudCatalog: vi.fn(async () => ({ entries: [], warning: null })),
@@ -76,7 +77,7 @@ function fixture(
     getPreloaderStatus: vi.fn(async () => null),
     writeManagedCfg,
   } as unknown as Api;
-  const render = async (tab: SettingsTab = "gameplay") => {
+  const render = async (tab: SettingsTab = "gameplay", refreshKey = 1) => {
     await act(async () =>
       root.render(
         <ToastProvider>
@@ -86,7 +87,7 @@ function fixture(
               tab={tab}
               running={false}
               externalBusy={false}
-              refreshKey={1}
+              refreshKey={refreshKey}
               bindSyncRequest={null}
               onBindSyncHandled={noop}
               onBusyChange={noop}
@@ -98,7 +99,7 @@ function fixture(
       ),
     );
   };
-  return { writeManagedCfg, onNavigate, render };
+  return { writeManagedCfg, readProfileFile, onNavigate, render };
 }
 
 function control<T extends HTMLElement>(selector: string): T {
@@ -167,6 +168,23 @@ describe("real Gameplay save preserves cfg settings", () => {
     expect(writeManagedCfg).toHaveBeenCalledTimes(2);
     expect(node.textContent).not.toContain("Disk read only");
     expect(node.querySelector('[data-testid="toast"]')).toBeNull();
+  });
+
+  it("keeps a draft waiting when Files opens to review an unreadable cfg", async () => {
+    const { render, writeManagedCfg, readProfileFile } = fixture({
+      "tf/cfg/config.cfg": "viewmodel_fov 70\n",
+    });
+    await render("gameplay");
+    await act(async () => control('[data-testid="gameplay-autoreload"]').click());
+    readProfileFile.mockRejectedValue(new Error("unreadable"));
+    await render("gameplay", 2);
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    expect(node.textContent).toContain("Could not read settings");
+
+    await render("files", 2);
+    await act(async () => vi.advanceTimersByTimeAsync(701));
+    expect(node.textContent).not.toContain("Could not save");
+    expect(writeManagedCfg).not.toHaveBeenCalled();
   });
 
   it.each(["vanilla", "comfig"] as const)(

@@ -24,6 +24,7 @@ import { Switch } from "./components/ui/Switch";
 import { WaveformTrimEditor } from "./components/ui/WaveformTrimEditor";
 import { useAppStatus } from "./hooks/useAppStatus";
 import { useAutosave } from "./hooks/useAutosave";
+import { useOpenLink } from "./hooks/useOpenLink";
 import { draftRecordKey, useSeededDraft } from "./hooks/useSeededDraft";
 import { forgetSoundUrl, soundKey, useSoundPlayer } from "./hooks/useSoundPlayer";
 import type { Api } from "./lib/api";
@@ -34,7 +35,6 @@ import {
   type HitsoundRecord,
   type HitsoundSlotChange,
   isTauri,
-  openExternal,
   type PickedHitsound,
   type ProfileFile,
   type Tf2HitsoundWaveform,
@@ -51,6 +51,7 @@ import {
   BOOST_STEPS,
   type BoostDb,
   boostOf,
+  choiceIdentity,
   choiceLabel,
   choiceSourceLabel,
   packChangeNeeded,
@@ -103,6 +104,12 @@ const TARGET_OPTIONS: { id: HitsoundKind; label: string }[] = [
   { id: "hit", label: "Hit sound" },
   { id: "kill", label: "Kill sound" },
 ];
+
+function forgetPicked(files: PickedHitsound[]) {
+  for (const file of files) {
+    forgetSoundUrl({ kind: "file", token: file.token, name: file.name });
+  }
+}
 
 /** Plural nouns for accessible names: "Use Electro for hits". */
 const ROLE_NOUNS: Record<HitsoundKind, string> = { hit: "hits", kill: "kills" };
@@ -161,6 +168,7 @@ export function SoundsPane({
   /** Shows the named `tf/custom` pack in Mods → Custom packs. */
   onOpenModsPack?: (pack: string) => void;
 }) {
+  const openLink = useOpenLink();
   const { running, busy } = useAppStatus();
   // Picking a sound is a draft; only removing the installed files waits on the
   // lock and the queue.
@@ -355,6 +363,7 @@ export function SoundsPane({
     patchSlot(kind, {
       choice: entry.choiceFor(kind),
       enabled: true,
+      boost: 0,
       trimStartMs: 0,
       trimEndMs: undefined,
     });
@@ -391,11 +400,14 @@ export function SoundsPane({
   }
 
   function replacePicked(next: { files: PickedHitsound[]; from?: string }) {
-    for (const file of picked.files) {
-      forgetSoundUrl({ kind: "file", token: file.token, name: file.name });
-    }
+    player.stop();
+    forgetPicked(picked.files);
     setPicked(next);
   }
+
+  const pickedFiles = useRef(picked.files);
+  pickedFiles.current = picked.files;
+  useEffect(() => () => forgetPicked(pickedFiles.current), []);
 
   // A GameBanana hit or kill sound arrives once: it replaces the added files,
   // aims the library at its slot and shows only those sounds' source.
@@ -595,6 +607,7 @@ export function SoundsPane({
                     trimEndMs={draft[kind].trimEndMs}
                     applyTrimSlice={draft[kind].choice.kind !== "installed"}
                     repeatDelaySeconds={kind === "hit" ? draft.repeatDelay : undefined}
+                    onTest={player.playTest}
                   />
                 </fieldset>
               ))}
@@ -945,7 +958,7 @@ export function SoundsPane({
           <p className="pane-note mt-6">
             <button
               type="button"
-              onClick={() => void openExternal("https://comfig.app/hits/")}
+              onClick={() => void openLink("https://comfig.app/hits/")}
               className="underline decoration-edge-strong underline-offset-2 hover:text-ink"
             >
               comfig.app
@@ -1147,12 +1160,17 @@ function SoundSlot({
   const isPlaying = playing === key;
   const retiredBoost = slot.choice.kind === "installed" && slot.choice.entry.source === "community";
   const canTrim = slot.choice.kind !== "stock" && !retiredBoost;
-  const [waveform, setWaveform] = useState<Tf2HitsoundWaveform | null>(null);
+  const sound = JSON.stringify(choiceIdentity(slot.choice));
+  const [loaded, setLoaded] = useState<{ sound: string; waveform: Tf2HitsoundWaveform } | null>(
+    null,
+  );
+  // Trims belong to one sound, so never offer them on another sound's waveform.
+  const waveform = loaded?.sound === sound ? loaded.waveform : null;
 
   useEffect(() => {
     void recordIdentity;
     if (!canTrim || typeof api.inspectTf2HitsoundWaveform !== "function") {
-      setWaveform(null);
+      setLoaded(null);
       return;
     }
     let cancelled = false;
@@ -1160,15 +1178,15 @@ function SoundSlot({
     api
       .inspectTf2HitsoundWaveform(parsedPick)
       .then((next) => {
-        if (!cancelled) setWaveform(next);
+        if (!cancelled) setLoaded({ sound, waveform: next });
       })
       .catch(() => {
-        if (!cancelled) setWaveform(null);
+        if (!cancelled) setLoaded(null);
       });
     return () => {
       cancelled = true;
     };
-  }, [api, canTrim, key, recordIdentity]);
+  }, [api, canTrim, key, recordIdentity, sound]);
   return (
     <section data-testid={`sounds-${kind}`} className="min-w-0">
       <div className="flex items-center justify-between gap-4">

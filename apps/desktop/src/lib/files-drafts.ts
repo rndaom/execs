@@ -7,6 +7,9 @@ type FileDraft = {
   source: string;
   expected?: FilesSource;
   currentExpected?: FilesSource;
+  /** The source object read last, and the one a save has since replaced. */
+  lastRead?: FilesSource;
+  superseded?: FilesSource;
   revision: number;
   created: boolean;
   missing: boolean;
@@ -114,12 +117,17 @@ export function createFilesDraftStore() {
           source,
           expected,
           currentExpected: expected,
+          lastRead: expected,
           revision: 0,
           created: false,
           missing: false,
         });
         return source;
       }
+      // Until Files reloads, renders still pass the source from before the save.
+      if (expected && expected === entry.superseded) return entry.text;
+      entry.superseded = undefined;
+      entry.lastRead = expected;
       const dirty = isDirty(entry);
       if (
         entry.source !== source ||
@@ -194,7 +202,11 @@ export function createFilesDraftStore() {
         entry.missing = false;
         entry.missingReviewed = false;
         if (expected) {
+          // Keep a source that changed outside execs since the edit began.
+          if (JSON.stringify(entry.currentExpected) === JSON.stringify(entry.expected))
+            entry.currentExpected = expected;
           entry.expected = expected;
+          entry.superseded = entry.lastRead;
         } else if (!entry.expected) {
           entry.source = submitted;
         }
@@ -225,6 +237,8 @@ export function createFilesDraftStore() {
         source: text,
         expected: entry?.currentExpected,
         currentExpected: entry?.currentExpected,
+        lastRead: entry?.lastRead,
+        superseded: entry?.superseded,
         revision: (entry?.revision ?? 0) + 1,
         created: false,
         missing: false,

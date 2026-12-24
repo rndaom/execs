@@ -429,6 +429,15 @@ fn clear_transaction_dir(data_dir: &Path) -> Result<(), String> {
     if metadata_is_link(&metadata) || !metadata.is_dir() {
         return Err("The preloader recovery path is linked or is not a directory.".into());
     }
+    // The intent goes first. A folder without one is leftover cleanup; an
+    // intent whose backups are partly gone could never be recovered.
+    match remove_file_force_within(data_dir, &intent_path(data_dir)) {
+        Ok(()) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => {
+            return Err(format!("Could not remove a preloader recovery file: {err}"));
+        }
+    }
     for (index, entry) in fs::read_dir(&dir)
         .map_err(|err| format!("Could not inspect preloader recovery files: {err}"))?
         .enumerate()
@@ -1021,19 +1030,23 @@ pub fn reconcile_preloader_after_steam_repair_with_sampler(
         .iter()
         .map(|entry| entry.rel.as_str())
         .collect();
+    let vpk_path = tf2_root.join("tf").join(MISC_VPK);
+    let entries = map_vpk_entries(&vpk_path)
+        .map_err(|err| format!("Could not verify repaired {MISC_VPK}: {}", err.message()))?;
+    // Apply records no backup for an entry the game had already removed, so its
+    // tracking has nothing left to describe.
     if old_state
         .patched
         .keys()
-        .any(|rel| !saved_rels.contains(rel.as_str()))
+        .any(|rel| !saved_rels.contains(rel.as_str()) && entries.contains_key(rel))
     {
         return Err(
             "The journaled preloader state names a particle without a recovery record.".into(),
         );
     }
-
-    let vpk_path = tf2_root.join("tf").join(MISC_VPK);
-    let entries = map_vpk_entries(&vpk_path)
-        .map_err(|err| format!("Could not verify repaired {MISC_VPK}: {}", err.message()))?;
+    old_state
+        .patched
+        .retain(|rel, _| saved_rels.contains(rel.as_str()));
     let mut refreshed_snapshots = Vec::new();
     for saved in &intent.entries {
         let entry = entries.get(&saved.rel).ok_or_else(|| {

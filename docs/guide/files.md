@@ -6,7 +6,7 @@ Files edits the profile's cfg files directly. Unlike the other panes, it never s
 - **`config.cfg`** is TF2's own file. TF2 rewrites it when the game closes.
 - **New cfg** (Ctrl+N) asks whether the file runs at startup, for a class or as a helper, then puts it in the right folder.
 - **Save as new cfg** (Ctrl+Shift+S) copies the open file to a new cfg of your own; the original stays as it is.
-- Edits are kept while you move between files, and closing execs with unsaved edits asks Save, Discard or Cancel.
+- Edits are kept while you move between files, and closing execs with unsaved edits asks Save, Discard or Cancel. TF2 can't be launched from execs until they are saved or discarded: choose **Review changes** under the launch button.
 - If a file changes outside execs while you edit it, Files asks you to compare before saving.
 
 ## Problems and Help

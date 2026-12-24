@@ -61,10 +61,13 @@ export function useDeadlockInstall(
         }
         const found = await api.scanDeadlockInstalls();
         if (cancelled) return;
-        setInstalls(found);
+        setInstalls((current) => [
+          ...found,
+          ...current.filter((item) => !found.some((entry) => entry.path === item.path)),
+        ]);
         setError(null, "deadlock:scan");
         if (!stored && found.length === 1) {
-          setSelected(found[0].path);
+          setSelected((current) => current ?? found[0].path);
         }
       } catch (err) {
         if (!cancelled) {

@@ -14,10 +14,10 @@ import { buildPromoBackpack, promoArtFile } from "./backpack";
  *   compiled out, as `vite build` does for the packaged app. Inventory stays:
  *   it ships in 0.2.0.
  * - Class emblems come from `EXECS_CLASS_ICONS` (default: the gitignored
- *   `capture/class-icons.local.json`), a JSON dump of the owner's own
+ *   `capture/class-icons.local.json`), a JSON dump of a local
  *   `get_class_icons` result. Without it every class falls back to its name,
  *   exactly as the normal preview does.
- * - Inventory shows a promo backpack built from the owner's Inventory art cache
+ * - Inventory shows a promo backpack built from a local Inventory art cache
  *   (see backpack.ts) in the app's own simulator, with the release app's live
  *   wording instead of the simulator's labels. Without a cache it keeps the
  *   preview's test backpack.

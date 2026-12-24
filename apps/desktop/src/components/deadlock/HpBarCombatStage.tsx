@@ -9,6 +9,7 @@ import {
   UsersThree,
 } from "@phosphor-icons/react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { Api } from "../../lib/api";
 import type { DeadlockHpBarConfig } from "../../lib/bridge";
 import {
   COMBAT_STAGE_BACKDROPS,
@@ -111,7 +112,9 @@ function detectWebGLSupport(): boolean {
   }
   try {
     const canvas = document.createElement("canvas");
-    return Boolean(canvas.getContext("webgl2") || canvas.getContext("webgl"));
+    const gl = canvas.getContext("webgl2") ?? canvas.getContext("webgl");
+    gl?.getExtension("WEBGL_lose_context")?.loseContext();
+    return gl !== null;
   } catch {
     return false;
   }
@@ -129,10 +132,12 @@ function unitIdForTeam(team: HpBarTeam): string {
 }
 
 export function HpBarCombatStage({
+  api,
   config,
   demoSignal,
   active = true,
 }: {
+  api?: Api;
   config: DeadlockHpBarConfig;
   demoSignal: CombatDemoSignal | null;
   active?: boolean;
@@ -143,6 +148,11 @@ export function HpBarCombatStage({
   const [selectedUnitId, setSelectedUnitId] = useState<string>("near-enemy");
   const [targets, setTargets] = useState<TargetState[]>(() => initialTargets(900));
   const [webglReady, setWebglReady] = useState<boolean>(() => detectWebGLSupport());
+  const [opened, setOpened] = useState(active);
+  if (active && !opened) setOpened(true);
+  useEffect(() => {
+    if (active) setWebglReady((ready) => ready || detectWebGLSupport());
+  }, [active]);
   const [orbitDirty, setOrbitDirty] = useState(false);
   const [cameraResetSeq, setCameraResetSeq] = useState(0);
 
@@ -494,9 +504,10 @@ export function HpBarCombatStage({
           ) : null}
         </div>
 
-        {webglReady ? (
+        {webglReady && !opened ? null : webglReady ? (
           <Suspense fallback={<div className="hpbar-3d-loading" aria-hidden="true" />}>
             <HpBarScene3D
+              api={api}
               config={config}
               units={targets}
               hpPool={hpPool}

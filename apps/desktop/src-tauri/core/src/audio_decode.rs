@@ -14,6 +14,8 @@ use symphonia::core::formats::{FormatOptions, TrackType};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 
+use crate::hitsound::{MAX_SAMPLE_RATE, MIN_SAMPLE_RATE};
+
 /// Longer clips are refused; a hit sound plays on every hit.
 pub const MAX_DECODED_SECONDS: usize = 30;
 
@@ -75,7 +77,12 @@ pub fn decode_to_wav(bytes: &[u8], extension: &str) -> Result<Vec<u8>, String> {
         };
         let spec = buffer.spec();
         let this = (spec.rate(), spec.channels().count());
-        if this.0 == 0 || !(1..=2).contains(&this.1) {
+        if !(MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE).contains(&this.0) {
+            return Err(format!(
+                "Use a sample rate between {MIN_SAMPLE_RATE} and {MAX_SAMPLE_RATE} Hz."
+            ));
+        }
+        if !(1..=2).contains(&this.1) {
             return Err("Use a mono or stereo clip.".into());
         }
         if *layout.get_or_insert(this) != this {
@@ -103,7 +110,7 @@ pub fn decode_to_wav(bytes: &[u8], extension: &str) -> Result<Vec<u8>, String> {
                 .collect()
         })
         .collect();
-    Ok(crate::hitsound::encode_pcm16(&planar, rate))
+    crate::hitsound::encode_pcm16(&planar, rate)
 }
 
 #[cfg(test)]
@@ -161,6 +168,15 @@ mod tests {
     }
 
     #[test]
+    fn refuses_a_sample_rate_outside_the_wav_range() {
+        let ogg = include_bytes!("../fixtures/audio/tone-880hz-200k.ogg");
+        assert_eq!(
+            decode_to_wav(ogg, "ogg").unwrap_err(),
+            "Use a sample rate between 8000 and 192000 Hz."
+        );
+    }
+
+    #[test]
     fn explains_that_ogg_opus_is_not_read() {
         let opus = include_bytes!("../fixtures/audio/tone-660hz-opus.ogg");
         assert_eq!(decode_to_wav(opus, "ogg").unwrap_err(), UNREADABLE);
@@ -168,7 +184,8 @@ mod tests {
 
     #[test]
     fn writes_a_wav_the_hitsound_preparation_reads() {
-        let wav = crate::hitsound::encode_pcm16(&[vec![0.0, -0.03], vec![0.03, 0.0]], 48_000);
+        let wav =
+            crate::hitsound::encode_pcm16(&[vec![0.0, -0.03], vec![0.03, 0.0]], 48_000).unwrap();
         let info = crate::hitsound::inspect_wav(&wav).unwrap();
         assert_eq!(
             (info.channels, info.sample_rate, info.bits_per_sample),

@@ -154,6 +154,10 @@ describe("preview query", () => {
       "deadlock-gameinfo-mismatch",
       "deadlock-locked",
       "deadlock-missing",
+      "deadlock-first-profile",
+      "deadlock-no-active",
+      "deadlock-choose-mods",
+      "deadlock-quitting",
     ] as const) {
       expect(previewStateFromSearch(`?preview=${name}`)).toBe(name);
       expect(previewGame(name)).toBe("deadlock");
@@ -178,6 +182,18 @@ describe("preview query", () => {
     expect(previewDeadlockConfirmed("deadlock-locked")?.path).toContain("Deadlock");
     expect(previewDeadlockLocked("deadlock-ready")).toBe(false);
     expect(previewDeadlockLocked("deadlock-locked")).toBe(true);
+    expect(previewDeadlockLocked("deadlock-quitting")).toBe(true);
+    for (const name of [
+      "deadlock-first-profile",
+      "deadlock-no-active",
+      "deadlock-choose-mods",
+      "deadlock-quitting",
+    ] as const) {
+      expect(previewDeadlockInstalls(name)).toHaveLength(1);
+      expect(previewDeadlockConfirmed(name)?.clientVersion).toBe("6895");
+    }
+    expect(previewDeadlockTab("deadlock-choose-mods")).toBe("mods");
+    expect(previewDeadlockModsTask("deadlock-choose-mods")).toBe("installed");
     expect(previewDeadlockTab("deadlock-ready")).toBe("performance");
     expect(previewDeadlockTab("deadlock-performance")).toBe("performance");
     expect(previewDeadlockTab("deadlock-hud")).toBe("hud");
