@@ -41,6 +41,8 @@ User-facing changes only. The release workflow publishes the matching
   used to lead to the HUD pane, where a HUD outside the HUD list could not be found.
 - Casual setup: when a TF2 update replaces or removes a particle file that Casual mods had
   changed, Apply, Restore stock files and profile switches work again instead of failing.
+- Casual setup: closing execs or losing power while it tidied up after an Apply no longer blocks
+  every later change.
 
 ## [0.3.0] - 2026-11-15
 

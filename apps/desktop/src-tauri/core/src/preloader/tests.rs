@@ -4820,3 +4820,57 @@ fn a_steam_repair_reconciles_past_a_removed_particle_file() {
     apply_preloader_selection(&root, &data, &zip_path, &PreloaderSelection::default(), &[])
         .unwrap();
 }
+
+/// Cleanup that stops part-way leaves some backups behind. They must read as
+/// leftovers, not as a recovery whose files are missing.
+#[test]
+fn an_interrupted_recovery_cleanup_never_blocks_later_writes() {
+    let (root, data) = fake_root();
+    let zip_path = fake_mods_zip(root.parent().unwrap());
+    apply_preloader_selection(&root, &data, &zip_path, &blue_water(), &[]).unwrap();
+    let before = installed_bytes(&root, &data);
+    let block_rollback = std::cell::Cell::new(false);
+    let sample = || {
+        if block_rollback.get() {
+            running_names()
+        } else {
+            Vec::new()
+        }
+    };
+    apply_preloader_selection_with_final_state_hook(
+        &root,
+        &data,
+        &zip_path,
+        &PreloaderSelection {
+            addons: vec!["Flat Look".into()],
+            ..Default::default()
+        },
+        &[],
+        &sample,
+        &|| {
+            block_rollback.set(true);
+            Err("leave prepared journal".into())
+        },
+    )
+    .unwrap_err();
+    block_rollback.set(false);
+
+    // Folders are never removed by cleanup, so it stops at the first it meets.
+    let recovery = data.join("preloader/apply-transaction");
+    let blockers: Vec<_> = (0..64)
+        .map(|n| recovery.join(format!("blocker-{n}")))
+        .collect();
+    for blocker in &blockers {
+        std::fs::create_dir(blocker).unwrap();
+    }
+    recover_pending_preloader_with_sampler(&root, &data, &[], &sample).unwrap_err();
+    assert!(!recovery.join("intent.json").exists());
+    for blocker in &blockers {
+        std::fs::remove_dir(blocker).unwrap();
+    }
+
+    recover_pending_preloader_with_sampler(&root, &data, &[], &sample).unwrap();
+    assert!(!recovery.exists());
+    assert_eq!(installed_bytes(&root, &data), before);
+    apply_preloader_selection(&root, &data, &zip_path, &blue_water(), &[]).unwrap();
+}

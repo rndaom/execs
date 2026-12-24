@@ -429,6 +429,15 @@ fn clear_transaction_dir(data_dir: &Path) -> Result<(), String> {
     if metadata_is_link(&metadata) || !metadata.is_dir() {
         return Err("The preloader recovery path is linked or is not a directory.".into());
     }
+    // The intent goes first. A folder without one is leftover cleanup; an
+    // intent whose backups are partly gone could never be recovered.
+    match remove_file_force_within(data_dir, &intent_path(data_dir)) {
+        Ok(()) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => {
+            return Err(format!("Could not remove a preloader recovery file: {err}"));
+        }
+    }
     for (index, entry) in fs::read_dir(&dir)
         .map_err(|err| format!("Could not inspect preloader recovery files: {err}"))?
         .enumerate()
