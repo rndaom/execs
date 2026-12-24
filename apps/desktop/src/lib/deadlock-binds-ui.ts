@@ -683,6 +683,19 @@ export function findDeadlockActionConflicts(
   });
 }
 
+/** In-match actions already on a key pressed without a modifier. */
+export function findDeadlockKeyActions(
+  key: string,
+  draft: DeadlockBindsConfig,
+  live: DeadlockBindsConfig,
+): DeadlockBindActionDef[] {
+  return DEADLOCK_BIND_ACTIONS.filter((action) => {
+    if (action.context !== "gameplay") return false;
+    const eff = effectiveActionBind(action, draft, live);
+    return (eff.key === key && !eff.modifier) || (eff.key2 === key && !eff.modifier2);
+  });
+}
+
 export function validateDeadlockConsoleCommand(command: string): {
   problem: string | null;
   findings: Finding[];

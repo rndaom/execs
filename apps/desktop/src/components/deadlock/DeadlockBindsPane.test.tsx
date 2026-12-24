@@ -215,4 +215,75 @@ describe("DeadlockBindsPane", () => {
       consoleBinds: { F8: "disconnect" },
     });
   });
+
+  it("checks a custom bind's key and explains keys it cannot use", async () => {
+    const detail = await makeDetail();
+    const onSave = vi.fn<(config: DeadlockBindsConfig) => Promise<void>>(async () => {});
+    await act(async () =>
+      root.render(
+        <DeadlockBindsPane
+          detail={detail}
+          active
+          running={false}
+          busy={false}
+          onSaveBinds={onSave}
+        />,
+      ),
+    );
+    const click = (id: string) =>
+      act(async () => box.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)?.click());
+    const press = (key: string, code: string) =>
+      act(async () => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key, code, bubbles: true }));
+      });
+    const cmdInput = box.querySelector<HTMLInputElement>(
+      '[data-testid="deadlock-bind-custom-command"]',
+    );
+    if (!cmdInput) throw new Error("missing custom command input");
+    await act(async () => setInputValue(cmdInput, "disconnect"));
+
+    await click("deadlock-bind-custom-record");
+    const status = box.querySelector('[role="status"]');
+    expect(status?.textContent).toBe("Press a key (Esc cancels)");
+    await press("MediaPlayPause", "MediaPlayPause");
+    expect(status?.textContent).toBe("That key cannot be bound in Deadlock.");
+    expect(cmdInput.parentElement?.textContent).toContain("That key cannot be bound in Deadlock.");
+
+    await press("r", "KeyR");
+    expect(status?.textContent).toBe("");
+    expect(
+      box.querySelector('[data-testid="deadlock-bind-custom-conflict"]')?.textContent,
+    ).toContain("is already bound to Reload");
+    expect(box.querySelector('[data-testid="deadlock-binds-apply"]')).toBeNull();
+
+    await click("deadlock-bind-custom-conflict-use");
+    await click("deadlock-binds-apply");
+    expect(onSave).toHaveBeenCalledWith({ actions: {}, consoleBinds: { R: "disconnect" } });
+
+    await act(async () => setInputValue(cmdInput, "toggleconsole"));
+    await click("deadlock-bind-custom-record");
+    await press("r", "KeyR");
+    expect(
+      box.querySelector('[data-testid="deadlock-bind-custom-conflict"]')?.textContent,
+    ).toContain("disconnect");
+  });
+
+  it("names the action on every key button", async () => {
+    const detail = await makeDetail();
+    await act(async () =>
+      root.render(
+        <DeadlockBindsPane
+          detail={detail}
+          active
+          running={false}
+          busy={false}
+          onSaveBinds={vi.fn(async () => {})}
+        />,
+      ),
+    );
+    const label = (id: string) =>
+      box.querySelector(`[data-testid="${id}"]`)?.getAttribute("aria-label");
+    expect(label("deadlock-bind-primary-Reload")).toBe("Reload key: R");
+    expect(label("deadlock-bind-secondary-Reload")).toBe("Add secondary key for Reload");
+  });
 });

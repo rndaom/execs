@@ -29,6 +29,7 @@ import {
   effectiveQuickCast,
   emptyDeadlockBindsConfig,
   findDeadlockActionConflicts,
+  findDeadlockKeyActions,
   formatDeadlockKeyChord,
   hasQuickCastPressAndHoldConflict,
   modifierFromKeyboardEvent,
@@ -55,6 +56,8 @@ type PendingConflict = {
   modifier?: string;
   conflicts: DeadlockBindActionDef[];
 };
+
+type PendingConsoleConflict = { key: string; command: string; usedBy: string[] };
 
 const MODIFIER_ONLY_KEYS = new Set(["SHIFT", "CTRL", "ALT"]);
 
@@ -89,6 +92,7 @@ export function DeadlockBindsPane({
   const [recording, setRecording] = useState<RecordTarget | null>(null);
   const [recorderNotice, setRecorderNotice] = useState<string | null>(null);
   const [pendingConflict, setPendingConflict] = useState<PendingConflict | null>(null);
+  const [consoleConflict, setConsoleConflict] = useState<PendingConsoleConflict | null>(null);
   const [customCommand, setCustomCommand] = useState("");
   const mouseReleaseGuard = useRef<ReturnType<typeof createBindMouseReleaseGuard> | null>(null);
 
@@ -97,6 +101,7 @@ export function DeadlockBindsPane({
     setRecording(null);
     setRecorderNotice(null);
     setPendingConflict(null);
+    setConsoleConflict(null);
   }, [detail.id]);
 
   useEffect(() => {
@@ -213,7 +218,15 @@ export function DeadlockBindsPane({
 
       if (recording.kind === "console") {
         if (customValidation.problem) return;
-        commitConsoleBind(key, customCommand);
+        const command = customCommand.trim();
+        const boundCommand = draft.consoleBinds[key] ?? live.consoleBinds[key];
+        const usedBy = findDeadlockKeyActions(key, draft, live).map((a) => a.label);
+        if (boundCommand && boundCommand !== command) usedBy.push(boundCommand);
+        if (usedBy.length > 0) {
+          setConsoleConflict({ key, command, usedBy });
+          return;
+        }
+        commitConsoleBind(key, command);
         return;
       }
 
@@ -384,6 +397,7 @@ export function DeadlockBindsPane({
     setDraft(cloneDeadlockBindsConfig(saved));
     setRecording(null);
     setPendingConflict(null);
+    setConsoleConflict(null);
   }
 
   const searching = query.trim().length > 0;
@@ -434,6 +448,12 @@ export function DeadlockBindsPane({
       .filter((entry) => entry.command.length > 0);
   }, [draft.consoleBinds, live.consoleBinds]);
 
+  const recorderStatus =
+    recorderNotice ??
+    (recording?.kind === "console"
+      ? "Press a key (Esc cancels)"
+      : "Press key or chord (Esc cancels)");
+
   return (
     <section data-testid="deadlock-binds-pane" aria-hidden={!active} className="min-w-0 text-left">
       <PaneHeader
@@ -447,6 +467,7 @@ export function DeadlockBindsPane({
               onClick={() => {
                 setDraft(emptyDeadlockBindsConfig());
                 setPendingConflict(null);
+                setConsoleConflict(null);
               }}
               className="btn btn-ghost"
             >
@@ -455,6 +476,15 @@ export function DeadlockBindsPane({
           ) : undefined
         }
       />
+
+      <p role="status" className="sr-only">
+        {recording ? recorderStatus : ""}
+      </p>
+      {!recording && recorderNotice ? (
+        <Alert tone="warn" className="mb-4">
+          {recorderNotice}
+        </Alert>
+      ) : null}
 
       {noFilesFound ? (
         <div className="mb-4">
@@ -643,9 +673,7 @@ export function DeadlockBindsPane({
                         />
                       ) : null}
                       {listeningPrimary || listeningSecondary ? (
-                        <span className="t-meta shrink-0">
-                          {recorderNotice ?? "Press key or chord (Esc cancels)"}
-                        </span>
+                        <span className="t-meta shrink-0">{recorderStatus}</span>
                       ) : null}
                     </div>
 
@@ -670,8 +698,14 @@ export function DeadlockBindsPane({
                           type="button"
                           data-testid={`deadlock-bind-primary-${action.id}`}
                           disabled={!canRecord}
+                          aria-label={`${action.label} key: ${
+                            listeningPrimary
+                              ? "Press a key"
+                              : formatDeadlockKeyChord(effective.key, effective.modifier)
+                          }`}
                           onClick={() => {
                             setPendingConflict(null);
+                            setConsoleConflict(null);
                             setRecorderNotice(null);
                             setRecording(
                               listeningPrimary
@@ -711,8 +745,16 @@ export function DeadlockBindsPane({
                           type="button"
                           data-testid={`deadlock-bind-secondary-${action.id}`}
                           disabled={!canRecord}
+                          aria-label={
+                            listeningSecondary
+                              ? `${action.label} secondary key: Press a key`
+                              : hasSecondary
+                                ? `${action.label} secondary key: ${formatDeadlockKeyChord(effective.key2 ?? "NONE", effective.modifier2)}`
+                                : `Add secondary key for ${action.label}`
+                          }
                           onClick={() => {
                             setPendingConflict(null);
+                            setConsoleConflict(null);
                             setRecorderNotice(null);
                             setRecording(
                               listeningSecondary
@@ -826,6 +868,9 @@ export function DeadlockBindsPane({
               {customCommand && customValidation.problem ? (
                 <p className="t-meta mt-1 text-warn">{customValidation.problem}</p>
               ) : null}
+              {recording?.kind === "console" ? (
+                <p className="t-meta mt-1">{recorderStatus}</p>
+              ) : null}
             </div>
             <button
               type="button"
@@ -833,6 +878,7 @@ export function DeadlockBindsPane({
               disabled={!canRecord || customValidation.problem !== null}
               onClick={() => {
                 setPendingConflict(null);
+                setConsoleConflict(null);
                 setRecorderNotice(null);
                 setRecording(recording?.kind === "console" ? null : { kind: "console" });
               }}
@@ -841,6 +887,38 @@ export function DeadlockBindsPane({
               {recording?.kind === "console" ? "Press a key…" : "Bind key"}
             </button>
           </div>
+
+          {consoleConflict ? (
+            <div data-testid="deadlock-bind-custom-conflict" className="mt-3">
+              <p className="t-meta">
+                <span className="font-medium text-ink">
+                  {formatDeadlockKeyChord(consoleConflict.key)}
+                </span>{" "}
+                is already bound to {consoleConflict.usedBy.join(", ")}.
+              </p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  data-testid="deadlock-bind-custom-conflict-use"
+                  disabled={locked}
+                  className="btn btn-primary"
+                  onClick={() => {
+                    commitConsoleBind(consoleConflict.key, consoleConflict.command);
+                    setConsoleConflict(null);
+                  }}
+                >
+                  Bind anyway
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-quiet"
+                  onClick={() => setConsoleConflict(null)}
+                >
+                  Keep current
+                </button>
+              </div>
+            </div>
+          ) : null}
 
           {mergedConsoleEntries.length > 0 ? (
             <ul className="mt-3">
