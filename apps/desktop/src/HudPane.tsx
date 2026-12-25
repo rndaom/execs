@@ -1513,6 +1513,7 @@ function HudOptionControl({
   onChange: (value: string) => void;
 }) {
   const inputId = `hud-opt-${control.name}`;
+  const choices = control.choices ?? [];
   const [typed, setTyped] = useState<string | null>(null);
   if (control.controlType === "checkbox") {
     return (
@@ -1527,7 +1528,7 @@ function HudOptionControl({
       </div>
     );
   }
-  if (control.controlType === "combo" && control.choices.length <= SEGMENTED_CHOICE_MAX) {
+  if (control.controlType === "combo" && choices.length <= SEGMENTED_CHOICE_MAX) {
     return (
       <div className="hud-option">
         <span>{control.label}</span>
@@ -1535,7 +1536,7 @@ function HudOptionControl({
           label={control.label}
           size="sm"
           testIdPrefix={inputId}
-          options={control.choices.map((choice) => ({ id: choice.value, label: choice.label }))}
+          options={choices.map((choice) => ({ id: choice.value, label: choice.label }))}
           value={value}
           onChange={onChange}
         />
@@ -1552,7 +1553,7 @@ function HudOptionControl({
           testId={inputId}
           chipTestIdPrefix={inputId}
           variant={glyphs ? "glyph" : "text"}
-          options={control.choices.map((choice) => ({
+          options={choices.map((choice) => ({
             id: choice.value,
             label: glyphs ? choice.value : choice.label,
             title: choice.label,

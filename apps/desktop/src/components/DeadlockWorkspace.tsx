@@ -1080,8 +1080,8 @@ export function DeadlockWorkspace({
 
   async function handleSaveBinds(config: DeadlockBindsConfig): Promise<void> {
     const hasOverrides =
-      Object.keys(config.actions).length > 0 ||
-      Object.keys(config.consoleBinds).length > 0 ||
+      Object.keys(config.actions ?? {}).length > 0 ||
+      Object.keys(config.consoleBinds ?? {}).length > 0 ||
       config.abilityQuickCast1 !== undefined ||
       config.abilityQuickCast2 !== undefined ||
       config.abilityQuickCast3 !== undefined ||

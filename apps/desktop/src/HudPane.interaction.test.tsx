@@ -333,6 +333,8 @@ describe("HUD workspace interactions", () => {
               choices: [],
               unavailableReason: "This option uses a HUD editor Special operation.",
             },
+            // The app leaves an empty list of choices out of what it sends.
+            { name: "rh_val_empty", label: "No choices", controlType: "combo", value: "0" },
           ],
         },
       ],
@@ -346,6 +348,7 @@ describe("HUD workspace interactions", () => {
     expect(element("hud-option-unavailable").textContent).toContain("Menu Background");
     expect(container.querySelector('[data-testid="hud-opt-rh_val_main_menu_bg"]')).toBeNull();
     expect(container.querySelector("select")).toBeNull();
+    expect(element("hud-options").textContent).toContain("No choices");
     expect(element("hud-opt-rh_val_xhair_style").dataset.value).toBe("<");
     await click("hud-opt-rh_val_xhair_style-Z");
     expect(element("hud-opt-rh_val_xhair_style").dataset.value).toBe("Z");

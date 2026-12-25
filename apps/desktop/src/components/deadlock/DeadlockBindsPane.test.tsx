@@ -36,6 +36,25 @@ function setInputValue(input: HTMLInputElement, value: string) {
 }
 
 describe("DeadlockBindsPane", () => {
+  it("shows a console bind made in the game when the profile has no binds", async () => {
+    const detail = await makeDetail();
+    // The app leaves empty maps out of what it sends.
+    detail.binds = {};
+    detail.bindsStatus.live = { consoleBinds: { F8: "disconnect" } };
+    await act(async () =>
+      root.render(
+        <DeadlockBindsPane
+          detail={detail}
+          active
+          running={false}
+          busy={false}
+          onSaveBinds={vi.fn(async () => {})}
+        />,
+      ),
+    );
+    expect(box.textContent).toContain("disconnect");
+  });
+
   it("keeps unsaved binds when another save refreshes the profile", async () => {
     const detail = await makeDetail({
       actions: { DownDash: { key: "K" }, AbilityMelee: { key: "Q" } },
