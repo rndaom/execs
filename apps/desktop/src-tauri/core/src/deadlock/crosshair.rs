@@ -24,10 +24,10 @@ use crate::launch::{pick_steam_account_for_app_from, DEADLOCK_APP};
 use crate::profile::ProfileError;
 
 use super::deadlock_data_dir;
+use super::originals::{backup_file_name, SavedOriginal, SavedOriginals};
 use super::perf::resolve_deadlock_user_cfg_file;
 
 pub const HERO_SETTINGS_FILE_NAME: &str = "citadel_hero_settings.lst";
-const HERO_SETTINGS_BACKUP_NAME: &str = "citadel_hero_settings.lst.orig";
 const CROSSHAIR_BASELINE_STATE_FILE: &str = "crosshair-state.json";
 const MAX_HERO_SETTINGS_BYTES: usize = 1024 * 1024;
 
@@ -835,42 +835,43 @@ struct CrosshairBaselineState {
     managed_keys: BTreeMap<String, ManagedCrosshairKey>,
 }
 
+impl SavedOriginal for CrosshairBaselineState {
+    fn path(&self) -> &str {
+        &self.path
+    }
+}
+
 fn load_crosshair_baseline_state(
     baselines_dir: &Path,
-) -> Result<Option<CrosshairBaselineState>, ProfileError> {
+) -> Result<SavedOriginals<CrosshairBaselineState>, ProfileError> {
     let path = baselines_dir.join(CROSSHAIR_BASELINE_STATE_FILE);
     if !path.exists() {
-        return Ok(None);
+        return Ok(SavedOriginals::default());
     }
     let text = read_small_text_bounded(&path, MAX_HERO_SETTINGS_BYTES)
         .map_err(|err| ProfileError::Io(err.to_string()))?;
     serde_json::from_str(&text)
-        .map(Some)
         .map_err(|err| ProfileError::Io(format!("Failed to parse crosshair baseline state: {err}")))
 }
 
 fn save_crosshair_baseline_state(
     baselines_dir: &Path,
-    state: Option<&CrosshairBaselineState>,
+    originals: &SavedOriginals<CrosshairBaselineState>,
 ) -> Result<(), ProfileError> {
     let path = baselines_dir.join(CROSSHAIR_BASELINE_STATE_FILE);
-    match state {
-        Some(value) => {
-            create_dir_all_within(baselines_dir, baselines_dir)
-                .or_else(|_| fs::create_dir_all(baselines_dir))
-                .map_err(|err| ProfileError::Io(err.to_string()))?;
-            let bytes = serde_json::to_vec_pretty(value)
-                .map_err(|err| ProfileError::Io(err.to_string()))?;
-            write_atomic_within(baselines_dir, &path, &bytes)
-                .map_err(|err| ProfileError::Io(err.to_string()))?;
+    if originals.is_empty() {
+        if path.exists() {
+            let _ = fs::remove_file(&path);
         }
-        None => {
-            if path.exists() {
-                let _ = fs::remove_file(&path);
-            }
-        }
+        return Ok(());
     }
-    Ok(())
+    create_dir_all_within(baselines_dir, baselines_dir)
+        .or_else(|_| fs::create_dir_all(baselines_dir))
+        .map_err(|err| ProfileError::Io(err.to_string()))?;
+    let bytes =
+        serde_json::to_vec_pretty(originals).map_err(|err| ProfileError::Io(err.to_string()))?;
+    write_atomic_within(baselines_dir, &path, &bytes)
+        .map_err(|err| ProfileError::Io(err.to_string()))
 }
 
 /// Locate Deadlock's Steam Cloud `citadel_hero_settings.lst` for the active
@@ -1100,10 +1101,8 @@ pub fn inspect_crosshair_status(
     let machine_convars_found =
         resolve_deadlock_user_cfg_file(root, steam_roots, "machine_convars.vcfg").is_some();
     let baselines_dir = deadlock_user_baselines_dir(data_dir);
-    let has_baseline_backup = load_crosshair_baseline_state(&baselines_dir)
-        .ok()
-        .flatten()
-        .is_some();
+    let has_baseline_backup =
+        load_crosshair_baseline_state(&baselines_dir).is_ok_and(|originals| !originals.is_empty());
     DeadlockCrosshairStatus {
         hero_settings_found,
         machine_convars_found,
@@ -1130,18 +1129,15 @@ pub fn apply_hero_settings_entries(
     wanted: &[(&str, String)],
 ) -> Result<bool, ProfileError> {
     let baselines_dir = deadlock_user_baselines_dir(data_dir);
-    let mut state = load_crosshair_baseline_state(&baselines_dir)?;
+    let mut originals = load_crosshair_baseline_state(&baselines_dir)?;
 
     let Some((base, path, exists_now)) = resolve_deadlock_hero_settings_file(steam_roots) else {
         return Ok(false);
     };
+    let path_str = path.to_string_lossy().to_string();
+    let mut state = originals.take(&path_str);
     if wanted.is_empty() && state.is_none() {
         return Ok(true);
-    }
-
-    let path_str = path.to_string_lossy().to_string();
-    if state.as_ref().is_some_and(|b| b.path != path_str) {
-        state = None;
     }
 
     // Reverting all managed hero-settings keys to Stock.
@@ -1153,7 +1149,7 @@ pub fn apply_hero_settings_entries(
             if let Some(bf) = &baseline.backup_file {
                 let _ = fs::remove_file(baselines_dir.join(bf));
             }
-            save_crosshair_baseline_state(&baselines_dir, None)?;
+            save_crosshair_baseline_state(&baselines_dir, &originals)?;
             return Ok(true);
         }
 
@@ -1174,12 +1170,12 @@ pub fn apply_hero_settings_entries(
                     write_atomic_within(&base, &path, &orig)
                         .map_err(|err| ProfileError::Io(err.to_string()))?;
                     let _ = fs::remove_file(&backup_path);
-                    save_crosshair_baseline_state(&baselines_dir, None)?;
+                    save_crosshair_baseline_state(&baselines_dir, &originals)?;
                     return Ok(true);
                 }
             } else if baseline.created_by_execs {
                 let _ = fs::remove_file(&path);
-                save_crosshair_baseline_state(&baselines_dir, None)?;
+                save_crosshair_baseline_state(&baselines_dir, &originals)?;
                 return Ok(true);
             }
         }
@@ -1219,7 +1215,7 @@ pub fn apply_hero_settings_entries(
         if let Some(bf) = &baseline.backup_file {
             let _ = fs::remove_file(baselines_dir.join(bf));
         }
-        save_crosshair_baseline_state(&baselines_dir, None)?;
+        save_crosshair_baseline_state(&baselines_dir, &originals)?;
         return Ok(true);
     }
 
@@ -1243,14 +1239,14 @@ pub fn apply_hero_settings_entries(
                 },
             );
         }
-        let next_state = CrosshairBaselineState {
+        originals.put(Some(CrosshairBaselineState {
             path: path_str,
             backup_file: None,
             created_by_execs: true,
             last_written_sha256: Some(sha256_hex(fresh.as_bytes())),
             managed_keys,
-        };
-        save_crosshair_baseline_state(&baselines_dir, Some(&next_state))?;
+        }));
+        save_crosshair_baseline_state(&baselines_dir, &originals)?;
         return Ok(true);
     }
 
@@ -1275,12 +1271,13 @@ pub fn apply_hero_settings_entries(
         create_dir_all_within(&baselines_dir, &baselines_dir)
             .or_else(|_| fs::create_dir_all(&baselines_dir))
             .map_err(|err| ProfileError::Io(err.to_string()))?;
-        let backup_path = baselines_dir.join(HERO_SETTINGS_BACKUP_NAME);
+        let backup_file = backup_file_name(HERO_SETTINGS_FILE_NAME, &path_str);
+        let backup_path = baselines_dir.join(&backup_file);
         write_atomic_within(&baselines_dir, &backup_path, current.as_bytes())
             .map_err(|err| ProfileError::Io(err.to_string()))?;
         state = Some(CrosshairBaselineState {
             path: path_str,
-            backup_file: Some(HERO_SETTINGS_BACKUP_NAME.to_string()),
+            backup_file: Some(backup_file),
             created_by_execs: false,
             last_written_sha256: None,
             managed_keys: BTreeMap::new(),
@@ -1342,7 +1339,8 @@ pub fn apply_hero_settings_entries(
             .map_err(|err| ProfileError::Io(err.to_string()))?;
     }
     baseline.last_written_sha256 = untouched.then(|| sha256_hex(next.as_bytes()));
-    save_crosshair_baseline_state(&baselines_dir, Some(baseline))?;
+    originals.put(state);
+    save_crosshair_baseline_state(&baselines_dir, &originals)?;
     Ok(true)
 }
 
@@ -1619,5 +1617,88 @@ mod tests {
                 assert!(!reverted.contains("crosshair_pip_width"));
             }
         }
+    }
+
+    #[test]
+    fn each_account_goes_back_to_its_own_original() {
+        let (data, one, two) = (
+            TempDir::new().unwrap(),
+            TempDir::new().unwrap(),
+            TempDir::new().unwrap(),
+        );
+        let (root_one, file_one) = setup_fake_steam(&one);
+        let (root_two, file_two) = setup_fake_steam(&two);
+        let original_two = SAMPLE_HERO_SETTINGS.replace("\"1.25\"", "\"2.5\"");
+        fs::write(&file_two, &original_two).unwrap();
+        let apply = |steam_root: &PathBuf, pip_width: Option<i32>| {
+            let config = DeadlockCrosshairConfig {
+                enabled: pip_width.is_some(),
+                pip_width: pip_width.unwrap_or(2),
+                ..DeadlockCrosshairConfig::default()
+            };
+            apply_crosshair_hero_settings(data.path(), std::slice::from_ref(steam_root), &config)
+                .unwrap();
+        };
+
+        apply(&root_one, Some(4));
+        apply(&root_two, Some(5));
+        apply(&root_one, Some(6));
+        apply(&root_one, None);
+        apply(&root_two, None);
+
+        assert_eq!(fs::read_to_string(&file_one).unwrap(), SAMPLE_HERO_SETTINGS);
+        assert_eq!(fs::read_to_string(&file_two).unwrap(), original_two);
+        let leftovers = fs::read_dir(deadlock_user_baselines_dir(data.path())).unwrap();
+        assert_eq!(leftovers.count(), 0);
+    }
+
+    #[test]
+    fn an_original_saved_before_accounts_were_told_apart_still_restores() {
+        let (data, one, two) = (
+            TempDir::new().unwrap(),
+            TempDir::new().unwrap(),
+            TempDir::new().unwrap(),
+        );
+        let (root_one, file_one) = setup_fake_steam(&one);
+        let (root_two, _) = setup_fake_steam(&two);
+        let written = SAMPLE_HERO_SETTINGS
+            .replace("crosshair_pip_width = \"2\"", "crosshair_pip_width = \"4\"");
+        fs::write(&file_one, &written).unwrap();
+        let baselines_dir = deadlock_user_baselines_dir(data.path());
+        fs::create_dir_all(&baselines_dir).unwrap();
+        fs::write(
+            baselines_dir.join("citadel_hero_settings.lst.orig"),
+            SAMPLE_HERO_SETTINGS,
+        )
+        .unwrap();
+        fs::write(
+            baselines_dir.join("crosshair-state.json"),
+            serde_json::json!({
+                "path": file_one,
+                "backupFile": "citadel_hero_settings.lst.orig",
+                "createdByExecs": false,
+                "lastWrittenSha256": sha256_hex(written.as_bytes()),
+                "managedKeys": {
+                    "crosshair_pip_width": { "originalValue": "2", "writtenValue": "4" }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let custom = DeadlockCrosshairConfig {
+            enabled: true,
+            pip_width: 5,
+            ..DeadlockCrosshairConfig::default()
+        };
+
+        apply_crosshair_hero_settings(data.path(), &[root_two], &custom).unwrap();
+        apply_crosshair_hero_settings(
+            data.path(),
+            &[root_one],
+            &DeadlockCrosshairConfig::default(),
+        )
+        .unwrap();
+
+        assert_eq!(fs::read_to_string(&file_one).unwrap(), SAMPLE_HERO_SETTINGS);
     }
 }

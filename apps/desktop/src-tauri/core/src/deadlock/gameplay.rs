@@ -23,12 +23,11 @@ use super::kv::{
     apply_edits, canonical_kv_value, remove_block_keys, resolve_versioned_key, scan_kv,
     set_block_values,
 };
+use super::originals::{backup_file_name, SavedOriginal, SavedOriginals};
 use super::perf::resolve_deadlock_user_cfg_file;
 
 pub const LOCAL_USER_CONVARS_FILE_NAME: &str = "user_convars_0_slot0.vcfg";
 pub const REMOTE_USER_CONVARS_FILE_NAME: &str = "user_convars.vcfg";
-const LOCAL_USER_CONVARS_BACKUP_NAME: &str = "user_convars_0_slot0.vcfg.orig";
-const REMOTE_USER_CONVARS_BACKUP_NAME: &str = "user_convars.vcfg.orig";
 const USER_CONVARS_STATE_FILE: &str = "user-convars-state.json";
 const MAX_USER_CONVARS_BYTES: usize = 1024 * 1024;
 
@@ -562,13 +561,19 @@ struct UserConvarsFileBaseline {
     managed_keys: BTreeMap<String, ManagedConvarRecord>,
 }
 
+impl SavedOriginal for UserConvarsFileBaseline {
+    fn path(&self) -> &str {
+        &self.path
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct UserConvarsBaselinesState {
     #[serde(default)]
-    local: Option<UserConvarsFileBaseline>,
+    local: SavedOriginals<UserConvarsFileBaseline>,
     #[serde(default)]
-    remote: Option<UserConvarsFileBaseline>,
+    remote: SavedOriginals<UserConvarsFileBaseline>,
 }
 
 fn load_user_convars_baselines(dir: &Path) -> Result<UserConvarsBaselinesState, ProfileError> {
@@ -588,7 +593,7 @@ fn save_user_convars_baselines(
     state: &UserConvarsBaselinesState,
 ) -> Result<(), ProfileError> {
     let path = dir.join(USER_CONVARS_STATE_FILE);
-    if state.local.is_none() && state.remote.is_none() {
+    if state.local.is_empty() && state.remote.is_empty() {
         if path.exists() {
             let _ = fs::remove_file(&path);
         }
@@ -604,14 +609,16 @@ fn save_user_convars_baselines(
 
 fn apply_single_user_convars_file(
     baselines_dir: &Path,
-    backup_name: &str,
-    slot: &mut Option<UserConvarsFileBaseline>,
+    file_name: &str,
+    originals: &mut SavedOriginals<UserConvarsFileBaseline>,
     location: Option<&(PathBuf, PathBuf)>,
     wanted: &BTreeMap<String, String>,
 ) -> Result<bool, ProfileError> {
     let Some((base, path)) = location else {
         return Ok(false);
     };
+    let path_str = path.to_string_lossy().to_string();
+    let mut slot = originals.take(&path_str);
     if wanted.is_empty() && slot.is_none() {
         return Ok(true);
     }
@@ -631,11 +638,6 @@ fn apply_single_user_convars_file(
     }
     let block_refs = ["config", "convars"];
     let current_sha = sha256_hex(current.as_bytes());
-    let path_str = path.to_string_lossy().to_string();
-
-    if slot.as_ref().is_some_and(|b| b.path != path_str) {
-        *slot = None;
-    }
 
     // Once the file holds edits from outside execs, only a per-key restore is safe.
     let untouched = slot
@@ -654,7 +656,6 @@ fn apply_single_user_convars_file(
                     write_atomic_within(base, path, &orig)
                         .map_err(|err| ProfileError::Io(err.to_string()))?;
                     let _ = fs::remove_file(&backup_path);
-                    *slot = None;
                     return Ok(true);
                 }
             }
@@ -670,12 +671,13 @@ fn apply_single_user_convars_file(
         create_dir_all_within(baselines_dir, baselines_dir)
             .or_else(|_| fs::create_dir_all(baselines_dir))
             .map_err(|err| ProfileError::Io(err.to_string()))?;
-        let backup_path = baselines_dir.join(backup_name);
+        let backup_file = backup_file_name(file_name, &path_str);
+        let backup_path = baselines_dir.join(&backup_file);
         write_atomic_within(baselines_dir, &backup_path, current.as_bytes())
             .map_err(|err| ProfileError::Io(err.to_string()))?;
-        *slot = Some(UserConvarsFileBaseline {
+        slot = Some(UserConvarsFileBaseline {
             path: path_str,
-            backup_file: backup_name.to_string(),
+            backup_file,
             last_written_sha256: None,
             managed_keys: BTreeMap::new(),
         });
@@ -768,9 +770,9 @@ fn apply_single_user_convars_file(
         if backup_path.exists() {
             let _ = fs::remove_file(&backup_path);
         }
-        *slot = None;
     } else {
         baseline.last_written_sha256 = untouched.then(|| sha256_hex(next_text.as_bytes()));
+        originals.put(slot);
     }
 
     Ok(true)
@@ -791,7 +793,7 @@ pub fn apply_gameplay_user_convars(
 
     let local_ok = apply_single_user_convars_file(
         &baselines_dir,
-        LOCAL_USER_CONVARS_BACKUP_NAME,
+        LOCAL_USER_CONVARS_FILE_NAME,
         &mut state.local,
         local_loc.as_ref(),
         &wanted,
@@ -800,7 +802,7 @@ pub fn apply_gameplay_user_convars(
     save_user_convars_baselines(&baselines_dir, &state)?;
     let remote_ok = apply_single_user_convars_file(
         &baselines_dir,
-        REMOTE_USER_CONVARS_BACKUP_NAME,
+        REMOTE_USER_CONVARS_FILE_NAME,
         &mut state.remote,
         remote_loc.as_ref(),
         &wanted,
@@ -1051,7 +1053,7 @@ pub fn inspect_gameplay_status(
 
     let baselines_dir = deadlock_user_baselines_dir(data_dir);
     let uc_state = load_user_convars_baselines(&baselines_dir).unwrap_or_default();
-    let has_baseline_backup = uc_state.local.is_some() || uc_state.remote.is_some();
+    let has_baseline_backup = !uc_state.local.is_empty() || !uc_state.remote.is_empty();
 
     DeadlockGameplayStatus {
         user_convars_found: local_uc.is_some(),
@@ -1379,5 +1381,45 @@ mod tests {
             fs::read_to_string(&remote).unwrap(),
             SAMPLE_REMOTE_USER_CONVARS
         );
+    }
+
+    #[test]
+    fn each_account_goes_back_to_its_own_original() {
+        let (one, two) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let (data_dir, game_root, root_one, local_one, remote_one) = setup_steam_userdata(&one);
+        let (_, _, root_two, local_two, remote_two) = setup_steam_userdata(&two);
+        let files = [
+            (&local_one, SAMPLE_LOCAL_USER_CONVARS.to_string()),
+            (&remote_one, SAMPLE_REMOTE_USER_CONVARS.to_string()),
+            (
+                &local_two,
+                SAMPLE_LOCAL_USER_CONVARS.replace("\"1.25\"", "\"2.1\""),
+            ),
+            (
+                &remote_two,
+                SAMPLE_REMOTE_USER_CONVARS.replace("\"1.25\"", "\"2.1\""),
+            ),
+        ];
+        for (path, original) in &files {
+            fs::write(path, original).unwrap();
+        }
+        let apply = |steam_root: &PathBuf, camera_fov| {
+            let config = DeadlockGameplayConfig {
+                camera_fov,
+                ..Default::default()
+            };
+            let steam_roots = std::slice::from_ref(steam_root);
+            apply_gameplay_user_convars(&data_dir, &game_root, steam_roots, &config).unwrap();
+        };
+
+        apply(&root_one, Some(104));
+        apply(&root_two, Some(102));
+        apply(&root_one, Some(100));
+        apply(&root_one, None);
+        apply(&root_two, None);
+
+        for (path, original) in &files {
+            assert_eq!(&fs::read_to_string(path).unwrap(), original);
+        }
     }
 }
