@@ -1217,6 +1217,14 @@ where
             }
         }
     }
+    let target_applied: BTreeSet<(String, String)> = target_cfgs
+        .iter()
+        .map(|(rel, bytes)| (rel.clone(), sha256_hex(bytes)))
+        .collect();
+    // Recorded before and after, as with mods.
+    let mut either_set = read_applied_cfgs(data_dir, &root);
+    either_set.extend(target_applied.iter().cloned());
+    record_applied_cfgs(data_dir, &root, either_set)?;
     for (rel, bytes) in target_cfgs {
         let dest = live_cfg.join(&rel);
         if let Some(parent) = dest.parent() {
@@ -1226,6 +1234,8 @@ where
         write_atomic_within(&root, &dest, &bytes)
             .map_err(|err| ProfileError::Io(err.to_string()))?;
     }
+
+    record_applied_cfgs(data_dir, &root, target_applied)?;
 
     // Project video.txt, machine_convars.vcfg, citadel_hero_settings.lst, user_convars, and binds in-place.
     apply_perf_user_files(data_dir, &root, steam_roots, &perf_targets)?;
@@ -1729,6 +1739,112 @@ fn record_applied_mods(
     .map_err(|err| ProfileError::Io(err.to_string()))
 }
 
+/// Path and hash of each cfg execs last wrote to the game, so edits made outside it are noticed.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AppliedCfgs {
+    deadlock_root: String,
+    files: BTreeSet<(String, String)>,
+}
+
+fn applied_cfgs_path(data_dir: &Path) -> PathBuf {
+    deadlock_profiles_dir(data_dir).join("applied-cfgs.json")
+}
+
+fn read_applied_cfgs(data_dir: &Path, root: &Path) -> BTreeSet<(String, String)> {
+    read_small_text_bounded(&applied_cfgs_path(data_dir), 256 * 1024)
+        .ok()
+        .and_then(|text| serde_json::from_str::<AppliedCfgs>(&text).ok())
+        .filter(|applied| applied.deadlock_root == root.to_string_lossy())
+        .map(|applied| applied.files)
+        .unwrap_or_default()
+}
+
+fn record_applied_cfgs(
+    data_dir: &Path,
+    root: &Path,
+    files: BTreeSet<(String, String)>,
+) -> Result<(), ProfileError> {
+    let bytes = serde_json::to_vec_pretty(&AppliedCfgs {
+        deadlock_root: root.to_string_lossy().to_string(),
+        files,
+    })
+    .map_err(|err| ProfileError::Io(err.to_string()))?;
+    write_atomic_within(
+        &deadlock_profiles_dir(data_dir),
+        &applied_cfgs_path(data_dir),
+        &bytes,
+    )
+    .map_err(|err| ProfileError::Io(err.to_string()))
+}
+
+/// A profile's own copy of a cfg.
+fn read_stored_cfg(data_dir: &Path, profile_id: &str, rel: &str) -> Option<String> {
+    let cfg_root = profile_dir(data_dir, profile_id).ok()?.join("cfg");
+    read_regular_text_within(&cfg_root, &cfg_root.join(rel))
+}
+
+/// The cfgs among `paths` whose live text neither execs wrote nor one of `profile_ids` holds.
+fn edited_live_cfgs<'a>(
+    data_dir: &Path,
+    root: &Path,
+    profile_ids: &[&str],
+    paths: impl Iterator<Item = &'a String>,
+) -> Result<Vec<(String, String)>, ProfileError> {
+    let applied = read_applied_cfgs(data_dir, root);
+    let live_cfg = live_cfg_dir(root);
+    let mut edited = Vec::new();
+    for rel in paths.collect::<BTreeSet<_>>() {
+        let rel = normalize_deadlock_cfg_path(rel)?;
+        let path = live_cfg.join(&rel);
+        if file_stamp(&path).is_none() {
+            continue;
+        }
+        let text = validate_file_within(root, &path)
+            .and_then(|_| read_small_text_bounded(&path, MAX_IMPORTED_CFG_BYTES))
+            .map_err(|err| {
+                ProfileError::Io(format!(
+                    "{rel} in the cfg folder can't be saved ({err}). Nothing was changed. Move the file out and try again."
+                ))
+            })?;
+        if applied.contains(&(rel.clone(), sha256_hex(text.as_bytes())))
+            || profile_ids
+                .iter()
+                .any(|id| read_stored_cfg(data_dir, id, &rel).as_ref() == Some(&text))
+        {
+            continue;
+        }
+        edited.push((rel, text));
+    }
+    Ok(edited)
+}
+
+/// Saves cfgs the player edited outside execs into the active profile, before a change writes over
+/// them. `incoming` are the cfgs that change will write.
+fn keep_edited_cfgs(
+    data_dir: &Path,
+    root: &Path,
+    manifest: &mut DeadlockManifest,
+    incoming: &[String],
+) -> Result<(), ProfileError> {
+    let paths = manifest.cfg_files.iter().chain(incoming);
+    let edited = edited_live_cfgs(data_dir, root, &[&manifest.id], paths)?;
+    if edited.is_empty() {
+        return Ok(());
+    }
+    let cfg_root = profile_dir(data_dir, &manifest.id)?.join("cfg");
+    for (rel, text) in edited {
+        write_atomic_within(&cfg_root, &cfg_root.join(&rel), text.as_bytes())
+            .map_err(|err| ProfileError::Io(err.to_string()))?;
+        if !manifest.cfg_files.contains(&rel) {
+            manifest.cfg_files.push(rel);
+        }
+    }
+    manifest.cfg_files.sort();
+    save_manifest(data_dir, manifest)?;
+    touch_profile_updated(data_dir, &manifest.id)
+}
+
 /// Name in lower case, size and modified time.
 type FileStamp = (String, u64, Option<std::time::SystemTime>);
 
@@ -1802,22 +1918,27 @@ fn was_applied(data_dir: &Path, root: &Path, sha: &str) -> bool {
     }
 }
 
-/// Saves mods the player put in the addons folder by hand, before a change replaces that folder.
-/// They join the active profile, or a new "Previous setup" profile when none is active.
-fn keep_unknown_live_mods(
+/// Saves mods the player put in the addons folder by hand and cfgs they edited, before a change
+/// writes over them. They join the active profile, or a new "Previous setup" profile when none is
+/// active. `incoming_cfgs` are the cfgs that change will write.
+fn keep_unknown_live_files(
     data_dir: &Path,
     root: &Path,
     steam_roots: &[PathBuf],
+    incoming_cfgs: &[String],
 ) -> Result<Option<DeadlockKeptMods>, ProfileError> {
     let index = load_index(data_dir)?;
     let active = index.active_profile_id.as_deref();
     if let Some(mut manifest) = active.and_then(|id| load_manifest(data_dir, id).ok()) {
+        keep_edited_cfgs(data_dir, root, &mut manifest, incoming_cfgs)?;
         return keep_in_active_profile(data_dir, root, &index, &mut manifest);
     }
 
     let live = hash_live_mods(root)?;
     let known = known_live_mods(data_dir, root, &index, None);
-    if live.iter().all(|m| known.contains(&m.sha)) {
+    let profile_ids: Vec<&str> = index.profiles.iter().map(|p| p.id.as_str()).collect();
+    let edited_cfgs = edited_live_cfgs(data_dir, root, &profile_ids, incoming_cfgs.iter())?;
+    if live.iter().all(|m| known.contains(&m.sha)) && edited_cfgs.is_empty() {
         return Ok(None);
     }
     ensure_room_for(data_dir, live.iter().filter(|m| !known.contains(&m.sha)))?;
@@ -1913,7 +2034,7 @@ fn keep_in_active_profile(
 }
 
 /// Loads a profile to change it. Changing the active one rewrites the addons folder, so mods the
-/// player added there by hand join the profile first.
+/// player added there by hand join the profile first, as do cfgs edited outside execs.
 fn load_manifest_for_edit(
     data_dir: &Path,
     root: &Path,
@@ -1924,6 +2045,7 @@ fn load_manifest_for_edit(
     if index.active_profile_id.as_deref() != Some(profile_id) {
         return Ok((manifest, None));
     }
+    keep_edited_cfgs(data_dir, root, &mut manifest, &[])?;
     let kept = keep_in_active_profile(data_dir, root, &index, &mut manifest)?;
     Ok((manifest, kept))
 }
@@ -2062,7 +2184,7 @@ where
     ensure_store_dirs(data_dir)?;
     let profile_name = validate_profile_name(name)?;
     let kept_mods = if activate {
-        keep_unknown_live_mods(data_dir, &root, &discover_steam_roots())?
+        keep_unknown_live_files(data_dir, &root, &discover_steam_roots(), &[])?
     } else {
         None
     };
@@ -2203,7 +2325,8 @@ where
     if !known.iter().any(|p| p.id == profile_id) {
         return Err(ProfileError::Io("Deadlock profile not found.".into()));
     }
-    let kept_mods = keep_unknown_live_mods(data_dir, &root, steam_roots)?;
+    let incoming_cfgs = load_manifest(data_dir, profile_id)?.cfg_files;
+    let kept_mods = keep_unknown_live_files(data_dir, &root, steam_roots, &incoming_cfgs)?;
     let mut index = load_index(data_dir)?;
     let target = load_manifest(data_dir, profile_id)?;
     let prev = index
@@ -3387,11 +3510,26 @@ pub fn read_deadlock_cfg_files_in(
     let manifest = load_manifest(data_dir, profile_id)?;
     let prof_dir = profile_dir(data_dir, profile_id)?;
     let cfg_root = prof_dir.join("cfg");
+    let index = load_index(data_dir)?;
+    let mut edited: BTreeMap<String, String> = BTreeMap::new();
+    if index.active_profile_id.as_deref() == Some(profile_id) {
+        // A file that can't be read is reported by the change that would write over it.
+        edited = edited_live_cfgs(data_dir, &root, &[profile_id], manifest.cfg_files.iter())
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+    }
     let mut files = Vec::with_capacity(manifest.cfg_files.len());
     for rel in &manifest.cfg_files {
         let norm = normalize_deadlock_cfg_path(rel)?;
         let path = cfg_root.join(&norm);
-        if path.exists() {
+        if let Some(text) = edited.remove(&norm) {
+            files.push(DeadlockCfgFile {
+                path: norm,
+                text,
+                read_only: false,
+            });
+        } else if path.exists() {
             validate_file_within(&cfg_root, &path)
                 .map_err(|err| ProfileError::Io(err.to_string()))?;
             let text = read_small_text_bounded(&path, MAX_IMPORTED_CFG_BYTES)
@@ -3482,6 +3620,10 @@ where
         }
         write_atomic_within(&root, &live_dest, text.as_bytes())
             .map_err(|err| ProfileError::Io(err.to_string()))?;
+        let mut applied = read_applied_cfgs(data_dir, &root);
+        applied.retain(|(path, _)| *path != target_path);
+        applied.insert((target_path.clone(), sha256_hex(text.as_bytes())));
+        record_applied_cfgs(data_dir, &root, applied)?;
     }
 
     if existing_idx.is_none() {
@@ -5112,7 +5254,10 @@ where
         DeadlockSetupImportTarget::CreateNew { name, activate } => {
             validate_profile_name(name)?;
             if *activate {
-                just_kept.kept = keep_unknown_live_mods(data_dir, &root, steam_roots)?;
+                let incoming_cfgs: Vec<String> =
+                    commit.cfg_files.iter().map(|f| f.path.clone()).collect();
+                just_kept.kept =
+                    keep_unknown_live_files(data_dir, &root, steam_roots, &incoming_cfgs)?;
             }
         }
         DeadlockSetupImportTarget::ActiveProfile => {
@@ -8691,5 +8836,108 @@ mod tests {
         };
         set_deadlock_hpbars_config_in(data_dir, root, &copy_id, hp_bars, &[], none()).unwrap();
         assert_eq!(fx.mods(&copy_id).len(), 3);
+    }
+
+    impl KeepFixture {
+        fn live_cfg(&self, rel: &str) -> PathBuf {
+            live_cfg_dir(&self.root).join(rel)
+        }
+
+        fn save_cfg(&self, id: &str, rel: &str, text: &str) {
+            save_deadlock_cfg_file_in(&self.data_dir, &self.root, id, rel, text, no_processes())
+                .unwrap();
+        }
+
+        fn stored_cfg(&self, id: &str, rel: &str) -> Option<String> {
+            read_stored_cfg(&self.data_dir, id, rel)
+        }
+
+        fn change_gameplay(&self, id: &str) -> Result<DeadlockProfileDetail, ProfileError> {
+            let config = DeadlockGameplayConfig {
+                camera_fov: Some(104),
+                ..Default::default()
+            };
+            set_deadlock_gameplay_config_in(
+                &self.data_dir,
+                &self.root,
+                id,
+                config,
+                &[],
+                no_processes(),
+            )
+        }
+    }
+
+    #[test]
+    fn a_cfg_edited_outside_execs_is_saved_into_the_active_profile() {
+        let fx = KeepFixture::new();
+        let main = profile_id(&fx.create("Main"), "Main");
+        fx.save_cfg(&main, "autoexec.cfg", "fps_max 240\n");
+        fs::write(fx.live_cfg("autoexec.cfg"), "fps_max 300\n").unwrap();
+
+        let files = read_deadlock_cfg_files_in(&fx.data_dir, &fx.root, &main, &[]).unwrap();
+        assert_eq!(files[0].text, "fps_max 300\n");
+        fx.change_gameplay(&main).unwrap();
+
+        let live = fs::read_to_string(fx.live_cfg("autoexec.cfg")).unwrap();
+        assert_eq!(live, "fps_max 300\n");
+        assert_eq!(fx.stored_cfg(&main, "autoexec.cfg").unwrap(), live);
+    }
+
+    #[test]
+    fn edited_cfgs_stay_with_the_profile_being_left() {
+        let fx = KeepFixture::new();
+        let main = profile_id(&fx.create("Main"), "Main");
+        fx.save_cfg(&main, "autoexec.cfg", "fps_max 240\n");
+        let second = profile_id(&fx.create("Second"), "Second");
+        fx.save_cfg(&second, "autoexec.cfg", "fps_max 60\n");
+        fx.save_cfg(&second, "extra.cfg", "// second\n");
+        fx.switch(&main);
+        fs::write(fx.live_cfg("autoexec.cfg"), "fps_max 300\n").unwrap();
+        fs::write(fx.live_cfg("extra.cfg"), "// by hand\n").unwrap();
+
+        fx.switch(&second);
+
+        let stored = |id: &str, rel: &str| fx.stored_cfg(id, rel).unwrap();
+        assert_eq!(stored(&main, "autoexec.cfg"), "fps_max 300\n");
+        assert_eq!(stored(&main, "extra.cfg"), "// by hand\n");
+        assert_eq!(stored(&second, "autoexec.cfg"), "fps_max 60\n");
+        assert_eq!(stored(&second, "extra.cfg"), "// second\n");
+        fx.switch(&main);
+        let live = fs::read_to_string(fx.live_cfg("extra.cfg")).unwrap();
+        assert_eq!(live, "// by hand\n");
+    }
+
+    #[test]
+    fn a_cfg_written_by_hand_is_saved_when_no_profile_is_active() {
+        let fx = KeepFixture::new();
+        let main = profile_id(&fx.create("Main"), "Main");
+        fx.save_cfg(&main, "autoexec.cfg", "fps_max 240\n");
+        let second = profile_id(&fx.create("Second"), "Second");
+        fx.delete(&second);
+        fs::write(fx.live_cfg("autoexec.cfg"), "fps_max 300\n").unwrap();
+
+        let library = fx.switch(&main);
+
+        assert_eq!(library.kept_mods, kept_in(0, "Previous setup", true));
+        let previous = profile_id(&library, "Previous setup");
+        let kept = fx.stored_cfg(&previous, "autoexec.cfg").unwrap();
+        assert_eq!(kept, "fps_max 300\n");
+        let live = fs::read_to_string(fx.live_cfg("autoexec.cfg")).unwrap();
+        assert_eq!(live, "fps_max 240\n");
+    }
+
+    #[test]
+    fn an_edited_cfg_that_cannot_be_saved_stops_the_change() {
+        let fx = KeepFixture::new();
+        let main = profile_id(&fx.create("Main"), "Main");
+        fx.save_cfg(&main, "autoexec.cfg", "fps_max 240\n");
+        fs::write(fx.live_cfg("autoexec.cfg"), b"say \xff\n").unwrap();
+
+        let err = fx.change_gameplay(&main).unwrap_err();
+
+        assert!(err.message().contains("autoexec.cfg"));
+        let live = fs::read(fx.live_cfg("autoexec.cfg")).unwrap();
+        assert_eq!(live, b"say \xff\n");
     }
 }

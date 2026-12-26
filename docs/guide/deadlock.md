@@ -121,7 +121,7 @@ The folder execs uses and **Change install…** are here too.
 
 ## Files
 
-Write and edit your own cfgs, such as `autoexec.cfg`, with the same problem checks as TF2's. Deadlock's own settings files and Valve's cfgs are listed too, but read-only.
+Write and edit your own cfgs, such as `autoexec.cfg`, with the same problem checks as TF2's. Deadlock's own settings files and Valve's cfgs are listed too, but read-only. You can also edit a cfg in another program: execs shows the change and saves it into the active profile.
 
 ## Launch
 

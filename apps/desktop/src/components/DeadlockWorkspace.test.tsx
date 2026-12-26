@@ -1471,4 +1471,23 @@ describe("DeadlockWorkspace", () => {
     await click('[data-testid="deadlock-mod-toggle-dl-mod-3"]');
     expect(document.body.textContent).toContain("Added 2 mods from the game folder to Main");
   });
+
+  it("shows cfgs edited in another program when the window is focused again", async () => {
+    const api = createPreviewApi("deadlock-ready");
+    await act(async () =>
+      root.render(<DeadlockWorkspace {...workspace(api, false).props} initialTab="files" />),
+    );
+    await flushUi();
+    const files = await api.getDeadlockCfgFiles();
+    vi.spyOn(api, "getDeadlockCfgFiles").mockResolvedValue([
+      { path: "by-hand.cfg", text: "fps_max 300\n", readOnly: false },
+      ...files,
+    ]);
+    expect(box.textContent).not.toContain("by-hand.cfg");
+
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    await flushUi();
+
+    expect(box.textContent).toContain("by-hand.cfg");
+  });
 });
