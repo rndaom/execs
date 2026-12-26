@@ -223,6 +223,14 @@ export function App({
       );
     }
   }, [lifecycle.launchWaitExpired, setError]);
+  useEffect(() => {
+    if (lifecycle.deadlockLaunchWaitExpired) {
+      setError(
+        "The ten-minute launch wait ended without seeing Deadlock. Changes are unlocked. This does not cancel a queued Steam launch.",
+        "deadlock:launch",
+      );
+    }
+  }, [lifecycle.deadlockLaunchWaitExpired, setError]);
   const progress = useSwitchProgress(api, preview === "switch" ? previewSwitchStep() : null);
   const appSettings = useAppPreferences(api);
   useEffect(() => {
@@ -236,6 +244,7 @@ export function App({
   });
   const launchPending = launching || lifecycle.launchingTf2;
   const [launchingDeadlock, setLaunchingDeadlock] = useState(false);
+  const deadlockLaunchPending = launchingDeadlock || lifecycle.launchingDeadlock;
   const [deadlockWorkspaceBusy, setDeadlockWorkspaceBusy] = useState(false);
   useEffect(() => {
     if (activeGame !== "deadlock") setDeadlockWorkspaceBusy(false);
@@ -257,7 +266,7 @@ export function App({
     activeGame === "deadlock" ? deadlockLock.running : lock.running,
     busy ||
       launching ||
-      launchingDeadlock ||
+      (activeGame === "deadlock" && deadlockLaunchPending) ||
       lifecycle.installingUpdate ||
       hudReviewBusy ||
       appSettings.saving ||
@@ -699,14 +708,26 @@ export function App({
       .catch((err) => setError(invokeErrorMessage(err), "deadlock:launch"))
       .finally(() => {
         setLaunchingDeadlock(false);
+        void lifecycle.refresh();
       });
+  }
+
+  function onCancelDeadlockLaunch() {
+    void api
+      .cancelDeadlockLaunch()
+      .then(() => {
+        setError(null, "deadlock:launch");
+        setError(null, "deadlock:cancel-launch");
+        return lifecycle.refresh();
+      })
+      .catch((err) => setError(invokeErrorMessage(err), "deadlock:cancel-launch"));
   }
 
   function renderAppPreferences() {
     if (activeGame === "deadlock") {
       const deadlockBusy =
         deadlockWorkspaceBusy ||
-        launchingDeadlock ||
+        deadlockLaunchPending ||
         lifecycle.installingUpdate ||
         update.progress !== null;
       return (
@@ -1235,7 +1256,9 @@ export function App({
                 maintenance={
                   lifecycle.installingUpdate
                     ? "execs is installing an update — changes remain locked."
-                    : null
+                    : lifecycle.launchingDeadlock
+                      ? "Steam is still starting Deadlock — changes remain locked."
+                      : null
                 }
               />
             ) : (
@@ -1260,7 +1283,7 @@ export function App({
                 settingsPending ||
                 progress.state.active ||
                 launchPending ||
-                launchingDeadlock ||
+                deadlockLaunchPending ||
                 (activeGame === "deadlock" ? deadlockLock.running : lock.running) ||
                 lifecycleBusy ||
                 recoveryTargetId !== null
@@ -1287,7 +1310,7 @@ export function App({
                       running={deadlockLock.running}
                       busy={
                         busy ||
-                        launchingDeadlock ||
+                        deadlockLaunchPending ||
                         lifecycle.installingUpdate ||
                         update.progress !== null
                       }
@@ -1303,7 +1326,9 @@ export function App({
                       settingsDraftStore={settingsDraftStore}
                       requestExit={filesExit.request}
                       onBusyChange={setDeadlockWorkspaceBusy}
+                      launching={deadlockLaunchPending}
                       onLaunch={onLaunchDeadlock}
+                      onCancelLaunch={onCancelDeadlockLaunch}
                       onChangeInstall={deadlockInstall.change}
                       onOpenAppSettings={openAppSettings}
                       onCloseAppSettings={closeAppSettings}

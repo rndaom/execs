@@ -211,6 +211,7 @@ it("releases failed draft gating for a later profile change only after explicit 
 it("explains Steam verification separately and opens its recovery pane", async () => {
   vi.spyOn(api, "getLifecycleStatus").mockResolvedValue({
     launchingTf2: false,
+    launchingDeadlock: false,
     installingUpdate: false,
     steamVerification: true,
   });
@@ -358,6 +359,7 @@ it("keeps execs open while an update installs or TF2 is being launched", async (
   const lifecycle = vi.spyOn(api, "getLifecycleStatus");
   lifecycle.mockResolvedValue({
     launchingTf2: false,
+    launchingDeadlock: false,
     installingUpdate: true,
     steamVerification: false,
   });
@@ -368,6 +370,7 @@ it("keeps execs open while an update installs or TF2 is being launched", async (
 
   lifecycle.mockResolvedValue({
     launchingTf2: false,
+    launchingDeadlock: false,
     installingUpdate: false,
     steamVerification: false,
   });

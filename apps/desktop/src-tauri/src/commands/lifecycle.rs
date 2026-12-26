@@ -20,17 +20,20 @@ pub struct LifecycleStatus {
     launch_wait_expired: bool,
     steam_verification: bool,
     installing_update: bool,
+    launching_deadlock: bool,
+    deadlock_launch_wait_expired: bool,
 }
 
 #[tauri::command]
 pub fn get_lifecycle_status(gate: tauri::State<'_, WriteGate>) -> LifecycleStatus {
     LifecycleStatus {
         launching_tf2: gate.operation_is(ExclusiveOperation::LaunchingTf2),
-        launch_wait_expired: crate::LAST_EXPIRED_LAUNCH.load(std::sync::atomic::Ordering::Acquire)
-            == (gate.operation.load(std::sync::atomic::Ordering::Acquire)
-                | ExclusiveOperation::LaunchingTf2 as u64),
+        launch_wait_expired: gate.launch_wait_expired(ExclusiveOperation::LaunchingTf2),
         steam_verification: gate.operation_is(ExclusiveOperation::SteamVerification),
         installing_update: gate.operation_is(ExclusiveOperation::InstallingUpdate),
+        launching_deadlock: gate.operation_is(ExclusiveOperation::LaunchingDeadlock),
+        deadlock_launch_wait_expired: gate
+            .launch_wait_expired(ExclusiveOperation::LaunchingDeadlock),
     }
 }
 

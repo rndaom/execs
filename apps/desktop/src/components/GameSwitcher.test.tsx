@@ -162,6 +162,31 @@ it("shows a teal write-lock banner and hides launch while Deadlock is running", 
   expect(box.textContent).toContain("Game running");
 });
 
+it("holds back Deadlock changes while Steam starts it, until the wait is released", async () => {
+  vi.useFakeTimers();
+  const api = createPreviewApi("deadlock-ready");
+  const idle = await api.getLifecycleStatus();
+  const status = vi
+    .spyOn(api, "getLifecycleStatus")
+    .mockResolvedValue({ ...idle, launchingDeadlock: true });
+  const cancel = vi.spyOn(api, "cancelDeadlockLaunch");
+
+  await act(async () => root.render(<App api={api} preview="deadlock-ready" />));
+  await act(async () => vi.dynamicImportSettled());
+
+  const banner = () => box.querySelector('[data-testid="maintenance-write-lock"]');
+  const launch = () => box.querySelector<HTMLButtonElement>('[data-testid="launch-deadlock"]');
+  expect(banner()?.textContent).toContain("Steam is still starting Deadlock");
+  expect(launch()?.textContent).toContain("Release launch wait");
+
+  status.mockResolvedValue(idle);
+  await act(async () => launch()?.click());
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(banner()).toBeNull();
+  expect(launch()?.textContent).toContain("Launch Deadlock");
+  expect(launch()?.disabled).toBe(false);
+});
+
 it("guards dirty TF2 drafts before switching to Deadlock and stays on TF2 when cancelled", async () => {
   vi.useFakeTimers();
   const api = createPreviewApi("settings-hud-installed");

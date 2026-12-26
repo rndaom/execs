@@ -1,12 +1,14 @@
 //! Launch options: the recommended set, and the active profile's own.
 
-use execs_core::SetLaunchResult;
+use std::path::PathBuf;
+
+use execs_core::{GameId, SetLaunchResult};
 
 use super::shared::{confirmed_root, refuse_pending_switch, with_profile};
 use crate::error::CommandError;
 use crate::{
     finish_durable_operation, handoff_durable_operation, release_pending_launch_wait,
-    spawn_launch_monitor, ExclusiveOperation, WriteGate,
+    spawn_launch_monitor, ExclusiveOperation, OperationToken, WriteGate,
 };
 
 #[tauri::command]
@@ -134,12 +136,23 @@ pub async fn launch_tf2(
             return Err(error);
         }
     }
+    open_game_and_wait(operation, data_dir).await
+}
+
+/// Ask Steam to start the game `operation` holds writes back for, and end the
+/// hold once the game runs.
+pub(crate) async fn open_game_and_wait(
+    operation: OperationToken,
+    data_dir: PathBuf,
+) -> Result<(), CommandError> {
+    let game = operation.operation().game();
+    let name = game.short_name();
     let handoff_token = operation.clone();
     let handoff_data_dir = data_dir.clone();
     let launch = super::shared::blocking(move || {
         handoff_durable_operation(&handoff_data_dir, &handoff_token, || {
-            crate::external_open::open_url("steam://rungameid/440").map_err(|err| {
-                CommandError::unknown(format!("Could not ask Steam to launch TF2 ({err})"))
+            crate::external_open::open_url(game.steam_rungame_url()).map_err(|err| {
+                CommandError::unknown(format!("Could not ask Steam to launch {name} ({err})"))
             })
         })
     })
@@ -157,7 +170,7 @@ pub async fn launch_tf2(
             if !waiting_token.is_current() {
                 return Ok(false);
             }
-            if execs_core::is_tf2_running() {
+            if execs_core::is_game_running(game) {
                 return Ok(true);
             }
             std::thread::sleep(std::time::Duration::from_millis(500));
@@ -179,7 +192,7 @@ pub async fn launch_tf2(
     spawn_launch_monitor(operation, data_dir);
     Err(CommandError::new(
         "LaunchPending",
-        "Steam has not started TF2 yet. Release the launch wait if you cancelled in Steam. Waiting ends after ten minutes; this does not cancel Steam’s launch.",
+        format!("Steam has not started {name} yet. Release the launch wait if you cancelled in Steam. Waiting ends after ten minutes; this does not cancel Steam’s launch."),
     ))
 }
 
@@ -226,7 +239,14 @@ fn wait_until(mut done: impl FnMut() -> bool, attempts: u32) -> bool {
 /// clearing a newer launch lease.
 #[tauri::command]
 pub async fn cancel_tf2_launch(gate: tauri::State<'_, WriteGate>) -> Result<bool, CommandError> {
-    let Some(operation) = gate.current_token(ExclusiveOperation::LaunchingTf2) else {
+    cancel_launch(&gate, ExclusiveOperation::LaunchingTf2).await
+}
+
+pub(crate) async fn cancel_launch(
+    gate: &WriteGate,
+    launch: ExclusiveOperation,
+) -> Result<bool, CommandError> {
+    let Some(operation) = gate.current_token(launch) else {
         return Ok(false);
     };
     let data_dir = execs_core::try_execs_data_dir().map_err(CommandError::unknown)?;
@@ -241,40 +261,45 @@ pub async fn cancel_tf2_launch(gate: tauri::State<'_, WriteGate>) -> Result<bool
     .await
 }
 
-pub(crate) fn verify_tf2_absent(
+pub(crate) fn verify_game_absent(
+    game: GameId,
     mut processes: impl FnMut() -> Vec<String>,
     wait: impl FnOnce(),
 ) -> Result<(), CommandError> {
-    refuse_launch_cancel_while_processes_run(&processes())?;
+    refuse_launch_cancel_while_processes_run(game, &processes())?;
     wait();
-    refuse_launch_cancel_while_processes_run(&processes())
+    refuse_launch_cancel_while_processes_run(game, &processes())
 }
 
-fn refuse_launch_cancel_while_processes_run(names: &[String]) -> Result<(), CommandError> {
-    execs_core::refuse_if_running_among(names)?;
+fn refuse_launch_cancel_while_processes_run(
+    game: GameId,
+    names: &[String],
+) -> Result<(), CommandError> {
+    execs_core::process_lock::refuse_if_game_running_among(game, names)?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{refuse_launch_cancel_while_processes_run, verify_tf2_absent};
+    use super::{refuse_launch_cancel_while_processes_run, verify_game_absent};
+    use execs_core::GameId;
 
     #[test]
     fn launch_cancel_permits_steam_but_requires_tf2_closed() {
-        assert!(refuse_launch_cancel_while_processes_run(&[]).is_ok());
+        assert!(refuse_launch_cancel_while_processes_run(GameId::Tf2, &[]).is_ok());
         let steam = vec![if cfg!(windows) {
             "steam.exe".to_string()
         } else {
             "steam".to_string()
         }];
-        assert!(refuse_launch_cancel_while_processes_run(&steam).is_ok());
+        assert!(refuse_launch_cancel_while_processes_run(GameId::Tf2, &steam).is_ok());
         let game = vec![if cfg!(windows) {
             "tf_win64.exe".to_string()
         } else {
             "tf_linux64".to_string()
         }];
         assert_eq!(
-            refuse_launch_cancel_while_processes_run(&game)
+            refuse_launch_cancel_while_processes_run(GameId::Tf2, &game)
                 .unwrap_err()
                 .code,
             "GameRunning"
@@ -283,7 +308,8 @@ mod tests {
     #[test]
     fn launch_release_rechecks_after_the_quiet_interval() {
         let mut calls = 0;
-        let result = verify_tf2_absent(
+        let result = verify_game_absent(
+            GameId::Tf2,
             || {
                 calls += 1;
                 if calls == 1 {

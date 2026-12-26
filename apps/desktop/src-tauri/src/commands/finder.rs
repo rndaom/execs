@@ -6,9 +6,10 @@ use execs_core::{DeadlockInstall, GameId, Tf2Install, WriteLock};
 use tauri::AppHandle;
 use tauri_plugin_dialog::DialogExt;
 
+use super::launch::{cancel_launch, open_game_and_wait};
 use super::shared::blocking;
 use crate::error::CommandError;
-use crate::WriteGate;
+use crate::{ExclusiveOperation, WriteGate};
 
 #[tauri::command]
 pub async fn scan_tf2_installs() -> Result<Vec<Tf2Install>, CommandError> {
@@ -137,8 +138,9 @@ pub async fn deadlock_write_lock() -> Result<WriteLock, CommandError> {
 
 #[tauri::command]
 pub async fn launch_deadlock(gate: tauri::State<'_, WriteGate>) -> Result<(), CommandError> {
-    let _guard = gate.lock_for_deadlock_write().await?;
-    blocking(|| {
+    let data_dir = execs_core::try_execs_data_dir().map_err(CommandError::unknown)?;
+    let operation = gate.begin_deadlock_launch().await?;
+    let ready = blocking(|| {
         if execs_core::remembered_deadlock_root().is_none() {
             return Err(CommandError::new(
                 "NoConfirmedRoot",
@@ -146,9 +148,20 @@ pub async fn launch_deadlock(gate: tauri::State<'_, WriteGate>) -> Result<(), Co
             ));
         }
         execs_core::refuse_if_deadlock_running()?;
-        crate::external_open::open_url(GameId::Deadlock.steam_rungame_url())
-            .map_err(|err| CommandError::unknown(err.to_string()))?;
         Ok(())
     })
-    .await
+    .await;
+    if let Err(error) = ready {
+        operation.finish();
+        return Err(error);
+    }
+    open_game_and_wait(operation, data_dir).await
+}
+
+/// Release the launch wait after the player cancelled the launch in Steam.
+#[tauri::command]
+pub async fn cancel_deadlock_launch(
+    gate: tauri::State<'_, WriteGate>,
+) -> Result<bool, CommandError> {
+    cancel_launch(&gate, ExclusiveOperation::LaunchingDeadlock).await
 }

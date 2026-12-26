@@ -102,6 +102,9 @@ pub async fn uninstall_execs(
     delete_data: bool,
 ) -> Result<UninstallOutcome, CommandError> {
     let _guard = gate.lock_for_write().await?;
+    if delete_data {
+        gate.refuse_deadlock_launch()?;
+    }
     blocking(move || {
         refuse_uninstall_among(delete_data, &execs_core::process_lock::live_process_names())?;
         let install = current_install()?;

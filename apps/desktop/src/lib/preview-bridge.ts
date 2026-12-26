@@ -1034,6 +1034,7 @@ export function createPreviewApi(state: PreviewState): Api {
   }
   let lifecycle = {
     launchingTf2: false,
+    launchingDeadlock: false,
     steamVerification: false,
     installingUpdate: false,
   };
@@ -1246,6 +1247,10 @@ export function createPreviewApi(state: PreviewState): Api {
           "GameRunning",
         );
       }
+    },
+    async cancelDeadlockLaunch() {
+      lifecycle = { ...lifecycle, launchingDeadlock: false };
+      return true;
     },
     async getDeadlockLibrary() {
       return buildDeadlockLibrary();
