@@ -121,6 +121,8 @@ When a Deadlock update changes the file, a profile with a custom one can't be sw
 - **Adopt live gameinfo.gi** saves the file that is in Deadlock now.
 - **Reset to stock + addons** goes back to Valve's version with mods on. If execs has no clean copy to go back to, it tells you and keeps yours; verify Deadlock's files in Steam, then try again.
 
+Stock is the copy of `gameinfo.gi` that execs saved the first time it saw this version of the file. If yours was already edited then and only its settings differed, execs can't tell, and **Reset to stock** brings that edited copy back. For a clean one, verify Deadlock's files in Steam, then press **Adopt live custom file** here.
+
 The folder execs uses and **Change install…** are here too.
 
 ## Files
