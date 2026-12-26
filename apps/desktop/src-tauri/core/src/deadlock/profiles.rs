@@ -65,7 +65,7 @@ use super::hitsounds::{
 use super::hpbars::{
     build_hp_bars_pack_bytes_for_root, resolve_hp_bars_gameinfo_convars,
     validate_and_normalize_hp_bars_config, DeadlockHpBarConfig, EXECS_DEADLOCK_HPBARS_FILE_NAME,
-    EXECS_DEADLOCK_HPBARS_MOD_ID, EXECS_DEADLOCK_HPBARS_TITLE,
+    EXECS_DEADLOCK_HPBARS_MOD_ID, EXECS_DEADLOCK_HPBARS_TITLE, HP_BARS_PACK_VERSION,
 };
 use super::importers::{DeadlockImportCfgEntry, DeadlockSetupImportTarget, StagedImportModPayload};
 use super::live_undo::LiveUndo;
@@ -1476,9 +1476,18 @@ pub fn load_deadlock_profile_detail_with_steam_in(
                 (Some(built), Some(live)) => built != live,
                 _ => false,
             };
-            let pack_outdated = matches!(record.source, DeadlockModSource::PerfMod { .. })
-                && desired_perf_mod_pack(&manifest.performance.mods, &record.id)
-                    .is_some_and(|pack| record.version.as_deref() != Some(pack.version()));
+            let current_version = match record.source {
+                DeadlockModSource::PerfMod { .. } => {
+                    desired_perf_mod_pack(&manifest.performance.mods, &record.id)
+                        .map(DeadlockPerfModPack::version)
+                }
+                DeadlockModSource::HpBarPack => {
+                    manifest.hp_bars.enabled.then_some(HP_BARS_PACK_VERSION)
+                }
+                _ => None,
+            };
+            let pack_outdated =
+                current_version.is_some_and(|version| record.version.as_deref() != Some(version));
             let conflict_count = conflict_counts.get(&record.id).copied().unwrap_or(0);
             let layout_issues = layout_issues_by_id.remove(&record.id).unwrap_or_default();
             DeadlockModView {
@@ -4470,7 +4479,7 @@ where
             id: EXECS_DEADLOCK_HPBARS_MOD_ID.to_string(),
             name: EXECS_DEADLOCK_HPBARS_TITLE.to_string(),
             author: Some("execs".to_string()),
-            version: None,
+            version: Some(HP_BARS_PACK_VERSION.to_string()),
             built_for_client: info.built_for_client,
             source: DeadlockModSource::HpBarPack,
             enabled: was_enabled,
@@ -6739,6 +6748,41 @@ mod tests {
         .unwrap();
         let gi_250 = fs::read_to_string(citadel.join("gameinfo.gi")).unwrap();
         assert!(!gi_250.contains("citadel_unit_status_breakpoint_line_small_amt"));
+
+        // A pack for an older game build or from an older generator is out of date until the same
+        // settings are applied again.
+        let pack = |detail: &DeadlockProfileDetail| {
+            let mods = detail.mods.iter();
+            let pack = mods.clone().find(|m| m.id == EXECS_DEADLOCK_HPBARS_MOD_ID);
+            let pack = pack.unwrap();
+            (pack.client_mismatch, pack.pack_outdated)
+        };
+        let load = || load_deadlock_profile_detail_in(&data_dir, &root, &main_id).unwrap();
+        let reapply = || {
+            let hp_bars = load().hp_bars;
+            set_deadlock_hpbars_config_in(
+                &data_dir,
+                &root,
+                &main_id,
+                hp_bars,
+                &[],
+                Vec::<String>::new(),
+            )
+            .unwrap()
+        };
+        assert_eq!(pack(&load()), (false, false));
+        fs::write(
+            citadel.join("steam.inf"),
+            "appID=1422450\nClientVersion=6911\n",
+        )
+        .unwrap();
+        assert_eq!(pack(&load()), (true, false));
+        assert_eq!(pack(&reapply()), (false, false));
+        let mut older = load_manifest(&data_dir, &main_id).unwrap();
+        older.mods[0].version = None;
+        save_manifest(&data_dir, &older).unwrap();
+        assert_eq!(pack(&load()), (false, true));
+        assert_eq!(pack(&reapply()), (false, false));
 
         // Reverting to Stock removes the managed pack and HP bar ConVars.
         let reverted = set_deadlock_hpbars_config_in(

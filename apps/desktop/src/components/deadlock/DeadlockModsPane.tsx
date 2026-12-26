@@ -356,7 +356,9 @@ export function DeadlockModsPane({
                             data-testid={`deadlock-mod-outdated-${mod.id}`}
                             className="t-meta mt-1 block text-warn"
                           >
-                            Update available — rebuild in Performance
+                            {mod.source.kind === "hpBarPack"
+                              ? "Update available — apply again in HP Bars"
+                              : "Update available — rebuild in Performance"}
                           </span>
                         ) : null}
                         {mod.conflictCount > 0 ? (

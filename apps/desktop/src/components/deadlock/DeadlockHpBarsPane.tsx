@@ -278,6 +278,8 @@ export function DeadlockHpBarsPane({
 
   const locked = running || busy;
   const hpBarsMod = detail.mods.find((m) => m.id === EXECS_DEADLOCK_HPBARS_MOD_ID) ?? null;
+  const outdated =
+    detail.hpBars.enabled && Boolean(hpBarsMod?.clientMismatch || hpBarsMod?.packOutdated);
   const matchedPresetId = matchingHpBarPresetId(draft);
   const summary =
     hudTask === "crosshair"
@@ -927,12 +929,12 @@ export function DeadlockHpBarsPane({
           </div>
 
           <ApplyBar
-            status={hpBarApplyStatus(draft, detail.hpBars)}
+            status={hpBarApplyStatus(draft, detail.hpBars, outdated)}
             actionLabel={dirty && !draft.enabled ? "Restore stock" : "Apply HP bars"}
             lockedLabel="Close Deadlock to apply"
             running={running}
             locked={locked}
-            dirty={dirty}
+            dirty={dirty || outdated}
             testId="deadlock-hpbars-apply"
             extra={
               dirty ? (
