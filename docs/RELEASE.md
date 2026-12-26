@@ -86,7 +86,10 @@ Walk this list:
   Steam Cloud's `config.cfg` copy, and Steam `localconfig.vdf` app `440`, apart
   from the documented Casual setup exception) or the documented Deadlock surface
   (`game/citadel/addons/`, `game/citadel/gameinfo.gi`, `game/citadel/cfg/`,
-  `video.txt`, `machine_convars.vcfg`, and Steam `localconfig.vdf` app `1422450`).
+  `video.txt`, `machine_convars.vcfg`, `user_convars_0_slot0.vcfg`,
+  `user_keys_0_slot0.vcfg`, Steam Cloud's `user_convars.vcfg`, `user_keys.vcfg`,
+  `cfg/citadel_hero_settings.lst` and `cfg/citadelkeys_personal.lst` for app
+  `1422450`, and Steam `localconfig.vdf` app `1422450`).
 - `tf2_misc_*_dir.vpk` is still never written.
 - `latest.json` will list both `windows-x86_64` and `linux-x86_64`.
 - `node scripts/pinned-sources.mjs` reports no change to comfig.app's hit
