@@ -31,6 +31,8 @@ Your cfgs are kept the same way. If you delete the active profile, its mods and 
 
 If a file cannot be saved, execs names it and changes nothing. Saved mods take disk space until you remove them or delete the profile.
 
+If a switch fails partway, execs puts your previous setup back. If Deadlock was opened during the switch, close it and switch again.
+
 ## Performance
 
 - **Overview** has three presets. **Stock** undoes execs's changes. **Competitive** favours clarity and FPS and changes only your settings files. **Competitive+** also edits `gameinfo.gi`, using only settings that matchmaking allows. Below them, **Aspect ratio** changes your field of view, with a preview.
