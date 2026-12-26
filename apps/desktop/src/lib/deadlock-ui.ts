@@ -348,10 +348,11 @@ export function deadlockInstalledFileIds(
   return byMod;
 }
 
-/** The notice for mods saved from the game folder, or null when a change saved none. */
+/** The notice for files saved from the game folder, or null when a change saved none. */
 export function keptModsMessage(result: unknown): string | null {
   const kept = (result as { keptMods?: DeadlockKeptMods } | null | undefined)?.keptMods;
   if (!kept) return null;
+  if (kept.count === 0) return `Saved your existing setup as ${kept.profileName}`;
   const mods = kept.count === 1 ? "mod" : "mods";
   return kept.newProfile
     ? `Saved ${kept.count} existing ${mods} as ${kept.profileName}`

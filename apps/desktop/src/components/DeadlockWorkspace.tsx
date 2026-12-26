@@ -431,15 +431,30 @@ export function DeadlockWorkspace({
     void refreshLaunchSync();
   }, [tab, activeDetailId, refreshLaunchSync]);
 
+  // Cfgs may have been edited in another program meanwhile.
+  const refreshCfgFiles = useCallback(async () => {
+    const seq = stateSeqRef.current;
+    try {
+      const cfgFiles = await api.getDeadlockCfgFiles();
+      if (!mountedRef.current || stateSeqRef.current !== seq || activeWriteCountRef.current > 0) {
+        return;
+      }
+      setDetail((curr) => (curr && curr.id === activeDetailId ? { ...curr, cfgFiles } : curr));
+    } catch {
+      // The next full refresh reports it.
+    }
+  }, [api, activeDetailId]);
+
   useEffect(() => {
     if (!activeDetailId) return;
     const onFocus = () => {
       if (activeWriteCountRef.current > 0) return;
       void refreshLaunchSync();
+      void refreshCfgFiles();
     };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [activeDetailId, refreshLaunchSync]);
+  }, [activeDetailId, refreshLaunchSync, refreshCfgFiles]);
 
   const changedTabs = useMemo(() => {
     const next = new Set<DeadlockTab>();

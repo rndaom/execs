@@ -117,6 +117,9 @@ describe("deadlock-ui helpers", () => {
       keptModsMessage({ keptMods: { count: 3, profileName: "Previous setup", newProfile: true } }),
     ).toBe("Saved 3 existing mods as Previous setup");
     expect(
+      keptModsMessage({ keptMods: { count: 0, profileName: "Previous setup", newProfile: true } }),
+    ).toBe("Saved your existing setup as Previous setup");
+    expect(
       keptModsMessage({ keptMods: { count: 1, profileName: "Main", newProfile: false } }),
     ).toBe("Added 1 mod from the game folder to Main");
     expect(keptModsMessage({})).toBeNull();
