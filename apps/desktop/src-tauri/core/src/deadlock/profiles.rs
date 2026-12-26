@@ -1463,7 +1463,8 @@ where
     load_deadlock_library_in(data_dir, &root)
 }
 
-/// Saves everything Deadlock is using now as a new profile. Returns how many mods it holds.
+/// Saves everything Deadlock is using now as a new profile, with the active profile's settings.
+/// Returns how many mods it holds.
 fn save_live_setup(
     data_dir: &Path,
     root: &Path,
@@ -1493,28 +1494,44 @@ fn save_live_setup(
         GameInfoMode::StockManaged
     };
     let clean_custom_gi = is_custom.then(|| strip_execs_perf_markers(&live_gi));
-    let captured_performance =
-        if !is_custom && is_custom_gameinfo_against(&live_gi, stock_baseline.as_deref()) {
-            active_manifest
-                .as_ref()
-                .map(|m| {
-                    let mut perf = m.performance.clone();
-                    perf.mods = Default::default();
-                    perf
-                })
-                .unwrap_or_default()
-        } else {
-            DeadlockPerfConfig::default()
-        };
-
     let titles = live_mods_txt_titles(root);
     let slots = scan_live_addon_slots(root)?;
+    let mut listed = active_manifest
+        .as_ref()
+        .map(|m| m.mods.clone())
+        .unwrap_or_default();
     let mut mods = Vec::with_capacity(slots.len());
     for (_, file_name, path) in slots {
-        mods.push(record_live_mod(data_dir, &titles, file_name, &path)?);
+        let found = record_live_mod(data_dir, &titles, file_name, &path)?;
+        let known = listed
+            .iter()
+            .position(|m| m.blob_sha256 == found.blob_sha256);
+        mods.push(match known.map(|at| listed.remove(at)) {
+            Some(known) => DeadlockModRecord {
+                id: if is_generated_mod(&known) {
+                    known.id
+                } else {
+                    found.id
+                },
+                enabled: true,
+                ..known
+            },
+            None => found,
+        });
     }
     let mod_count = mods.len();
     let live_shas = mods.iter().map(|m| m.blob_sha256.clone()).collect();
+    // Their settings are saved too, so a generated mod that is turned off stays listed.
+    mods.extend(
+        listed
+            .into_iter()
+            .filter(is_generated_mod)
+            .map(|m| DeadlockModRecord {
+                enabled: false,
+                ..m
+            }),
+    );
+    let active = active_manifest.as_ref();
 
     let user_cfgs = scan_user_cfg_files(root)?;
     let launch_options =
@@ -1560,12 +1577,12 @@ fn save_live_setup(
             launch_options,
             mods,
             cfg_files: cfg_paths,
-            performance: captured_performance,
-            hitsounds: DeadlockHitsoundConfig::default(),
-            hp_bars: DeadlockHpBarConfig::default(),
-            crosshair: DeadlockCrosshairConfig::default(),
-            gameplay: DeadlockGameplayConfig::default(),
-            binds: DeadlockBindsConfig::default(),
+            performance: active.map(|m| m.performance.clone()).unwrap_or_default(),
+            hitsounds: active.map(|m| m.hitsounds.clone()).unwrap_or_default(),
+            hp_bars: active.map(|m| m.hp_bars.clone()).unwrap_or_default(),
+            crosshair: active.map(|m| m.crosshair.clone()).unwrap_or_default(),
+            gameplay: active.map(|m| m.gameplay.clone()).unwrap_or_default(),
+            binds: active.map(|m| m.binds.clone()).unwrap_or_default(),
         };
         save_manifest(data_dir, &manifest)?;
 
@@ -1596,6 +1613,16 @@ fn save_live_setup(
         let _ = record_applied_mods(data_dir, root, live_shas);
     }
     Ok(mod_count)
+}
+
+/// Whether execs built this mod from the profile's settings.
+fn is_generated_mod(record: &DeadlockModRecord) -> bool {
+    matches!(
+        record.source,
+        DeadlockModSource::HitsoundPack
+            | DeadlockModSource::HpBarPack
+            | DeadlockModSource::PerfMod { .. }
+    )
 }
 
 fn live_mods_txt_titles(root: &Path) -> BTreeMap<String, String> {
@@ -8577,5 +8604,92 @@ mod tests {
         assert_eq!(mods.len(), MAX_ADDON_SLOTS + 1);
         assert!(mods.contains(&("Mine".to_string(), false)));
         assert_eq!(fx.live().len(), MAX_ADDON_SLOTS);
+    }
+
+    #[test]
+    fn saving_the_current_setup_keeps_the_active_profiles_settings() {
+        let fx = KeepFixture::new();
+        let (data_dir, root) = (&fx.data_dir, &fx.root);
+        let gameinfo = fs::read_to_string(live_gameinfo_path(root)).unwrap();
+        let with_convars =
+            gameinfo.replace("\tFileSystem\n", "\tConVars\n\t{\n\t}\n\tFileSystem\n");
+        fs::write(live_gameinfo_path(root), with_convars).unwrap();
+        let main_id = profile_id(&fx.create("Main"), "Main");
+        fx.install(&main_id, "Mine");
+        let tone = super::super::vsnd::test_sine_wave(1400.0, 70);
+        let wav = super::super::vsnd::encode_mono_44100_wav(&tone).unwrap();
+        let sound = import_deadlock_hitsound_audio_in(data_dir, "body.wav", &wav).unwrap();
+        let mut hitsounds = DeadlockHitsoundConfig::default();
+        hitsounds.body.source = DeadlockHitsoundSource::Custom {
+            sha256: sound.sha256,
+            name: sound.name,
+        };
+        let crosshair = DeadlockCrosshairConfig {
+            enabled: true,
+            pip_width: 5,
+            ..Default::default()
+        };
+        let gameplay = DeadlockGameplayConfig {
+            camera_fov: Some(104),
+            ..Default::default()
+        };
+        let binds = DeadlockBindsConfig {
+            console_binds: BTreeMap::from([("F8".to_string(), "disconnect".to_string())]),
+            ..Default::default()
+        };
+        let performance = DeadlockPerfConfig {
+            extra_convars: BTreeMap::from([("fps_max".to_string(), "144".to_string())]),
+            ..Default::default()
+        };
+        let hp_bars = DeadlockHpBarConfig {
+            enabled: true,
+            tick_amount: 500,
+            ..Default::default()
+        };
+        let none = no_processes;
+        set_deadlock_hitsounds_config_in(data_dir, root, &main_id, hitsounds, &[], none()).unwrap();
+        set_deadlock_crosshair_config_in(data_dir, root, &main_id, crosshair, &[], none()).unwrap();
+        set_deadlock_gameplay_config_in(data_dir, root, &main_id, gameplay, &[], none()).unwrap();
+        set_deadlock_binds_config_in(data_dir, root, &main_id, binds, &[], none()).unwrap();
+        set_deadlock_perf_config_in(data_dir, root, &main_id, performance, &[], none()).unwrap();
+        set_deadlock_hpbars_config_in(data_dir, root, &main_id, hp_bars.clone(), &[], none())
+            .unwrap();
+        set_deadlock_mod_enabled_in(
+            data_dir,
+            root,
+            &main_id,
+            EXECS_DEADLOCK_HITSOUNDS_MOD_ID,
+            false,
+            none(),
+        )
+        .unwrap();
+
+        let library = capture_deadlock_profile_in(data_dir, root, &[], "Copy", none()).unwrap();
+
+        let copy_id = profile_id(&library, "Copy");
+        let main = load_manifest(data_dir, &main_id).unwrap();
+        let copy = load_manifest(data_dir, &copy_id).unwrap();
+        assert_eq!(copy.hitsounds, main.hitsounds);
+        assert_eq!(copy.hp_bars, main.hp_bars);
+        assert_eq!(copy.crosshair, main.crosshair);
+        assert_eq!(copy.gameplay, main.gameplay);
+        assert_eq!(copy.binds, main.binds);
+        assert_eq!(copy.performance, main.performance);
+        let kept = |manifest: &DeadlockManifest| -> Vec<_> {
+            let mods = manifest.mods.iter();
+            let mut kept: Vec<_> = mods
+                .map(|m| (m.name.clone(), format!("{:?}", m.source), m.enabled))
+                .collect();
+            kept.sort();
+            kept
+        };
+        assert_eq!(kept(&copy), kept(&main));
+
+        let hp_bars = DeadlockHpBarConfig {
+            tick_amount: 250,
+            ..hp_bars
+        };
+        set_deadlock_hpbars_config_in(data_dir, root, &copy_id, hp_bars, &[], none()).unwrap();
+        assert_eq!(fx.mods(&copy_id).len(), 3);
     }
 }
