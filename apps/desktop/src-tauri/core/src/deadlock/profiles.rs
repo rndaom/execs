@@ -68,6 +68,7 @@ use super::hpbars::{
     EXECS_DEADLOCK_HPBARS_MOD_ID, EXECS_DEADLOCK_HPBARS_TITLE,
 };
 use super::importers::{DeadlockImportCfgEntry, DeadlockSetupImportTarget, StagedImportModPayload};
+use super::live_undo::LiveUndo;
 use super::perf::{
     apply_perf_user_files, clean_video_dead_keys_in, inspect_deadlock_config_import,
     inspect_perf_status, merge_import_review_into, merge_perf_import, resolve_perf_targets,
@@ -1044,14 +1045,92 @@ fn project_live_deadlock_with<F, I, S>(
     previous_manifest: Option<&DeadlockManifest>,
     target: &DeadlockManifest,
     steam_roots: &[PathBuf],
-    mut process_names: F,
+    process_names: F,
 ) -> Result<(), ProfileError>
 where
     F: FnMut() -> I,
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
 {
+    change_live_deadlock(
+        data_dir,
+        root,
+        previous_manifest,
+        target,
+        steam_roots,
+        process_names,
+    )
+    .map(|_| ())
+}
+
+/// Puts `target` in the game, or leaves the game as it was. The result can undo a finished change
+/// when a later step fails.
+fn change_live_deadlock<F, I, S>(
+    data_dir: &Path,
+    root: &Path,
+    previous_manifest: Option<&DeadlockManifest>,
+    target: &DeadlockManifest,
+    steam_roots: &[PathBuf],
+    mut process_names: F,
+) -> Result<LiveUndo, ProfileError>
+where
+    F: FnMut() -> I,
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
     let root = normalize_root(root)?;
+    let mut undo = LiveUndo::new(data_dir, &root);
+    match write_live_deadlock(
+        data_dir,
+        &root,
+        previous_manifest,
+        target,
+        steam_roots,
+        &mut process_names,
+        &mut undo,
+    ) {
+        Ok(()) => Ok(undo),
+        Err(err) => Err(undo_live_change(&undo, err, process_names())),
+    }
+}
+
+/// Undoes a live change because of `err`, and returns what to report. While Deadlock runs nothing
+/// is written: the records cover both sets of files, so the next change cleans up.
+fn undo_live_change<I, S>(undo: &LiveUndo, err: ProfileError, process_names: I) -> ProfileError
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    if let Err(running) = refuse_if_game_running_among(GameId::Deadlock, process_names) {
+        return running.into();
+    }
+    let Err(undo_err) = undo.put_back() else {
+        return err;
+    };
+    let reason = match err {
+        ProfileError::Io(reason) => reason,
+        other => other.message(),
+    };
+    ProfileError::Io(format!(
+        "{reason} The previous setup could not be put back: {undo_err}. Fix that and try again."
+    ))
+}
+
+fn write_live_deadlock<F, I, S>(
+    data_dir: &Path,
+    root: &Path,
+    previous_manifest: Option<&DeadlockManifest>,
+    target: &DeadlockManifest,
+    steam_roots: &[PathBuf],
+    process_names: &mut F,
+    undo: &mut LiveUndo,
+) -> Result<(), ProfileError>
+where
+    F: FnMut() -> I,
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let io_err = |err: std::io::Error| ProfileError::Io(err.to_string());
     refuse_if_game_running_among(GameId::Deadlock, process_names())?;
 
     let mut perf_targets = resolve_perf_targets(&target.performance)?;
@@ -1066,7 +1145,7 @@ where
     }
 
     // Checking and copying mods can take minutes. A file that turns up meanwhile was never saved.
-    let at_start: BTreeSet<FileStamp> = scan_live_addon_slots(&root)?
+    let at_start: BTreeSet<FileStamp> = scan_live_addon_slots(root)?
         .iter()
         .filter_map(|(_, _, path)| file_stamp(path))
         .collect();
@@ -1104,7 +1183,7 @@ where
     }
 
     // Verify custom/stock gameinfo.gi and PGIVersion BEFORE touching live files.
-    let target_gameinfo = resolve_target_gameinfo_text(data_dir, &root, target)?;
+    let target_gameinfo = resolve_target_gameinfo_text(data_dir, root, target)?;
 
     // Validate & read all target user cfgs before mutating live cfg/ folder.
     let prof_dir = profile_dir(data_dir, &target.id)?;
@@ -1121,28 +1200,30 @@ where
     }
 
     // Project addons/pak01_dir.vpk..pakNN_dir.vpk.
-    let citadel = citadel_dir_validated(&root)?;
+    let citadel = citadel_dir_validated(root)?;
     let addons = citadel.join("addons");
-    create_dir_all_within(&root, &addons).map_err(|err| ProfileError::Io(err.to_string()))?;
+    create_dir_all_within(root, &addons).map_err(|err| ProfileError::Io(err.to_string()))?;
 
     let expected_slots: BTreeSet<String> = staged_blobs
         .iter()
         .map(|(slot, _, _)| format_pak_slot_name(*slot))
         .collect();
 
-    let mut pending_copies: Vec<(&PathBuf, PathBuf, &str)> = Vec::new();
+    let mut pending_copies: Vec<(&PathBuf, PathBuf, &str, Option<String>)> = Vec::new();
     let mut needed_bytes: u64 = 0;
     for (slot, sha, blob_path) in &staged_blobs {
         let dest = addons.join(format_pak_slot_name(*slot));
-        let unchanged = dest.exists()
-            && validate_file_within(&root, &dest).is_ok()
-            && sha256_file(&dest).ok().as_deref() == Some(sha.as_str());
-        if !unchanged {
+        let replaced = if dest.exists() && validate_file_within(root, &dest).is_ok() {
+            Some(sha256_file(&dest).map_err(io_err)?)
+        } else {
+            None
+        };
+        if replaced.as_ref() != Some(sha) {
             let len = fs::metadata(blob_path)
                 .map_err(|err| ProfileError::Io(err.to_string()))?
                 .len();
             needed_bytes = needed_bytes.saturating_add(len);
-            pending_copies.push((blob_path, dest, sha.as_str()));
+            pending_copies.push((blob_path, dest, sha.as_str(), replaced));
         }
     }
     // Hashing and copying several GB can take minutes, enough to start the game.
@@ -1150,20 +1231,27 @@ where
     if needed_bytes > 0 {
         crate::disk_space::ensure_space(&addons, needed_bytes)?;
     }
+    let profiles_dir = deadlock_profiles_dir(data_dir);
+    for record in [applied_mods_path(data_dir), applied_cfgs_path(data_dir)] {
+        undo.keep_record(&profiles_dir, record).map_err(io_err)?;
+    }
     // Recorded before and after: a projection that stops partway leaves files from both sets.
     let target_shas: BTreeSet<String> =
         staged_blobs.iter().map(|(_, sha, _)| sha.clone()).collect();
-    let mut either_set = read_applied_mods(data_dir, &root).unwrap_or_default();
+    let mut either_set = read_applied_mods(data_dir, root).unwrap_or_default();
     either_set.extend(target_shas.iter().cloned());
-    record_applied_mods(data_dir, &root, either_set)?;
-    for (blob_path, dest, sha) in pending_copies {
+    record_applied_mods(data_dir, root, either_set)?;
+    for (blob_path, dest, sha, replaced) in pending_copies {
         if turned_up(&dest) {
             return Err(ProfileError::Io(
                 "The addons folder changed while mods were being copied. Try again.".into(),
             ));
         }
-        copy_verified_atomic_within(&root, blob_path, &dest, sha)
-            .map_err(|err| ProfileError::Io(err.to_string()))?;
+        copy_verified_atomic_within(root, blob_path, &dest, sha).map_err(io_err)?;
+        match replaced {
+            Some(old_sha) => undo.lost_mod(dest, old_sha),
+            None => undo.added_mod(dest),
+        }
     }
     if needed_bytes > 0 {
         refuse_if_game_running_among(GameId::Deadlock, process_names())?;
@@ -1185,38 +1273,45 @@ where
                 };
                 // A new file is saved by the next change instead.
                 if should_remove && !turned_up(&entry.path()) {
-                    remove_stale_file_within(&root, &entry.path())?;
+                    if let Ok(sha) = sha256_file(&entry.path()) {
+                        undo.lost_mod(entry.path(), sha);
+                    }
+                    remove_stale_file_within(root, &entry.path())?;
                 }
             }
         }
     }
 
-    let _ = record_applied_mods(data_dir, &root, target_shas);
+    // Keep the small files as they are now, before the first of them changes.
+    let live_cfg = citadel.join("cfg");
+    let target_cfg_set: BTreeSet<String> = target_cfgs.iter().map(|(p, _)| p.clone()).collect();
+    // The record also covers a deleted profile and a change that stopped partway.
+    let applied = read_applied_cfgs(data_dir, root);
+    let listed = previous_manifest.map_or(&[][..], |prev| &prev.cfg_files);
+    let stale_cfgs: BTreeSet<String> = listed
+        .iter()
+        .chain(applied.iter().map(|(rel, _)| rel))
+        .filter_map(|rel| normalize_deadlock_cfg_path(rel).ok())
+        .filter(|rel| !target_cfg_set.contains(rel))
+        .collect();
+    undo.keep_live_file(live_gameinfo_path(root))
+        .map_err(io_err)?;
+    for rel in stale_cfgs.iter().chain(&target_cfg_set) {
+        undo.keep_live_file(live_cfg.join(rel)).map_err(io_err)?;
+    }
+    undo.keep_settings_files(steam_roots).map_err(io_err)?;
 
     // Write gameinfo.gi if its bytes changed.
-    let current_gi = read_live_gameinfo(&root)?;
+    let current_gi = read_live_gameinfo(root)?;
     if current_gi != target_gameinfo {
-        write_atomic_within(
-            &root,
-            &live_gameinfo_path(&root),
-            target_gameinfo.as_bytes(),
-        )
-        .map_err(|err| ProfileError::Io(err.to_string()))?;
+        write_atomic_within(root, &live_gameinfo_path(root), target_gameinfo.as_bytes())
+            .map_err(|err| ProfileError::Io(err.to_string()))?;
     }
 
     // Project managed user .cfg files inside game/citadel/cfg/.
-    let live_cfg = citadel.join("cfg");
-    create_dir_all_within(&root, &live_cfg).map_err(|err| ProfileError::Io(err.to_string()))?;
-    let target_cfg_set: BTreeSet<String> = target_cfgs.iter().map(|(p, _)| p.clone()).collect();
-    // The record also covers a deleted profile and a change that stopped partway.
-    let applied = read_applied_cfgs(data_dir, &root);
-    let listed = previous_manifest.map_or(&[][..], |prev| &prev.cfg_files);
-    for old_rel in listed.iter().chain(applied.iter().map(|(rel, _)| rel)) {
-        if let Ok(norm) = normalize_deadlock_cfg_path(old_rel) {
-            if !target_cfg_set.contains(&norm) {
-                remove_stale_file_within(&root, &live_cfg.join(&norm))?;
-            }
-        }
+    create_dir_all_within(root, &live_cfg).map_err(|err| ProfileError::Io(err.to_string()))?;
+    for rel in &stale_cfgs {
+        remove_stale_file_within(root, &live_cfg.join(rel))?;
     }
     let target_applied: BTreeSet<(String, String)> = target_cfgs
         .iter()
@@ -1225,29 +1320,27 @@ where
     // Recorded before and after, as with mods.
     let mut either_set = applied;
     either_set.extend(target_applied.iter().cloned());
-    record_applied_cfgs(data_dir, &root, either_set)?;
+    record_applied_cfgs(data_dir, root, either_set)?;
     for (rel, bytes) in target_cfgs {
         let dest = live_cfg.join(&rel);
         if let Some(parent) = dest.parent() {
-            create_dir_all_within(&root, parent)
-                .map_err(|err| ProfileError::Io(err.to_string()))?;
+            create_dir_all_within(root, parent).map_err(|err| ProfileError::Io(err.to_string()))?;
         }
-        write_atomic_within(&root, &dest, &bytes)
+        write_atomic_within(root, &dest, &bytes)
             .map_err(|err| ProfileError::Io(err.to_string()))?;
     }
 
-    record_applied_cfgs(data_dir, &root, target_applied)?;
-
     // Project video.txt, machine_convars.vcfg, citadel_hero_settings.lst, user_convars, and binds in-place.
-    apply_perf_user_files(data_dir, &root, steam_roots, &perf_targets)?;
+    apply_perf_user_files(data_dir, root, steam_roots, &perf_targets)?;
     let mut hero_entries = resolve_crosshair_hero_settings_entries(&target.crosshair);
     hero_entries.extend(resolve_gameplay_hero_settings_entries(&target.gameplay));
     apply_hero_settings_entries(data_dir, steam_roots, &hero_entries)?;
-    apply_gameplay_user_convars(data_dir, &root, steam_roots, &target.gameplay)?;
+    apply_gameplay_user_convars(data_dir, root, steam_roots, &target.gameplay)?;
     apply_deadlock_keybinds_file(data_dir, steam_roots, &target.binds)?;
-    apply_deadlock_user_keys(data_dir, &root, steam_roots, &target.binds)?;
+    apply_deadlock_user_keys(data_dir, root, steam_roots, &target.binds)?;
 
-    Ok(())
+    let _ = record_applied_mods(data_dir, root, target_shas);
+    record_applied_cfgs(data_dir, root, target_applied)
 }
 
 fn citadel_dir_validated(root: &Path) -> Result<PathBuf, ProfileError> {
@@ -2236,37 +2329,28 @@ where
     } else {
         None
     };
-    let mut projected_live = false;
+    let mut undo = None;
     let commit_res: Result<(), ProfileError> = (|| {
         save_manifest(data_dir, &manifest)?;
         if activate {
-            project_live_deadlock_with(
+            undo = Some(change_live_deadlock(
                 data_dir,
                 &root,
                 prev.as_ref(),
                 &manifest,
                 &discover_steam_roots(),
                 || process_names.clone(),
-            )?;
-            projected_live = true;
+            )?);
             index.active_profile_id = Some(profile_id.clone());
         }
         save_index(data_dir, &index)?;
         Ok(())
     })();
     if let Err(err) = commit_res {
-        if projected_live {
-            if let Some(prev_manifest) = prev.as_ref() {
-                let _ = project_live_deadlock_with(
-                    data_dir,
-                    &root,
-                    Some(&manifest),
-                    prev_manifest,
-                    &discover_steam_roots(),
-                    || process_names.clone(),
-                );
-            }
-        }
+        let err = match undo {
+            Some(undo) => undo_live_change(&undo, err, process_names),
+            None => err,
+        };
         if prof_dir.exists() {
             let _ = remove_tree_within(&deadlock_profiles_dir(data_dir), &prof_dir);
         }
@@ -2339,13 +2423,15 @@ where
         .filter(|id| *id != profile_id)
         .and_then(|id| load_manifest(data_dir, id).ok());
 
-    project_live_deadlock_with(data_dir, &root, prev.as_ref(), &target, steam_roots, || {
+    let undo = change_live_deadlock(data_dir, &root, prev.as_ref(), &target, steam_roots, || {
         process_names.clone()
     })?;
 
     index.deadlock_root = root.to_string_lossy().to_string();
     index.active_profile_id = Some(profile_id.to_string());
-    save_index(data_dir, &index)?;
+    if let Err(err) = save_index(data_dir, &index) {
+        return Err(undo_live_change(&undo, err, process_names));
+    }
     Ok(DeadlockLibrary {
         kept_mods,
         ..load_deadlock_library_in(data_dir, &root)?
@@ -5464,7 +5550,7 @@ where
     }
 
     let prof_dir = profile_dir(data_dir, &profile_id)?;
-    let mut projected_live = false;
+    let mut undo = None;
     let mut replaced_cfgs: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::new();
     let commit_res: Result<(), ProfileError> = (|| {
         if !validated_cfgs.is_empty() {
@@ -5497,15 +5583,14 @@ where
 
         save_manifest(data_dir, &manifest)?;
         if activate_target {
-            project_live_deadlock_with(
+            undo = Some(change_live_deadlock(
                 data_dir,
                 &root,
                 previous_active.as_ref(),
                 &manifest,
                 steam_roots,
                 || process_names.clone(),
-            )?;
-            projected_live = true;
+            )?);
             index.active_profile_id = Some(profile_id.clone());
         }
         if !is_new {
@@ -5519,7 +5604,6 @@ where
 
     if let Err(err) = commit_res {
         if !is_new {
-            // Before live is projected again: it reads the .cfg files from the profile.
             let cfg_root = prof_dir.join("cfg");
             for (path, previous) in replaced_cfgs.iter().rev() {
                 let _ = match previous {
@@ -5531,18 +5615,10 @@ where
                 let _ = save_manifest(data_dir, prev_manifest);
             }
         }
-        if projected_live {
-            if let Some(prev_manifest) = previous_active.as_ref() {
-                let _ = project_live_deadlock_with(
-                    data_dir,
-                    &root,
-                    Some(&manifest),
-                    prev_manifest,
-                    steam_roots,
-                    || process_names.clone(),
-                );
-            }
-        }
+        let err = match undo {
+            Some(undo) => undo_live_change(&undo, err, process_names),
+            None => err,
+        };
         if is_new && prof_dir.exists() {
             let _ = remove_tree_within(&deadlock_profiles_dir(data_dir), &prof_dir);
         }
@@ -8355,7 +8431,7 @@ mod tests {
         let blocker = fx.root.join("game/citadel/addons/pak02_dir.vpk");
         fs::create_dir_all(blocker.join("in the way")).unwrap();
         import().unwrap_err();
-        assert_eq!(fx.live(), slots(&["One"]));
+        assert!(fx.live().is_empty());
 
         fs::remove_dir_all(&blocker).unwrap();
         let result = import().unwrap();
@@ -9005,5 +9081,215 @@ mod tests {
         assert_eq!(fx.create("Fresh").kept_mods, None);
 
         assert!(!fx.live_cfg("autoexec.cfg").exists());
+    }
+
+    /// Every file under `dir` with its contents.
+    fn files_under(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+        let mut found = BTreeMap::new();
+        for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                found.extend(files_under(&path));
+            } else {
+                found.insert(path.clone(), fs::read(&path).unwrap());
+            }
+        }
+        found
+    }
+
+    /// `Main` is active with settings in the player's files; `Second` differs in everything.
+    fn two_profiles_with_steam_settings(fx: &KeepFixture) -> (PathBuf, String, String) {
+        let steam_root = fx.data_dir.with_file_name("Steam");
+        let account = steam_root.join("userdata/12345");
+        let app_dir = account.join(DEADLOCK_APP);
+        for (path, text) in [
+            (
+                account.join("config/localconfig.vdf"),
+                "\"UserLocalConfigStore\" { \"Software\" { \"Valve\" { \"Steam\" { \"apps\" { \"1422450\" { \"LaunchOptions\" \"\" } } } } } }\n",
+            ),
+            (
+                app_dir.join("local/cfg/machine_convars.vcfg"),
+                "\"config\"\n{\n\t\"convars\"\n\t{\n\t\t\"citadel_damage_text_cumulative_mode\"\t\t\"0\"\n\t}\n}\n",
+            ),
+            (
+                app_dir.join("local/cfg/user_convars_0_slot0.vcfg"),
+                "\"config\"\n{\n\t\"convars\"\n\t{\n\t\t\"citadel_camera_hero_fov\"\t\t\"90\"\n\t}\n}\n",
+            ),
+            (
+                app_dir.join("remote/user_keys.vcfg"),
+                "\"config\"\n{\n\t\"bindings\"\n\t{\n\t}\n}\n",
+            ),
+        ] {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+        fs::create_dir_all(app_dir.join("remote/cfg")).unwrap();
+
+        let steam_roots = std::slice::from_ref(&steam_root);
+        let set_gameplay = |id: &str, gameplay| {
+            set_deadlock_gameplay_config_in(
+                &fx.data_dir,
+                &fx.root,
+                id,
+                gameplay,
+                steam_roots,
+                no_processes(),
+            )
+            .unwrap()
+        };
+        let second = profile_id(&fx.create("Second"), "Second");
+        fx.install(&second, "Three");
+        fx.save_cfg(&second, "autoexec.cfg", "fps_max 60\n");
+        fx.save_cfg(&second, "shared.cfg", "say second\n");
+        let main = profile_id(&fx.create("Main"), "Main");
+        fx.install(&main, "One");
+        fx.install(&main, "Two");
+        fx.save_cfg(&main, "main.cfg", "say main\n");
+        fx.save_cfg(&main, "shared.cfg", "say main\n");
+        set_gameplay(
+            &main,
+            DeadlockGameplayConfig {
+                camera_fov: Some(100),
+                ..DeadlockGameplayConfig::default()
+            },
+        );
+        set_gameplay(
+            &second,
+            DeadlockGameplayConfig {
+                camera_fov: Some(110),
+                damage_text_mode: Some(2),
+                mouse_sensitivity: Some(2.1),
+                ..DeadlockGameplayConfig::default()
+            },
+        );
+        let mut manifest = load_manifest(&fx.data_dir, &second).unwrap();
+        manifest.gameinfo_mode = GameInfoMode::StockManaged;
+        manifest.binds.console_binds = BTreeMap::from([("f5".to_string(), "say hi".to_string())]);
+        save_manifest(&fx.data_dir, &manifest).unwrap();
+        (steam_root, main, second)
+    }
+
+    #[test]
+    fn a_switch_that_fails_partway_puts_everything_back() {
+        let fx = KeepFixture::new();
+        let (steam_root, main, second) = two_profiles_with_steam_settings(&fx);
+        // The last file a switch writes. Everything before it has changed by then.
+        let last = steam_root.join("userdata/12345/1422450/remote/user_keys.vcfg");
+        fs::write(&last, "\"config\"\n{\n}\n").unwrap();
+        let watched = [
+            fx.root.clone(),
+            steam_root.clone(),
+            fx.data_dir.join("deadlock/user-baselines"),
+            deadlock_profiles_dir(&fx.data_dir),
+        ];
+        let state = || {
+            watched
+                .iter()
+                .map(|dir| files_under(dir))
+                .collect::<Vec<_>>()
+        };
+        let before = state();
+        assert!(before.iter().all(|files| !files.is_empty()));
+
+        let steam_roots = std::slice::from_ref(&steam_root);
+        let switch = |id: &str| {
+            switch_deadlock_profile_with_steam_in(
+                &fx.data_dir,
+                &fx.root,
+                id,
+                steam_roots,
+                no_processes(),
+            )
+        };
+        let failed = switch(&second);
+
+        assert!(matches!(failed, Err(ProfileError::Io(msg)) if msg.contains("user_keys.vcfg")));
+        assert_eq!(state(), before);
+
+        // The failed profile leaves nothing behind for a third one either.
+        let third = profile_id(&fx.create("Third"), "Third");
+        assert_eq!(
+            load_index(&fx.data_dir).unwrap().active_profile_id,
+            Some(third)
+        );
+        assert!(!fx.live_cfg("autoexec.cfg").exists());
+
+        fs::write(&last, "\"config\"\n{\n\t\"bindings\"\n\t{\n\t}\n}\n").unwrap();
+        switch(&second).unwrap();
+        assert_eq!(fx.live(), slots(&["Three"]));
+        assert_ne!(state(), before);
+        switch(&main).unwrap();
+        assert_eq!(fx.live(), slots(&["One", "Two"]));
+    }
+
+    #[test]
+    fn a_finished_change_can_still_be_undone() {
+        let fx = KeepFixture::new();
+        let (steam_root, _, second) = two_profiles_with_steam_settings(&fx);
+        let before = [files_under(&fx.root), files_under(&steam_root)];
+        let target = load_manifest(&fx.data_dir, &second).unwrap();
+        let steam_roots = std::slice::from_ref(&steam_root);
+
+        let undo = change_live_deadlock(
+            &fx.data_dir,
+            &fx.root,
+            None,
+            &target,
+            steam_roots,
+            no_processes,
+        )
+        .unwrap();
+        let changed = [files_under(&fx.root), files_under(&steam_root)];
+        assert_ne!(changed, before);
+
+        let not_saved = || ProfileError::Io("Disk full.".into());
+        let refused = undo_live_change(&undo, not_saved(), ["deadlock.exe"]);
+        assert!(matches!(refused, ProfileError::DeadlockRunning));
+        assert_eq!([files_under(&fx.root), files_under(&steam_root)], changed);
+
+        let err = undo_live_change(&undo, not_saved(), no_processes());
+        assert!(matches!(err, ProfileError::Io(msg) if msg == "Disk full."));
+        assert_eq!([files_under(&fx.root), files_under(&steam_root)], before);
+    }
+
+    #[test]
+    fn a_change_that_cannot_be_undone_says_so_and_is_cleaned_up_by_the_next() {
+        let fx = KeepFixture::new();
+        let (steam_root, main, second) = two_profiles_with_steam_settings(&fx);
+        let last = steam_root.join("userdata/12345/1422450/remote/user_keys.vcfg");
+        fs::write(&last, "\"config\"\n{\n}\n").unwrap();
+        let one = &load_manifest(&fx.data_dir, &main).unwrap().mods[0].blob_sha256;
+        let blob = deadlock_blobs_dir(&fx.data_dir).join(format!("{one}.vpk"));
+        let aside = blob.with_extension("aside");
+        fs::rename(&blob, &aside).unwrap();
+        let target = load_manifest(&fx.data_dir, &second).unwrap();
+        let steam_roots = std::slice::from_ref(&steam_root);
+
+        let failed = project_live_deadlock_with(
+            &fx.data_dir,
+            &fx.root,
+            None,
+            &target,
+            steam_roots,
+            no_processes,
+        );
+
+        let message = failed.unwrap_err().message();
+        assert!(message.contains("user_keys.vcfg"), "{message}");
+        assert!(message.contains("could not be put back"), "{message}");
+        assert!(!fx.live_cfg("autoexec.cfg").exists());
+
+        fs::rename(&aside, &blob).unwrap();
+        let library = switch_deadlock_profile_with_steam_in(
+            &fx.data_dir,
+            &fx.root,
+            &main,
+            steam_roots,
+            no_processes(),
+        )
+        .unwrap();
+        assert_eq!(library.kept_mods, None);
+        assert_eq!(fx.live(), slots(&["One", "Two"]));
+        assert_eq!(fx.mods(&main).len(), 2);
     }
 }

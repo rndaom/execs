@@ -11,6 +11,7 @@ pub mod hpbars;
 pub mod importers;
 pub mod kv;
 pub mod kv3;
+mod live_undo;
 mod originals;
 pub mod perf;
 pub mod perf_mods;
