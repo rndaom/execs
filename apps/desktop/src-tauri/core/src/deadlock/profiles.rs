@@ -1208,12 +1208,13 @@ where
     let live_cfg = citadel.join("cfg");
     create_dir_all_within(&root, &live_cfg).map_err(|err| ProfileError::Io(err.to_string()))?;
     let target_cfg_set: BTreeSet<String> = target_cfgs.iter().map(|(p, _)| p.clone()).collect();
-    if let Some(prev) = previous_manifest {
-        for old_rel in &prev.cfg_files {
-            if let Ok(norm) = normalize_deadlock_cfg_path(old_rel) {
-                if !target_cfg_set.contains(&norm) {
-                    remove_stale_file_within(&root, &live_cfg.join(&norm))?;
-                }
+    // The record also covers a deleted profile and a change that stopped partway.
+    let applied = read_applied_cfgs(data_dir, &root);
+    let listed = previous_manifest.map_or(&[][..], |prev| &prev.cfg_files);
+    for old_rel in listed.iter().chain(applied.iter().map(|(rel, _)| rel)) {
+        if let Ok(norm) = normalize_deadlock_cfg_path(old_rel) {
+            if !target_cfg_set.contains(&norm) {
+                remove_stale_file_within(&root, &live_cfg.join(&norm))?;
             }
         }
     }
@@ -1222,7 +1223,7 @@ where
         .map(|(rel, bytes)| (rel.clone(), sha256_hex(bytes)))
         .collect();
     // Recorded before and after, as with mods.
-    let mut either_set = read_applied_cfgs(data_dir, &root);
+    let mut either_set = applied;
     either_set.extend(target_applied.iter().cloned());
     record_applied_cfgs(data_dir, &root, either_set)?;
     for (rel, bytes) in target_cfgs {
@@ -1784,7 +1785,8 @@ fn read_stored_cfg(data_dir: &Path, profile_id: &str, rel: &str) -> Option<Strin
     read_regular_text_within(&cfg_root, &cfg_root.join(rel))
 }
 
-/// The cfgs among `paths` whose live text neither execs wrote nor one of `profile_ids` holds.
+/// The cfgs among `paths`, and those execs last wrote, whose live text neither execs wrote nor one
+/// of `profile_ids` holds.
 fn edited_live_cfgs<'a>(
     data_dir: &Path,
     root: &Path,
@@ -1794,7 +1796,9 @@ fn edited_live_cfgs<'a>(
     let applied = read_applied_cfgs(data_dir, root);
     let live_cfg = live_cfg_dir(root);
     let mut edited = Vec::new();
-    for rel in paths.collect::<BTreeSet<_>>() {
+    let mut wanted: BTreeSet<&String> = paths.collect();
+    wanted.extend(applied.iter().map(|(rel, _)| rel));
+    for rel in wanted {
         let rel = normalize_deadlock_cfg_path(rel)?;
         let path = live_cfg.join(&rel);
         if file_stamp(&path).is_none() {
@@ -2416,6 +2420,16 @@ where
     let was_active = index.active_profile_id.as_deref() == Some(profile_id);
     if was_active {
         index.active_profile_id = None;
+        // Its cfgs stay in the game but no profile has them now. Without a hash, the next change
+        // saves them before it removes them.
+        let recorded = read_applied_cfgs(data_dir, &root).into_iter();
+        let listed = load_manifest(data_dir, profile_id).map(|m| m.cfg_files);
+        let left_behind = recorded
+            .map(|(rel, _)| rel)
+            .chain(listed.unwrap_or_default())
+            .map(|rel| (rel, String::new()))
+            .collect();
+        record_applied_cfgs(data_dir, &root, left_behind)?;
     }
     save_index(data_dir, &index)?;
     if was_active {
@@ -8939,5 +8953,57 @@ mod tests {
         assert!(err.message().contains("autoexec.cfg"));
         let live = fs::read(fx.live_cfg("autoexec.cfg")).unwrap();
         assert_eq!(live, b"say \xff\n");
+    }
+
+    #[test]
+    fn a_deleted_profiles_cfgs_leave_the_game_with_the_next_switch() {
+        let fx = KeepFixture::new();
+        let main = profile_id(&fx.create("Main"), "Main");
+        let second = profile_id(&fx.create("Second"), "Second");
+        fx.save_cfg(&second, "autoexec.cfg", "fps_max 60\n");
+        fx.save_cfg(&second, "scripts/aim.cfg", "sensitivity 2\n");
+        fs::write(fx.live_cfg("mine.cfg"), "// by hand\n").unwrap();
+        fx.delete(&second);
+
+        let library = fx.switch(&main);
+
+        assert!(!fx.live_cfg("autoexec.cfg").exists());
+        assert!(!fx.live_cfg("scripts/aim.cfg").exists());
+        assert!(fx.live_cfg("mine.cfg").exists());
+        assert_eq!(library.kept_mods, kept_in(0, "Previous setup", true));
+        let previous = profile_id(&library, "Previous setup");
+        let kept = fx.stored_cfg(&previous, "autoexec.cfg").unwrap();
+        assert_eq!(kept, "fps_max 60\n");
+        assert_eq!(fx.switch(&main).profiles.len(), 2);
+    }
+
+    #[test]
+    fn a_captured_profiles_cfgs_leave_the_game_after_it_is_deleted() {
+        let fx = KeepFixture::new();
+        fs::write(fx.live_cfg("autoexec.cfg"), "fps_max 60\n").unwrap();
+        let captured =
+            capture_deadlock_profile_in(&fx.data_dir, &fx.root, &[], "Mine", no_processes())
+                .unwrap();
+        fx.delete(&profile_id(&captured, "Mine"));
+
+        let library = fx.create("Fresh");
+
+        assert!(!fx.live_cfg("autoexec.cfg").exists());
+        let previous = profile_id(&library, "Previous setup");
+        assert!(fx.stored_cfg(&previous, "autoexec.cfg").is_some());
+    }
+
+    #[test]
+    fn a_deleted_profiles_cfg_that_another_profile_has_is_not_saved_again() {
+        let fx = KeepFixture::new();
+        let main = profile_id(&fx.create("Main"), "Main");
+        fx.save_cfg(&main, "autoexec.cfg", "fps_max 60\n");
+        let second = profile_id(&fx.create("Second"), "Second");
+        fx.save_cfg(&second, "autoexec.cfg", "fps_max 60\n");
+        fx.delete(&second);
+
+        assert_eq!(fx.create("Fresh").kept_mods, None);
+
+        assert!(!fx.live_cfg("autoexec.cfg").exists());
     }
 }
