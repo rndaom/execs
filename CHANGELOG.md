@@ -31,8 +31,8 @@ User-facing changes only. The release workflow publishes the matching
   bar names and numbers, shop automation, FPS and ping readouts, streamer mode and the developer
   console.
 - Deadlock HP bars: change the shape, size, colors, ticks and damage feedback of the bars above
-  heroes, with colorblind-safe presets. A 3D preview shows them above Wraith in the Hideout, built
-  from your own Deadlock install.
+  heroes, with colorblind-safe presets and one inspired by jcStani's CompLock. A 3D preview shows
+  them above Wraith in the Hideout, built from your own Deadlock install.
 - Deadlock Crosshair: design one over different backgrounds, test firing spread and the hitmarker,
   and share it as a code.
 - Deadlock HUD mods: browse and install them from GameBanana's HUD section.

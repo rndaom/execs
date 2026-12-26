@@ -45,6 +45,17 @@ describe("deadlock-hpbars-ui", () => {
     );
   });
 
+  it("keeps the jcStani style flat and tick-free", () => {
+    const preset = DEADLOCK_HPBAR_PRESETS.find((p) => p.id === "jcstani");
+    expect(preset?.config).toMatchObject({
+      shape: "flat",
+      flatFill: true,
+      tickStyle: "hidden",
+      borderPx: 0,
+      hpValueMode: "always",
+    });
+  });
+
   it("counts emitted gameinfo.gi ConVars accurately and describes what apply writes", () => {
     const stock = stockHpBarConfig();
     expect(countHpBarGameinfoConvars(stock)).toBe(0);

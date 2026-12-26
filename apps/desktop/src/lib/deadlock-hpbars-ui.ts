@@ -51,7 +51,7 @@ export const COMBAT_STAGE_BACKDROPS: readonly CombatStageBackdrop[] = [
 ];
 
 export type DeadlockHpBarPresetId =
-  "stock" | "flat-clean" | "high-contrast" | "minimal" | "colorblind-safe";
+  "stock" | "jcstani" | "flat-clean" | "high-contrast" | "minimal" | "colorblind-safe";
 
 export type DeadlockHpBarPreset = {
   id: DeadlockHpBarPresetId;
@@ -124,6 +124,26 @@ export const DEADLOCK_HPBAR_PRESETS: readonly DeadlockHpBarPreset[] = [
       damageTrailSpeed: "fast",
       criticalPulse: "steady",
       showStaminaPips: true,
+    },
+  },
+  {
+    id: "jcstani",
+    label: "jcStani style",
+    detail: "Yellow enemies, white allies, no ticks.",
+    config: {
+      ...stockHpBarConfig(),
+      enabled: true,
+      shape: "flat",
+      flatFill: true,
+      widthPct: 80,
+      heightPct: 70,
+      borderPx: 0,
+      enemyColor: "#FFFF00",
+      allyColor: "#FFFFFF",
+      missingBgColor: "#000000",
+      damageDeltaColor: "#E62020",
+      tickStyle: "hidden",
+      hpValueMode: "always",
     },
   },
   {
