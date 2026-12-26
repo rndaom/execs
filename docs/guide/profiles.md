@@ -32,6 +32,8 @@ For a missing pack:
 - **Restore** puts the saved copy back in TF2.
 - **Keep saved** keeps the saved copy but leaves it out of TF2 until you switch away and back.
 
+If several saved cfg files go missing from `tf/cfg` together, for example after reinstalling TF2, execs lists them and asks once: **Restore** puts them all back, **Remove from profile** deletes the saved copies. A single cfg you delete is removed from the profile without asking.
+
 **Apply choices** saves your answers. **Decide later** asks again after your next TF2 session or when you switch profiles.
 
 ## New profiles

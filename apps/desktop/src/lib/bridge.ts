@@ -547,6 +547,8 @@ export type AbsorbDelta = {
   ownedMissing: string[];
   packsAdded: string[];
   packsRemoved: string[];
+  /** Saved cfgs that went missing together. */
+  cfgsMissing: string[];
   configCfg: boolean;
 };
 
