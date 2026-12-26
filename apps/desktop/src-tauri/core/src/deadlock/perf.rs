@@ -22,6 +22,7 @@ use super::kv::{
     set_block_values, KvSpan,
 };
 use super::live_cfg_dir;
+use super::originals::{backup_file_name, SavedOriginal, SavedOriginals};
 use super::profiles::DeadlockArchiveVpkEntry;
 
 const MAX_USER_CFG_BYTES: usize = 2 * 1024 * 1024;
@@ -788,13 +789,19 @@ struct UserFileBaseline {
     managed_keys: BTreeMap<String, ManagedKeyRecord>,
 }
 
+impl SavedOriginal for UserFileBaseline {
+    fn path(&self) -> &str {
+        &self.path
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct UserBaselinesState {
     #[serde(default)]
-    video: Option<UserFileBaseline>,
+    video: SavedOriginals<UserFileBaseline>,
     #[serde(default)]
-    archive: Option<UserFileBaseline>,
+    archive: SavedOriginals<UserFileBaseline>,
 }
 
 fn load_baselines_state(dir: &Path) -> Result<UserBaselinesState, ProfileError> {
@@ -861,10 +868,10 @@ enum UserCfgKind {
 }
 
 impl UserCfgKind {
-    fn backup_name(self) -> &'static str {
+    fn file_name(self) -> &'static str {
         match self {
-            UserCfgKind::Video => "video.txt.orig",
-            UserCfgKind::Archive => "machine_convars.vcfg.orig",
+            UserCfgKind::Video => "video.txt",
+            UserCfgKind::Archive => "machine_convars.vcfg",
         }
     }
 }
@@ -894,7 +901,7 @@ fn apply_user_file_targets(
     wanted: &BTreeMap<String, String>,
 ) -> Result<bool, ProfileError> {
     let mut state = load_baselines_state(baselines_dir)?;
-    let slot = match kind {
+    let originals = match kind {
         UserCfgKind::Video => &mut state.video,
         UserCfgKind::Archive => &mut state.archive,
     };
@@ -902,6 +909,8 @@ fn apply_user_file_targets(
     let Some((base, path)) = location else {
         return Ok(false);
     };
+    let path_str = path.to_string_lossy().to_string();
+    let mut slot = originals.take(&path_str);
     if wanted.is_empty() && slot.is_none() {
         return Ok(true);
     }
@@ -911,12 +920,6 @@ fn apply_user_file_targets(
     let block_path_owned = validate_user_cfg_block(kind, &current)?;
     let block_refs: Vec<&str> = block_path_owned.iter().map(String::as_str).collect();
     let current_sha = sha256_hex(current.as_bytes());
-    let path_str = path.to_string_lossy().to_string();
-
-    // If a different file path was previously tracked, start fresh for this path.
-    if slot.as_ref().is_some_and(|b| b.path != path_str) {
-        *slot = None;
-    }
 
     // Once the file holds edits from outside execs, only a per-key restore is safe.
     let untouched = slot
@@ -936,7 +939,6 @@ fn apply_user_file_targets(
                     write_atomic_within(base, path, &orig)
                         .map_err(|err| ProfileError::Io(err.to_string()))?;
                     let _ = fs::remove_file(&backup_path);
-                    *slot = None;
                     save_baselines_state(baselines_dir, &state)?;
                     return Ok(true);
                 }
@@ -953,11 +955,11 @@ fn apply_user_file_targets(
         create_dir_all_within(baselines_dir, baselines_dir)
             .or_else(|_| fs::create_dir_all(baselines_dir))
             .map_err(|err| ProfileError::Io(err.to_string()))?;
-        let backup_file = kind.backup_name().to_string();
+        let backup_file = backup_file_name(kind.file_name(), &path_str);
         let backup_path = baselines_dir.join(&backup_file);
         write_atomic_within(baselines_dir, &backup_path, current.as_bytes())
             .map_err(|err| ProfileError::Io(err.to_string()))?;
-        *slot = Some(UserFileBaseline {
+        slot = Some(UserFileBaseline {
             path: path_str,
             backup_file,
             last_written_sha256: None,
@@ -1057,9 +1059,9 @@ fn apply_user_file_targets(
         if backup_path.exists() {
             let _ = fs::remove_file(&backup_path);
         }
-        *slot = None;
     } else {
         baseline.last_written_sha256 = untouched.then(|| sha256_hex(next_text.as_bytes()));
+        originals.put(slot);
     }
 
     save_baselines_state(baselines_dir, &state)?;
@@ -1135,7 +1137,7 @@ pub fn clean_video_dead_keys_in(
     // so a future Stock revert does not resurrect deleted dead lines.
     let baselines_dir = deadlock_user_baselines_dir(data_dir);
     let mut state = load_baselines_state(&baselines_dir)?;
-    if let Some(video_base) = state.video.as_mut() {
+    if let Some(mut video_base) = state.video.take(&path.to_string_lossy()) {
         let was_exact_execs_write =
             video_base.last_written_sha256.as_deref() == Some(current_sha.as_str());
         let backup_path = baselines_dir.join(&video_base.backup_file);
@@ -1163,6 +1165,7 @@ pub fn clean_video_dead_keys_in(
         } else {
             None
         };
+        state.video.put(Some(video_base));
         save_baselines_state(&baselines_dir, &state)?;
     }
 
@@ -1202,7 +1205,7 @@ pub fn inspect_perf_status(
 
     let baselines =
         load_baselines_state(&deadlock_user_baselines_dir(data_dir)).unwrap_or_default();
-    let has_baseline_backup = baselines.video.is_some() || baselines.archive.is_some();
+    let has_baseline_backup = !baselines.video.is_empty() || !baselines.archive.is_empty();
 
     let video_found = video_loc.is_some();
     let archive_found = archive_loc.is_some();
@@ -2595,6 +2598,48 @@ mod tests {
             );
         }
 
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn each_account_goes_back_to_its_own_original() {
+        let dir = crate::test_temp_dir();
+        let data_dir = dir.join("data");
+        let (root, steam_one, video_one, machine_one) = setup_userdata_fixture(&dir.join("one"));
+        let (_, steam_two, video_two, machine_two) = setup_userdata_fixture(&dir.join("two"));
+        let files = [
+            (&video_one, sample_video("\r\n")),
+            (&machine_one, sample_machine("\n")),
+            (
+                &video_two,
+                sample_video("\r\n").replace("\"1920\"", "\"2560\""),
+            ),
+            (
+                &machine_two,
+                sample_machine("\n").replace("\"400\"", "\"240\""),
+            ),
+        ];
+        for (path, original) in &files {
+            fs::write(path, original).unwrap();
+        }
+        let apply = |steam_roots: &[PathBuf], preset| {
+            let targets = resolve_perf_targets(&DeadlockPerfConfig {
+                preset,
+                ..Default::default()
+            })
+            .unwrap();
+            apply_perf_user_files(&data_dir, &root, steam_roots, &targets).unwrap();
+        };
+
+        apply(&steam_one, DeadlockPerfPreset::Competitive);
+        apply(&steam_two, DeadlockPerfPreset::Competitive);
+        apply(&steam_one, DeadlockPerfPreset::CompetitivePlus);
+        apply(&steam_one, DeadlockPerfPreset::Stock);
+        apply(&steam_two, DeadlockPerfPreset::Stock);
+
+        for (path, original) in &files {
+            assert_eq!(&fs::read_to_string(path).unwrap(), original);
+        }
         fs::remove_dir_all(dir).unwrap();
     }
 }

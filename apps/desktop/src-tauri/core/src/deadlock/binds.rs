@@ -22,16 +22,14 @@ use super::kv::{
     apply_edits, canonical_kv_value, newline_of, remove_block_keys, scan_kv, set_block_values,
     KvSpan, TextEdit,
 };
+use super::originals::{backup_file_name, SavedOriginal, SavedOriginals};
 use super::perf::resolve_deadlock_user_cfg_file;
 
 pub const KEYBINDS_FILE_NAME: &str = "citadelkeys_personal.lst";
 pub const LOCAL_USER_KEYS_FILE_NAME: &str = "user_keys_0_slot0.vcfg";
 pub const REMOTE_USER_KEYS_FILE_NAME: &str = "user_keys.vcfg";
 
-const KEYBINDS_BACKUP_NAME: &str = "citadelkeys_personal.lst.orig";
 const KEYBINDS_STATE_FILE: &str = "keybinds-state.json";
-const LOCAL_USER_KEYS_BACKUP_NAME: &str = "user_keys_0_slot0.vcfg.orig";
-const REMOTE_USER_KEYS_BACKUP_NAME: &str = "user_keys.vcfg.orig";
 const USER_KEYS_STATE_FILE: &str = "user-keys-state.json";
 const MAX_KEYBINDS_BYTES: usize = 1024 * 1024;
 const MAX_CONSOLE_COMMAND_BYTES: usize = 512;
@@ -602,40 +600,43 @@ struct KeybindsBaselineState {
     managed_actions: BTreeMap<String, ManagedActionRecord>,
 }
 
-fn load_keybinds_baseline(dir: &Path) -> Result<Option<KeybindsBaselineState>, ProfileError> {
+impl SavedOriginal for KeybindsBaselineState {
+    fn path(&self) -> &str {
+        &self.path
+    }
+}
+
+fn load_keybinds_baseline(
+    dir: &Path,
+) -> Result<SavedOriginals<KeybindsBaselineState>, ProfileError> {
     let path = dir.join(KEYBINDS_STATE_FILE);
     if !path.exists() {
-        return Ok(None);
+        return Ok(SavedOriginals::default());
     }
     validate_file_within(dir, &path).map_err(|err| ProfileError::Io(err.to_string()))?;
     let text = read_small_text_bounded(&path, MAX_KEYBINDS_BYTES)
         .map_err(|err| ProfileError::Io(err.to_string()))?;
     serde_json::from_str(&text)
-        .map(Some)
         .map_err(|err| ProfileError::Io(format!("Invalid keybinds baseline ledger: {err}")))
 }
 
 fn save_keybinds_baseline(
     dir: &Path,
-    state: Option<&KeybindsBaselineState>,
+    originals: &SavedOriginals<KeybindsBaselineState>,
 ) -> Result<(), ProfileError> {
     let path = dir.join(KEYBINDS_STATE_FILE);
-    match state {
-        Some(value) => {
-            create_dir_all_within(dir, dir)
-                .or_else(|_| fs::create_dir_all(dir))
-                .map_err(|err| ProfileError::Io(err.to_string()))?;
-            let bytes = serde_json::to_vec_pretty(value)
-                .map_err(|err| ProfileError::Io(err.to_string()))?;
-            write_atomic_within(dir, &path, &bytes).map_err(|err| ProfileError::Io(err.to_string()))
+    if originals.is_empty() {
+        if path.exists() {
+            let _ = fs::remove_file(&path);
         }
-        None => {
-            if path.exists() {
-                let _ = fs::remove_file(&path);
-            }
-            Ok(())
-        }
+        return Ok(());
     }
+    create_dir_all_within(dir, dir)
+        .or_else(|_| fs::create_dir_all(dir))
+        .map_err(|err| ProfileError::Io(err.to_string()))?;
+    let bytes =
+        serde_json::to_vec_pretty(originals).map_err(|err| ProfileError::Io(err.to_string()))?;
+    write_atomic_within(dir, &path, &bytes).map_err(|err| ProfileError::Io(err.to_string()))
 }
 
 /// Apply or revert managed actions and casting modes to
@@ -646,12 +647,14 @@ pub fn apply_deadlock_keybinds_file(
     config: &DeadlockBindsConfig,
 ) -> Result<bool, ProfileError> {
     let baselines_dir = deadlock_user_baselines_dir(data_dir);
-    let mut state = load_keybinds_baseline(&baselines_dir)?;
+    let mut originals = load_keybinds_baseline(&baselines_dir)?;
     let wanted = resolve_keybinds_file_entries(config);
 
     let Some((base, path)) = resolve_deadlock_keybinds_file(steam_roots) else {
         return Ok(false);
     };
+    let path_str = path.to_string_lossy().to_string();
+    let mut state = originals.take(&path_str);
     if wanted.is_empty() && state.is_none() {
         return Ok(true);
     }
@@ -661,11 +664,6 @@ pub fn apply_deadlock_keybinds_file(
         .map_err(|err| ProfileError::Io(err.to_string()))?;
     let live_actions = parse_keybinds_file_actions(&current)?;
     let current_sha = sha256_hex(current.as_bytes());
-    let path_str = path.to_string_lossy().to_string();
-
-    if state.as_ref().is_some_and(|b| b.path != path_str) {
-        state = None;
-    }
 
     // Once the file holds edits from outside execs, only a per-key restore is safe.
     let untouched = state
@@ -685,7 +683,7 @@ pub fn apply_deadlock_keybinds_file(
                 write_atomic_within(&base, &path, &orig)
                     .map_err(|err| ProfileError::Io(err.to_string()))?;
                 let _ = fs::remove_file(&backup_path);
-                save_keybinds_baseline(&baselines_dir, None)?;
+                save_keybinds_baseline(&baselines_dir, &originals)?;
                 return Ok(true);
             }
         }
@@ -713,7 +711,7 @@ pub fn apply_deadlock_keybinds_file(
         if backup_path.exists() {
             let _ = fs::remove_file(&backup_path);
         }
-        save_keybinds_baseline(&baselines_dir, None)?;
+        save_keybinds_baseline(&baselines_dir, &originals)?;
         return Ok(true);
     }
 
@@ -722,12 +720,13 @@ pub fn apply_deadlock_keybinds_file(
         create_dir_all_within(&baselines_dir, &baselines_dir)
             .or_else(|_| fs::create_dir_all(&baselines_dir))
             .map_err(|err| ProfileError::Io(err.to_string()))?;
-        let backup_path = baselines_dir.join(KEYBINDS_BACKUP_NAME);
+        let backup_file = backup_file_name(KEYBINDS_FILE_NAME, &path_str);
+        let backup_path = baselines_dir.join(&backup_file);
         write_atomic_within(&baselines_dir, &backup_path, current.as_bytes())
             .map_err(|err| ProfileError::Io(err.to_string()))?;
         state = Some(KeybindsBaselineState {
             path: path_str,
-            backup_file: KEYBINDS_BACKUP_NAME.to_string(),
+            backup_file,
             last_written_sha256: None,
             managed_actions: BTreeMap::new(),
         });
@@ -778,7 +777,8 @@ pub fn apply_deadlock_keybinds_file(
             .map_err(|err| ProfileError::Io(err.to_string()))?;
     }
     baseline.last_written_sha256 = untouched.then(|| sha256_hex(next.as_bytes()));
-    save_keybinds_baseline(&baselines_dir, Some(baseline))?;
+    originals.put(state);
+    save_keybinds_baseline(&baselines_dir, &originals)?;
     Ok(true)
 }
 
@@ -805,13 +805,19 @@ struct UserKeysFileBaseline {
     managed_keys: BTreeMap<String, ManagedConsoleKeyRecord>,
 }
 
+impl SavedOriginal for UserKeysFileBaseline {
+    fn path(&self) -> &str {
+        &self.path
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct UserKeysBaselinesState {
     #[serde(default)]
-    local: Option<UserKeysFileBaseline>,
+    local: SavedOriginals<UserKeysFileBaseline>,
     #[serde(default)]
-    remote: Option<UserKeysFileBaseline>,
+    remote: SavedOriginals<UserKeysFileBaseline>,
 }
 
 fn load_user_keys_baselines(dir: &Path) -> Result<UserKeysBaselinesState, ProfileError> {
@@ -831,7 +837,7 @@ fn save_user_keys_baselines(
     state: &UserKeysBaselinesState,
 ) -> Result<(), ProfileError> {
     let path = dir.join(USER_KEYS_STATE_FILE);
-    if state.local.is_none() && state.remote.is_none() {
+    if state.local.is_empty() && state.remote.is_empty() {
         if path.exists() {
             let _ = fs::remove_file(&path);
         }
@@ -847,14 +853,16 @@ fn save_user_keys_baselines(
 
 fn apply_single_user_keys_file(
     baselines_dir: &Path,
-    backup_name: &str,
-    slot: &mut Option<UserKeysFileBaseline>,
+    file_name: &str,
+    originals: &mut SavedOriginals<UserKeysFileBaseline>,
     location: Option<&ContainedKeyFile>,
     wanted: &BTreeMap<String, String>,
 ) -> Result<bool, ProfileError> {
     let Some((base, path)) = location else {
         return Ok(false);
     };
+    let path_str = path.to_string_lossy().to_string();
+    let mut slot = originals.take(&path_str);
     if wanted.is_empty() && slot.is_none() {
         return Ok(true);
     }
@@ -874,11 +882,6 @@ fn apply_single_user_keys_file(
     }
     let block_refs = ["config", "bindings"];
     let current_sha = sha256_hex(current.as_bytes());
-    let path_str = path.to_string_lossy().to_string();
-
-    if slot.as_ref().is_some_and(|b| b.path != path_str) {
-        *slot = None;
-    }
 
     // Once the file holds edits from outside execs, only a per-key restore is safe.
     let untouched = slot
@@ -896,7 +899,6 @@ fn apply_single_user_keys_file(
                     write_atomic_within(base, path, &orig)
                         .map_err(|err| ProfileError::Io(err.to_string()))?;
                     let _ = fs::remove_file(&backup_path);
-                    *slot = None;
                     return Ok(true);
                 }
             }
@@ -911,12 +913,13 @@ fn apply_single_user_keys_file(
         create_dir_all_within(baselines_dir, baselines_dir)
             .or_else(|_| fs::create_dir_all(baselines_dir))
             .map_err(|err| ProfileError::Io(err.to_string()))?;
-        let backup_path = baselines_dir.join(backup_name);
+        let backup_file = backup_file_name(file_name, &path_str);
+        let backup_path = baselines_dir.join(&backup_file);
         write_atomic_within(baselines_dir, &backup_path, current.as_bytes())
             .map_err(|err| ProfileError::Io(err.to_string()))?;
-        *slot = Some(UserKeysFileBaseline {
+        slot = Some(UserKeysFileBaseline {
             path: path_str,
-            backup_file: backup_name.to_string(),
+            backup_file,
             last_written_sha256: None,
             managed_keys: BTreeMap::new(),
         });
@@ -1003,9 +1006,9 @@ fn apply_single_user_keys_file(
         if backup_path.exists() {
             let _ = fs::remove_file(&backup_path);
         }
-        *slot = None;
     } else {
         baseline.last_written_sha256 = untouched.then(|| sha256_hex(next_text.as_bytes()));
+        originals.put(slot);
     }
 
     Ok(true)
@@ -1025,7 +1028,7 @@ pub fn apply_deadlock_user_keys(
 
     let local_ok = apply_single_user_keys_file(
         &baselines_dir,
-        LOCAL_USER_KEYS_BACKUP_NAME,
+        LOCAL_USER_KEYS_FILE_NAME,
         &mut state.local,
         local_loc.as_ref(),
         &config.console_binds,
@@ -1034,7 +1037,7 @@ pub fn apply_deadlock_user_keys(
     save_user_keys_baselines(&baselines_dir, &state)?;
     let remote_ok = apply_single_user_keys_file(
         &baselines_dir,
-        REMOTE_USER_KEYS_BACKUP_NAME,
+        REMOTE_USER_KEYS_FILE_NAME,
         &mut state.remote,
         remote_loc.as_ref(),
         &config.console_binds,
@@ -1175,12 +1178,11 @@ pub fn inspect_binds_status(
     };
 
     let baselines_dir = deadlock_user_baselines_dir(data_dir);
-    let kb_backup = load_keybinds_baseline(&baselines_dir)
-        .ok()
-        .flatten()
-        .is_some();
+    let kb_backup =
+        load_keybinds_baseline(&baselines_dir).is_ok_and(|originals| !originals.is_empty());
     let uk_state = load_user_keys_baselines(&baselines_dir).unwrap_or_default();
-    let has_baseline_backup = kb_backup || uk_state.local.is_some() || uk_state.remote.is_some();
+    let has_baseline_backup =
+        kb_backup || !uk_state.local.is_empty() || !uk_state.remote.is_empty();
 
     DeadlockBindsStatus {
         keybinds_file_found: keybinds_loc.is_some(),
@@ -1586,5 +1588,58 @@ mod tests {
             fs::read_to_string(&remote).unwrap(),
             SAMPLE_REMOTE_USER_KEYS
         );
+    }
+
+    #[test]
+    fn each_account_goes_back_to_its_own_original() {
+        let (one, two) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let (data_dir, game_root, root_one, kb_one, local_one, remote_one) =
+            setup_steam_binds(&one);
+        let (_, _, root_two, kb_two, local_two, remote_two) = setup_steam_binds(&two);
+        let files = [
+            (&kb_one, SAMPLE_KEYBINDS.to_string()),
+            (&local_one, SAMPLE_LOCAL_USER_KEYS.to_string()),
+            (&remote_one, SAMPLE_REMOTE_USER_KEYS.to_string()),
+            (&kb_two, SAMPLE_KEYBINDS.replace("MOUSE4", "MOUSE5")),
+            (&local_two, SAMPLE_LOCAL_USER_KEYS.replace("F7", "F6")),
+            (&remote_two, SAMPLE_REMOTE_USER_KEYS.replace("F7", "F6")),
+        ];
+        for (path, original) in &files {
+            fs::write(path, original).unwrap();
+        }
+        let apply = |steam_root: &PathBuf, key: Option<&str>| {
+            let steam_roots = std::slice::from_ref(steam_root);
+            let config = DeadlockBindsConfig {
+                actions: key
+                    .map(|key| {
+                        let bind = DeadlockActionBind {
+                            key: key.to_string(),
+                            modifier: None,
+                            key2: None,
+                            modifier2: None,
+                        };
+                        ("Ability1".to_string(), bind)
+                    })
+                    .into_iter()
+                    .collect(),
+                console_binds: key
+                    .map(|key| ("F8".to_string(), format!("say {key}")))
+                    .into_iter()
+                    .collect(),
+                ..Default::default()
+            };
+            apply_deadlock_keybinds_file(&data_dir, steam_roots, &config).unwrap();
+            apply_deadlock_user_keys(&data_dir, &game_root, steam_roots, &config).unwrap();
+        };
+
+        apply(&root_one, Some("Q"));
+        apply(&root_two, Some("E"));
+        apply(&root_one, Some("R"));
+        apply(&root_one, None);
+        apply(&root_two, None);
+
+        for (path, original) in &files {
+            assert_eq!(&fs::read_to_string(path).unwrap(), original);
+        }
     }
 }

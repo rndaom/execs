@@ -19,7 +19,7 @@ If you have unsaved changes, execs asks before you switch profile or game, impor
 
 A setting you haven't touched shows the value Deadlock has now, and execs leaves it alone. Once you change one, it belongs to the profile and gets an orange dot and a reset button.
 
-execs edits your existing settings files instead of replacing them and backs up the originals first. Changes you make later in Deadlock's own menus stay, and a reset puts back only what execs changed.
+execs edits your existing settings files instead of replacing them and backs up the originals first. Changes you make later in Deadlock's own menus stay, and a reset puts back only what execs changed. Each Steam account on the computer keeps its own originals.
 
 execs never deletes a mod it did not install. When a change would replace mods it finds in `game/citadel/addons/`, it saves them first and tells you where they went:
 
