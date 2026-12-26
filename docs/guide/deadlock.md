@@ -27,7 +27,9 @@ execs never deletes a mod it did not install. When a change would replace mods i
 - **Active profile:** mods you added by hand join that profile, turned on, after your other mods. When you switch, they stay with the profile you are leaving.
 - **A mod file you replaced by hand:** your new file takes its place, and the old version stays in the list, turned off.
 
-If a mod cannot be saved, execs names the file and changes nothing. Saved mods take disk space until you remove them or delete the profile.
+Your cfgs are kept the same way. If you delete the active profile, its mods and cfgs stay in the game until your next change, which saves them as **Previous setup** first.
+
+If a file cannot be saved, execs names it and changes nothing. Saved mods take disk space until you remove them or delete the profile.
 
 ## Performance
 
