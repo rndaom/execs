@@ -102,6 +102,7 @@ export function emptyAbsorbDelta(): AbsorbDelta {
     ownedMissing: [],
     packsAdded: [],
     packsRemoved: [],
+    cfgsMissing: [],
     configCfg: false,
   };
 }
@@ -119,7 +120,9 @@ export function shouldAbsorbOnLockChange(previous: boolean | null, next: boolean
 }
 
 export function hasPackChanges(delta: AbsorbDelta): boolean {
-  return delta.packsAdded.length > 0 || delta.packsRemoved.length > 0;
+  return (
+    delta.packsAdded.length > 0 || delta.packsRemoved.length > 0 || delta.cfgsMissing.length > 0
+  );
 }
 
 export function previewPackDelta(): AbsorbDelta {

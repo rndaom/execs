@@ -75,6 +75,7 @@ describe("library UI helpers", () => {
         ownedMissing: [],
         packsAdded: [],
         packsRemoved: [],
+        cfgsMissing: [],
         configCfg: true,
       }),
     ).toBe(false);

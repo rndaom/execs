@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { AbsorbDelta, PackAction, PackDecision } from "../../lib/bridge";
-import { packConsequence, packDecisions } from "../../lib/pack-prompt-ui";
+import { CFG_FILES, packConsequence, packDecisions } from "../../lib/pack-prompt-ui";
 import { Modal } from "../ui/Modal";
 import { Segmented } from "../ui/Segmented";
 
@@ -50,10 +50,17 @@ export function PackPrompt({
       <div className="mt-4 max-h-[50dvh] space-y-4 overflow-y-auto pr-1">
         {decisions.map(({ pack, choice }, index) => {
           const added = delta?.packsAdded.includes(pack) ?? false;
+          const cfgs = pack === CFG_FILES ? delta?.cfgsMissing : undefined;
           return (
             <div key={pack} className="space-y-2 border-b border-edge pb-4 last:border-0">
               <p className="t-row break-words">{pack}</p>
-              <p className="t-meta text-ink-faint">{added ? "Added to TF2" : "Missing from TF2"}</p>
+              <p className="t-meta break-words text-ink-faint">
+                {added
+                  ? "Added to TF2"
+                  : cfgs
+                    ? `Missing from TF2: ${cfgs.map((path) => path.slice(CFG_FILES.length + 1)).join(", ")}`
+                    : "Missing from TF2"}
+              </p>
               <Segmented<PackAction>
                 label={`What to do with ${pack}`}
                 size="sm"
@@ -69,7 +76,7 @@ export function PackPrompt({
                     : [
                         { id: "remove", label: "Remove from profile" },
                         { id: "restore", label: "Restore" },
-                        { id: "keep", label: "Keep saved" },
+                        ...(cfgs ? [] : [{ id: "keep" as const, label: "Keep saved" }]),
                       ]
                 }
                 onChange={(next) =>

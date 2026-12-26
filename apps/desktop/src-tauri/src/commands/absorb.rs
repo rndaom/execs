@@ -13,13 +13,21 @@ pub async fn absorb_owned(
     let _guard = gate.lock_for_write().await?;
     let result = with_root(|root| Ok(execs_core::absorb_owned(&root)?)).await;
     if let Ok(absorbed) = &result {
-        if absorbed.config_cfg_absorbed || !absorbed.repaired.is_empty() {
+        if absorbed.config_cfg_absorbed
+            || !absorbed.repaired.is_empty()
+            || !absorbed.removed.is_empty()
+        {
             crate::activity::record(
                 "absorb",
                 &format!(
-                    "Took changes from TF2 into the active profile (config.cfg: {}, repaired packs: {})",
+                    "Took changes from TF2 into the active profile (config.cfg: {}, repaired packs: {}, removed files: {})",
                     if absorbed.config_cfg_absorbed { "changed" } else { "same" },
-                    absorbed.repaired.len()
+                    absorbed.repaired.len(),
+                    if absorbed.removed.is_empty() {
+                        "none".to_string()
+                    } else {
+                        absorbed.removed.join(", ")
+                    }
                 ),
             );
         }

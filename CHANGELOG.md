@@ -52,6 +52,8 @@ User-facing changes only. The release workflow publishes the matching
 
 ### Fixed
 
+- Reinstalling TF2 or clearing `tf/cfg` no longer removes the saved cfgs from the active profile.
+  When several are missing at once, execs asks whether to restore them or remove them.
 - A HUD with a dropdown that lists no choices no longer turns the whole window blank.
 - Linux on Hyprland: execs no longer gets stuck on the startup logo, waits for another click to
   show the tab you picked, or shows a second titlebar.

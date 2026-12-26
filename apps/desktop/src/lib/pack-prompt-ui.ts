@@ -1,9 +1,13 @@
 import type { AbsorbDelta, PackAction, PackDecision } from "./bridge";
 
+/** Answers for the missing cfgs as a whole; a pack name never contains a slash. */
+export const CFG_FILES = "tf/cfg";
+
 export function packDecisions(delta: AbsorbDelta): PackDecision[] {
   return [
     ...delta.packsAdded.map((pack) => ({ pack, choice: "add" as const })),
     ...delta.packsRemoved.map((pack) => ({ pack, choice: "remove" as const })),
+    ...(delta.cfgsMissing.length > 0 ? [{ pack: CFG_FILES, choice: "restore" as const }] : []),
   ];
 }
 

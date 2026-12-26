@@ -49,6 +49,18 @@ it("names the profile and submits independent mixed pack choices", async () => {
     { pack: "missing.vpk", choice: "restore" },
   ]);
 });
+it("lists missing cfgs once and restores them unless told otherwise", async () => {
+  await render(false, {
+    ...emptyAbsorbDelta(),
+    cfgsMissing: ["tf/cfg/autoexec.cfg", "tf/cfg/overrides/scout.cfg"],
+  });
+  expect(box.textContent).toContain("Missing from TF2: autoexec.cfg, overrides/scout.cfg");
+  expect(box.querySelector('[data-testid="pack-choice-0-keep"]')).toBeNull();
+  await act(async () =>
+    box.querySelector<HTMLButtonElement>('[data-testid="absorb-pack-update"]')?.click(),
+  );
+  expect(onChoice).toHaveBeenCalledWith([{ pack: "tf/cfg", choice: "restore" }]);
+});
 it("explains both Keep choices and the next-switch restriction", async () => {
   await render();
   await act(async () =>

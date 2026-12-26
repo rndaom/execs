@@ -1,6 +1,9 @@
 //! Regressions for incomplete inventories and case-only renames. These tests
 //! isolate both profiles and the live surface and never discover real Steam.
-use execs_core::absorb::{absorb_owned_to, absorb_packs_to, AbsorbOptions, PackChoice};
+use execs_core::absorb::{
+    absorb_owned_to, absorb_packs_to, resolve_pack_changes_to, AbsorbOptions, PackAction,
+    PackChoice, PackDecision, PackReviewRequest, CFG_FILES,
+};
 use execs_core::mods::{install_mod_to, remove_mod_to, ModContent, ModRecord, ModSource};
 use execs_core::profile::{
     create_profile_record_to, exclusive_file_path, load_manifest, save_current_as_to, ProfileError,
@@ -573,6 +576,119 @@ fn keep_and_restore_preserve_missing_mod_records_and_payload() {
             b"material"
         );
     }
+}
+
+const CFGS: [&str; 3] = [
+    "tf/cfg/autoexec.cfg",
+    "tf/cfg/overrides/scout.cfg",
+    "tf/cfg/scout.cfg",
+];
+
+fn saved_cfgs(f: &Fixture, id: &str) -> Vec<String> {
+    let mut paths: Vec<String> = load_manifest(&f.profiles, id)
+        .unwrap()
+        .files
+        .into_iter()
+        .map(|file| file.path)
+        .filter(|path| CFGS.contains(&path.as_str()))
+        .collect();
+    paths.sort();
+    paths
+}
+
+fn with_cleared_cfg_folder() -> (Fixture, String) {
+    let f = Fixture::new();
+    for path in CFGS {
+        f.write(path, path.as_bytes());
+    }
+    let id = f.save();
+    fs::remove_dir_all(f.root.join("tf/cfg")).unwrap();
+    fs::create_dir_all(f.root.join("tf/cfg")).unwrap();
+    (f, id)
+}
+
+#[test]
+fn a_cleared_cfg_folder_waits_for_an_answer() {
+    for choice in [PackAction::Restore, PackAction::Remove] {
+        let (f, id) = with_cleared_cfg_folder();
+        let absorb =
+            || absorb_owned_to(&f.profiles, &f.root, unlocked(), absorb_options()).unwrap();
+        let review = absorb();
+        assert_eq!(saved_cfgs(&f, &id), CFGS);
+        assert_eq!(review.delta.cfgs_missing, CFGS);
+        assert!(review.removed.is_empty());
+
+        let answer = |choice| {
+            let request = PackReviewRequest {
+                profile_id: id.clone(),
+                fingerprint: review.pack_review.clone().unwrap(),
+                decisions: vec![PackDecision {
+                    pack: CFG_FILES.into(),
+                    choice,
+                }],
+            };
+            resolve_pack_changes_to(&f.profiles, &f.root, &request, unlocked(), absorb_options())
+        };
+        assert!(answer(PackAction::Keep).is_err());
+        answer(choice).unwrap();
+        for path in CFGS {
+            let live = fs::read(f.root.join(path)).ok();
+            let expected = (choice == PackAction::Restore).then(|| path.as_bytes().to_vec());
+            assert_eq!(live, expected, "{path}");
+        }
+        assert_eq!(
+            saved_cfgs(&f, &id).len(),
+            if choice == PackAction::Restore { 3 } else { 0 }
+        );
+        assert!(!absorb().delta.has_pack_changes());
+    }
+}
+
+#[test]
+fn a_switch_keeps_unanswered_cfgs_in_the_profile() {
+    let (f, id) = with_cleared_cfg_folder();
+    let empty = f.empty_profile(&id);
+    f.switch(&empty);
+    f.switch(&id);
+    for path in CFGS {
+        assert_eq!(fs::read(f.root.join(path)).unwrap(), path.as_bytes());
+    }
+}
+
+#[test]
+fn one_deleted_cfg_leaves_the_profile_and_is_reported() {
+    let f = Fixture::new();
+    for path in CFGS {
+        f.write(path, path.as_bytes());
+    }
+    let id = f.save();
+    fs::remove_file(f.root.join(CFGS[0])).unwrap();
+    let result = absorb_owned_to(&f.profiles, &f.root, unlocked(), absorb_options()).unwrap();
+    assert_eq!(result.removed, [CFGS[0]]);
+    assert!(!result.delta.has_pack_changes());
+    assert_eq!(saved_cfgs(&f, &id), CFGS[1..]);
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn several_case_only_cfg_renames_are_absorbed() {
+    let f = Fixture::new();
+    f.write("tf/cfg/one.cfg", b"one");
+    f.write("tf/cfg/two.cfg", b"two");
+    let id = f.save();
+    for (from, to) in [("one", "One"), ("two", "Two")] {
+        let cfg = f.root.join("tf/cfg");
+        fs::rename(
+            cfg.join(format!("{from}.cfg")),
+            cfg.join(format!("{to}.cfg")),
+        )
+        .unwrap();
+    }
+    f.absorb();
+    let files = load_manifest(&f.profiles, &id).unwrap().files;
+    let has = |path: &str| files.iter().any(|file| file.path == path);
+    assert!(has("tf/cfg/One.cfg") && has("tf/cfg/Two.cfg"));
+    assert!(!has("tf/cfg/one.cfg") && !has("tf/cfg/two.cfg"));
 }
 
 #[test]

@@ -1,7 +1,8 @@
 //! Absorb live drift into the active profile.
 //!
 //! Owned-file and `config.cfg` changes update the library automatically.
-//! New or deleted `tf/custom/` packs wait for an Update / Keep choice.
+//! New or deleted `tf/custom/` packs wait for an Update / Keep choice, and so
+//! do several cfgs that went missing together.
 //! Never rolls the live game folder back to an old snapshot.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -31,6 +32,13 @@ use crate::surface::{
 use crate::switch::{live_candidates, live_path};
 
 const CONFIG_CFG: &str = "tf/cfg/config.cfg";
+
+/// Names the missing cfgs in a review. Pack keys never contain a slash.
+pub const CFG_FILES: &str = "tf/cfg";
+
+/// One missing cfg was deleted by the player. Several at once can be a
+/// reinstall or an emptied folder, so they are reviewed first.
+const REVIEW_MISSING_CFGS: usize = 2;
 
 mod drift_cache;
 use drift_cache::DriftCache;
@@ -111,6 +119,9 @@ pub struct AbsorbDelta {
     pub owned_missing: Vec<String>,
     pub packs_added: Vec<String>,
     pub packs_removed: Vec<String>,
+    /// Saved cfgs that went missing together. They stay in the profile until answered.
+    #[serde(default)]
+    pub cfgs_missing: Vec<String>,
     pub config_cfg: bool,
 }
 
@@ -120,7 +131,9 @@ impl AbsorbDelta {
     }
 
     pub fn has_pack_changes(&self) -> bool {
-        !self.packs_added.is_empty() || !self.packs_removed.is_empty()
+        !self.packs_added.is_empty()
+            || !self.packs_removed.is_empty()
+            || !self.cfgs_missing.is_empty()
     }
 }
 
@@ -139,6 +152,9 @@ pub struct AbsorbOwnedResult {
     /// an interrupted write. Empty on every ordinary pass.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub repaired: Vec<String>,
+    /// Files this absorb dropped from the profile because they were deleted from TF2.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<String>,
     /// Exact manifest and complete custom inventory reviewed by the pack prompt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pack_review: Option<String>,
@@ -260,6 +276,7 @@ where
             config_cfg_absorbed: false,
             config_bind_changes: BTreeMap::new(),
             repaired: Vec::new(),
+            removed: Vec::new(),
             pack_review: None,
         });
     };
@@ -308,7 +325,7 @@ where
 
     let mut remaining = classified.delta;
     remaining.owned_changed.clear();
-    remaining.owned_missing.clear();
+    let removed = std::mem::take(&mut remaining.owned_missing);
     remaining.config_cfg = false;
 
     let pack_review = if remaining.has_pack_changes() {
@@ -333,6 +350,7 @@ where
         config_cfg_absorbed,
         config_bind_changes,
         repaired,
+        removed,
     })
 }
 
@@ -630,6 +648,7 @@ where
                 .iter()
                 .map(|name| (name.as_str(), false)),
         )
+        .chain((!classified.delta.cfgs_missing.is_empty()).then_some((CFG_FILES, false)))
         .collect();
     if expected.is_empty() || request.decisions.len() != expected.len() {
         return Err(stale_pack_review());
@@ -647,6 +666,8 @@ where
             .ok_or_else(stale_pack_review)?;
         let paths = if is_added {
             classified.pack_live_files.get(&decision.pack)
+        } else if decision.pack == CFG_FILES {
+            Some(&classified.delta.cfgs_missing)
         } else {
             classified.pack_manifest_files.get(&decision.pack)
         }
@@ -665,7 +686,7 @@ where
                 removed.extend(paths.iter().cloned());
             }
             PackAction::Restore if !is_added => restored.extend(paths.iter().cloned()),
-            PackAction::Keep => ignored.push(decision.pack.clone()),
+            PackAction::Keep if decision.pack != CFG_FILES => ignored.push(decision.pack.clone()),
             _ => return Err(stale_pack_review()),
         }
     }
@@ -978,6 +999,7 @@ fn classify_with_cache(
 
     let mut owned_changed = Vec::new();
     let mut owned_missing = Vec::new();
+    let mut cfgs_missing = Vec::new();
     let mut config_cfg = false;
 
     for file in &manifest.files {
@@ -1013,15 +1035,29 @@ fn classify_with_cache(
                     owned_missing.push(file.path.clone());
                 }
                 Some(_) => {}
-                None => {
-                    owned_missing.push(file.path.clone());
-                    if file.path == CONFIG_CFG {
-                        config_cfg = true;
-                    }
-                }
+                None => cfgs_missing.push(file.path.clone()),
             },
         }
     }
+    // A case-only rename is not a missing file: both spellings must commit together.
+    let live_identities = live
+        .keys()
+        .map(|path| portable_path_key(path))
+        .collect::<Result<HashSet<_>, _>>()?;
+    let mut renamed = Vec::new();
+    for path in std::mem::take(&mut cfgs_missing) {
+        if live_identities.contains(&portable_path_key(&path)?) {
+            renamed.push(path);
+        } else {
+            cfgs_missing.push(path);
+        }
+    }
+    owned_missing.append(&mut renamed);
+    if cfgs_missing.len() < REVIEW_MISSING_CFGS {
+        owned_missing.append(&mut cfgs_missing);
+    }
+    config_cfg |= owned_missing.iter().any(|path| path == CONFIG_CFG);
+    cfgs_missing.sort();
 
     for path in live.keys() {
         if manifest_paths.contains(path) {
@@ -1083,6 +1119,7 @@ fn classify_with_cache(
             owned_missing,
             packs_added,
             packs_removed,
+            cfgs_missing,
             config_cfg,
         },
         live,
