@@ -483,6 +483,13 @@ export function DeadlockModsPane({
                         ) : null}
                       </div>
                     ) : null}
+                    {gameinfo.mode === "custom" ? (
+                      <p className="t-meta w-full text-ink-faint">
+                        Stock is the copy execs first saved. If gameinfo.gi was already edited by
+                        then, verify Deadlock's files in Steam and adopt the live file for a clean
+                        copy.
+                      </p>
+                    ) : null}
                   </div>
                 </div>
 
