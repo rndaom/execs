@@ -26,6 +26,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use execs_core::GameId;
 use tauri::{AppHandle, Emitter, Manager};
 
 /// Serializes every command that writes the profile library or the live
@@ -43,6 +44,8 @@ use tauri::{AppHandle, Emitter, Manager};
 pub struct WriteGate {
     writes: tokio::sync::Mutex<()>,
     operation: Arc<AtomicU64>,
+    /// Kept apart from `operation`: starting one game never holds back the other.
+    deadlock_launch: Arc<AtomicU64>,
     lifecycle: Arc<std::sync::Mutex<()>>,
 }
 
@@ -59,6 +62,7 @@ pub enum ExclusiveOperation {
     LaunchingTf2 = 1,
     SteamVerification = 2,
     InstallingUpdate = 3,
+    LaunchingDeadlock = 4,
 }
 
 #[derive(Clone)]
@@ -105,10 +109,22 @@ impl WriteGate {
     }
 
     fn from_operation_value(value: u64) -> Self {
+        Self::restored(value, 0)
+    }
+
+    fn restored(operation: u64, deadlock_launch: u64) -> Self {
         Self {
             writes: tokio::sync::Mutex::new(()),
-            operation: Arc::new(AtomicU64::new(value)),
+            operation: Arc::new(AtomicU64::new(operation)),
+            deadlock_launch: Arc::new(AtomicU64::new(deadlock_launch)),
             lifecycle: Arc::new(std::sync::Mutex::new(())),
+        }
+    }
+
+    fn state(&self, operation: ExclusiveOperation) -> &Arc<AtomicU64> {
+        match operation {
+            ExclusiveOperation::LaunchingDeadlock => &self.deadlock_launch,
+            _ => &self.operation,
         }
     }
 
@@ -150,8 +166,9 @@ impl WriteGate {
     }
 
     /// Acquire the serializer for a Deadlock write or launch. Serializes
-    /// against concurrent writes and in-progress app updates without being
-    /// blocked by or triggering TF2 lifecycle operations or TF2 recovery.
+    /// against concurrent writes, a pending Deadlock launch and in-progress app
+    /// updates without being blocked by or triggering TF2 lifecycle operations
+    /// or TF2 recovery.
     pub async fn lock_for_deadlock_write(
         &self,
     ) -> Result<tokio::sync::MutexGuard<'_, ()>, error::CommandError> {
@@ -159,7 +176,21 @@ impl WriteGate {
         if let Some(operation @ ExclusiveOperation::InstallingUpdate) = self.active_operation() {
             return Err(operation.busy_error());
         }
+        self.refuse_deadlock_launch()?;
         Ok(guard)
+    }
+
+    pub fn refuse_deadlock_launch(&self) -> Result<(), error::CommandError> {
+        if self.operation_is(ExclusiveOperation::LaunchingDeadlock) {
+            return Err(ExclusiveOperation::LaunchingDeadlock.busy_error());
+        }
+        Ok(())
+    }
+
+    /// Hold Deadlock writes back until the game process appears.
+    pub async fn begin_deadlock_launch(&self) -> Result<OperationToken, error::CommandError> {
+        let _guard = self.lock_for_deadlock_write().await?;
+        self.begin_operation_unlocked(ExclusiveOperation::LaunchingDeadlock)
     }
 
     /// Acquire the serializer for a command whose sole purpose is recovering
@@ -264,28 +295,36 @@ impl WriteGate {
             .lifecycle
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(active) = self.active_operation() {
+        let state = self.state(operation);
+        let previous = state.load(Ordering::Acquire);
+        if let Some(active) = operation_from_value(previous) {
             return Err(active.busy_error());
         }
-        let previous = self.operation.load(Ordering::Acquire);
         let generation = (previous & !0xff).wrapping_add(0x100);
         let value = generation | operation as u64;
-        self.operation.store(value, Ordering::Release);
+        state.store(value, Ordering::Release);
         Ok(OperationToken {
-            state: Arc::clone(&self.operation),
+            state: Arc::clone(state),
             lifecycle: Arc::clone(&self.lifecycle),
             value,
         })
     }
 
     pub fn operation_is(&self, operation: ExclusiveOperation) -> bool {
-        self.operation.load(Ordering::Acquire) & 0xff == operation as u64
+        self.state(operation).load(Ordering::Acquire) & 0xff == operation as u64
+    }
+
+    /// Whether the latest launch hold ended without the game appearing.
+    fn launch_wait_expired(&self, launch: ExclusiveOperation) -> bool {
+        last_expired_launch(launch).load(Ordering::Acquire)
+            == self.state(launch).load(Ordering::Acquire) | launch as u64
     }
 
     pub fn current_token(&self, operation: ExclusiveOperation) -> Option<OperationToken> {
-        let value = self.operation.load(Ordering::Acquire);
+        let state = self.state(operation);
+        let value = state.load(Ordering::Acquire);
         (operation_from_value(value) == Some(operation)).then(|| OperationToken {
-            state: Arc::clone(&self.operation),
+            state: Arc::clone(state),
             lifecycle: Arc::clone(&self.lifecycle),
             value,
         })
@@ -306,6 +345,9 @@ fn operation_from_value(value: u64) -> Option<ExclusiveOperation> {
         }
         value if value == ExclusiveOperation::InstallingUpdate as u64 => {
             Some(ExclusiveOperation::InstallingUpdate)
+        }
+        value if value == ExclusiveOperation::LaunchingDeadlock as u64 => {
+            Some(ExclusiveOperation::LaunchingDeadlock)
         }
         _ => None,
     }
@@ -347,6 +389,7 @@ fn durable_operation_file_name(operation: ExclusiveOperation) -> Option<&'static
         ExclusiveOperation::LaunchingTf2 => Some("launching-tf2"),
         ExclusiveOperation::SteamVerification => Some("steam-verification"),
         ExclusiveOperation::InstallingUpdate => None,
+        ExclusiveOperation::LaunchingDeadlock => Some("launching-deadlock"),
     }
 }
 
@@ -484,27 +527,9 @@ fn restored_operation(data_dir: &std::path::Path) -> Result<Option<u64>, String>
         ExclusiveOperation::LaunchingTf2,
         ExclusiveOperation::SteamVerification,
     ] {
-        let path = durable_operation_path(data_dir, operation).expect("durable operation");
-        let text = match read_durable_operation_marker(data_dir, &path) {
-            Ok(text) => text,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(err) => {
-                return Err(format!(
-                    "could not read the maintenance state at {} ({err})",
-                    path.display()
-                ));
-            }
+        let Some(value) = restored_marker(data_dir, operation)? else {
+            continue;
         };
-        let value = text
-            .trim()
-            .parse::<u64>()
-            .map_err(|_| format!("found invalid maintenance state at {}", path.display()))?;
-        if value == 0 || operation_from_value(value) != Some(operation) {
-            return Err(format!(
-                "found mismatched maintenance state at {}",
-                path.display()
-            ));
-        }
         if restored.replace(value).is_some() {
             return Err("found more than one active maintenance operation".into());
         }
@@ -512,21 +537,59 @@ fn restored_operation(data_dir: &std::path::Path) -> Result<Option<u64>, String>
     Ok(restored)
 }
 
-pub(crate) static LAST_EXPIRED_LAUNCH: AtomicU64 = AtomicU64::new(0);
+fn restored_marker(
+    data_dir: &std::path::Path,
+    operation: ExclusiveOperation,
+) -> Result<Option<u64>, String> {
+    let path = durable_operation_path(data_dir, operation).expect("durable operation");
+    let text = match read_durable_operation_marker(data_dir, &path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => {
+            return Err(format!(
+                "could not read the maintenance state at {} ({err})",
+                path.display()
+            ));
+        }
+    };
+    let value = text
+        .trim()
+        .parse::<u64>()
+        .map_err(|_| format!("found invalid maintenance state at {}", path.display()))?;
+    if value == 0 || operation_from_value(value) != Some(operation) {
+        return Err(format!(
+            "found mismatched maintenance state at {}",
+            path.display()
+        ));
+    }
+    Ok(Some(value))
+}
+
+static LAST_EXPIRED_TF2_LAUNCH: AtomicU64 = AtomicU64::new(0);
+static LAST_EXPIRED_DEADLOCK_LAUNCH: AtomicU64 = AtomicU64::new(0);
+
+fn last_expired_launch(operation: ExclusiveOperation) -> &'static AtomicU64 {
+    match operation {
+        ExclusiveOperation::LaunchingDeadlock => &LAST_EXPIRED_DEADLOCK_LAUNCH,
+        _ => &LAST_EXPIRED_TF2_LAUNCH,
+    }
+}
 const LAUNCH_WAIT_LIMIT: Duration = Duration::from_secs(10 * 60);
 
 fn spawn_launch_monitor(token: OperationToken, data_dir: std::path::PathBuf) {
     // Marker mtime is the persisted handoff time, including after an app restart.
     // Legacy numeric markers already have this timestamp. An unreadable timestamp
     // receives one bounded recovery wait; the marker itself is never overwritten.
-    let started = durable_operation_path(&data_dir, ExclusiveOperation::LaunchingTf2)
+    let started = durable_operation_path(&data_dir, token.operation())
         .and_then(|path| std::fs::metadata(path).ok())
         .and_then(|meta| meta.modified().ok())
         .unwrap_or_else(std::time::SystemTime::now);
     let deadline =
         std::time::Instant::now() + remaining_launch_wait(started, std::time::SystemTime::now());
+    let game = token.operation().game();
     std::thread::spawn(move || loop {
-        if let Ok(true) = observe_pending_launch(&data_dir, &token, execs_core::is_tf2_running()) {
+        let running = execs_core::is_game_running(game);
+        if let Ok(true) = observe_pending_launch(&data_dir, &token, running) {
             return;
         }
         if std::time::Instant::now() >= deadline {
@@ -537,7 +600,7 @@ fn spawn_launch_monitor(token: OperationToken, data_dir: std::path::PathBuf) {
                 || std::thread::sleep(Duration::from_secs(2)),
             );
             if matches!(completed, Ok(true)) {
-                LAST_EXPIRED_LAUNCH.store(token.id(), Ordering::Release);
+                last_expired_launch(token.operation()).store(token.id(), Ordering::Release);
                 return;
             }
         }
@@ -552,7 +615,7 @@ pub(crate) fn release_pending_launch_wait(
     wait: impl FnOnce(),
 ) -> Result<bool, error::CommandError> {
     complete_durable_operation(data_dir, token, || {
-        commands::launch::verify_tf2_absent(processes, wait)?;
+        commands::launch::verify_game_absent(token.operation().game(), processes, wait)?;
         Ok(true)
     })
 }
@@ -564,18 +627,25 @@ fn remaining_launch_wait(started: std::time::SystemTime, now: std::time::SystemT
 fn observe_pending_launch(
     data_dir: &std::path::Path,
     token: &OperationToken,
-    tf2_running: bool,
+    game_running: bool,
 ) -> Result<bool, error::CommandError> {
     if !token.is_current() {
         return Ok(true);
     }
-    if !tf2_running {
+    if !game_running {
         return Ok(false);
     }
     finish_durable_operation(data_dir, token)
 }
 
 impl ExclusiveOperation {
+    pub(crate) fn game(self) -> GameId {
+        match self {
+            Self::LaunchingDeadlock => GameId::Deadlock,
+            _ => GameId::Tf2,
+        }
+    }
+
     fn busy_error(self) -> error::CommandError {
         let message = match self {
             Self::LaunchingTf2 => "TF2 is starting. Wait for it to open before changing files.",
@@ -584,6 +654,9 @@ impl ExclusiveOperation {
             }
             Self::InstallingUpdate => {
                 "execs is installing an update. Wait for it to restart before changing files."
+            }
+            Self::LaunchingDeadlock => {
+                "Deadlock is starting. Wait for it to open before changing files."
             }
         };
         error::CommandError::new("OperationBusy", message)
@@ -688,7 +761,11 @@ pub fn run() {
             return;
         }
     };
-    let restored = match restored_operation(&data_dir) {
+    let restored = restored_operation(&data_dir).and_then(|operation| {
+        let deadlock_launch = restored_marker(&data_dir, ExclusiveOperation::LaunchingDeadlock)?;
+        Ok((operation, deadlock_launch))
+    });
+    let (operation, deadlock_launch) = match restored {
         Ok(restored) => restored,
         Err(error) => {
             // Failing closed is safer than accepting writes while Steam may
@@ -697,8 +774,11 @@ pub fn run() {
             return;
         }
     };
-    let write_gate = WriteGate::from_operation_value(restored.unwrap_or(0));
-    let restored_launch = write_gate.current_token(ExclusiveOperation::LaunchingTf2);
+    let write_gate = WriteGate::restored(operation.unwrap_or(0), deadlock_launch.unwrap_or(0));
+    let restored_launches = [
+        write_gate.current_token(ExclusiveOperation::LaunchingTf2),
+        write_gate.current_token(ExclusiveOperation::LaunchingDeadlock),
+    ];
     tauri::Builder::default()
         // Registered first, as the plugin requires. Two instances share one
         // profile library and one live tree with no cross-process lock; the
@@ -782,6 +862,7 @@ pub fn run() {
             commands::deadlock::discard_deadlock_setup_import,
             commands::deadlock::apply_deadlock_setup_import,
             commands::finder::launch_deadlock,
+            commands::finder::cancel_deadlock_launch,
             commands::app_settings::run_automatic_tidy_up,
             commands::app_settings::tidy_up_again,
             commands::finder::tf2_write_lock,
@@ -944,8 +1025,8 @@ pub fn run() {
             app.manage(commands::deadlock::PendingDeadlockModInstall::default());
             app.manage(commands::deadlock::PendingDeadlockSetupImport::default());
             app.manage(HitsoundCacheGate::default());
-            if let Some(token) = restored_launch {
-                spawn_launch_monitor(token, data_dir);
+            for token in restored_launches.into_iter().flatten() {
+                spawn_launch_monitor(token, data_dir.clone());
             }
             spawn_lock_poller(app.handle().clone());
             Ok(())
@@ -1168,7 +1249,7 @@ mod startup_tests {
 
     use super::{
         complete_durable_operation, finish_durable_operation, handoff_durable_operation,
-        observe_pending_launch, persist_durable_operation, restored_operation,
+        observe_pending_launch, persist_durable_operation, restored_marker, restored_operation,
         startup_data_dir_preflight, ExclusiveOperation, OperationToken, WriteGate,
         DURABLE_OPERATION_MAX_BYTES,
     };
@@ -1563,5 +1644,60 @@ mod startup_tests {
             let err = update_gate.lock_for_deadlock_write().await.unwrap_err();
             assert_eq!(err.code, "OperationBusy");
         });
+    }
+
+    #[test]
+    fn a_deadlock_launch_holds_back_only_deadlock_writes() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let gate =
+                WriteGate::from_operation_value(0x100 | ExclusiveOperation::LaunchingTf2 as u64);
+            let launch = gate.begin_deadlock_launch().await.unwrap();
+
+            let refused = gate.lock_for_deadlock_write().await.unwrap_err();
+            assert_eq!(refused.code, "OperationBusy");
+            assert!(refused.message.starts_with("Deadlock is starting."));
+            assert!(gate.begin_deadlock_launch().await.is_err());
+
+            let tf2 = gate
+                .current_token(ExclusiveOperation::LaunchingTf2)
+                .unwrap();
+            tf2.finish();
+            assert!(launch.is_current());
+            assert!(gate.lock_for_interrupted_recovery().await.is_ok());
+
+            launch.finish();
+            assert!(gate.lock_for_deadlock_write().await.is_ok());
+        });
+    }
+
+    #[test]
+    fn a_deadlock_launch_hold_survives_a_restart_until_deadlock_appears() {
+        let dir = temp_dir("deadlock-launch");
+        let launching = ExclusiveOperation::LaunchingDeadlock;
+        let value = 0x500 | launching as u64;
+        let before = WriteGate::restored(0, value);
+        persist_durable_operation(&dir, &before.current_token(launching).unwrap()).unwrap();
+
+        assert_eq!(restored_operation(&dir).unwrap(), None);
+        let restored = restored_marker(&dir, launching).unwrap();
+        assert_eq!(restored, Some(value));
+        let gate = WriteGate::restored(0, value);
+        let token = gate.current_token(launching).unwrap();
+        assert!(gate.refuse_deadlock_launch().is_err());
+
+        let game = || vec!["deadlock.exe".to_string()];
+        let refused = super::release_pending_launch_wait(&dir, &token, game, || {});
+        assert_eq!(refused.unwrap_err().code, "GameRunning");
+        assert!(!observe_pending_launch(&dir, &token, false).unwrap());
+        assert!(token.is_current());
+
+        assert!(observe_pending_launch(&dir, &token, true).unwrap());
+        assert_eq!(restored_marker(&dir, launching).unwrap(), None);
+        assert!(gate.refuse_deadlock_launch().is_ok());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -191,7 +191,9 @@ export type WriteLock = {
 
 export type LifecycleStatus = {
   launchWaitExpired?: boolean;
+  deadlockLaunchWaitExpired?: boolean;
   launchingTf2: boolean;
+  launchingDeadlock: boolean;
   steamVerification: boolean;
   installingUpdate: boolean;
 };
@@ -394,6 +396,11 @@ export async function onDeadlockLockUnavailable(handler: () => void): Promise<Un
 
 export async function launchDeadlock(): Promise<void> {
   return call<void>("launch_deadlock");
+}
+
+/** Release a pending launch after the user has cancelled it in Steam. */
+export async function cancelDeadlockLaunch(): Promise<boolean> {
+  return call<boolean>("cancel_deadlock_launch");
 }
 
 export async function getProfileLibrary(): Promise<ProfileLibrary> {

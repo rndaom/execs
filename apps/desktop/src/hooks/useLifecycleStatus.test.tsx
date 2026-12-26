@@ -8,6 +8,7 @@ import { useLifecycleStatus } from "./useLifecycleStatus";
 
 const IDLE: LifecycleStatus = {
   launchingTf2: false,
+  launchingDeadlock: false,
   steamVerification: false,
   installingUpdate: false,
 };
@@ -104,7 +105,7 @@ it("backs off idle checks and does not publish identical snapshots on every chec
   expect(renders).toBe(settledRenders);
 });
 
-it.each(["launchingTf2", "steamVerification", "installingUpdate"] as const)(
+it.each(["launchingTf2", "launchingDeadlock", "steamVerification", "installingUpdate"] as const)(
   "keeps fast checks for an active %s lease and retains it while unfocused",
   async (lease) => {
     getStatus.mockResolvedValue({ ...IDLE, [lease]: true });

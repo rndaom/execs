@@ -132,3 +132,5 @@ Write and edit your own cfgs, such as `autoexec.cfg`, with the same problem chec
 Each profile has its own launch options. Add common ones with **Add option** or type them yourself. `-autoconfig`, `-default` and `+quit` are removed when you save, because they reset your settings or close the game.
 
 If Steam has different options, **Write to Steam** sends the profile's (close Steam first) and **Use Steam’s options** takes Steam's.
+
+After you press **Launch Deadlock**, changes wait until the game opens. If you cancel the launch in Steam, press **Release launch wait** to unlock them; otherwise they unlock after ten minutes.

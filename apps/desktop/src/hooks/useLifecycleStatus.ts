@@ -12,6 +12,7 @@ type Snapshot = Omit<LifecycleState, "refresh">;
 
 const INITIAL: Snapshot = {
   launchingTf2: false,
+  launchingDeadlock: false,
   steamVerification: false,
   installingUpdate: false,
   available: false,
@@ -25,6 +26,8 @@ function sameSnapshot(left: Snapshot, right: Snapshot) {
   return (
     left.launchingTf2 === right.launchingTf2 &&
     left.launchWaitExpired === right.launchWaitExpired &&
+    left.launchingDeadlock === right.launchingDeadlock &&
+    left.deadlockLaunchWaitExpired === right.deadlockLaunchWaitExpired &&
     left.steamVerification === right.steamVerification &&
     left.installingUpdate === right.installingUpdate &&
     left.available === right.available &&
@@ -62,7 +65,11 @@ export function useLifecycleStatus(api: Api): LifecycleState {
     function schedule() {
       clearTimer();
       if (stopped || !isPresent()) return;
-      const active = current.launchingTf2 || current.steamVerification || current.installingUpdate;
+      const active =
+        current.launchingTf2 ||
+        current.launchingDeadlock ||
+        current.steamVerification ||
+        current.installingUpdate;
       const delay = failures
         ? Math.min(MAX_RETRY_MS, IDLE_POLL_MS * 2 ** Math.min(failures - 1, 3))
         : active

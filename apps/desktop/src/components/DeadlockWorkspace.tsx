@@ -219,7 +219,9 @@ export function DeadlockWorkspace({
   settingsDraftStore,
   requestExit,
   onBusyChange,
+  launching = false,
   onLaunch,
+  onCancelLaunch = () => undefined,
   onChangeInstall,
   onOpenAppSettings,
   onCloseAppSettings,
@@ -240,7 +242,9 @@ export function DeadlockWorkspace({
   settingsDraftStore?: SettingsDraftStore;
   requestExit?: (next: () => void | Promise<void>) => void;
   onBusyChange?: (busy: boolean) => void;
+  launching?: boolean;
   onLaunch: () => void;
+  onCancelLaunch?: () => void;
   onChangeInstall: () => void;
   onOpenAppSettings: () => void;
   onCloseAppSettings: () => void;
@@ -1151,7 +1155,7 @@ export function DeadlockWorkspace({
       <ReadyHeader
         path={install.path}
         running={running}
-        launching={false}
+        launching={launching}
         disabled={combinedBusy}
         blockedReason={combinedBusy ? "Wait for the current operation to finish." : undefined}
         launchWarning={deadlockLaunchSyncWarning(launchSync)}
@@ -1161,7 +1165,7 @@ export function DeadlockWorkspace({
         launchWarningTitle="Steam's launch options differ from this profile."
         gameSwitcher={gameSwitcher}
         onLaunch={onLaunch}
-        onCancelLaunch={() => undefined}
+        onCancelLaunch={onCancelLaunch}
         menu={
           <DeadlockProfileMenu
             library={library}
