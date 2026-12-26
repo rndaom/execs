@@ -458,9 +458,9 @@ pub fn generate_hp_bar_override_css(config: &DeadlockHpBarConfig) -> String {
                 format!("border: {border_px}px solid {};", config.border_color)
             };
             css.push_str(&format!(
-                ".UnitHealthbarContainer, .enemy .UnitHealthbarContainer, .friend .UnitHealthbarContainer, .team_neutral .UnitHealthbarContainer {{ width: {container_w}px; height: {container_h}px; opacity-mask: none; background-color: {missing}; border-radius: {radius}px; {border_rule} }}\n\
-                 #UnitHealthbarInner {{ width: 100%; height: 100%; margin: 0px; opacity-mask: none; background-color: {missing}; border-radius: {inner_radius}px; }}\n\
-                 #UnitHealthbarLines {{ width: 100%; height: 100%; margin: 0px; opacity-mask: none; }}\n\
+                ".UnitHealthbarContainer, .enemy .UnitHealthbarContainer, .friend .UnitHealthbarContainer, .team_neutral .UnitHealthbarContainer {{ width: {container_w}px; height: {container_h}px; opacity-mask: url(\"s2r://panorama/images/masks/no_mask_png.vtex\"); background-color: {missing}; border-radius: {radius}px; {border_rule} }}\n\
+                 #UnitHealthbarInner {{ width: 100%; height: 100%; margin: 0px; opacity-mask: url(\"s2r://panorama/images/masks/no_mask_png.vtex\"); background-color: {missing}; border-radius: {inner_radius}px; }}\n\
+                 #UnitHealthbarLines {{ width: 100%; height: 100%; margin: 0px; opacity-mask: url(\"s2r://panorama/images/masks/no_mask_png.vtex\"); }}\n\
                  .healthbar_border {{ visibility: collapse; }}\n",
                 missing = config.missing_bg_color
             ));
@@ -1183,6 +1183,29 @@ mod tests {
 
         let compiled_border = compile_vsvg_resource(&border_svg, None);
         assert!(parse_resource_v12(&compiled_border).is_ok());
+    }
+
+    #[test]
+    fn rectangular_bars_override_all_three_tapered_masks() {
+        for shape in [DeadlockHpBarShape::Flat, DeadlockHpBarShape::Rounded] {
+            let cfg = DeadlockHpBarConfig {
+                enabled: true,
+                shape,
+                ..Default::default()
+            };
+            let css = generate_hp_bar_override_css(&cfg);
+            for selector in [
+                ".UnitHealthbarContainer",
+                "#UnitHealthbarInner",
+                "#UnitHealthbarLines",
+            ] {
+                let rule = css.lines().find(|line| line.starts_with(selector)).unwrap();
+                assert!(rule.contains(
+                    r#"opacity-mask: url("s2r://panorama/images/masks/no_mask_png.vtex")"#
+                ));
+            }
+            assert!(css.contains(".healthbar_border { visibility: collapse; }"));
+        }
     }
 
     #[test]
