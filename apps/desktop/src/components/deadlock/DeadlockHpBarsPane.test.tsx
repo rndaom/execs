@@ -124,6 +124,48 @@ describe("DeadlockHpBarsPane", () => {
     expect(applyBtn.textContent).toContain("Close Deadlock to apply");
   });
 
+  it.each([
+    ["Deadlock updated", { clientMismatch: true, builtForClient: "6905" }],
+    ["execs builds the pack differently", { packOutdated: true }],
+  ])("lets the same settings be applied again after %s", async (_, stale) => {
+    const api = createPreviewApi("deadlock-hud");
+    const base = await api.getDeadlockProfileDetail();
+    if (!base) throw new Error("expected Deadlock profile detail");
+    const current = await api.setDeadlockHpBarsConfig({ ...base.hpBars, enabled: true });
+    const onSave = vi.fn<(config: DeadlockHpBarConfig) => Promise<void>>(async () => {});
+    const show = async (detail: typeof current) => {
+      await act(async () =>
+        root.render(
+          <DeadlockHpBarsPane
+            detail={detail}
+            active={true}
+            running={false}
+            busy={false}
+            onSaveHpBars={onSave}
+          />,
+        ),
+      );
+      await flushUi();
+    };
+    const apply = () =>
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-hpbars-apply"]');
+
+    await show(current);
+    expect(apply()?.disabled).toBe(true);
+
+    await show({
+      ...current,
+      mods: current.mods.map((mod) =>
+        mod.id === EXECS_DEADLOCK_HPBARS_MOD_ID ? { ...mod, ...stale } : mod,
+      ),
+    });
+    expect(apply()?.disabled).toBe(false);
+    expect(box.textContent).toContain("This pack is out of date. Apply to rebuild it.");
+    expect(box.querySelector('[data-testid="deadlock-hpbars-discard"]')).toBeNull();
+    await act(async () => apply()?.click());
+    expect(onSave).toHaveBeenCalledExactlyOnceWith(current.hpBars);
+  });
+
   it("shows a calm note when winning an overlap and a one-click Move above button when hidden", async () => {
     const api = createPreviewApi("deadlock-hud");
     const base = await api.getDeadlockProfileDetail();

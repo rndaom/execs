@@ -25,6 +25,8 @@ use super::citadel_dir;
 pub const EXECS_DEADLOCK_HPBARS_MOD_ID: &str = "execs-deadlock-hpbars";
 pub const EXECS_DEADLOCK_HPBARS_TITLE: &str = "execs HP Bars";
 pub const EXECS_DEADLOCK_HPBARS_FILE_NAME: &str = "execs-hpbars.vpk";
+/// Raise this when the same settings produce a different pack, so applied packs show as out of date.
+pub const HP_BARS_PACK_VERSION: &str = "1";
 
 pub const UNIT_STATUS_VCSS_PATH: &str = "panorama/styles/unit_status_v2.vcss_c";
 pub const HEALTHBAR_MASK_VSVG_PATH: &str =
@@ -1206,6 +1208,34 @@ mod tests {
             }
             assert!(css.contains(".healthbar_border { visibility: collapse; }"));
         }
+    }
+
+    #[test]
+    fn a_changed_generator_needs_a_new_pack_version() {
+        let mut generated = String::new();
+        for shape in [
+            DeadlockHpBarShape::Flat,
+            DeadlockHpBarShape::Rounded,
+            DeadlockHpBarShape::Beveled,
+            DeadlockHpBarShape::Slanted,
+        ] {
+            let cfg = DeadlockHpBarConfig {
+                enabled: true,
+                shape,
+                ..Default::default()
+            };
+            generated.push_str(&generate_hp_bar_override_css(&cfg));
+            if let Some((mask, border)) = generate_custom_shape_svgs(shape, cfg.border_px) {
+                generated.push_str(&mask);
+                generated.push_str(&border);
+            }
+        }
+        let hash = crate::hash::sha256_hex(generated.as_bytes());
+        assert_eq!(
+            (HP_BARS_PACK_VERSION, &hash[..16]),
+            ("1", "ea6b542ef4df726d"),
+            "raise HP_BARS_PACK_VERSION, then update both values here"
+        );
     }
 
     #[test]

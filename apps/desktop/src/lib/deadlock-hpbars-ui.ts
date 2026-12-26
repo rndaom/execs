@@ -461,8 +461,13 @@ export function deadlockHpBarsSummary(
   return parts.join(" · ");
 }
 
-export function hpBarApplyStatus(draft: DeadlockHpBarConfig, saved: DeadlockHpBarConfig): string {
+export function hpBarApplyStatus(
+  draft: DeadlockHpBarConfig,
+  saved: DeadlockHpBarConfig,
+  outdated = false,
+): string {
   if (hpBarConfigsEqual(draft, saved)) {
+    if (outdated) return "This pack is out of date. Apply to rebuild it.";
     return draft.enabled ? "Active in this profile." : "Using stock Deadlock health bars.";
   }
   if (!draft.enabled) {

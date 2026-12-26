@@ -71,7 +71,7 @@ Change the health bars above heroes. The preview shows Wraith in the Hideout wit
 
 execs builds that scene from your own Deadlock install the first time you open the page, which takes a few seconds, and again after a Deadlock update. If it can't, you get a flat preview instead.
 
-Start from a preset, then set the shape, size, outline and colors, tick spacing, HP numbers, names, damage feedback and stamina pips. **Apply HP bars** adds a mod called **execs HP Bars** to the profile. **Reset to stock** removes it.
+Start from a preset, then set the shape, size, outline and colors, tick spacing, HP numbers, names, damage feedback and stamina pips. **Apply HP bars** adds a mod called **execs HP Bars** to the profile. **Reset to stock** removes it. After a Deadlock update, or an execs update that improves the pack, the page says it is out of date: press **Apply HP bars** again to rebuild it.
 
 There is a preset for colorblind players. **jcStani style** is inspired by [jcStani's HP bar builder](https://deadlockconfig.com/docs/hpbars/): small flat bars, yellow enemies, white allies and no ticks.
 
