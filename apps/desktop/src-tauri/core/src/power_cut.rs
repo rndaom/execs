@@ -477,7 +477,8 @@ fn hud_record(id: &str) -> HudRecord {
 
 impl Game {
     fn new() -> Self {
-        let base = crate::test_temp_dir();
+        // As execs names it: the temp folder can have a short name on Windows.
+        let base = crate::finder::existing_canonical(&crate::test_temp_dir()).unwrap();
         let profiles = base.join("profiles");
         let root = base.join("Team Fortress 2");
         fs::create_dir_all(root.join("tf/cfg")).unwrap();
