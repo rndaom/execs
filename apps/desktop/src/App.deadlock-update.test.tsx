@@ -90,8 +90,24 @@ it("says in the header that mods are off, before anything about Steam's options"
   expect(api.repairDeadlockGameinfo).toHaveBeenCalledExactlyOnceWith("dl-main");
   expect(message()).toBe("Your mods are back on");
   expect(notice()).toBe("Steam has different launch options");
-  expect(byId("launch-warning-action")).toBeNull();
+  expect(byId("launch-warning-action")?.textContent).toBe("Choose");
   expect(api.launchDeadlock).not.toHaveBeenCalled();
+});
+
+it("leads to the launch options when Steam has different ones", async () => {
+  await neverEdited();
+  await open();
+  await clickId("launch-warning-action");
+  const choices = () =>
+    [...box.querySelectorAll("button")]
+      .filter((button) => !button.closest("[hidden], [inert]"))
+      .map((button) => button.textContent)
+      .filter((label) => label?.endsWith(" options") && label.startsWith("Use "));
+  expect(choices()).toEqual([]);
+  await clickId("launch-warning-action");
+  expect(choices()).toEqual(["Use this profile's options", "Use Steam's options"]);
+  expect(notice()).toBe("Steam has different launch options");
+  expect(byId("launch-warning-action")).toBeNull();
 });
 
 it("brings the mods back before it launches, without a question", async () => {

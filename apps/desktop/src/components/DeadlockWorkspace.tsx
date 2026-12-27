@@ -1045,6 +1045,8 @@ export function DeadlockWorkspace({
     : {
         launchWarning: deadlockLaunchSyncWarning(launchSync),
         launchWarningTitle: "Deadlock starts with those.",
+        launchWarningAction:
+          tab === "launch" ? undefined : { label: "Choose", onClick: () => openTab("launch") },
       };
 
   const trimmedSetup = setupName.trim();
