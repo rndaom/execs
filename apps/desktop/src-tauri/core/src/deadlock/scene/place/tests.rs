@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::time::{Duration, Instant};
 
 use super::*;
@@ -356,7 +357,7 @@ fn past_a_limit_there_is_no_place() {
         game.put_memory_first(room());
         let mut limits = LIMITS;
         change(&mut limits);
-        build_within(&game.recording(), &PLACE, true, &limits)
+        build_within(&game.recording(), &PLACE, true, &limits, &|| Pace::Full)
     };
     assert!(within(|_| ()).is_ok());
     let changes: [fn(&mut Limits); 7] = [
@@ -677,4 +678,32 @@ fn memory_can_be_used_again_but_not_forever() {
     assert!(budget.spent());
     let budget = Budget::new(100, 1);
     assert!(budget.bytes(60).is_some() && budget.bytes(60).is_none());
+}
+
+#[test]
+fn a_build_can_be_quiet_or_stopped() {
+    let paced = |pace: &dyn Fn() -> Pace| {
+        let mut game = GameFiles::default();
+        game.put_memory_first(room());
+        build_within(&game.recording(), &PLACE, true, &LIMITS, pace)
+    };
+    let asked = Cell::new(0);
+    let quiet = paced(&|| {
+        asked.set(asked.get() + 1);
+        Pace::Quiet
+    });
+    assert_eq!(paced(&|| Pace::Full), quiet);
+    for stop in 0..asked.get() {
+        asked.set(0);
+        let stopped = paced(&|| {
+            asked.set(asked.get() + 1);
+            if asked.get() > stop {
+                Pace::Stop
+            } else {
+                Pace::Full
+            }
+        });
+        assert_eq!(stopped, Err(STOPPED.into()));
+        assert_eq!(asked.get(), stop + 1);
+    }
 }

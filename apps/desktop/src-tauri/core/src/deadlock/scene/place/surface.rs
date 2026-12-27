@@ -13,6 +13,9 @@ use crate::scene::files::GameFiles;
 
 pub type Uv = [f32; 6];
 
+/// Stands in for materials that are black by name.
+pub const BLACK: V3 = [0.0; 3];
+
 pub fn linear(gamma: f32) -> f32 {
     if gamma <= 0.04045 {
         gamma.max(0.0) / 12.92
@@ -61,6 +64,8 @@ pub struct Window {
     pub limit: [f32; 2],
     pub second: [bool; 2],
     pub behind: String,
+    /// Corrects the room's colour, as in `Layer`.
+    pub matrix: Option<[f32; 12]>,
     pub glow: [V3; 2],
 }
 
@@ -131,6 +136,7 @@ impl Surface {
         }
         if let Some(window) = &mut self.window {
             window.glow.iter_mut().flatten().for_each(keep);
+            window.matrix.iter_mut().flatten().for_each(keep);
             window.depth.iter_mut().for_each(keep);
             window.limit.iter_mut().for_each(keep);
         }
@@ -217,17 +223,23 @@ pub fn read(files: &GameFiles, path: &str, budget: &Budget) -> Option<Surface> {
         .read(&compiled(path))
         .and_then(|raw| budget.values(main_block(&raw)?));
     let Some(data) = data else {
-        return Some(stand_in());
+        return Some(stand_in(path));
     };
+    // Bends the light that comes through and has no colour of its own.
+    if text(&data, "m_shaderName") == "cosmic_veil.vfx" {
+        return None;
+    }
     let tool =
         |a: &Kv3Node| text(a, "m_name") == "tools.toolsmaterial" && num(a, "m_nValue") != 0.0;
     if list(&data, "m_intAttributes").iter().any(tool) {
         return None;
     }
-    Some(describe(files, &data).unwrap_or_else(stand_in))
+    Some(describe(files, &data).unwrap_or_else(|| stand_in(path)))
 }
 
-fn stand_in() -> Surface {
+fn stand_in(path: &str) -> Surface {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let dark = name.starts_with("black");
     Surface {
         layers: vec![Layer {
             map: String::new(),
@@ -239,7 +251,7 @@ fn stand_in() -> Surface {
             uv: None,
             planar: None,
         }],
-        plain: Some([0.2; 3]),
+        plain: Some(if dark { BLACK } else { [0.2; 3] }),
         ..Surface::default()
     }
 }
@@ -332,12 +344,14 @@ fn describe(files: &GameFiles, data: &Kv3Node) -> Option<Surface> {
                 let tint = p.color(&format!("g_vEmissiveTint{n}"));
                 mul(tint, level * level.clamp(-10.0, 10.0).exp2())
             };
+            let behind = p.picture("g_tColor3")?;
             out.window = Some(Window {
                 mask: p.picture("g_tMask")?,
                 depth: [2, 3].map(|n| p.number(&format!("g_flLayer{n}Offset"), 0.0) / 1024.0),
                 limit: [2, 3].map(|n| p.number(&format!("g_flParallaxViewAngleLimit{n}"), 0.5)),
                 second: [2, 3].map(|n| p.is(&format!("g_bLayer{n}UseSecondaryUV"), false)),
-                behind: p.picture("g_tColor3")?,
+                matrix: matrix("g_vAlbedoContrastSaturationBrightness3", &behind),
+                behind,
                 glow: [glow(2), glow(3)],
             });
             out.reveal = p.picture("g_tMask2").map(|map| Reveal {

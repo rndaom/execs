@@ -29,8 +29,8 @@ User-facing changes only. The release workflow publishes the matching
 - Deadlock support. A game switcher in the header moves between Team Fortress 2 and Deadlock, each
   with its own profiles and colors. As with TF2, files change only while the game is closed.
 - Deadlock has the same Home, search and Undo. It draws every hero from your own Deadlock with the
-  mods in your profile. Your view shows your hero from behind and an enemy in front, with your
-  crosshair, health bars, field of view and aspect ratio.
+  mods in your profile. Your view shows your hero from behind and an enemy in front,
+  in Midtown, with your crosshair, health bars, field of view and aspect ratio.
 - Deadlock heroes: click a hero to see the looks and sounds you have for them. Point at a look to
   try it, turn it on with one click, and find more on GameBanana for exactly that hero.
 - Deadlock profiles: save your current setup or start an empty one, and switch, rename or delete

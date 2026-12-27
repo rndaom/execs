@@ -54,22 +54,43 @@ pub struct Place {
 }
 
 /// The first place of each kind is the default.
-pub const PLACES: &[Place] = &[Place {
-    id: "hideout",
-    name: "Hideout",
-    map: "dl_hideout",
-    kind: Kind::Hero,
-    camera: Camera {
-        pos: [-156.877, -7.81, 301.386],
-        target: [-155.4, -7.51, 296.4],
-        fov: 32.0,
+pub const PLACES: &[Place] = &[
+    Place {
+        id: "hideout",
+        name: "Hideout",
+        map: "dl_hideout",
+        kind: Kind::Hero,
+        camera: Camera {
+            pos: [-156.877, -7.81, 301.386],
+            target: [-155.4, -7.51, 296.4],
+            fov: 32.0,
+        },
+        hero: Spot {
+            pos: [-155.4, -8.66, 296.4],
+            yaw: -0.288,
+        },
+        duel: Some(Duel {
+            hero: [-156.6, -8.66, 297.8],
+            enemy: [-154.6, -8.66, 289.6],
+        }),
     },
-    hero: Spot {
-        pos: [-155.4, -8.66, 296.4],
-        yaw: -0.288,
+    Place {
+        id: "midtown",
+        name: "Midtown",
+        map: "dl_midtown",
+        kind: Kind::View,
+        camera: Camera {
+            pos: [35.512, 11.33, -5.99],
+            target: [45.36, 10.77, -1.25],
+            fov: 74.0,
+        },
+        hero: Spot {
+            pos: [38.0, 9.55, -5.5],
+            yaw: 1.047,
+        },
+        duel: Some(Duel {
+            hero: [38.0, 9.55, -5.5],
+            enemy: [45.36, 9.55, -1.25],
+        }),
     },
-    duel: Some(Duel {
-        hero: [-156.6, -8.66, 297.8],
-        enemy: [-154.6, -8.66, 289.6],
-    }),
-}];
+];

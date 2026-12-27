@@ -23,11 +23,11 @@ Pick a hero in the strip of portraits, with the mouse or the arrow keys. A small
 
 ## Your view
 
-What you see in a match: your hero from behind with an enemy in front, and your crosshair, health bars, field of view and aspect ratio together.
+What you see in a match: your hero from behind in Midtown with an enemy in front, and your crosshair, health bars, field of view and aspect ratio together.
 
 Click the enemy or their health bar for **HUD**, the crosshair for **Crosshair**, your hero for **Camera** and the scenery for **Graphics**. Clicking the same thing again closes the panel.
 
-The picture is close to Deadlock, not a copy of it. The camera stands about where the game puts it, and most Graphics settings can't be seen in it.
+The picture is close to Deadlock, not a copy of it. The camera stands about where the game puts it, and most Graphics settings can't be seen in it. The first time, your hero can still stand in the Hideout until Midtown is ready.
 
 ### HUD
 

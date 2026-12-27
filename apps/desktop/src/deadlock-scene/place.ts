@@ -92,6 +92,7 @@ uniform sampler2D tUnder[2];
 uniform vec4 uUnder[2];
 uniform mat4 matrix1;
 uniform mat4 matrix2;
+uniform mat4 roomMatrix;
 uniform mat3 uvMap;
 uniform mat3 uvMap2;
 uniform mat3 uvReveal;
@@ -203,6 +204,8 @@ void main() {
     deepUv -= deeper * glassRoom.y / facing;
     vec4 near = texture2D(map2, nearUv);
     vec4 deep = texture2D(behind, deepUv);
+    near.rgb = corrected(matrix2, near.rgb);
+    deep.rgb = corrected(roomMatrix, deep.rgb);
     float solid = texture2D(glassMask, vUv).r;
     float first = 0.0;
     #ifdef REVEAL
@@ -572,6 +575,7 @@ export class Place {
         sunMap: texture(lit ? extras.sunmap : undefined, false),
         matrix1: rows4(x.matrix),
         matrix2: rows4(x.matrix2),
+        roomMatrix: rows4(glass?.matrix),
         uvMap: rows3(x.uv),
         uvMap2: rows3(x.uv2),
         uvReveal: rows3(reveal?.uv),

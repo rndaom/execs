@@ -19,7 +19,7 @@
 //! - `uv`: two rows of three applied to `TEXCOORD_0` for `map`;
 //! - `blend`: a second layer, with `map2`, `mask2`, `matrix2`, `uv2`, and
 //!   `reveal: { map, second, uv, invert, offset, soft }`;
-//! - `window`: glass with a room painted behind it;
+//! - `window`: glass with a room painted behind it, and the `matrix` for that;
 //! - `glowMap` (red) with `glow` (rgb), `paintedGlow`;
 //! - `alphatest`, `translucent`, `additive`, `alpha`, `tag`.
 //!
@@ -47,7 +47,7 @@ use serde_json::{json, Map, Value};
 
 use super::places::{Camera, Duel, Kind, Place, Spot, PLACES};
 use crate::deadlock::hideout::kv::floats;
-use crate::scene::bsp::{add, cross, dot, length, mul, rows, spread, sub, unit, V3};
+use crate::scene::bsp::{add, cross, dot, length, mul, rows, spread, sub, unit, work_alone, V3};
 use crate::scene::files::GameFiles;
 use crate::scene::pack::{Pack, VERTICES};
 use crate::scene::place::sight;
@@ -122,9 +122,24 @@ const CLOSE: f32 = 10.0;
 /// Height of the picture that textures have to be sharp for.
 const TALL: f32 = 1200.0;
 
-pub fn build(files: &GameFiles, id: &str) -> Result<Vec<u8>, String> {
+/// The error of a build that `Pace::Stop` ended.
+pub const STOPPED: &str = "Stopped.";
+
+/// How a build goes on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Pace {
+    Full,
+    /// With one thread, leaving the rest of the computer alone.
+    Quiet,
+    /// Not at all: it ends with an error.
+    Stop,
+}
+
+/// `pace` is asked now and then, so a build can be hurried or stopped.
+pub fn build(files: &GameFiles, id: &str, pace: &dyn Fn() -> Pace) -> Result<Vec<u8>, String> {
     let place = PLACES.iter().find(|p| p.id == id);
-    build_place(files, place.ok_or("There is no such place.")?, true)
+    let place = place.ok_or("There is no such place.")?;
+    build_within(files, place, true, &LIMITS, pace)
 }
 
 struct Item {
@@ -241,6 +256,7 @@ impl Scenery<'_> {
         place: &mut Place,
         fit: bool,
         unread: &mut BTreeSet<usize>,
+        go_on: &dyn Fn() -> Result<(), &'static str>,
     ) -> Result<Vec<(usize, Vec<u32>)>, String> {
         let around = lines(place).map(|(a, b)| {
             let low = [0, 1, 2].map(|i| a[i].min(b[i]) - ROOM[i]);
@@ -286,6 +302,7 @@ impl Scenery<'_> {
         let mut out = Vec::new();
         let mut more = models.chunks(TOGETHER);
         loop {
+            go_on()?;
             if self.much() || self.budget.spent() {
                 return Err(TOO_LARGE.into());
             }
@@ -312,6 +329,7 @@ impl Scenery<'_> {
             };
             drafts = self.drafts(&next, &looks, unread);
         }
+        go_on()?;
         out.sort_by_key(|draft| draft.item);
 
         let found = spread(&looks, |l| {
@@ -365,7 +383,7 @@ struct Batch {
 /// `fit` moves the spot to the floor and clears the view of it. Without it any
 /// camera is taken as it is.
 pub fn build_place(files: &GameFiles, place: &Place, fit: bool) -> Result<Vec<u8>, String> {
-    build_within(files, place, fit, &LIMITS)
+    build_within(files, place, fit, &LIMITS, &|| Pace::Full)
 }
 
 fn build_within(
@@ -373,7 +391,14 @@ fn build_within(
     place: &Place,
     fit: bool,
     limits: &Limits,
+    pace: &dyn Fn() -> Pace,
 ) -> Result<Vec<u8>, String> {
+    let go_on = || {
+        let pace = pace();
+        work_alone(pace == Pace::Quiet);
+        (pace != Pace::Stop).then_some(()).ok_or(STOPPED)
+    };
+    go_on()?;
     let place = &mut place.clone();
     let map = place.map;
     let read = |rel: &str| files.read(&format!("maps/{map}/{rel}_c"));
@@ -433,6 +458,7 @@ fn build_within(
             });
         }
     }
+    go_on()?;
     let mut surfaces = spread(&materials, |path| surface::read(files, path, &budget));
     fit_in(files, &mut surfaces);
     items.retain(|i| surfaces[i.material].is_some());
@@ -466,7 +492,8 @@ fn build_within(
         triangles: 0.into(),
     };
     let mut unread = BTreeSet::new();
-    let left = scenery.seen(place, fit, &mut unread)?;
+    let left = scenery.seen(place, fit, &mut unread, &go_on)?;
+    go_on()?;
     let mut needed: BTreeMap<usize, BTreeMap<usize, Vec<bool>>> = BTreeMap::new();
     for (i, triangles) in &left {
         let calls = needed.entry(items[*i].model).or_default();
@@ -537,6 +564,7 @@ fn build_within(
             .map(|s| materials[s]),
     );
 
+    go_on()?;
     let mut pack = Pack::new();
     let mut extras = Map::new();
     let sun = sun(&entities);
@@ -550,6 +578,7 @@ fn build_within(
         &mut pack,
         &mut extras,
     )?;
+    go_on()?;
     let volumes = entities.iter().filter(|e| light::is_volume(e)).count();
     if volumes > limits.volumes {
         return Err(TOO_LARGE.into());
@@ -586,7 +615,10 @@ fn build_within(
         pictured: false,
     };
     let mut primitives = Vec::new();
-    for ((s, lit), batch) in &batches {
+    for (n, ((s, lit), batch)) in batches.iter().enumerate() {
+        if n % 16 == 0 {
+            go_on()?;
+        }
         let Some(surface) = &surfaces[*s] else {
             continue;
         };
@@ -884,6 +916,7 @@ fn fit_in(files: &GameFiles, surfaces: &mut [Option<Surface>]) {
         .iter_mut()
         .flatten()
         .filter_map(|s| s.plain.as_mut())
+        .filter(|plain| **plain != surface::BLACK)
     {
         *plain = mul(sum, 1.0 / colors.len() as f32);
     }
@@ -1407,6 +1440,7 @@ impl Textures<'_> {
                         "limit": window.limit,
                         "second": window.second,
                         "glow": window.glow,
+                        "matrix": window.matrix,
                     }),
                 );
             }
