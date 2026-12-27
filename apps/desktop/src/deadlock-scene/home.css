@@ -1,0 +1,117 @@
+/* Every hero below the scene, in as few lines as leave the faces readable. The
+   strip has the row's colour, so both are one edge of the frame. */
+.heroes {
+  position: relative;
+  display: grid;
+  flex: none;
+  grid-template-columns: repeat(var(--heroes-half), minmax(0, 44px));
+  justify-content: center;
+  gap: 2px;
+  padding: 10px 16px 2px;
+  background: var(--color-panel);
+}
+
+@media (min-width: 2060px) {
+  .heroes {
+    grid-template-columns: repeat(var(--heroes), minmax(0, 44px));
+  }
+}
+
+.heroes button {
+  position: relative;
+  min-width: 0;
+}
+
+.hero-picture {
+  display: grid;
+  aspect-ratio: 1;
+  place-items: center;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  color: var(--color-ink-faint);
+  font-size: 11px;
+  opacity: 0.62;
+  transition: opacity var(--motion) ease;
+}
+
+.hero-picture img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.heroes button:is(:hover, :focus-visible, [aria-pressed="true"]) .hero-picture {
+  opacity: 1;
+}
+
+.heroes button[aria-pressed="true"] .hero-picture {
+  box-shadow: 0 0 0 1.5px var(--color-brand);
+}
+
+/* This hero has an installed mod. */
+.heroes i {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--color-brand);
+  box-shadow: 0 0 0 1.5px var(--color-panel);
+}
+
+.hero-name {
+  position: absolute;
+  bottom: calc(100% + 14px);
+  left: 50%;
+  z-index: 3;
+  padding: 5px 9px;
+  border-radius: var(--radius-sm);
+  background: rgb(16 15 14 / 0.88);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-50%);
+  transition: opacity 110ms ease;
+}
+
+.heroes button:is(:hover, :focus-visible) .hero-name {
+  opacity: 1;
+}
+
+.scene-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 50% 100%;
+  pointer-events: none;
+}
+
+.scene-bar[hidden] {
+  display: none;
+}
+
+/* The longest crosshair is larger than its drawing, and the game shows it whole. */
+.scene-aim svg {
+  overflow: visible;
+}
+
+/* The hero while there is no picture of the place. */
+.scene-stand-in {
+  position: absolute;
+  top: 46%;
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  font-size: 17px;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+  animation: enter-fade 160ms ease-out;
+}
+
+.scene-stand-in img {
+  width: 128px;
+  height: 128px;
+}

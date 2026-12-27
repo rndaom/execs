@@ -38,7 +38,7 @@ describe("DeadlockImportersPanel", () => {
       <DeadlockImportersPanel
         api={api}
         active
-        hasActiveProfile
+        profileId="dl-main"
         running={false}
         busy={false}
         onImported={onImported}
@@ -91,7 +91,7 @@ describe("DeadlockImportersPanel", () => {
       <DeadlockImportersPanel
         api={api}
         active
-        hasActiveProfile
+        profileId="dl-main"
         running={false}
         busy={false}
         onImported={onImported}
@@ -136,7 +136,7 @@ describe("DeadlockImportersPanel", () => {
       <DeadlockImportersPanel
         api={api}
         active
-        hasActiveProfile
+        profileId="dl-main"
         running={false}
         busy={false}
         onBeforeReplace={onBeforeReplace}
@@ -158,7 +158,11 @@ describe("DeadlockImportersPanel", () => {
     expect(onBeforeReplace).toHaveBeenCalledOnce();
     expect(onImported).not.toHaveBeenCalled();
 
-    await click("deadlock-import-activate");
+    await act(async () =>
+      document
+        .querySelector<HTMLElement>('[data-setting="Switch to it afterwards"] [role="switch"]')
+        ?.click(),
+    );
     await click("deadlock-import-confirm");
     expect(onBeforeReplace).toHaveBeenCalledOnce();
     expect(onImported).toHaveBeenCalledOnce();
@@ -175,7 +179,7 @@ describe("DeadlockImportersPanel", () => {
       <DeadlockImportersPanel
         api={api}
         active
-        hasActiveProfile
+        profileId="dl-main"
         running={false}
         busy={false}
         onImported={vi.fn()}
@@ -200,5 +204,30 @@ describe("DeadlockImportersPanel", () => {
     expect(alerts).toHaveLength(1);
     expect(onImportFailed).toHaveBeenCalledOnce();
     expect(alerts[0].closest('[data-testid="deadlock-setup-import-modal"]')).not.toBeNull();
+  });
+
+  it("imports into the profile that was active when it began, or not at all", async () => {
+    const api = createPreviewApi("deadlock-import");
+    const apply = vi.spyOn(api, "applyDeadlockSetupImport");
+    const panel = (profileId: string) => (
+      <DeadlockImportersPanel
+        api={api}
+        active
+        profileId={profileId}
+        running={false}
+        busy={false}
+        onImported={vi.fn()}
+      />
+    );
+    mount(panel("dl-main"));
+    const click = (testId: string) =>
+      act(async () => document.querySelector<HTMLElement>(`[data-testid="${testId}"]`)?.click());
+    await act(async () => {
+      await Promise.resolve();
+    });
+    await click("deadlock-inspect-manager-deadlockModManager");
+    await act(async () => root?.render(panel("dl-vanilla")));
+    await click("deadlock-import-confirm");
+    expect(apply.mock.calls[0]?.[1]).toBe("dl-main");
   });
 });

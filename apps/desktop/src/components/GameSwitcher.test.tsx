@@ -106,7 +106,7 @@ it("starts from the last game on ArrowUp when no game has focus", async () => {
   expect(document.activeElement).toBe([...menu.querySelectorAll("button")].at(-1));
 });
 
-it("renders the confirmed Deadlock sidebar workspace with build version, Guide, App settings and launch", async () => {
+it("shows Deadlock's Home with every page in All settings, the build version, Guide, App settings and launch", async () => {
   const api = createPreviewApi("deadlock-ready");
   const launchDeadlock = vi.spyOn(api, "launchDeadlock");
 
@@ -121,10 +121,16 @@ it("renders the confirmed Deadlock sidebar workspace with build version, Guide, 
   expect(box.querySelector('[data-testid="deadlock-guide-open"]')).not.toBeNull();
   expect(box.querySelector('[data-testid="deadlock-write-lock"]')).toBeNull();
 
-  // Switch Mods view to Mod setup to view build version & install location
-  await act(async () => {
-    box.querySelector<HTMLButtonElement>("#deadlock-mods-task-setup")?.click();
-  });
+  expect(box.querySelector('[data-testid="deadlock-scene"]')).not.toBeNull();
+
+  await act(async () =>
+    box.querySelector<HTMLButtonElement>('[data-testid="deadlock-tab-mods"]')?.click(),
+  );
+  await act(async () =>
+    [...box.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+      .find((tab) => tab.textContent?.startsWith("Installed"))
+      ?.click(),
+  );
   expect(box.querySelector('[data-testid="deadlock-client-version"]')?.textContent).toBe("6895");
 
   const launch = box.querySelector<HTMLButtonElement>('[data-testid="launch-deadlock"]');

@@ -20,6 +20,8 @@ pub struct Downloads {
     pub gamebanana: DownloadSlot,
     /// Previews, installs and updates from the HUD catalog.
     pub catalog_hud: DownloadSlot,
+    /// Deadlock mods. None is kept: they go up to 4 GB.
+    pub deadlock: DownloadSlot,
 }
 
 #[derive(Clone, Default)]

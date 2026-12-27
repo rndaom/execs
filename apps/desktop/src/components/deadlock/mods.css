@@ -1,0 +1,67 @@
+/* A profile's Deadlock mods: heroes in columns, then the rest across the page. */
+.mod-heroes .page-columns {
+  max-width: none;
+}
+
+.mod-heroes .pack-grid {
+  display: block;
+}
+
+.mod-heroes .pack,
+.mod-clash {
+  break-inside: avoid;
+}
+
+/* ---- one mod, and those it wins over or loses to ---- */
+
+.mod-clashes {
+  columns: 324px;
+  column-gap: 40px;
+}
+
+/* A margin would be lost at the top of a column. */
+.mod-clash {
+  padding: 4px 0 20px;
+}
+
+.mod-clash > p {
+  padding-bottom: 8px;
+  color: var(--color-ink);
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.mod-clash small {
+  display: block;
+  color: var(--color-ink-faint);
+  font-size: 12.5px;
+  font-weight: 400;
+}
+
+.mod-clash ul {
+  margin: 0;
+  padding: 0 0 0 14px;
+  list-style: none;
+}
+
+.mod-clash li {
+  border-top: 1px solid var(--color-edge);
+}
+
+.mod-clash li > div:first-child {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.mod-clash .panel-row {
+  flex: 1;
+  min-width: 0;
+  color: var(--color-ink);
+}
+
+.mod-clash .pack-more small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

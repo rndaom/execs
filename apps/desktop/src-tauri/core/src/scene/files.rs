@@ -18,6 +18,8 @@ const STOCK: [&str; 4] = [
     "hl2/hl2_textures_dir.vpk",
     "hl2/hl2_misc_dir.vpk",
 ];
+/// Deadlock loads up to 99 mods at once, over the archives of the game itself.
+const MAX_LISTED: usize = 128;
 const MAX_FOLDER_FILES: usize = 60_000;
 const MAX_FILE_BYTES: u64 = 128 * 1024 * 1024;
 /// For one picture. Every read is limited, but a mod may name thousands of large files.
@@ -97,16 +99,18 @@ fn entries_of(path: &Path) -> Option<Listed> {
     let (len, time) = (meta.len(), meta.modified().ok()?);
     let stamp = (len, time);
     let mut cache = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(hit) = cache
+    if let Some(at) = cache
         .iter()
-        .find(|c| c.0 == path && c.1 == len && c.2 == time)
+        .position(|c| c.0 == path && c.1 == len && c.2 == time)
     {
+        let hit = cache.remove(at);
         let entries = hit.3.clone();
+        cache.push(hit);
         return Some(Listed { entries, stamp });
     }
     let entries = Arc::new(map_vpk_entries(path).ok()?);
     cache.retain(|c| c.0 != path);
-    if cache.len() >= 32 {
+    if cache.len() >= MAX_LISTED {
         cache.remove(0);
     }
     cache.push((path.to_path_buf(), len, time, entries.clone()));
@@ -227,6 +231,28 @@ impl GameFiles {
             mounts,
             ..Self::default()
         }
+    }
+
+    /// A game that keeps its files in these archives, the first found first.
+    /// Those that cannot be listed are left out.
+    pub fn archives<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Self {
+        let mounts = paths.into_iter().filter_map(|path| {
+            let kind = Kind::Vpk(path.to_path_buf(), entries_of(path)?);
+            Some(Mount { pack: None, kind })
+        });
+        Self {
+            mounts: mounts.collect(),
+            ..Self::default()
+        }
+    }
+
+    /// Looks in this folder for what no archive has.
+    pub fn or_in(mut self, folder: &Path) -> Self {
+        self.mounts.push(Mount {
+            pack: None,
+            kind: Kind::Loose(folder.to_path_buf()),
+        });
+        self
     }
 
     /// The game with every pack of a `tf/custom` folder on top, in mount order.
@@ -412,6 +438,34 @@ impl GameFiles {
             left.store(0, Ordering::Relaxed);
         }
         Some(bytes)
+    }
+
+    /// Up to `len` bytes from `start`, for large files of which little is needed.
+    pub fn read_part(&self, path: &str, start: usize, len: usize) -> Option<Vec<u8>> {
+        let key = normalize(path)?;
+        if let Kind::Vpk(path, list) = &self.find(&key)?.kind {
+            let entry = list.entries.get(&key)?;
+            let (from, part) = (u32::try_from(start).ok()?, u32::try_from(len).ok()?);
+            if entry.preload_len == 0 {
+                let part = VpkEntryLocation {
+                    offset: entry.offset.checked_add(from)?,
+                    length: part.min(entry.length.checked_sub(from)?),
+                    ..entry.clone()
+                };
+                if self.left.as_deref().is_some_and(|left| {
+                    !take(left, part.length as usize) && {
+                        left.store(0, Ordering::Relaxed);
+                        true
+                    }
+                }) {
+                    return None;
+                }
+                return read_entry(path, &part);
+            }
+        }
+        let whole = self.read(path)?;
+        let end = start.checked_add(len)?.min(whole.len());
+        whole.get(start..end).map(<[u8]>::to_vec)
     }
 
     fn read_whole(&self, key: &str) -> Option<Vec<u8>> {

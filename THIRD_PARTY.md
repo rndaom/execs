@@ -60,13 +60,23 @@ Steam helper is documented in
   included in the packaged dependency inventory.
 - [meshoptimizer](https://github.com/zeux/meshoptimizer) by Arseny Kapoulkine:
   its vertex and index buffer decoders are ported to Rust to read Deadlock's
-  Hideout models for the HP Bars preview. MIT license.
+  models. MIT license.
 - [bcdec](https://github.com/iOrange/bcdec), Copyright (c) 2022 Sergii Kudlai:
-  its BC7 block decoder is ported to Rust to read Deadlock's Hideout textures.
-  MIT license.
+  its BC7 block decoder is ported to Rust to read Deadlock's textures, and
+  to TypeScript for Home. MIT license.
+- [ValveResourceFormat](https://github.com/ValveResourceFormat/ValveResourceFormat),
+  Copyright (c) 2015 ValveResourceFormat Contributors: its unpacking of
+  compressed normals and tangents is ported to Rust to read Deadlock's models,
+  and its lighting, fog and material shaders to Rust and WebGL to draw them. Its
+  readers were the reference for materials and bone constraints. MIT license.
+- [grimoire](https://github.com/Slush97/grimoire), Copyright (c) 2025 esoc: the
+  reference for the cloth data in Deadlock's models. MIT license.
 - [Symphonia](https://github.com/pdeljanov/Symphonia) decodes MP3 and Ogg Vorbis
   clips chosen in Sounds before they are prepared as hit or kill sound WAVs.
   MPL-2.0, used unmodified; its notices are in the dependency inventory.
+- [ruzstd](https://github.com/KillingSpark/zstd-rs) 0.9.1 by Moritz Borcherding
+  reads the Zstandard parts of Deadlock's own model files. MIT license; its
+  notice is included in the dependency inventory.
 - [Three.js](https://threejs.org/) draws Home for Team Fortress 2 and the HP Bars
   preview for Deadlock. MIT license; its notice is included in the dependency
   inventory.
@@ -112,7 +122,7 @@ execs is a fan project and is not affiliated with Valve.
 ## Packaged notices
 
 The installed `notices/` directory includes full Inter, Phosphor, JavaScript and
-Rust dependency licenses, the comfig cvar-reference notice, and the meshoptimizer
-and bcdec notices for the ported decoders.
+Rust dependency licenses, the comfig cvar-reference notice, and the meshoptimizer,
+bcdec, ValveResourceFormat and grimoire notices for the code based on them.
 Linux packages also carry system-library notices. This inventory records licenses;
 it does not imply that unanswered community permission requests were granted.

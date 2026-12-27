@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { decodeBlocks, readPack } from "./pack";
+import { decodeBlocks, readPack, unpack } from "./pack";
 
 type Json = Record<string, unknown>;
 
@@ -232,4 +232,76 @@ describe("decodeBlocks", () => {
     expect(decodeBlocks(ramp, 4, 4, "bc3")[3]).toBe(200);
     expect(decodeBlocks(ramp, 4, 4, "bc3")[7]).toBe(100);
   });
+});
+
+it("hands BC7 to the graphics card, or unpacks a smaller picture for one that cannot read it", () => {
+  // One flat block: kind 6 with every bit after that at zero is black and clear.
+  const block = Uint8Array.of(64, ...Array(15).fill(0));
+  const large = new Uint8Array(512 * 512 * 16);
+  for (let i = 0; i < large.length; i += 16) large.set(block, i);
+  const info = { format: "bc7", width: 2048, height: 2048, mips: [0, 1, 1] };
+  const bytes = build({ scenes: [{ extras: { textures: [info] } }] }, [
+    large,
+    large.subarray(0, 256 * 256 * 16),
+  ]);
+  const packed = readPack(bytes).texture(0, { srgb: true });
+  expect(packed.format).toBe(THREE.RGBA_BPTC_Format);
+  expect((packed.image as { width: number }).width).toBe(2048);
+  const plain = readPack(bytes, { bptc: false }).texture(0, { srgb: true });
+  expect(plain).toBeInstanceOf(THREE.DataTexture);
+  expect((plain.image as { width: number }).width).toBe(1024);
+  expect((plain.image as { data: unknown }).data).toBeNull();
+  let pieces = 0;
+  for (const _ of unpack(plain)) pieces++;
+  expect(pieces).toBeGreaterThan(20);
+  expect((plain.image as { data: Uint8Array }).data).toHaveLength(1024 * 1024 * 4);
+  expect(plain.mipmaps).toHaveLength(2);
+  expect([...unpack(plain)]).toHaveLength(0);
+});
+
+it("keeps the baked light on a graphics card that cannot read it", () => {
+  const info = (width: number, height: number) => ({ format: "bc6h", width, height, mips: [0] });
+  const textures = [info(2048, 72), info(8, 4)];
+  const plain = { srgb: false };
+  const blocks = new Uint8Array(512 * 18 * 16).fill(0x5a);
+  const bytes = build({ scenes: [{ extras: { textures } }] }, [blocks]);
+  expect(readPack(bytes).texture(0, plain).format).toBe(THREE.RGB_BPTC_UNSIGNED_Format);
+  const pack = readPack(bytes, { bptc: false });
+  const [large, small] = [pack.texture(0, plain), pack.texture(1, plain)];
+  for (const texture of [large, small]) for (const _ of unpack(texture));
+  expect(large.type).toBe(THREE.HalfFloatType);
+  expect(large.image).toMatchObject({ width: 1024, height: 36 });
+  const { data } = large.image as { data: Uint16Array };
+  expect(data).toHaveLength(1024 * 36 * 4);
+  // All blocks are the same here, so the last row must look like the second one.
+  expect(data.slice(-4096)).toEqual(data.slice(4096, 8192));
+  expect(small.image).toMatchObject({ width: 8, height: 4 });
+  const short = build({ scenes: [{ extras: { textures } }] }, [blocks.subarray(0, 4096)]);
+  expect(() => readPack(short, { bptc: false }).texture(0, plain)).toThrow();
+});
+
+it("reads entries that lie apart from each other", () => {
+  const pack = (byteStride: number, count: number) =>
+    build(
+      {
+        scenes: [{ nodes: [0] }],
+        nodes: [{ mesh: 0 }],
+        meshes: [{ primitives: [{ attributes: { POSITION: 0, NORMAL: 1 } }] }],
+        accessors: [
+          { bufferView: 0, componentType: 5126, type: "VEC3", count: 2 },
+          { bufferView: 1, componentType: 5120, type: "VEC3", count, normalized: true },
+        ],
+        bufferViews: [
+          { buffer: 0, byteOffset: 0, byteLength: 24 },
+          { buffer: 0, byteOffset: 24, byteLength: 8, byteStride },
+        ],
+      },
+      [new Float32Array(6), Int8Array.of(127, 0, 0, 99, 0, -127, 0, 99)],
+    );
+  const { scene } = readPack(pack(4, 2)).gltf;
+  const mesh = scene.getObjectsByProperty("isMesh", true)[0] as THREE.Mesh;
+  const normal = mesh.geometry.getAttribute("normal");
+  expect([normal.getX(0), normal.getY(0), normal.getX(1), normal.getY(1)]).toEqual([1, 0, 0, -1]);
+  expect(() => readPack(pack(4, 3))).toThrow("could not be read");
+  expect(() => readPack(pack(2, 2))).toThrow("could not be read");
 });

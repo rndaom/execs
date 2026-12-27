@@ -2,8 +2,14 @@
 //! Deadlock settings files. Steam keeps these files per account, so each
 //! ledger holds one original per path instead of only the latest one.
 
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+use std::time::SystemTime;
+
 use serde::{Deserialize, Deserializer, Serialize};
 
+use super::kv::canonical_kv_value;
 use crate::hash::sha256_hex;
 
 pub(super) trait SavedOriginal {
@@ -53,6 +59,45 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for SavedOriginals<T> {
                 None => Vec::new(),
             },
         ))
+    }
+}
+
+/// A settings file with other values than execs last wrote there.
+pub(super) struct ChangedFile {
+    pub name: &'static str,
+    pub modified: Option<SystemTime>,
+    pub values: BTreeMap<String, String>,
+}
+
+impl ChangedFile {
+    /// `written` has the keys and values execs wrote, `now` finds what a key in lower case has.
+    pub(super) fn new<'a>(
+        name: &'static str,
+        path: &Path,
+        written: impl Iterator<Item = (&'a str, &'a str)>,
+        now: impl Fn(&str) -> Option<String>,
+    ) -> Self {
+        let changed = written.filter_map(|(key, written)| {
+            let key = key.to_ascii_lowercase();
+            let now = now(&key)?;
+            // Convars can have a version: `rate$2`.
+            let name = key.split_once('$').map_or(key.as_str(), |(name, _)| name);
+            (!is_same_value(&now, written)).then(|| (name.to_string(), now))
+        });
+        Self {
+            name,
+            modified: fs::metadata(path).and_then(|meta| meta.modified()).ok(),
+            values: changed.collect(),
+        }
+    }
+}
+
+/// Deadlock writes numbers back in its own way, such as 0.699999988 for 0.7.
+fn is_same_value(a: &str, b: &str) -> bool {
+    let (a, b) = (canonical_kv_value(a), canonical_kv_value(b));
+    a == b || {
+        let numbers = a.parse::<f64>().ok().zip(b.parse::<f64>().ok());
+        numbers.is_some_and(|(a, b)| (a - b).abs() <= 1e-6 * a.abs().max(1.0))
     }
 }
 

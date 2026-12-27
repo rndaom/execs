@@ -12,7 +12,7 @@ execs checks for updates on startup (you can turn that off) and installs one onl
 
 - **Profiles**: your saved profiles and their files.
 - **Restore points**: kept until you delete them or newer ones replace them.
-- **Downloads**: HUD catalog, HUDs you tried (up to 500 MB), HUD option schemas, the figures and maps Home has prepared, small pictures of your custom packs, Inventory art, comfig.app sounds, Casual setup files and Deadlock caches. **Clear downloads** removes them; they download again when needed.
+- **Downloads**: HUD catalog, HUDs you tried (up to 500 MB), HUD option schemas, what Home has prepared to draw both games, small pictures of your custom packs, Inventory art, comfig.app sounds and Casual setup files. **Clear downloads** removes them; they download again when needed.
 - **Retired downloads**: left over from features execs no longer has. Safe to clear (**Clear downloads** removes these too).
 - **Logs**: crash logs and recent activity, for bug reports.
 - **Recovery and sources**: recovery data, original game files execs needs to undo changes, sounds you added and the HUDs execs kept. **Clear downloads** never removes these; under **Kept HUDs** you can save a HUD's files to a folder or delete it.

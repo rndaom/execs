@@ -252,6 +252,13 @@ pub fn parse_mods_txt_titles(text: &str) -> BTreeMap<String, String> {
     out
 }
 
+/// The game keeps nothing beside its folders, so a readme there is not read, and
+/// neither is what the mod's own tool left.
+fn is_game_file(path: &str) -> bool {
+    path.split_once('/')
+        .is_some_and(|(top, _)| !top.eq_ignore_ascii_case("deadlockforge"))
+}
+
 /// Compute pairwise asset collisions across enabled Deadlock mods ordered by
 /// slot ascending (`pak01` overrides `pak02`, so slot 1 wins over slot 2).
 pub fn compute_mod_conflicts(
@@ -261,7 +268,7 @@ pub fn compute_mod_conflicts(
     for (idx, (_, _, _, paths)) in enabled_mods.iter().enumerate() {
         let unique: BTreeSet<String> = paths
             .iter()
-            .filter(|p| !is_meta_entry(p))
+            .filter(|p| is_game_file(p))
             .map(|p| p.to_ascii_lowercase())
             .collect();
         for rel in unique {
@@ -653,6 +660,26 @@ mod tests {
             conflicts[0].sample_paths,
             vec!["panorama/styles/top_bar.vcss_c"]
         );
+    }
+
+    #[test]
+    fn files_the_game_never_reads_are_no_conflict() {
+        let paths = |last: &str| {
+            let all = ["readme.txt", "README.md", "deadlockforge/mod.json", last];
+            all.map(str::to_string).to_vec()
+        };
+        let mods = |a: &str, b: &str| {
+            [
+                ("m1".into(), "One".into(), 1, paths(a)),
+                ("m2".into(), "Two".into(), 2, paths(b)),
+            ]
+        };
+        assert!(compute_mod_conflicts(&mods("sounds/a.vsnd_c", "sounds/b.vsnd_c")).is_empty());
+        let text = "resource/localization/citadel_heroes/citadel_heroes_english.txt";
+        let conflicts = compute_mod_conflicts(&mods(text, text));
+        assert_eq!(conflicts.len(), 1);
+        assert_eq!(conflicts[0].shared_count, 1);
+        assert_eq!(conflicts[0].sample_paths, [text]);
     }
 
     #[test]

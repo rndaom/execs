@@ -452,7 +452,7 @@ export const DEADLOCK_QUICK_CAST_OPTIONS = [
 ] as const;
 
 export const DEADLOCK_ALT_CAST_OPTIONS = [
-  { id: "2", label: "Alt-cast button" },
+  { id: "2", label: "Button" },
   { id: "1", label: "Double tap" },
   { id: "0", label: "Press & hold" },
 ] as const;
@@ -521,14 +521,31 @@ export function cloneDeadlockBindsConfig(config: DeadlockBindsConfig): DeadlockB
   };
 }
 
-/** Key order carries no meaning, so equal configs always serialize the same. */
-export function serializeDeadlockBindsConfig(config: DeadlockBindsConfig): string {
+const ACTION_PART = "action:";
+const CONSOLE_PART = "console:";
+
+/** Each action, console bind and casting mode on its own, so that each saves and undoes alone. */
+export function deadlockBindParts(config: DeadlockBindsConfig): Readonly<Record<string, unknown>> {
   const { actions, consoleBinds, ...casting } = cloneDeadlockBindsConfig(config);
-  const sorted = <T>(entries: Record<string, T>) =>
-    Object.keys(entries)
-      .sort()
-      .map((key) => [key, entries[key]]);
-  return JSON.stringify([sorted(actions), sorted(consoleBinds), casting]);
+  const parts: Record<string, unknown> = { ...casting };
+  for (const [id, bind] of Object.entries(actions)) parts[ACTION_PART + id] = bind;
+  for (const [key, command] of Object.entries(consoleBinds)) parts[CONSOLE_PART + key] = command;
+  return parts;
+}
+
+export function deadlockBindsFromParts(
+  parts: Readonly<Record<string, unknown>>,
+): DeadlockBindsDraft {
+  const actions: Record<string, unknown> = {};
+  const consoleBinds: Record<string, unknown> = {};
+  const casting: Record<string, unknown> = {};
+  for (const [name, value] of Object.entries(parts)) {
+    if (value === undefined) continue;
+    if (name.startsWith(ACTION_PART)) actions[name.slice(ACTION_PART.length)] = value;
+    else if (name.startsWith(CONSOLE_PART)) consoleBinds[name.slice(CONSOLE_PART.length)] = value;
+    else casting[name] = value;
+  }
+  return cloneDeadlockBindsConfig({ ...casting, actions, consoleBinds } as DeadlockBindsConfig);
 }
 
 export function countManagedDeadlockBinds(config: DeadlockBindsConfig): number {
@@ -545,49 +562,6 @@ export function countManagedDeadlockBinds(config: DeadlockBindsConfig): number {
     if (v !== undefined) count += 1;
   }
   return count;
-}
-
-function actionBindsEqual(
-  a: DeadlockActionBind | undefined,
-  b: DeadlockActionBind | undefined,
-): boolean {
-  if (!a && !b) return true;
-  if (!a || !b) return false;
-  return (
-    a.key === b.key &&
-    (a.modifier ?? undefined) === (b.modifier ?? undefined) &&
-    (a.key2 && a.key2 !== "NONE" ? a.key2 : undefined) ===
-      (b.key2 && b.key2 !== "NONE" ? b.key2 : undefined) &&
-    (a.modifier2 ?? undefined) === (b.modifier2 ?? undefined)
-  );
-}
-
-export function deadlockBindsConfigsEqual(a: DeadlockBindsConfig, b: DeadlockBindsConfig): boolean {
-  if (
-    a.abilityQuickCast1 !== b.abilityQuickCast1 ||
-    a.abilityQuickCast2 !== b.abilityQuickCast2 ||
-    a.abilityQuickCast3 !== b.abilityQuickCast3 ||
-    a.abilityQuickCast4 !== b.abilityQuickCast4 ||
-    a.itemQuickCast !== b.itemQuickCast ||
-    a.altCastMode !== b.altCastMode
-  ) {
-    return false;
-  }
-  const aActions = a.actions ?? {};
-  const bActions = b.actions ?? {};
-  const aKeys = Object.keys(aActions);
-  if (aKeys.length !== Object.keys(bActions).length) return false;
-  for (const k of aKeys) {
-    if (!actionBindsEqual(aActions[k], bActions[k])) return false;
-  }
-  const aConsole = a.consoleBinds ?? {};
-  const bConsole = b.consoleBinds ?? {};
-  const acKeys = Object.keys(aConsole);
-  if (acKeys.length !== Object.keys(bConsole).length) return false;
-  for (const k of acKeys) {
-    if (aConsole[k] !== bConsole[k]) return false;
-  }
-  return true;
 }
 
 export function effectiveActionBind(
@@ -627,19 +601,6 @@ export function toDeadlockKeyName(sourceKey: string): string {
   if (lower === "rctrl") return "CTRL";
   if (lower === "ralt") return "ALT";
   return lower.toUpperCase();
-}
-
-export function modifierFromKeyboardEvent(
-  event: Pick<KeyboardEvent, "altKey" | "shiftKey" | "ctrlKey">,
-  keyToken: string,
-): string | undefined {
-  if (keyToken === "ALT" || keyToken === "SHIFT" || keyToken === "CTRL") {
-    return undefined;
-  }
-  if (event.altKey) return "ALT";
-  if (event.shiftKey) return "SHIFT";
-  if (event.ctrlKey) return "CTRL";
-  return undefined;
 }
 
 export function formatDeadlockKeyChord(key: string, modifier?: string): string {
@@ -720,10 +681,17 @@ export function validateDeadlockConsoleCommand(command: string): {
   };
 }
 
-export function searchDeadlockBindActions(query: string): DeadlockBindActionDef[] {
-  const needle = query.trim().toLowerCase();
-  if (!needle) return [...DEADLOCK_BIND_ACTIONS];
-  return DEADLOCK_BIND_ACTIONS.filter(
-    (a) => a.label.toLowerCase().includes(needle) || a.id.toLowerCase().includes(needle),
-  );
+/** Every word has to be in the action's name, its group's title or one of its keys. */
+export function searchDeadlockBindActions(
+  query: string,
+  keysFor: (action: DeadlockBindActionDef) => readonly string[] = () => [],
+): DeadlockBindActionDef[] {
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return DEADLOCK_BIND_ACTIONS.filter((action) => {
+    const group = DEADLOCK_BIND_GROUPS.find(({ id }) => id === action.group);
+    const text = [action.label, action.id, group?.title ?? "", ...keysFor(action)]
+      .join(" ")
+      .toLowerCase();
+    return words.every((word) => text.includes(word));
+  });
 }

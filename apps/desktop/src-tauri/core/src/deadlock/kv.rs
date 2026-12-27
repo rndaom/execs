@@ -8,6 +8,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::profile::ProfileError;
 
+/// Deadlock's own files stay below ten. Without a limit, a file of nothing but
+/// opening braces overflows the stack when its nodes are walked or dropped.
+const MAX_DEPTH: usize = 64;
+
 /// A parsed node with byte offsets into the original source text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KvSpan {
@@ -319,6 +323,11 @@ pub fn scan_kv(text: &str) -> Result<KvSpan, ProfileError> {
                         "KeyValues line {line}: '{{' without a key."
                     )));
                 };
+                if stack.len() > MAX_DEPTH {
+                    return Err(ProfileError::Io(format!(
+                        "KeyValues line {line}: too many blocks inside each other."
+                    )));
+                }
                 stack.push(KvSpan {
                     key,
                     key_start,
@@ -374,11 +383,11 @@ fn leading_ws(slice: &str) -> &str {
     &slice[..end]
 }
 
-fn line_start_of(text: &str, offset: usize) -> usize {
+pub(super) fn line_start_of(text: &str, offset: usize) -> usize {
     text[..offset].rfind('\n').map(|idx| idx + 1).unwrap_or(0)
 }
 
-fn child_indent(text: &str, block: &KvSpan) -> String {
+pub(super) fn child_indent(text: &str, block: &KvSpan) -> String {
     let children = block.children.as_deref().unwrap_or(&[]);
     if let Some(first) = children.first() {
         let ls = line_start_of(text, first.key_start);
@@ -392,7 +401,7 @@ fn child_indent(text: &str, block: &KvSpan) -> String {
     format!("{}\t", leading_ws(&text[brace_ls..block.value_start]))
 }
 
-fn closing_insert_point(text: &str, block: &KvSpan) -> usize {
+pub(super) fn closing_insert_point(text: &str, block: &KvSpan) -> usize {
     let close = block.value_end.saturating_sub(1);
     line_start_of(text, close)
 }

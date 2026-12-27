@@ -4,7 +4,7 @@ How execs works, one page per part of the app. The app itself keeps to short lab
 
 - [Installing and removing](install.md): downloads, the Windows warning, Linux, where files live
 - [Profiles](profiles.md): saving, switching, comparing and restoring your setups
-- [Home](home.md): your classes, your view, and finding your way around
+- [Home](home.md): your classes, your view, Undo, and finding your way around
 
 On Home, beside your own view:
 
@@ -26,9 +26,9 @@ On pages of their own:
 
 For the other game:
 
-- [Deadlock](deadlock.md): profiles, mods, performance, HUD and launch options for Deadlock
+- [Deadlock](deadlock.md): heroes, HUD, graphics, mods, profiles and everything else for Deadlock
 
 Two rules apply everywhere:
 
-- **execs changes TF2's files only while the game is closed.** While TF2 runs, settings you change wait and save as soon as you quit; choices that can't wait, such as a mod or a HUD, are switched off until then.
+- **execs changes a game's files only while that game is closed.** While it runs, the settings you can still change wait and save as soon as you quit; choices that can't wait, such as a mod or a HUD, are switched off until then.
 - **Every change belongs to the active profile.** Switching profiles puts each one back exactly as you saved it, so a new profile is the safe place to try something.

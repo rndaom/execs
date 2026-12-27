@@ -1,15 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
-  clearGameplayField,
+  CAMERA_KEYS,
+  cameraOf,
   cloneDeadlockGameplayConfig,
   countManagedGameplayFields,
   DEADLOCK_GAMEPLAY_DEFAULTS,
-  deadlockGameplayConfigsEqual,
+  DEADLOCK_GAMEPLAY_KEYS,
   effectiveGameplayValue,
   emptyDeadlockGameplayConfig,
   formatGameplayFloat,
+  gameplayChange,
+  HP_BAR_KEYS,
+  PAGE_KEYS,
   parseBoundedFloat,
-  setGameplayField,
 } from "./deadlock-gameplay-ui";
 
 describe("deadlock-gameplay-ui", () => {
@@ -25,22 +28,14 @@ describe("deadlock-gameplay-ui", () => {
     );
   });
 
-  it("sets, clears, clones, counts, and compares overrides cleanly", () => {
-    let cfg = emptyDeadlockGameplayConfig();
-    expect(countManagedGameplayFields(cfg)).toBe(0);
-
-    cfg = setGameplayField(cfg, "mouseSensitivity", 1.5);
-    cfg = setGameplayField(cfg, "speedometerEnabled", true);
-    expect(countManagedGameplayFields(cfg)).toBe(2);
-
-    const cloned = cloneDeadlockGameplayConfig(cfg);
-    expect(deadlockGameplayConfigsEqual(cfg, cloned)).toBe(true);
-
-    const cleared = clearGameplayField(cfg, "mouseSensitivity");
-    expect(countManagedGameplayFields(cleared)).toBe(1);
-    expect(deadlockGameplayConfigsEqual(cfg, cleared)).toBe(false);
-    expect(cleared.mouseSensitivity).toBeUndefined();
-    expect(cleared.speedometerEnabled).toBe(true);
+  it("copies and counts only what is set", () => {
+    const config = { mouseSensitivity: 1.5, speedometerEnabled: true, cameraFov: undefined };
+    expect(countManagedGameplayFields(emptyDeadlockGameplayConfig())).toBe(0);
+    expect(countManagedGameplayFields(config)).toBe(2);
+    expect(Object.keys(cloneDeadlockGameplayConfig(config)).sort()).toEqual([
+      "mouseSensitivity",
+      "speedometerEnabled",
+    ]);
   });
 
   it("parses and clamps bounded float inputs", () => {
@@ -50,5 +45,23 @@ describe("deadlock-gameplay-ui", () => {
     expect(parseBoundedFloat("", 0.05, 20)).toBeNull();
     expect(parseBoundedFloat("abc", 0.05, 20)).toBeNull();
     expect(formatGameplayFloat(1.2500001)).toBe("1.25");
+  });
+});
+
+describe("where the settings are", () => {
+  it("has each in one place", () => {
+    const placed = [...PAGE_KEYS, ...CAMERA_KEYS, ...HP_BAR_KEYS];
+    expect([...placed].sort()).toEqual([...DEADLOCK_GAMEPLAY_KEYS].sort());
+  });
+
+  it("names a change after its setting", () => {
+    expect(gameplayChange({}, { autoFire: true })).toBe("Auto-fire");
+    expect(gameplayChange({ autoFire: true, invertY: true }, {})).toBe("Gameplay changes");
+  });
+
+  it("gives the scene the camera of the game", () => {
+    expect(
+      cameraOf({}, { preset: "stock", overrides: { aspectRatio: 2.35 } }, { cameraFov: 100 }),
+    ).toEqual({ fov: 100, aspect: 2.35 });
   });
 });

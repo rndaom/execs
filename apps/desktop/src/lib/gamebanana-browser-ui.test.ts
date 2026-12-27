@@ -4,7 +4,6 @@ import {
   GAMEBANANA_PAGE_CACHE_MAX_ENTRIES,
   GAMEBANANA_PAGE_CACHE_STALE_GRACE_MS,
   gameBananaDefaultVariant,
-  gameBananaMetaLine,
   gameBananaPager,
   gameBananaPageScopeNote,
   gameBananaQueryError,
@@ -146,14 +145,6 @@ describe("GameBanana browser UI model", () => {
     const without: Partial<GameBananaMod> = mod();
     delete without[sort];
     expect(gameBananaSortFact(without as GameBananaMod, sort)).toBeNull();
-  });
-
-  it("keeps the likes and downloads beside the order's fact on Deadlock's cards", () => {
-    const now = 2_000_000_000_000;
-    const fresh = mod({ addedAt: now / 1000 - 2 * 86_400, likes: 12, downloads: 1_500 });
-    expect(gameBananaMetaLine(fresh, "new", now)).toBe("Added 2 days ago · ▲ 12 · 1.5k downloads");
-    expect(gameBananaMetaLine(fresh, "likes", now)).toBe("12 likes · 1.5k downloads");
-    expect(gameBananaMetaLine(mod(), "new", now)).toBe("Details unavailable");
   });
 
   it("expires, briefly retains, and finally drops a cached page", () => {

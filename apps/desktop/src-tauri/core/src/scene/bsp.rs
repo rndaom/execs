@@ -103,12 +103,12 @@ pub(super) fn index(v: i32) -> usize {
 }
 
 /// Whole rows of `N`; a cut-off last one is left out.
-pub(super) fn rows<const N: usize, T>(list: &[T]) -> std::slice::Iter<'_, [T; N]> {
+pub(crate) fn rows<const N: usize, T>(list: &[T]) -> std::slice::Iter<'_, [T; N]> {
     list.as_chunks().0.iter()
 }
 
 /// Runs `work` on every item with a few threads and keeps the order.
-pub(super) fn spread<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
+pub(crate) fn spread<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
     let threads = std::thread::available_parallelism()
         .map_or(4, usize::from)
         .min(8)

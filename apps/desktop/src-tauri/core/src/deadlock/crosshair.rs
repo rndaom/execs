@@ -24,7 +24,7 @@ use crate::launch::{pick_steam_account_for_app_from, DEADLOCK_APP};
 use crate::profile::ProfileError;
 
 use super::deadlock_data_dir;
-use super::originals::{backup_file_name, SavedOriginal, SavedOriginals};
+use super::originals::{backup_file_name, ChangedFile, SavedOriginal, SavedOriginals};
 use super::perf::resolve_deadlock_user_cfg_file;
 
 pub const HERO_SETTINGS_FILE_NAME: &str = "citadel_hero_settings.lst";
@@ -1110,6 +1110,25 @@ pub fn inspect_crosshair_status(
     }
 }
 
+/// The hero settings with other values than execs wrote.
+pub(super) fn changed_hero_settings(
+    data_dir: &Path,
+    steam_roots: &[PathBuf],
+) -> Option<ChangedFile> {
+    let mut originals =
+        load_crosshair_baseline_state(&deadlock_user_baselines_dir(data_dir)).ok()?;
+    let (_, path, _) = resolve_deadlock_hero_settings_file(steam_roots)?;
+    let record = originals.take(&path.to_string_lossy())?;
+    let live = read_hero_settings_base_values(steam_roots)?;
+    let written = record.managed_keys.iter();
+    Some(ChangedFile::new(
+        HERO_SETTINGS_FILE_NAME,
+        &path,
+        written.map(|(key, r)| (key.as_str(), r.written_value.as_str())),
+        |key| live.get(key).cloned(),
+    ))
+}
+
 /// Apply or revert the profile's crosshair settings to
 /// `userdata/<account>/1422450/remote/cfg/citadel_hero_settings.lst`.
 pub fn apply_crosshair_hero_settings(
@@ -1550,6 +1569,39 @@ mod tests {
         assert!(reverted.contains("crosshair_color_r = \"255\""));
         assert!(reverted.contains("mouse_sensitivity = \"2.1\""));
     }
+    #[test]
+    fn stock_removes_settings_the_file_did_not_have() {
+        let tmp = TempDir::new().unwrap();
+        let data_dir = tmp.path().join("data");
+        let (steam_root, file) = setup_fake_steam(&tmp);
+        let without: String = SAMPLE_HERO_SETTINGS
+            .split_inclusive('\n')
+            .filter(|line| !line.contains("crosshair_pip_width"))
+            .collect();
+        fs::write(&file, &without).unwrap();
+        let steam_roots = [steam_root];
+        let custom = DeadlockCrosshairConfig {
+            enabled: true,
+            pip_width: 4,
+            ..DeadlockCrosshairConfig::default()
+        };
+        apply_crosshair_hero_settings(&data_dir, &steam_roots, &custom).unwrap();
+        let written = fs::read_to_string(&file).unwrap();
+        assert!(written.contains("crosshair_pip_width = \"4\""));
+
+        // The game saves something of its own, so the original can't simply be put back.
+        let played = |text: &str| {
+            text.replace(
+                "mouse_sensitivity = \"1.25\"",
+                "mouse_sensitivity = \"2.1\"",
+            )
+        };
+        fs::write(&file, played(&written)).unwrap();
+        apply_crosshair_hero_settings(&data_dir, &steam_roots, &DeadlockCrosshairConfig::default())
+            .unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), played(&without));
+    }
+
     #[test]
     fn stock_keeps_in_game_changes_made_before_a_later_apply() {
         let tmp = TempDir::new().unwrap();

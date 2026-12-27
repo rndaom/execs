@@ -1,9 +1,18 @@
 import { Package } from "@phosphor-icons/react";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { ClassIcon } from "../components/ui/ClassIcon";
 import { useGameBananaSort } from "../hooks/useGameBananaSort";
 import type { Api } from "../lib/api";
-import type { GameBananaMod, ModRecord, SceneMod, SceneState, SceneWeapon } from "../lib/bridge";
+import type {
+  GameBananaMod,
+  GameBananaSection,
+  GameBananaSort,
+  ModRecord,
+  SceneMod,
+  SceneState,
+  SceneWeapon,
+} from "../lib/bridge";
+import type { GameId } from "../lib/game";
 import {
   GAMEBANANA_SEARCH_DEBOUNCE_MS,
   GAMEBANANA_SORTS,
@@ -217,19 +226,32 @@ export function ModChoices({
   );
 }
 
-function OnlineMods({
+/** GameBanana's mods of one kind: search, order and a picture of each. */
+export function OnlineMods({
   api,
+  game,
+  section = "mod",
   category,
+  about = "",
   records,
   shown,
   install,
   onShow,
   onThumbs,
+  list,
 }: Pick<ModActions, "records" | "shown" | "install" | "onShow"> & {
   api: Pick<Api, "searchGameBananaMods">;
-  category: number;
+  game?: GameId;
+  section?: GameBananaSection;
+  category: number | "all";
+  /** Words that are part of every search, for what has no category of its own. */
+  about?: string;
   /** The pictures seen so far, for mods that are installed. */
-  onThumbs: (thumbs: (current: ReadonlyMap<number, string>) => ReadonlyMap<number, string>) => void;
+  onThumbs?: (
+    thumbs: (current: ReadonlyMap<number, string>) => ReadonlyMap<number, string>,
+  ) => void;
+  /** Draws what was found in place of the cards. */
+  list?: (mods: GameBananaMod[], sort: GameBananaSort) => ReactNode;
 }) {
   const [sort, setSort] = useGameBananaSort();
   const [typed, setTyped] = useState("");
@@ -240,12 +262,12 @@ function OnlineMods({
     const timer = setTimeout(() => setTerm(normalizeGameBananaQuery(typed)), delay);
     return () => clearTimeout(timer);
   }, [typed]);
-  const online = useCategoryMods(api, category, sort, term);
+  const online = useCategoryMods(api, category, sort, `${about} ${term}`, section, game);
   const { records: found, complete, loading, failed, refused, more } = online;
-  const listed = found.filter((mod) => !isGameBananaInstalled(records, mod.id));
+  const listed = found.filter((mod) => !isGameBananaInstalled(records, mod.id, section));
   useEffect(() => {
     for (const mod of found) keepListedPicture(mod);
-    onThumbs((current) => {
+    onThumbs?.((current) => {
       const fresh = found.filter((mod) => mod.thumb && !current.has(mod.id));
       if (fresh.length === 0) return current;
       return new Map([...current, ...fresh.map((mod) => [mod.id, mod.thumb as string] as const)]);
@@ -261,19 +283,23 @@ function OnlineMods({
         sort={sort}
         onSort={setSort}
       />
-      <PanelCards waiting={loading && listed.length === 0} testId="scene-web">
-        {listed.map((mod) => (
-          <PanelCard
-            key={mod.id}
-            name={mod.name}
-            note={gameBananaSortFact(mod, sort)}
-            image={mod.thumb}
-            cover={<InstallCover install={install?.id === mod.id ? install : null} />}
-            open={shown?.id === mod.id}
-            onOpen={() => onShow(shown?.id === mod.id ? null : mod)}
-          />
-        ))}
-      </PanelCards>
+      {list && listed.length > 0 ? (
+        list(listed, sort)
+      ) : (
+        <PanelCards waiting={loading && listed.length === 0} testId="scene-web">
+          {listed.map((mod) => (
+            <PanelCard
+              key={mod.id}
+              name={mod.name}
+              note={gameBananaSortFact(mod, sort)}
+              image={mod.thumb}
+              cover={<InstallCover install={install?.id === mod.id ? install : null} />}
+              open={shown?.id === mod.id}
+              onOpen={() => onShow(shown?.id === mod.id ? null : mod)}
+            />
+          ))}
+        </PanelCards>
+      )}
       {refused ? (
         <p className="panel-note" role="status">
           {refused}

@@ -583,8 +583,6 @@
   background: var(--color-panel-raised);
 }
 
-@media (max-width: 1080px) {
-  .scene-undo span {
-    max-width: 84px;
-  }
+.scene-files button[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1.5px var(--color-brand);
 }

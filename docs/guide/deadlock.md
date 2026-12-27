@@ -2,24 +2,92 @@
 
 Use the game switcher in the header to move between Team Fortress 2 and Deadlock. Deadlock has its own profiles, mods and settings, kept apart from your TF2 ones.
 
-execs changes Deadlock's files only while the game is closed. You can still look around and prepare changes while it runs; close Deadlock to apply them.
+execs changes Deadlock's files only while the game is closed. While it runs you can still look around and browse GameBanana. Changes on Binds, Sounds and Launch options save as soon as you close it, and you can write in Files and save it then. Everything else is switched off until you close the game.
+
+## Home
+
+execs opens Deadlock on Home: a hero and your own view, drawn from your Deadlock files with the mods your profile has turned on. It works like [Home for TF2](home.md): the row at the bottom, **All settings** with its search, Escape and **Undo** are the same. Here the row has **Hero**, **Your view**, **HUD**, **Crosshair**, **Camera** and **Graphics**.
+
+Undoing an install removes only what that install brought. Removing a mod can't be undone, so execs asks first. Importing a setup, launch options, changes to `gameinfo.gi` and cleaning up `video.txt` aren't in **Undo** either.
+
+If one hero can't be drawn, their portrait and name stand in their place.
+
+## Hero
+
+Pick a hero in the strip of portraits, with the mouse or the arrow keys. A small dot marks heroes you have mods for. Drag the hero to turn them. Click the hero, or the portrait again, to open their list:
+
+- **Looks** and **Sounds** hold the mods you have for this hero. **Point at a look to try it**; nothing is saved, and moving away puts the old one back.
+- **One click turns a mod on or off.** A mod that takes the place of another turns that one off, unless the other also changes something else. **Covered by** names the mod Deadlock uses instead; click the covered one to use it. **Deadlock's own** turns them all off.
+- **GameBanana** shows the skins for this hero, and the sounds with the hero's name in them. Click one to see its author's pictures, then **Install**. If there are several files, you can choose more than one. **Cancel** stops the download. A sound has a play button if its author added a preview.
+- The bin beside a mod removes it from the profile, after asking.
+
+## Your view
+
+What you see in a match: your hero from behind with an enemy in front, and your crosshair, health bars, field of view and aspect ratio together.
+
+Click the enemy or their health bar for **HUD**, the crosshair for **Crosshair**, your hero for **Camera** and the scenery for **Graphics**. Clicking the same thing again closes the panel.
+
+The picture is close to Deadlock, not a copy of it. The camera stands about where the game puts it, and most Graphics settings can't be seen in it.
+
+### HUD
+
+**HP bars** changes the bars above heroes and troopers. Start from a preset, then set names and numbers, colors, shape, ticks and what happens when you are hit. The buttons at the bottom play a hit, a big hit, a shield, a heal, low health, an ally's bar and a trooper's.
+
+- Your changes save by themselves as a mod called **execs HP Bars** in the profile. **Deadlock's own** removes it. If you only change names, numbers or ticks, execs uses Deadlock's own settings where it can and makes no mod.
+- While that mod is on, it decides four settings: the name above the bars, health numbers, the health numbers of allies, and the ticks. The rows say **Set by these bars**. The values you had before come back when it goes off.
+- If another HUD mod covers the bars, **Move above** puts yours back on top. After a Deadlock update, **Repair** makes them again.
+
+**Colorblind safe** is a preset, and there are two more color sets for it under **Colors**. **jcStani style** is inspired by [jcStani's HP bar builder](https://deadlockconfig.com/docs/hpbars/): small flat bars and no ticks.
+
+**HUD mods** lists the ones you have; click one to turn it on or off. Below are GameBanana's, which you can narrow by **Kind**. If one is partly covered by another, change that under **Order in Mods**.
+
+### Crosshair
+
+Start from a preset, then change the lines, dot, outlines and color. **Spread while shooting** moves the lines when you fire, and **Heroes' own crosshairs** lets heroes keep theirs. **Shoot** shows the spread and the hitmarker, which you can make longer or turn off.
+
+**Copy code** and **Paste code** share a crosshair. You can also paste the crosshair lines from someone's `citadel_hero_settings.lst`.
+
+If the panel says that Deadlock has no settings on this Steam account yet, start the game once, then switch to the profile again.
+
+### Camera
+
+- **Field of view**: 70° to 110°; Deadlock's own is 90°.
+- **Aspect ratio**: shows more at the sides, and everything looks narrower.
+- **Reduce camera shake** and **Reduce flashing effects**.
+- **Toggle zoom**: press once to zoom instead of holding.
+
+### Graphics
+
+**Quality** has three presets and the frame rate settings. **Deadlock's own** is what you set in the game. **Competitive** gives a clear picture and more frames, and changes only your settings files. **Competitive+** also edits `gameinfo.gi`, using only settings that matchmaking allows, and capes stop moving.
+
+**Details** has every other setting, with a search. A setting you changed gets an arrow that takes it back to the preset, and **Back to** takes them all back. Point at **Shadows**, **Render scale**, **Texture detail**, **Anti-aliasing**, **Ambient occlusion**, **Bloom** or **Cloth simulation** to see the game with it one way and the other.
+
+**Add-ons**:
+
+- **Performance mods** are made from your own Deadlock files and listed with your other mods. After a Deadlock update the panel offers **Repair**.
+  - **Particle pruning** removes glow, smoke, sparks and haze but keeps the shapes and warnings of abilities. **Fewer tracers** also thins out bullet tracers.
+  - **Low detail map** shrinks the textures of walls and buildings, which saves video memory.
+  - **Brighter lighting** removes the vignette and lamp glow and brightens shadows.
+  - **Sound update cap** updates sound 60 times a second instead of every frame.
+- **Import…** reads the settings from someone else's `gameinfo.gi`, `video.txt`, `.cfg` or `.zip`. You see what it changes before you import it, can leave out mods, and see what Deadlock doesn't allow.
+- **Clean up** appears when `video.txt` has lines that Deadlock ignores, and removes them.
 
 ## Profiles
 
-The **Profile** menu next to the game switcher holds your Deadlock setups:
+The **Profile** menu in the header holds your Deadlock setups:
 
 - **Save current as…** saves what you have now, mods and settings included.
-- **New empty profile…** starts from stock Deadlock.
-- **Import setup…** brings in a setup from another mod manager or a shared pack (see [Importing a setup](#importing-a-setup)).
-- **Rename…** and **Delete…** work on the profile you pick.
+- **New profile** starts an empty one.
+- **Import setup…** brings in a setup from another mod manager or one that someone shared (see [Importing a setup](#importing-a-setup)).
+- **Rename…** and **Delete…** are in the menu beside each profile.
 
-A change you just made is saved before execs switches profile or game, imports over the active profile, launches Deadlock, changes the install or closes. It asks only when something can't be saved, or when Files has unsaved text.
+A change you just made is saved before execs switches profile or game, imports over the active profile, launches Deadlock, changes the install or closes. It asks only when something can't be saved, or when Files has unsaved text. A change is saved only in the profile you made it in: if another one became active in the meantime, execs says that it wasn't saved.
 
-## How changes work
+### How changes work
 
-A setting you haven't touched shows the value Deadlock has now, and execs leaves it alone. Once you change one, it belongs to the profile and gets an orange dot and a reset button.
+A setting you haven't touched shows the value Deadlock has now, and execs leaves it alone. Once you change one, it belongs to the profile and gets an arrow that takes it back.
 
-execs edits your existing settings files instead of replacing them and backs up the originals first. Changes you make later in Deadlock's own menus stay, and a reset puts back only what execs changed. Each Steam account on the computer keeps its own originals.
+execs edits your existing settings files instead of replacing them and backs up the originals first. Changes you make later in Deadlock's own menus stay, and execs shows them when you come back to its window. Going back undoes only what execs changed. Each Steam account on the computer keeps its own originals.
 
 execs never deletes a mod it did not install. When a change would replace mods it finds in `game/citadel/addons/`, it saves them first and tells you where they went:
 
@@ -27,112 +95,93 @@ execs never deletes a mod it did not install. When a change would replace mods i
 - **Active profile:** mods you added by hand join that profile, turned on, after your other mods. When you switch, they stay with the profile you are leaving.
 - **A mod file you replaced by hand:** your new file takes its place, and the old version stays in the list, turned off.
 
-Your cfgs are kept the same way. If you delete the active profile, its mods and cfgs stay in the game until your next change, which saves them as **Previous setup** first.
+Cfgs you edited in another program are saved too, as soon as you come back to execs (see [Files](#files)). If you delete the active profile, its mods and cfgs stay in the game until your next change, which saves them as **Previous setup** first.
 
 If a file cannot be saved, execs names it and changes nothing. Saved mods take disk space until you remove them or delete the profile.
 
 If a switch fails partway, execs puts your previous setup back. If Deadlock was opened during the switch, close it and switch again.
 
-## Performance
-
-- **Overview** has three presets. **Stock** undoes execs's changes. **Competitive** favours clarity and FPS and changes only your settings files. **Competitive+** also edits `gameinfo.gi`, using only settings that matchmaking allows. Below them, **Aspect ratio** changes your field of view, with a preview.
-- **Performance mods** are built from your own Deadlock files and listed with your other mods. After a Deadlock update, execs tells you when they need a rebuild.
-  - **Sound update cap** updates 3D sound 60 times a second instead of every frame.
-  - **Particle pruning** removes glow, smoke, sparks and haze but keeps ability shapes and warnings. **Reduced tracers** also thins out bullet tracers.
-  - **Brighter lighting** removes the vignette, bloom and lamp glow and brightens shadows. Status effects still show.
-  - **Low detail map** shrinks the textures of walls and buildings, which saves video memory.
-- **Visuals** covers render scale, upscaling (FSR, DLSS, XeSS), textures, shadows, lighting, color correction, flashing effects and brightness. **Preview** shows before and after.
-- **Engine & pacing** covers cloth, ragdolls, health bar ticks, frame rate limits, latency and network rate.
-- **Import & cleanup** reads settings from someone else's `gameinfo.gi`, `video.txt`, `.cfg` or `.zip` pack and lets you review them first; anything matchmaking checks is left out. **Clean up** removes lines in `video.txt` that Deadlock ignores.
-
 ## Binds
 
-- **Quick cast & alternate cast**: pick **Default**, **Quick**, **Instant** or **Confirm** for each ability and for active items, and how alternate cast works. execs warns you when **Quick** clashes with **Press & hold**, since both act on releasing the key.
-- **Keys**: click a key to record a new one: keyboard, mouse button, scroll wheel or a combination such as `Alt + 1`. `Esc` cancels. Most actions can have a second key. If the key is already used, execs asks whether to replace it.
-- **Custom console binds**: put any console command on a key, such as `disconnect`. execs asks first if the key is already used.
+- **Keys**: click a key to record a new one: keyboard, mouse button, scroll wheel or a combination such as `Alt + 1`. `Esc` cancels. Most actions can have a second key. If the key is already used, execs asks whether to use it for both.
+- **Casting**: pick **Default**, **Quick**, **Instant** or **Confirm** for each ability and for active items, and how alternate cast works. execs warns you when **Quick** clashes with **Press & hold**, since both act on releasing the key.
+- **Custom**: put any console command on a key, such as `disconnect`.
 
-**Reset all** gives every bind back to Deadlock. If the pane says so, launch Deadlock once first so Steam creates the files your binds are saved in.
+**Reset all** gives every bind back to Deadlock. Binds are saved in `user_keys_0_slot0.vcfg` and in Steam Cloud's copy of your settings. If the page says so, launch Deadlock once first so Steam creates those files.
 
 ## Gameplay
 
-- **Mouse & aim**: sensitivity, vertical scaling, zoom sensitivity and inverted Y-axis.
-- **Camera & comfort**: camera FOV (70° to 110°), less camera shake, less flashing.
-- **Controls & movement**: toggle zoom and crouch, cancel with the ability key, auto-fire, auto-mantle and alternate-cast timing.
-- **Combat, HUD & shop**: damage numbers, names and numbers on health bars, unit distance, a speedometer, Quickbuy and automatic buying.
-- **Telemetry & interface**: FPS, ping and network readouts, a narrower HUD for ultrawide screens, streamer mode, muting in the background and the developer console.
-
-Reset one setting with its own button, or all of them with **Reset all**.
-
-## HUD
-
-### HP Bars
-
-Change the health bars above heroes. The preview shows Wraith in the Hideout with your bar above her head, as an enemy, ally or neutral: drag to turn, scroll to zoom, and click her to test damage. Switch between 900 and 3,200 HP to see how crowded the ticks get.
-
-execs builds that scene from your own Deadlock install the first time you open the page, which takes a few seconds, and again after a Deadlock update. If it can't, you get a flat preview instead.
-
-Start from a preset, then set the shape, size, outline and colors, tick spacing, HP numbers, names, damage feedback and stamina pips. **Apply HP bars** adds a mod called **execs HP Bars** to the profile. **Reset to stock** removes it. After a Deadlock update, or an execs update that improves the pack, the page says it is out of date: press **Apply HP bars** again to rebuild it.
-
-There is a preset for colorblind players. **jcStani style** is inspired by [jcStani's HP bar builder](https://deadlockconfig.com/docs/hpbars/): small flat bars, yellow enemies, white allies and no ticks.
-
-If another HUD mod also changes health bars, the one higher in your mod list wins. **Move above** puts execs HP Bars back on top.
-
-### Crosshair
-
-Design your crosshair on a bright, dark, busy or neutral background, at 1x or 2x zoom. Click the preview to test firing spread and the hitmarker. You can change the lines, dot, borders and colors, whether it moves when you fire, whether heroes keep their own crosshairs, and how long the hitmarker shows (0 hides it).
-
-**Copy code** and **Paste code** share a design. Paste also accepts crosshair lines copied from a Deadlock settings file. **Reset to stock** brings Deadlock's crosshair back.
-
-### HUD mods
-
-Browse and install HUD mods from GameBanana. They appear in **Mods → Installed mods** like any other mod.
+Mouse, movement, weapons and abilities, alternate cast, shop, what is shown on screen, and the FPS, ping and network readouts. Streamer mode, muting in the background and the developer console are here too. The arrow beside a setting takes it back, and **All back to Deadlock's own** does that for the whole page. Field of view and zoom are in **Camera**, names and health numbers in **HUD**.
 
 ## Sounds
 
-- **Browse sound mods**: search GameBanana's Deadlock sounds, listen on the card and install. This is the place for abilities, voice lines and music.
-- **Custom audio**: replace the body hit, headshot, kill, death, heavy melee, parry and soul orb sounds with your own WAV, MP3 or OGG (up to 8 MB) or a clip from comfig.app. Trim the ends, set the volume and pitch, and test with **Play** or **Rapid fire ×5**.
+- **Game sounds**: replace the body hit, headshot, kill, death, heavy melee, parry and soul orb sounds. **Import…** takes a WAV, MP3 or OGG up to 8 MB, or drop one on a sound. Trim the ends, set volume and pitch, and hear it once or as **Rapid burst ×5**.
+- **Sound library**: clips from comfig.app for the same sounds.
+- **Sound mods**: GameBanana's Deadlock sounds, for abilities, voice lines and music. Listen first, then install.
 
-**Save sounds** packs them into one mod, **execs Custom Sounds**. Setting every sound back to stock removes it.
+Your own sounds become one mod, **execs Custom Sounds**. **Remove all** takes it out again.
 
 ## Mods
 
-**Browse** installs mods and sounds from GameBanana, up to 4 GB each. When a mod has several files, such as colors or extras, you can pick more than one; **Files…** on an installed mod gets the others later. **Import mod…** installs a VPK, ZIP, 7z or RAR you already have.
+**Installed** shows your mods by hero, then those for several heroes, sounds, the HUD, the map and the rest. Click a hero's name, or **Find mods**, to go to that hero on Home. With eight mods or more there is a search.
+
+**Browse** installs mods and sounds from GameBanana, up to 4 GB each. When a mod has several files, such as colors or extras, you can pick more than one and get the others later. **Import mod…** installs a VPK, ZIP, 7z or RAR you already have.
 
 ### Order and problems
 
-**Installed mods** lists your mods in load order. When two change the same file, the one with the lower slot number wins, and execs shows which mod wins and which loses.
+When two mods have the same files, only one of them can win. **Mods with the same files** shows which: **Wins over** and **Loses to**. **Swap** turns it around, and clicking a name shows the files. A mod you install on this page, on Sounds or on Home wins over the ones you had. The order of all other mods makes no difference.
 
-It also warns about mods made for another Deadlock version. The serious case is a HUD mod missing parts that Deadlock's current HUD needs: turn it off or update it before you play.
+execs marks mods made for another Deadlock build. The serious case is **Older than Deadlock's last update**: that mod can break the game's menus, so turn it off or update it before you play.
 
 ### Importing a setup
 
-**Import** never changes the other mod manager's files. Pick what to bring in and whether it goes into a new profile or the active one.
+**Other managers** never changes the other mod manager's files. You see everything before it is imported, choose what to take, and whether it goes into a new profile or this one.
 
-- **Mod managers on this PC** finds Deadlock Mod Manager and Grimoire and reads their profiles, mods, load order and crosshair.
-- **Files, archives, and community setups** opens exported setups (`mod-interchange.json`, `.modprofile.json`) and shared packs as a folder, ZIP, 7z or RAR, with their mods, settings, crosshair and binds.
-- **Portable share code** takes a Grimoire `mp1:` code. execs finds each mod on GameBanana and says whether it's the same file, a newer one or gone. Console commands in the code are left out unless you check them.
+- **On this computer** finds Deadlock Mod Manager and Grimoire and reads their profiles, mods, load order and crosshair.
+- **Shared setups** opens a setup someone exported or shared, as a file or a folder, with its mods, settings, crosshair and binds.
+- **Share code** takes a Grimoire `mp1:` code. execs finds each mod on GameBanana and says whether it's the same file, a newer one or gone.
 
-### Mod setup
+Cfgs run commands in Deadlock, so they are left out unless you choose them.
 
-Deadlock loads mods only when its `gameinfo.gi` file says so. With **Stock (managed)**, execs switches that on when the profile has mods enabled and off when it doesn't. If you use an edited `gameinfo.gi`, the profile keeps yours as **Custom (captured)**.
+### Game files
 
-When a Deadlock update changes the file, a profile with a custom one can't be switched until you choose:
+Deadlock loads mods only when its `gameinfo.gi` file says so. execs switches that on when the profile has mods enabled and off when it doesn't. You can edit the file yourself in [Files](#files); the profile then keeps yours, and this page says **Your own**. **Use Deadlock's own** goes back to the game's file. It asks first, because your changes in it are lost; mods keep working.
 
-- **Adopt live gameinfo.gi** saves the file that is in Deadlock now.
-- **Reset to stock + addons** goes back to Valve's version with mods on. If execs has no clean copy to go back to, it tells you and keeps yours; verify Deadlock's files in Steam, then try again.
+The Deadlock folder execs uses, with **Change…**, and the build of the game are here too.
 
-Stock is the copy of `gameinfo.gi` that execs saved the first time it saw this version of the file. If yours was already edited then and only its settings differed, execs can't tell, and **Reset to stock** brings that edited copy back. For a clean one, verify Deadlock's files in Steam, then press **Adopt live custom file** here.
+#### Mods stopped working after an update
 
-The folder execs uses and **Change install…** are here too.
+A Deadlock update, or Steam's file check, puts the game's own `gameinfo.gi` back, and that one doesn't load mods. Your mods are still in the profile. To turn them back on, do one of these:
+
+- Press **Launch Deadlock** in execs. It repairs the file first, then starts the game. If the repair fails, the game isn't started and execs tells you why.
+- Press **Repair** at the top of Home or on the Mods page.
+
+Starting the game from Steam repairs nothing. Any change you save in execs turns the mods on too. If Steam is still updating Deadlock, wait until it's done.
+
+**Repair** also puts back your settings and your own changes in the file. You can list those changes first; if execs can't be sure that all of them are yours, it shows the list by itself. A line that doesn't fit the new file is left out and named, so you can add it by hand in Files. If mods load but one of them breaks the game's menus, see [Order and problems](#order-and-problems).
+
+#### Matchmaking and Deadlock's own file
+
+If a section that matchmaking checks differs from Deadlock's own, execs warns you, because you may not find matches with it.
+
+If execs has no clean copy of Deadlock's own file, it asks you to verify Deadlock's files in Steam first.
 
 ## Files
 
-Write and edit your own cfgs, such as `autoexec.cfg`, with the same problem checks as TF2's. Deadlock's own settings files and Valve's cfgs are listed too, but read-only. You can also edit a cfg in another program: execs shows the change and saves it into the active profile.
+Write and edit your own cfgs in `game/citadel/cfg`, such as `autoexec.cfg`, with the same problem checks as TF2's. **Game settings** and **Deadlock's own** list the game's settings files and Valve's cfgs, which are read-only. Files is the one page with a **Save** button.
 
-## Launch
+`gameinfo.gi` is under **Your files** too. To add convars from a guide, paste them into its `ConVars` block, between `{` and `}`, and press **Save**. The lines for mods and those execs writes for you are in there as well; if you change one that is also a setting, the setting follows. **Problems** finds a missing bracket or quote, a name without a value and a missing `SearchPaths` block, and the file can be saved once they are fixed.
+
+You can also edit a cfg or `gameinfo.gi` in another program. When you come back to execs, it saves the change into the active profile and tells you in one line; if you undo the edit by hand, it's undone in the profile too. While Deadlock runs or Steam updates it, execs waits and saves the change when you next come back.
+
+If the edited `gameinfo.gi` has a mistake in it, execs leaves it as it is. Until you fix it in Files or choose **Use Deadlock's own**, other changes aren't saved and you can't switch profiles; the message you get then names the line.
+
+## Launch options
 
 Each profile has its own launch options. Add common ones with **Add option** or type them yourself. `-autoconfig`, `-default` and `+quit` are removed when you save, because they reset your settings or close the game.
 
-If Steam has different options, **Write to Steam** sends the profile's (close Steam first) and **Use Steam’s options** takes Steam's.
+If Steam has different options, **Use this profile's options** sends the profile's to Steam (close Steam first) and **Use Steam's options** takes Steam's.
+
+If you press **Launch Deadlock** right after a change, execs saves it first and then starts the game. **Review changes** appears instead when something couldn't be saved or Files has unsaved text.
 
 After you press **Launch Deadlock**, changes wait until the game opens. If you cancel the launch in Steam, press **Release launch wait** to unlock them; otherwise they unlock after ten minutes.

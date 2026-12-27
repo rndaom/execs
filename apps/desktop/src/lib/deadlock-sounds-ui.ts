@@ -1,4 +1,5 @@
 import type {
+  DeadlockHitsoundAssetInfo,
   DeadlockHitsoundConfig,
   DeadlockHitsoundSlot,
   DeadlockHitsoundSource,
@@ -12,7 +13,6 @@ export type DeadlockHitsoundSlotMeta = {
   kind: DeadlockHitsoundSlotKind;
   label: string;
   description: string;
-  targetPattern: string;
   /** Suggested comfig.app filter when browsing community clips for this cue. */
   defaultComfigKind: "all" | "hit" | "kill";
 };
@@ -21,50 +21,43 @@ export const DEADLOCK_HITSOUND_SLOTS: readonly DeadlockHitsoundSlotMeta[] = [
   {
     kind: "body",
     label: "Body hit",
-    description: "Plays on normal weapon and ability hits.",
-    targetPattern: "sounds/hit_indicators/damage_send_default_01..06.vsnd_c",
+    description: "Weapon and ability hits",
     defaultComfigKind: "hit",
   },
   {
     kind: "headshot",
     label: "Headshot",
-    description: "Plays on critical headshots.",
-    targetPattern: "sounds/hit_indicators/damage_send_crit_01..06.vsnd_c",
+    description: "Critical headshots",
     defaultComfigKind: "hit",
   },
   {
     kind: "kill",
     label: "Kill",
-    description: "Plays on lethal hits and enemy eliminations.",
-    targetPattern: "sounds/hit_indicators/damage_send_lethal_01..06.vsnd_c (+ opponent death UI)",
+    description: "Lethal hits on enemies",
     defaultComfigKind: "kill",
   },
   {
     kind: "death",
     label: "Death",
-    description: "Plays when you die.",
-    targetPattern: "sounds/music/music_stinger_player_death.vsnd_c (+ team death UI)",
+    description: "When you die",
     defaultComfigKind: "kill",
   },
   {
     kind: "heavyMelee",
     label: "Heavy melee",
-    description: "Plays when a charged heavy melee lands on a hero or trooper.",
-    targetPattern: "sounds/hit_indicators/melee_impact_heavy_01..06 + npc_01..04.vsnd_c",
+    description: "Charged melee that lands",
     defaultComfigKind: "all",
   },
   {
     kind: "parry",
     label: "Parry",
-    description: "Plays when a melee parry succeeds.",
-    targetPattern: "sounds/player/melee/shared/melee_parry_success.vsnd_c",
+    description: "Parry that succeeds",
     defaultComfigKind: "all",
   },
   {
     kind: "soulOrb",
     label: "Soul orb",
-    description: "Plays when securing or popping a soul orb.",
-    targetPattern: "sounds/gameplay/orbs/xp_orb_hit_01..06 + xp_orbs_acquire_01..07.vsnd_c",
+    description: "Securing or popping orbs",
     defaultComfigKind: "hit",
   },
 ];
@@ -126,35 +119,6 @@ export function cloneHitsoundConfig(
   };
 }
 
-export function hitsoundSourcesEqual(
-  a: DeadlockHitsoundSource,
-  b: DeadlockHitsoundSource,
-): boolean {
-  if (a.kind !== b.kind) return false;
-  if (a.kind === "custom" && b.kind === "custom") {
-    return a.sha256 === b.sha256 && a.name === b.name;
-  }
-  return true;
-}
-
-export function hitsoundSlotsEqual(a: DeadlockHitsoundSlot, b: DeadlockHitsoundSlot): boolean {
-  if (!hitsoundSourcesEqual(a.source, b.source)) return false;
-  if (a.source.kind === "stock") return true;
-  return (
-    a.trimStartMs === b.trimStartMs &&
-    (a.trimEndMs ?? null) === (b.trimEndMs ?? null) &&
-    a.gainDb === b.gainDb &&
-    a.pitchPct === b.pitchPct
-  );
-}
-
-export function hitsoundConfigsEqual(
-  a: DeadlockHitsoundConfig,
-  b: DeadlockHitsoundConfig,
-): boolean {
-  return DEADLOCK_HITSOUND_SLOTS.every(({ kind }) => hitsoundSlotsEqual(a[kind], b[kind]));
-}
-
 export function hitsoundSourceKey(source: DeadlockHitsoundSource): string {
   switch (source.kind) {
     case "stock":
@@ -167,10 +131,30 @@ export function hitsoundSourceKey(source: DeadlockHitsoundSource): string {
 export function hitsoundSourceLabel(source: DeadlockHitsoundSource): string {
   switch (source.kind) {
     case "stock":
-      return "Stock";
+      return "Deadlock's own";
     case "custom":
       return source.name;
   }
+}
+
+/** A clip that was just added, without the silence around it. */
+export function importedHitsoundSlot(
+  before: DeadlockHitsoundSlot,
+  { sha256, name, waveform }: DeadlockHitsoundAssetInfo,
+): DeadlockHitsoundSlot {
+  const own = before.source.kind === "custom";
+  const { trimStartMs, trimEndMs } = clampTrimRange(
+    waveform.suggestedTrimStartMs,
+    waveform.suggestedTrimEndMs,
+    waveform.durationMs,
+  );
+  return {
+    source: { kind: "custom", sha256, name },
+    trimStartMs,
+    ...(trimEndMs === undefined ? {} : { trimEndMs }),
+    gainDb: own ? before.gainDb : 0,
+    pitchPct: own ? before.pitchPct : 100,
+  };
 }
 
 export function customHitsoundCount(config: DeadlockHitsoundConfig): number {
@@ -179,16 +163,6 @@ export function customHitsoundCount(config: DeadlockHitsoundConfig): number {
     if (config[kind]?.source.kind === "custom") count += 1;
   }
   return count;
-}
-
-export function deadlockHitsoundsSummary(
-  config: DeadlockHitsoundConfig,
-  pakName?: string | null,
-): string {
-  const count = customHitsoundCount(config);
-  if (count === 0) return "Browse GameBanana sound mods or customize shared game cues.";
-  const cuesText = `${count} custom ${count === 1 ? "cue" : "cues"}`;
-  return pakName ? `${cuesText} · ${pakName}` : cuesText;
 }
 
 export function formatMs(ms: number): string {

@@ -61,7 +61,8 @@ Team Fortress 2 surface (`tf/custom/`, `tf/cfg/overrides/` or the vanilla user
 cfg files, the Steam Cloud copy of `config.cfg`, Steam `localconfig.vdf` app
 `440` while Steam is closed, plus the documented Casual setup exception) and the
 documented Deadlock surface (`game/citadel/addons/`, `game/citadel/gameinfo.gi`,
-`game/citadel/cfg/`, `video.txt`, `machine_convars.vcfg`, and Steam
+`game/citadel/cfg/`, `video.txt`, `machine_convars.vcfg`, `user_convars*.vcfg`,
+`user_keys*.vcfg`, `citadel_hero_settings.lst`, `citadelkeys_personal.lst`, and Steam
 `localconfig.vdf` app `1422450` while Steam is closed), never while the
 respective game (or Steam for `localconfig.vdf`) is running.
 

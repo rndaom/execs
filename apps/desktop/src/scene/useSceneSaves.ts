@@ -3,7 +3,10 @@ import type { SceneState } from "../lib/bridge";
 import type { SceneModChange } from "../lib/scene-ui";
 import type { useSceneState } from "./useSceneState";
 
-type Scene = Pick<ReturnType<typeof useSceneState>, "state" | "current" | "asked" | "asks">;
+type Scene = Pick<
+  ReturnType<typeof useSceneState<SceneState>>,
+  "state" | "current" | "asked" | "asks"
+>;
 type Save = {
   profileId: string;
   changes: SceneModChange[];

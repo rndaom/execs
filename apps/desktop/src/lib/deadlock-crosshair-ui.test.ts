@@ -1,13 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   DEADLOCK_CROSSHAIR_PRESETS,
-  deadlockCrosshairApplyStatus,
   deadlockCrosshairConfigsEqual,
-  deadlockCrosshairSummary,
   encodeDeadlockCrosshairCode,
   matchingCrosshairPresetId,
   parseDeadlockCrosshairInput,
-  stockDeadlockCrosshairConfig,
 } from "./deadlock-crosshair-ui";
 
 describe("deadlock-crosshair-ui", () => {
@@ -63,32 +60,5 @@ describe("deadlock-crosshair-ui", () => {
 
     expect(parseDeadlockCrosshairInput("not a crosshair code")).toBeNull();
     expect(parseDeadlockCrosshairInput("DLX1:bad")).toBeNull();
-  });
-
-  it("summarizes active reticle settings and reports apply target files accurately", () => {
-    const stock = stockDeadlockCrosshairConfig();
-    const statusOk = {
-      heroSettingsFound: true,
-      machineConvarsFound: true,
-      hasBaselineBackup: false,
-    };
-    expect(deadlockCrosshairSummary(stock)).toBe("Stock");
-    expect(deadlockCrosshairApplyStatus(stock, stock, statusOk)).toContain("stock");
-
-    const custom = {
-      ...stock,
-      enabled: true,
-      pipGapStatic: true,
-      pipWidth: 2,
-      pipHeight: 8,
-      pipGap: 2,
-      hitMarkerDurationMs: 0,
-    };
-    expect(deadlockCrosshairSummary(custom)).toContain("Static");
-    expect(deadlockCrosshairSummary(custom)).toContain("No hitmarker");
-    expect(deadlockCrosshairApplyStatus(custom, stock, statusOk)).toContain("machine_convars.vcfg");
-    expect(
-      deadlockCrosshairApplyStatus(custom, stock, { ...statusOk, heroSettingsFound: false }),
-    ).toContain("Launch Deadlock once");
   });
 });

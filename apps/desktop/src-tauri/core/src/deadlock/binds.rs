@@ -1047,6 +1047,125 @@ pub fn apply_deadlock_user_keys(
     Ok((local_ok, remote_ok))
 }
 
+/// What the player bound differently since execs wrote the files.
+#[derive(Default)]
+pub(super) struct ChangedBinds {
+    actions: BTreeMap<String, DeadlockActionBind>,
+    /// `None` for a console bind that was taken out.
+    console: BTreeMap<String, Option<String>>,
+}
+
+pub(super) fn changed_binds(data_dir: &Path, root: &Path, steam_roots: &[PathBuf]) -> ChangedBinds {
+    let dir = deadlock_user_baselines_dir(data_dir);
+    ChangedBinds {
+        actions: changed_actions(&dir, steam_roots).unwrap_or_default(),
+        console: changed_console_binds(&dir, root, steam_roots).unwrap_or_default(),
+    }
+}
+
+fn changed_actions(
+    dir: &Path,
+    steam_roots: &[PathBuf],
+) -> Option<BTreeMap<String, DeadlockActionBind>> {
+    let (base, path) = resolve_deadlock_keybinds_file(steam_roots)?;
+    let mut originals = load_keybinds_baseline(dir).ok()?;
+    let record = originals.take(&path.to_string_lossy())?;
+    let live = parse_keybinds_file_actions(&read_regular_file_if_safe(&base, &path)?).ok()?;
+    let changed = record.managed_actions.into_iter().filter_map(|(name, r)| {
+        let (_, now) = live.iter().find(|(k, _)| k.eq_ignore_ascii_case(&name))?;
+        let written = normalize_action_bind(&r.written).unwrap_or(r.written);
+        (*now != written).then(|| (name, now.clone()))
+    });
+    Some(changed.collect())
+}
+
+/// Deadlock keeps the Cloud copy the same as the local one, so that copy only counts alone.
+fn changed_console_binds(
+    dir: &Path,
+    root: &Path,
+    steam_roots: &[PathBuf],
+) -> Option<BTreeMap<String, Option<String>>> {
+    let state = load_user_keys_baselines(dir).ok()?;
+    let ((base, path), mut originals) = match resolve_deadlock_user_keys_files(root, steam_roots) {
+        (Some(local), _) => (local, state.local),
+        (None, remote) => (remote?, state.remote),
+    };
+    let record = originals.take(&path.to_string_lossy())?;
+    let text = read_regular_file_if_safe(&base, &path)?;
+    scan_kv(&text).ok()?.path(&["config", "bindings"])?;
+    let live = parse_console_binds_vcfg_text(&text);
+    let changed = record.managed_keys.into_values().filter_map(|r| {
+        let key = normalize_key_token("Key", &r.key, false).ok()?;
+        let now = live.get(&key).map(|command| command.trim().to_string());
+        (now.as_deref() != Some(r.last_written?.trim())).then_some((key, now))
+    });
+    Some(changed.collect())
+}
+
+/// The setting for a casting mode, and its highest value.
+fn mode_setting<'a>(
+    config: &'a mut DeadlockBindsConfig,
+    name: &str,
+) -> Option<(&'a mut Option<u8>, u8)> {
+    Some(match name.to_ascii_lowercase().as_str() {
+        "abilityquickcastmode1" | "cl_citadel_quickcast_ability1" => {
+            (&mut config.ability_quick_cast_1, 3)
+        }
+        "abilityquickcastmode2" | "cl_citadel_quickcast_ability2" => {
+            (&mut config.ability_quick_cast_2, 3)
+        }
+        "abilityquickcastmode3" | "cl_citadel_quickcast_ability3" => {
+            (&mut config.ability_quick_cast_3, 3)
+        }
+        "abilityquickcastmode4" | "cl_citadel_quickcast_ability4" => {
+            (&mut config.ability_quick_cast_4, 3)
+        }
+        "itemquickcastmode" | "cl_citadel_items_quickcast_mode" => (&mut config.item_quick_cast, 3),
+        "altcastmode" => (&mut config.alt_cast_mode, 2),
+        _ => return None,
+    })
+}
+
+/// The settings with a casting mode found in `machine_convars.vcfg`.
+pub(super) fn hold_quick_cast_convar(
+    config: &DeadlockBindsConfig,
+    key: &str,
+    value: &str,
+) -> Option<DeadlockBindsConfig> {
+    let mut next = config.clone();
+    let (setting, max) = mode_setting(&mut next, key)?;
+    let mode = value.trim().parse().ok().filter(|mode| *mode <= max)?;
+    *setting = Some(mode);
+    Some(next)
+}
+
+/// Gives the settings what the player bound. One that can't hold it is unset, which leaves the
+/// line to Deadlock.
+pub(super) fn take_changed_binds(config: &mut DeadlockBindsConfig, changed: ChangedBinds) {
+    for (name, bind) in changed.actions {
+        if let Some((setting, max)) = mode_setting(config, &name) {
+            if setting.is_some() {
+                *setting = bind.key.parse().ok().filter(|mode| *mode <= max);
+            }
+            continue;
+        }
+        let mut actions = config.actions.iter_mut();
+        if let Some((_, held)) = actions.find(|(k, _)| k.eq_ignore_ascii_case(&name)) {
+            *held = bind;
+        }
+    }
+    for (key, command) in changed.console {
+        let is_key = |k: &String| normalize_key_token("Key", k, false).is_ok_and(|k| k == key);
+        let Some(held) = config.console_binds.keys().find(|k| is_key(k)).cloned() else {
+            continue;
+        };
+        match command.and_then(|command| validate_console_command(&command).ok()) {
+            Some(command) => config.console_binds.insert(held, command),
+            None => config.console_binds.remove(&held),
+        };
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Live inspection (read-only)
 // ---------------------------------------------------------------------------

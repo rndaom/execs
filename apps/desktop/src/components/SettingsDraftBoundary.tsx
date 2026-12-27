@@ -1,7 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 import { AutosaveActivity, AutosaveDiscard, AutosavePending } from "../hooks/useAutosave";
 import { useHeldClick } from "../hooks/useHeldClick";
-import type { PendingSave, SettingsDraftStore } from "../lib/settings-drafts";
+import type { PendingSave, SettingsDraft, SettingsDraftStore } from "../lib/settings-drafts";
 import type { SettingsTab } from "../lib/settings-ui";
 import { useToast } from "./ui/Toast";
 
@@ -13,6 +13,7 @@ export function SettingsDraftBoundary({
   active,
   blocked,
   onDiscard,
+  describe,
   children,
 }: {
   store: SettingsDraftStore;
@@ -21,6 +22,8 @@ export function SettingsDraftBoundary({
   active: boolean;
   blocked: boolean;
   onDiscard?: () => void;
+  /** Names and opens the drafts of another game; stays the same function between renders. */
+  describe?: (tab: SettingsTab) => Pick<SettingsDraft, "game" | "label" | "onOpen">;
   children: ReactNode;
 }) {
   const id = useId();
@@ -31,9 +34,12 @@ export function SettingsDraftBoundary({
   reset.current = onDiscard;
   const report = useCallback(
     (pendingId: string, pending: boolean, save?: PendingSave, from: SettingsTab = tab) => {
-      store.report({ id: pendingId, owner, profile, tab: from, save }, pending);
+      store.report(
+        { id: pendingId, owner, profile, tab: from, save, ...describe?.(from) },
+        pending,
+      );
     },
-    [store, owner, profile, tab],
+    [store, owner, profile, tab, describe],
   );
   useEffect(
     () =>
@@ -52,6 +58,7 @@ export function SettingsDraftBoundary({
   useHeldClick(surface, {
     active,
     blocked,
+    record: profile,
     onLate: () =>
       toast.failSave("Try again in a moment.", "execs was busy", `${profile}:${tab}:click`, false),
   });

@@ -1,10 +1,4 @@
-import {
-  ArrowClockwise,
-  MagnifyingGlass,
-  SlidersHorizontal,
-  SpeakerHigh,
-  SpeakerSlash,
-} from "@phosphor-icons/react";
+import { MagnifyingGlass, SpeakerHigh, SpeakerSlash } from "@phosphor-icons/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useGameBananaAudioPreview } from "../hooks/useGameBananaAudioPreview";
 import { useGameBananaBrowser } from "../hooks/useGameBananaBrowser";
@@ -18,20 +12,17 @@ import type {
   GameBananaSection,
   ModRecord,
 } from "../lib/bridge";
-import type { GameId } from "../lib/game";
+import { GAME_LABELS, type GameId } from "../lib/game";
 import {
-  DEADLOCK_GAMEBANANA_SORTS,
   GAMEBANANA_SECTIONS,
   GAMEBANANA_SORTS,
   gameBananaDefaultVariant,
-  gameBananaMetaLine,
   gameBananaOpensPictures,
   gameBananaPager,
   gameBananaPageScopeNote,
   gameBananaSortFact,
   gameBananaSoundSlot,
   gameBananaTotalLabel,
-  gameBananaVariantFacts,
   gameBananaVariantOversized,
   modLimitLabelForGame,
   oversizedModRoute,
@@ -45,41 +36,26 @@ import { GameBananaCard, type GameBananaInstallState } from "./GameBananaCard";
 import { GameBananaPagination } from "./GameBananaPagination";
 import { Alert } from "./ui/Alert";
 import { Modal } from "./ui/Modal";
-import { OptionTile } from "./ui/OptionTile";
-import { Segmented } from "./ui/Segmented";
 import { Loading } from "./ui/Spinner";
 import { Switch } from "./ui/Switch";
 
 const ALL = "all";
 const MORE = "more";
 
-/** One of a few choices: words with a dot in TF2, a segmented control in Deadlock. */
+/** One of a few choices: words with a dot. */
 function Choice<Id extends string>({
-  game,
   label,
   testIdPrefix,
   options,
   value,
   onChange,
 }: {
-  game: GameId;
   label: string;
   testIdPrefix: string;
   options: { id: Id; label: string }[];
   value: Id;
   onChange: (id: Id) => void;
 }) {
-  if (game === "deadlock")
-    return (
-      <Segmented
-        size="sm"
-        label={label}
-        testIdPrefix={testIdPrefix}
-        options={options}
-        value={value}
-        onChange={onChange}
-      />
-    );
   return (
     <nav className="panel-tabs" aria-label={label}>
       {options.map(({ id, label: name }) => (
@@ -179,8 +155,7 @@ export function GameBananaBrowser({
   onOpenHud?: () => void;
   onManageInstalled?: () => void;
 }) {
-  const page = game !== "deadlock";
-  const retryHint = `${page ? "Try again" : "Retry"} is available on its card.`;
+  const retryHint = "Try again is available on its card.";
   const openLink = useOpenLink();
   const browser = useGameBananaBrowser({
     api,
@@ -211,12 +186,6 @@ export function GameBananaBrowser({
     key: string;
     variants: GameBananaDownloadVariant[];
   } | null>(null);
-  /** Deadlock's own file choice, where one listing can bring several packs. */
-  const [chooser, setChooser] = useState<{
-    mod: GameBananaMod;
-    variants: GameBananaDownloadVariant[];
-    selectedIds: number[];
-  } | null>(null);
   const choiceToken = useRef(0);
   const focusAfterPage = useRef(false);
   const resultsRef = useRef<HTMLDivElement | null>(null);
@@ -240,35 +209,19 @@ export function GameBananaBrowser({
           ? await api.gameBananaDownloadVariants(mod.id, mod.section, fileUseOf(mod, game))
           : await api.gameBananaDownloadVariants(mod.id, mod.section, fileUseOf(mod, game), game);
       if (token !== choiceToken.current) return;
-      if (page) {
-        const only = gameBananaDefaultVariant(variants);
-        if (only !== null) {
-          await installMod(mod, [only]);
-        } else if (variants.length === 0) {
-          setInstall({ key, state: "failed", reason: "its author has no files here." });
-          setAnnouncement(`${mod.name} has no files.`);
-        } else {
-          setInstall(null);
-          setFiles({ key, variants });
-          setViewed(mod);
-          setAnnouncement(`Choose a file for ${mod.name}.`);
-        }
-        return;
-      }
-      const installedSet = installedFileIds?.get(key);
-      let initialSelected: number[];
-      if (installedSet && installedSet.size > 0) {
-        const remaining = variants.filter((v) => v.supported && !installedSet.has(v.id));
-        initialSelected = remaining.length === 1 ? [remaining[0].id] : [];
+      // The files of an installed listing are there to choose more of them.
+      const only = installedFileIds?.has(key) ? null : gameBananaDefaultVariant(variants);
+      if (only !== null) {
+        await installMod(mod, [only]);
+      } else if (variants.length === 0) {
+        setInstall({ key, state: "failed", reason: "its author has no files here." });
+        setAnnouncement(`${mod.name} has no files.`);
       } else {
-        const fallback = gameBananaDefaultVariant(variants);
-        initialSelected = fallback !== null ? [fallback] : [];
+        setInstall(null);
+        setFiles({ key, variants });
+        setViewed(mod);
+        setAnnouncement(`Choose a file for ${mod.name}.`);
       }
-      setChooser({ mod, variants, selectedIds: initialSelected });
-      setInstall(null);
-      setAnnouncement(
-        variants.length > 1 ? `Choose files for ${mod.name}.` : `Choose a file for ${mod.name}.`,
-      );
     } catch {
       if (token !== choiceToken.current) return;
       setInstall({ key, state: "load-failed" });
@@ -281,7 +234,6 @@ export function GameBananaBrowser({
     if (fileId === undefined || installing) return;
     const { name } = mod;
     const key = listingKey(mod);
-    setChooser(null);
     setFiles(null);
     setInstall({ key, state: "installing", fileIds });
     if (game !== "deadlock" && gameBananaSoundSlot(mod)) {
@@ -364,7 +316,7 @@ export function GameBananaBrowser({
   }
 
   function isInstalled(mod: GameBananaMod): boolean {
-    if (!page) return isGameBananaInstalled(installed, mod.id, mod.section);
+    if (game === "deadlock") return isGameBananaInstalled(installed, mod.id, mod.section);
     if (mod.route === "hud") return installedHud?.id === hudIdFromName(mod.name);
     return (
       gameBananaSoundSlot(mod) === null && isGameBananaInstalled(installed, mod.id, mod.section)
@@ -375,15 +327,15 @@ export function GameBananaBrowser({
   function pictures(mod: GameBananaMod) {
     const key = listingKey(mod);
     const variants = files?.key === key ? files.variants : [];
-    const sound = gameBananaSoundSlot(mod) !== null;
-    const hud = mod.route === "hud";
+    const sound = game === "tf2" && gameBananaSoundSlot(mod) !== null;
+    const hud = game === "tf2" && mod.route === "hud";
     const blocked =
       installing && install?.key !== key
         ? "Another mod is still installing."
         : !locked || sound
           ? null
           : running
-            ? "Close TF2 to install"
+            ? `Close ${GAME_LABELS[game].shortName} to install`
             : "Wait for the current change to finish.";
     return (
       <Modal
@@ -398,6 +350,15 @@ export function GameBananaBrowser({
           key={key}
           inDialog
           mod={mod}
+          game={game}
+          several={
+            game === "deadlock" && onInstallMany
+              ? {
+                  have: installedFileIds?.get(key) ?? new Set(),
+                  onChoose: (fileIds) => void installMod(mod, fileIds),
+                }
+              : undefined
+          }
           install={sceneInstall(key)}
           installed={isInstalled(mod)}
           action={sound ? "Open in Sounds" : "Install"}
@@ -433,16 +394,17 @@ export function GameBananaBrowser({
   }
 
   function cancelInstall(mod: GameBananaMod) {
-    const fileId = install?.fileIds?.[0];
+    // Of several files, the one that is on its way now.
+    const fileId = game === "deadlock" ? install?.progress?.fileId : install?.fileIds?.[0];
     if (fileId === undefined) return;
+    const stop = game === "deadlock" ? api.cancelDeadlockDownload : api.cancelGameBananaDownload;
     // Too late means that it is installing by now, which the card shows.
-    void api.cancelGameBananaDownload(mod.id, fileId, mod.section).catch(() => {});
+    void stop(mod.id, fileId, mod.section).catch(() => {});
   }
 
   useEffect(() => {
     if (active) return;
     choiceToken.current += 1;
-    setChooser(null);
     setViewed(null);
     setFiles(null);
     // A download keeps running while the pane is hidden; keep its progress.
@@ -530,14 +492,7 @@ export function GameBananaBrowser({
           browser.submitSearch();
         }
       }}
-      placeholder={
-        searchPlaceholder ??
-        (page
-          ? "Search"
-          : lockedSection === "sound"
-            ? "Search sound mods on GameBanana…"
-            : "Search GameBanana…")
-      }
+      placeholder={searchPlaceholder ?? "Search"}
     />
   );
   const filtersButton = {
@@ -559,7 +514,6 @@ export function GameBananaBrowser({
   };
   const sections = lockedSection ? null : (
     <Choice
-      game={game}
       label="GameBanana section"
       testIdPrefix="mods-gb-section"
       options={GAMEBANANA_SECTIONS}
@@ -574,7 +528,6 @@ export function GameBananaBrowser({
   const categoryChoice =
     categories.length > 0 ? (
       <Choice
-        game={game}
         label="Category"
         testIdPrefix="mods-gb-category"
         options={categoryOptions}
@@ -596,98 +549,45 @@ export function GameBananaBrowser({
         {announcement}
       </p>
       {/* Search and its actions first; what to browse and in which order below. */}
-      {page ? (
-        <>
-          <div className="flex flex-wrap items-center gap-x-6">
-            <div
-              className="panel-find flex min-w-0 flex-1 flex-wrap items-center gap-x-6"
-              title="Downloads, Likes and Views use all-time totals"
-            >
-              {/* biome-ignore lint/a11y/noLabelWithoutControl: the search field is inside. */}
-              <label className="min-w-48 max-w-[420px] flex-1">
-                <MagnifyingGlass size={15} aria-hidden="true" />
-                {searchField("")}
-              </label>
-              <nav aria-label="Sort by">
-                {GAMEBANANA_SORTS.map(({ id, label }) => (
-                  <button
-                    key={id}
-                    type="button"
-                    aria-pressed={id === browser.sort}
-                    onClick={() => browser.setSort(id)}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </nav>
-            </div>
-            <div className="panel-actions">
-              <button type="button" className="panel-link" {...filtersButton}>
-                Filters
-              </button>
-              <button type="button" className="panel-link" {...refreshButton}>
-                Refresh
-              </button>
-            </div>
-          </div>
-          <div className="flex flex-wrap gap-x-10">
-            {sections}
-            {categoryChoice}
-          </div>
-        </>
-      ) : (
-        <>
-          <div className="flex items-center gap-2">
-            {/* biome-ignore lint/a11y/noLabelWithoutControl: the search field is inside. */}
-            <label className="relative block min-w-48 flex-1">
-              <MagnifyingGlass
-                size={16}
-                className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-faint"
-              />
-              {searchField(
-                "field w-full py-2 pr-3 pl-9 text-[13px] text-ink placeholder:text-ink-faint focus:outline-none",
-              )}
-            </label>
-            <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-x-6">
+        <div
+          className="panel-find flex min-w-0 flex-1 flex-wrap items-center gap-x-6"
+          title="Downloads, Likes and Views use all-time totals"
+        >
+          {/* biome-ignore lint/a11y/noLabelWithoutControl: the search field is inside. */}
+          <label className="min-w-48 max-w-[420px] flex-1">
+            <MagnifyingGlass size={15} aria-hidden="true" />
+            {searchField("")}
+          </label>
+          <nav aria-label="Sort by">
+            {GAMEBANANA_SORTS.map(({ id, label }) => (
               <button
+                key={id}
                 type="button"
-                className={`btn btn-ghost px-2.5 ${filtersOpen || browser.includeMature ? "ring-1 ring-brand" : ""}`}
-                {...filtersButton}
+                aria-pressed={id === browser.sort}
+                onClick={() => browser.setSort(id)}
               >
-                <SlidersHorizontal size={16} />
+                {label}
               </button>
-              <button type="button" className="btn btn-ghost px-2.5" {...refreshButton}>
-                <ArrowClockwise size={16} />
-              </button>
-            </div>
-          </div>
-          {sections ? (
-            <div className="mt-3 flex flex-wrap items-center gap-3">{sections}</div>
-          ) : null}
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-            {categoryChoice}
-            <div
-              className="flex flex-wrap items-center gap-2"
-              title="Popular, Likes and Views use all-time totals"
-            >
-              <Segmented
-                label="Sort mods"
-                size="sm"
-                testIdPrefix="mods-gb-sort"
-                options={DEADLOCK_GAMEBANANA_SORTS}
-                value={browser.sort}
-                onChange={browser.setSort}
-              />
-            </div>
-          </div>
-        </>
-      )}
+            ))}
+          </nav>
+        </div>
+        <div className="panel-actions">
+          <button type="button" className="panel-link" {...filtersButton}>
+            Filters
+          </button>
+          <button type="button" className="panel-link" {...refreshButton}>
+            Refresh
+          </button>
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-x-10">
+        {sections}
+        {categoryChoice}
+      </div>
 
       {filtersOpen ? (
-        <div
-          id="mods-gb-content-filters"
-          className={page ? "mt-3" : "mt-3 border-y border-edge py-3"}
-        >
+        <div id="mods-gb-content-filters" className="mt-3">
           <div className="flex flex-wrap items-center gap-3">
             <span className="flex items-center gap-2">
               <span className="t-meta">Mature content</span>
@@ -700,7 +600,7 @@ export function GameBananaBrowser({
             </span>
             <button
               type="button"
-              className={page ? "panel-link" : "btn btn-quiet"}
+              className="panel-link"
               onClick={() => {
                 setMoreOpen(false);
                 browser.reset();
@@ -712,9 +612,8 @@ export function GameBananaBrowser({
         </div>
       ) : null}
       {primary === MORE ? (
-        <div className={page ? undefined : "mt-3"}>
+        <div>
           <Choice
-            game={game}
             label="More categories"
             testIdPrefix="mods-gb-more"
             options={hidden.map((entry) => ({ id: String(entry.id), label: entry.name }))}
@@ -728,7 +627,7 @@ export function GameBananaBrowser({
         <Alert tone="warn" testId="mods-gb-categories-error" className="mt-4 py-2">
           Categories are unavailable. {browser.categories.message}{" "}
           <button type="button" className="underline" onClick={browser.retryCategories}>
-            {page ? "Try again" : "Retry categories"}
+            Try again
           </button>
         </Alert>
       ) : null}
@@ -737,7 +636,7 @@ export function GameBananaBrowser({
         <Alert tone="error" testId="mods-gb-error" className="mt-4 py-2">
           {browser.error}{" "}
           <button type="button" className="underline" onClick={browser.retry}>
-            {page ? "Try again" : "Retry"}
+            Try again
           </button>
         </Alert>
       ) : null}
@@ -753,11 +652,11 @@ export function GameBananaBrowser({
           ref={resultsRef}
           tabIndex={-1}
           data-testid="mods-gb-results-heading"
-          className={`mt-4 scroll-mt-4 outline-none ${page ? "" : "border-t border-edge pt-3"}`}
+          className="mt-4 scroll-mt-4 outline-none"
         >
           <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
             <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-              {page ? <h2>GameBanana</h2> : <h3 className="t-row">GameBanana results</h3>}
+              <h2>GameBanana</h2>
               <span className="t-meta tnum">{pager.label}</span>
               {totalLabel ? <span className="t-meta tnum">· {totalLabel}</span> : null}
               {previewData ? <span className="badge">Preview data</span> : null}
@@ -825,7 +724,7 @@ export function GameBananaBrowser({
               {showPager ? (
                 <GameBananaPagination
                   compact
-                  links={page}
+                  links
                   position="top"
                   page={browser.pageNumber}
                   pager={pager}
@@ -839,31 +738,23 @@ export function GameBananaBrowser({
       ) : null}
 
       {!browser.loading && shown.length === 0 && !browser.error ? (
-        <div className={page ? "mt-4" : "mt-4 border-y border-edge py-8"}>
+        <div className="mt-4">
           <h3 className="t-row">
-            {page
-              ? browser.query.trim()
-                ? `Nothing found for "${browser.query.trim()}".`
-                : "Nothing here."
-              : browser.section === "sound"
-                ? "No matching sound mods"
-                : "No matching mods"}
+            {browser.query.trim()
+              ? `Nothing found for "${browser.query.trim()}".`
+              : "Nothing here."}
           </h3>
           <p className="t-meta mt-2">
             {browser.page && browser.page.total.kind !== "exact"
               ? "Nothing to show on this page. Try the next page or clear a filter."
               : browser.page?.total.kind === "exact" && browser.page.total.value > 0
                 ? "Nothing to show on this page."
-                : page
-                  ? null
-                  : browser.section === "sound"
-                    ? "No sound mods match that search."
-                    : "No mods match that search."}
+                : null}
           </p>
           {scopeNote ? <p className="t-meta mt-1">{scopeNote}</p> : null}
           <button
             type="button"
-            className={page ? "panel-link mt-3" : "btn btn-ghost mt-4"}
+            className="panel-link mt-3"
             onClick={() => {
               setMoreOpen(false);
               browser.reset();
@@ -878,11 +769,7 @@ export function GameBananaBrowser({
         <div
           data-testid="mods-gb-grid"
           aria-busy={browser.loading}
-          className={
-            page
-              ? "mt-3 grid min-w-0 grid-cols-[repeat(auto-fill,minmax(min(100%,210px),1fr))] gap-x-3.5 gap-y-5"
-              : "mods-gb-grid mt-3"
-          }
+          className="mt-3 grid min-w-0 grid-cols-[repeat(auto-fill,minmax(min(100%,210px),1fr))] gap-x-3.5 gap-y-5"
         >
           {shown.map((mod) => {
             const key = listingKey(mod);
@@ -892,11 +779,7 @@ export function GameBananaBrowser({
                 key={key}
                 mod={mod}
                 game={game}
-                fact={
-                  page
-                    ? gameBananaSortFact(mod, browser.sort)
-                    : gameBananaMetaLine(mod, browser.sort)
-                }
+                fact={gameBananaSortFact(mod, browser.sort)}
                 installed={isInstalled(mod)}
                 locked={locked}
                 installBusy={installing}
@@ -908,7 +791,7 @@ export function GameBananaBrowser({
                 onToggleAudio={audioUrl ? () => void audioPreview.toggle(key, audioUrl) : undefined}
                 onSeekAudio={(seconds) => audioPreview.seek(key, seconds)}
                 onView={() => {
-                  if (gameBananaOpensPictures(mod, game)) setViewed(mod);
+                  if (gameBananaOpensPictures(mod)) setViewed(mod);
                   else void openLink(mod.url);
                 }}
                 kept={install?.key === key && install.kept === true}
@@ -916,10 +799,10 @@ export function GameBananaBrowser({
                   if (install?.key === key && install.kept && install.fileIds)
                     void installMod(mod, install.fileIds);
                   // The HUD it replaces is named before anything is installed.
-                  else if (page && mod.route === "hud" && installedHud) setViewed(mod);
+                  else if (game === "tf2" && mod.route === "hud" && installedHud) setViewed(mod);
                   else void prepareInstall(mod);
                 }}
-                onCancel={game === "deadlock" ? undefined : () => cancelInstall(mod)}
+                onCancel={() => cancelInstall(mod)}
                 onManage={onManageInstalled}
                 onOpenHud={() => onOpenHud?.()}
               />
@@ -931,7 +814,7 @@ export function GameBananaBrowser({
       {showPager ? (
         <GameBananaPagination
           position="bottom"
-          links={page}
+          links
           page={browser.pageNumber}
           pager={pager}
           loading={browser.loading}
@@ -940,107 +823,6 @@ export function GameBananaBrowser({
       ) : null}
 
       {viewed ? pictures(viewed) : null}
-
-      {chooser ? (
-        <Modal
-          open
-          title={
-            chooser.variants.length > 1
-              ? `Choose files for ${chooser.mod.name}`
-              : `Choose a file for ${chooser.mod.name}`
-          }
-          description={
-            chooser.variants.length > 1
-              ? "Select one or more files to download and install."
-              : "Check the file, then download and install it."
-          }
-          testId="mods-gb-file-choice"
-          className="fixed top-1/2 left-1/2 max-h-[calc(100dvh-2rem)] w-[min(40rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto sm:p-6"
-          onClose={() => setChooser(null)}
-        >
-          {chooser.variants.some((variant) => variant.splitPart) ? (
-            <Alert tone="info" testId="mods-gb-split-notice" className="mt-4 py-2">
-              This mod is split into parts. execs can't combine them. Follow the author's
-              instructions, then use Import mod.
-            </Alert>
-          ) : null}
-          {chooser.variants.some((variant) => gameBananaVariantOversized(variant, game)) ? (
-            <Alert tone="info" testId="mods-gb-oversized-notice" className="mt-4 py-2">
-              execs installs mods up to {modLimitLabelForGame(game)}. {oversizedModRoute(game)}
-            </Alert>
-          ) : null}
-          <fieldset
-            aria-label="Files"
-            className="m-0 mt-4 grid max-h-[55vh] gap-2 overflow-y-auto border-0 p-0 pb-4"
-          >
-            {chooser.variants.map((variant) => {
-              const isInstalled = installedFileIds?.get(listingKey(chooser.mod))?.has(variant.id);
-              const isSelected = chooser.selectedIds.includes(variant.id);
-              return (
-                <OptionTile
-                  key={variant.id}
-                  id={`mods-gb-file-${variant.id}`}
-                  type="checkbox"
-                  value={String(variant.id)}
-                  testId={`mods-gb-file-${variant.id}`}
-                  selected={isSelected}
-                  disabled={!variant.supported}
-                  title={<span className="break-all">{variant.fileName}</span>}
-                  description={
-                    variant.description ? (
-                      <span className="whitespace-pre-wrap break-words">{variant.description}</span>
-                    ) : undefined
-                  }
-                  meta={
-                    <span className="flex flex-wrap items-center gap-2">
-                      <span className="t-meta">
-                        {gameBananaVariantFacts(variant, undefined, game)}
-                      </span>
-                      {isInstalled ? <span className="badge">Installed</span> : null}
-                    </span>
-                  }
-                  onSelect={() =>
-                    setChooser((current) => {
-                      if (!current) return current;
-                      const nextIds = current.selectedIds.includes(variant.id)
-                        ? current.selectedIds.filter((id) => id !== variant.id)
-                        : [...current.selectedIds, variant.id];
-                      return { ...current, selectedIds: nextIds };
-                    })
-                  }
-                />
-              );
-            })}
-          </fieldset>
-          <div className="flex flex-wrap justify-end gap-2 border-t border-edge pt-3">
-            <button
-              type="button"
-              className="btn btn-ghost"
-              onClick={() => void openLink(chooser.mod.url)}
-            >
-              Author’s page
-            </button>
-            <button type="button" className="btn btn-quiet" onClick={() => setChooser(null)}>
-              Cancel
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              data-testid="mods-gb-install-selected"
-              disabled={chooser.selectedIds.length === 0 || installing || locked}
-              onClick={() => {
-                if (chooser.selectedIds.length > 0) {
-                  void installMod(chooser.mod, chooser.selectedIds);
-                }
-              }}
-            >
-              {chooser.selectedIds.length > 1
-                ? `Download and install (${chooser.selectedIds.length})`
-                : "Download and install"}
-            </button>
-          </div>
-        </Modal>
-      ) : null}
 
       <p className="t-meta mt-6 text-ink-faint">
         From{" "}

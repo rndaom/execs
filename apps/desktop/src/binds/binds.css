@@ -184,6 +184,21 @@
   visibility: hidden;
 }
 
+.bind-reset {
+  position: relative;
+  display: grid;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  color: var(--color-brand);
+}
+
+.bind-reset:enabled:hover {
+  background: var(--color-panel-raised);
+}
+
 .bind-choice {
   position: relative;
   display: flex;

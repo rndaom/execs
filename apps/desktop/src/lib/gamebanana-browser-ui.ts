@@ -1,5 +1,6 @@
 import type {
   GameBananaDownloadVariant,
+  GameBananaInstallProgress,
   GameBananaMod,
   GameBananaPage,
   GameBananaSection,
@@ -18,20 +19,22 @@ export const GAMEBANANA_SORTS: { id: GameBananaSort; label: string }[] = [
   { id: "updated", label: "Updated" },
 ];
 
-export const DEADLOCK_GAMEBANANA_SORTS: { id: GameBananaSort; label: string }[] = [
-  { id: "new", label: "New" },
-  { id: "updated", label: "Updated" },
-  { id: "downloads", label: "Popular" },
-  { id: "likes", label: "Likes" },
-  { id: "views", label: "Views" },
-];
-
 export const GAMEBANANA_DEFAULT_SORT: GameBananaSort = "downloads";
 export const GAMEBANANA_SEARCH_DEBOUNCE_MS = 400;
 export const GAMEBANANA_QUERY_MAX_SCALARS = 128;
 export const GAMEBANANA_PAGE_CACHE_MAX_ENTRIES = 32;
 export const GAMEBANANA_PAGE_CACHE_MAX_FRESH_MS = 10 * 60_000;
 export const GAMEBANANA_PAGE_CACHE_STALE_GRACE_MS = 5 * 60_000;
+
+/** Whether a Cancel still helps: Deadlock's big files can also be stopped while they are unpacked. */
+export function canStopInstall(
+  progress: Pick<GameBananaInstallProgress, "stage"> | null | undefined,
+  game: GameId,
+): boolean {
+  return (
+    progress?.stage === "downloading" || (game === "deadlock" && progress?.stage === "extracting")
+  );
+}
 
 export type GameBananaRequest = {
   section: GameBananaSection;
@@ -163,23 +166,6 @@ export function gameBananaSortFact(
   }
 }
 
-/** The order's fact with the likes and downloads beside it, for Deadlock's cards. */
-export function gameBananaMetaLine(
-  mod: GameBananaMod,
-  sort: GameBananaSort,
-  now: number = Date.now(),
-): string {
-  const parts: string[] = [];
-  const fact = gameBananaSortFact(mod, sort, now);
-  const dated = sort === "new" ? "Added " : sort === "updated" ? "Updated " : "";
-  if (fact) parts.push(`${dated}${fact}`);
-  if (sort !== "likes" && mod.likes != null) parts.push(`▲ ${compactCount(mod.likes)}`);
-  if (sort !== "downloads" && mod.downloads != null) {
-    parts.push(`${compactCount(mod.downloads)} downloads`);
-  }
-  return parts.length > 0 ? parts.join(" · ") : "Details unavailable";
-}
-
 export type GameBananaPageSnapshot = {
   key: string;
   page: GameBananaPage;
@@ -292,8 +278,8 @@ export function gameBananaVariantOversized(
 }
 
 /** Sounds are heard on their card; anything else is looked at by its author's pictures. */
-export function gameBananaOpensPictures(mod: GameBananaMod, game: GameId): boolean {
-  return game !== "deadlock" && mod.section !== "sound" && !mod.audioPreviewUrl;
+export function gameBananaOpensPictures(mod: GameBananaMod): boolean {
+  return mod.section !== "sound" && !mod.audioPreviewUrl;
 }
 
 /** The manual route for a mod too large for execs to install. */

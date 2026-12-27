@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use execs_core::deadlock::gameinfo::MAX_GAMEINFO_BYTES;
 use execs_core::hash::{read_small_file_bounded, read_small_text_bounded};
@@ -10,22 +10,25 @@ use execs_core::hitsound::HITSOUND_MAX_BYTES;
 use execs_core::mods::DEADLOCK_MAX_MOD_BYTES;
 use execs_core::{
     DeadlockArchiveVpkEntry, DeadlockBindsConfig, DeadlockCfgFile, DeadlockConfigImportReview,
-    DeadlockCrosshairConfig, DeadlockExternalManagerKind, DeadlockGameplayConfig,
-    DeadlockHitsoundAssetInfo, DeadlockHitsoundConfig, DeadlockHitsoundSlot,
-    DeadlockHitsoundSource, DeadlockHitsoundWaveform, DeadlockHpBarConfig, DeadlockImportCfgEntry,
-    DeadlockImportModStatus, DeadlockLaunchSyncStatus, DeadlockLibrary, DeadlockModSource,
-    DeadlockPerfConfig, DeadlockPerfOverrides, DeadlockProfileDetail, DeadlockSetLaunchResult,
-    DeadlockSetupImportCommit, DeadlockSetupImportResult, DeadlockSetupImportReview,
-    DeadlockSetupImportSelection, DeadlockStagedSetupImport, DeadlockStagedVpk,
-    DeadlockVideoCleanupResult, DetectedDeadlockManager, ProfileError, StagedImportModPayload,
+    DeadlockCrosshairConfig, DeadlockDownloadScratch, DeadlockExternalManagerKind,
+    DeadlockGameplayConfig, DeadlockHitsoundAssetInfo, DeadlockHitsoundConfig,
+    DeadlockHitsoundSlot, DeadlockHitsoundSource, DeadlockHitsoundWaveform, DeadlockHpBarConfig,
+    DeadlockImportCfgEntry, DeadlockImportModStatus, DeadlockLaunchSyncStatus, DeadlockLibrary,
+    DeadlockModSource, DeadlockPerfConfig, DeadlockPerfOverrides, DeadlockProfileDetail,
+    DeadlockSetLaunchResult, DeadlockSetupImportCommit, DeadlockSetupImportResult,
+    DeadlockSetupImportReview, DeadlockSetupImportSelection, DeadlockSetupImportTarget,
+    DeadlockStagedSetupImport, DeadlockStagedVpk, DeadlockVideoCleanupResult,
+    DetectedDeadlockManager, ProfileError, StagedImportModPayload,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_dialog::DialogExt;
 
 use super::shared::blocking;
+use crate::downloads::{gamebanana_key, Downloads, RunningDownload, CANCELLED_CODE};
 use crate::error::CommandError;
 use crate::gamebanana::{self, FileUse, GameBananaSection};
+use crate::net::CancelToken;
 use crate::WriteGate;
 
 const MAX_STAGED_ARCHIVES: usize = 4;
@@ -230,6 +233,8 @@ pub enum DeadlockModInstallOutcome {
         display_name: String,
         entries: Vec<DeadlockArchiveVpkEntry>,
     },
+    /// The player stopped the download. Nothing was written.
+    Cancelled,
 }
 
 fn push_staged_archive(
@@ -275,7 +280,7 @@ fn take_staged_archive(
     queue.remove(idx).map(|(_, item)| item)
 }
 
-fn confirmed_deadlock_root() -> Result<PathBuf, CommandError> {
+pub(super) fn confirmed_deadlock_root() -> Result<PathBuf, CommandError> {
     execs_core::remembered_deadlock_root().ok_or_else(|| {
         CommandError::new(
             "NoConfirmedRoot",
@@ -290,11 +295,20 @@ fn active_deadlock_profile_id(root: &Path) -> Result<String, CommandError> {
         .ok_or_else(|| CommandError::unknown("Save or switch to a Deadlock profile first."))
 }
 
+/// The confirmed folder, for a change made while `profile_id` was active.
+/// Call it under the write gate, before anything is written.
+fn root_for_change(profile_id: &str) -> Result<PathBuf, CommandError> {
+    let root = confirmed_deadlock_root()?;
+    execs_core::refuse_inactive_deadlock_profile(Some(profile_id))?;
+    Ok(root)
+}
+
 fn map_deadlock_err(err: ProfileError) -> CommandError {
-    if execs_core::deadlock::profiles::is_pgi_mismatch_error(&err) {
-        CommandError::new("GameInfoVersionMismatch", err.message())
-    } else {
-        err.into()
+    match err {
+        ProfileError::Io(message) if execs_core::is_deadlock_updating(&err) => {
+            CommandError::new("DeadlockUpdating", message)
+        }
+        err => err.into(),
     }
 }
 
@@ -411,14 +425,14 @@ pub async fn delete_deadlock_profile(
 }
 
 #[tauri::command]
-pub async fn adopt_deadlock_live_gameinfo(
+pub async fn repair_deadlock_gameinfo(
     gate: tauri::State<'_, WriteGate>,
+    profile_id: String,
 ) -> Result<DeadlockProfileDetail, CommandError> {
     let _guard = gate.lock_for_deadlock_write().await?;
-    blocking(|| {
-        let root = confirmed_deadlock_root()?;
-        let profile_id = active_deadlock_profile_id(&root)?;
-        execs_core::adopt_deadlock_live_gameinfo(&root, &profile_id).map_err(map_deadlock_err)
+    blocking(move || {
+        let root = root_for_change(&profile_id)?;
+        execs_core::repair_deadlock_gameinfo(&root, &profile_id).map_err(map_deadlock_err)
     })
     .await
 }
@@ -426,11 +440,11 @@ pub async fn adopt_deadlock_live_gameinfo(
 #[tauri::command]
 pub async fn reset_deadlock_profile_gameinfo_to_stock(
     gate: tauri::State<'_, WriteGate>,
+    profile_id: String,
 ) -> Result<DeadlockProfileDetail, CommandError> {
     let _guard = gate.lock_for_deadlock_write().await?;
-    blocking(|| {
-        let root = confirmed_deadlock_root()?;
-        let profile_id = active_deadlock_profile_id(&root)?;
+    blocking(move || {
+        let root = root_for_change(&profile_id)?;
         execs_core::reset_deadlock_profile_gameinfo_to_stock(&root, &profile_id)
             .map_err(map_deadlock_err)
     })
@@ -438,25 +452,95 @@ pub async fn reset_deadlock_profile_gameinfo_to_stock(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn install_deadlock_gamebanana_mod(
     app: AppHandle,
     gate: tauri::State<'_, WriteGate>,
     pending: tauri::State<'_, PendingDeadlockModInstall>,
+    downloads: tauri::State<'_, Downloads>,
     id: u64,
     file_id: u64,
     section: Option<String>,
+    profile_id: String,
 ) -> Result<DeadlockModInstallOutcome, CommandError> {
     let section = GameBananaSection::parse(section.as_deref())?;
-    let (started_root, started_profile) = blocking(|| {
-        execs_core::refuse_if_deadlock_running()?;
-        let root = confirmed_deadlock_root()?;
-        let profile_id = active_deadlock_profile_id(&root)?;
-        Ok((root, profile_id))
+    let key = gamebanana_key(gamebanana::section_key(section), id, file_id);
+    let job = match downloads.deadlock.start(key).await {
+        Ok(job) => Arc::new(job),
+        Err(error) if error.code == CANCELLED_CODE => {
+            return Ok(DeadlockModInstallOutcome::Cancelled)
+        }
+        Err(error) => return Err(error),
+    };
+    let result = download_and_install(
+        app,
+        gate.inner(),
+        pending.inner(),
+        &job,
+        section,
+        id,
+        file_id,
+        profile_id,
+    )
+    .await;
+    install_answer(&job, result)
+}
+
+/// A cancel only counts until the first write, so whatever a cancelled install ran
+/// into on its way out is not a failure.
+fn install_answer(
+    job: &RunningDownload,
+    result: Result<DeadlockModInstallOutcome, CommandError>,
+) -> Result<DeadlockModInstallOutcome, CommandError> {
+    if result.is_err() && job.cancel_token().is_cancelled() {
+        return Ok(DeadlockModInstallOutcome::Cancelled);
+    }
+    result
+}
+
+/// The scratch folder goes with the download when it fails or is cancelled.
+fn fetch_archive(
+    job: &RunningDownload,
+    scratch: DeadlockDownloadScratch,
+    transfer: impl FnOnce(&Path, &CancelToken) -> Result<(), String>,
+) -> Result<DeadlockDownloadScratch, CommandError> {
+    job.ensure_wanted()?;
+    transfer(scratch.path(), job.cancel_token())?;
+    Ok(scratch)
+}
+
+/// From here on a cancel is too late and the install finishes whole.
+fn write_if_wanted<T>(
+    job: &RunningDownload,
+    write: impl FnOnce() -> Result<T, CommandError>,
+) -> Result<T, CommandError> {
+    job.finish()?;
+    write()
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn download_and_install(
+    app: AppHandle,
+    gate: &WriteGate,
+    pending: &PendingDeadlockModInstall,
+    job: &Arc<RunningDownload>,
+    section: GameBananaSection,
+    id: u64,
+    file_id: u64,
+    profile_id: String,
+) -> Result<DeadlockModInstallOutcome, CommandError> {
+    let started_root = blocking({
+        let profile_id = profile_id.clone();
+        move || {
+            execs_core::refuse_if_deadlock_running()?;
+            root_for_change(&profile_id)
+        }
     })
     .await?;
 
     let (profile, pick, scratch, downloaded_bytes, total_bytes) = blocking({
         let app = app.clone();
+        let job = Arc::clone(job);
         move || {
             let profile =
                 gamebanana::submission_profile_for_game(gamebanana::DEADLOCK_GAME_ID, section, id)?;
@@ -489,24 +573,26 @@ pub async fn install_deadlock_gamebanana_mod(
             emit("downloading", 0, pick.size_bytes);
             let mut last_downloaded = 0u64;
             let mut last_total = pick.size_bytes;
-            gamebanana::download_pick_to_file_with_progress(
-                &pick,
-                scratch.path(),
-                DEADLOCK_MAX_MOD_BYTES,
-                |progress| {
-                    let total = progress.total.or(pick.size_bytes);
-                    last_downloaded = progress.downloaded;
-                    last_total = total;
-                    emit("downloading", progress.downloaded, total);
-                },
-            )?;
+            let scratch = fetch_archive(&job, scratch, |path, cancel| {
+                gamebanana::download_pick_to_file_cancellable(
+                    &pick,
+                    path,
+                    DEADLOCK_MAX_MOD_BYTES,
+                    cancel,
+                    |progress| {
+                        let total = progress.total.or(pick.size_bytes);
+                        last_downloaded = progress.downloaded;
+                        last_total = total;
+                        emit("downloading", progress.downloaded, total);
+                    },
+                )
+            })?;
             Ok((profile, pick, scratch, last_downloaded, last_total))
         }
     })
     .await?;
 
     let _guard = gate.lock_for_deadlock_write().await?;
-    let pending_ref = pending.inner();
     let file_name = pick.file_name.clone();
     let display_name = profile.name.clone();
     let section_name = gamebanana::section_key(section).to_string();
@@ -522,13 +608,14 @@ pub async fn install_deadlock_gamebanana_mod(
 
     let staged = blocking({
         let app = app.clone();
+        let job = Arc::clone(job);
         move || {
-            let root = confirmed_deadlock_root()?;
-            let profile_id = active_deadlock_profile_id(&root)?;
-            if root != started_root || profile_id != started_profile {
+            job.ensure_wanted()?;
+            let root = root_for_change(&profile_id)?;
+            if root != started_root {
                 return Err(CommandError::new(
-                    "ProfileChanged",
-                    "The active Deadlock profile changed while that download was running. Try again.",
+                    "InstallChanged",
+                    "The confirmed Deadlock install changed. Try again.",
                 ));
             }
             let _ = app.emit(
@@ -559,26 +646,29 @@ pub async fn install_deadlock_gamebanana_mod(
     if entries.len() == 1 {
         let title = entries[0].entry.title.clone();
         let selected_paths = vec![entries[0].entry.archive_path.clone()];
+        let job = Arc::clone(job);
         let detail = blocking(move || {
-            let _ = app.emit(
-                gamebanana::INSTALL_PROGRESS_EVENT,
-                gamebanana::GameBananaInstallProgress {
-                    section: gamebanana::section_key(section),
-                    id,
-                    file_id,
-                    stage: "installing",
-                    downloaded_bytes: total_bytes.unwrap_or(downloaded_bytes),
-                    total_bytes,
-                },
-            );
-            execs_core::install_deadlock_staged_vpks(
-                &root,
-                &profile_id,
-                &entries,
-                &selected_paths,
-                source,
-            )
-            .map_err(map_deadlock_err)
+            write_if_wanted(&job, || {
+                let _ = app.emit(
+                    gamebanana::INSTALL_PROGRESS_EVENT,
+                    gamebanana::GameBananaInstallProgress {
+                        section: gamebanana::section_key(section),
+                        id,
+                        file_id,
+                        stage: "installing",
+                        downloaded_bytes: total_bytes.unwrap_or(downloaded_bytes),
+                        total_bytes,
+                    },
+                );
+                execs_core::install_deadlock_staged_vpks(
+                    &root,
+                    &profile_id,
+                    &entries,
+                    &selected_paths,
+                    source,
+                )
+                .map_err(map_deadlock_err)
+            })
         })
         .await?;
         execs_core::activity_log::record("done", &format!("Installed Deadlock mod {title}"));
@@ -589,15 +679,17 @@ pub async fn install_deadlock_gamebanana_mod(
 
     let public_entries: Vec<DeadlockArchiveVpkEntry> =
         entries.iter().map(|item| item.entry.clone()).collect();
-    let staging_id = push_staged_archive(
-        pending_ref,
-        StagedDeadlockArchive {
-            root,
-            profile_id,
-            source,
-            entries,
-        },
-    );
+    let staging_id = write_if_wanted(job, || {
+        Ok(push_staged_archive(
+            pending,
+            StagedDeadlockArchive {
+                root,
+                profile_id,
+                source,
+                entries,
+            },
+        ))
+    })?;
     Ok(DeadlockModInstallOutcome::ChooseVpks {
         staging_id,
         archive_name: file_name,
@@ -606,17 +698,36 @@ pub async fn install_deadlock_gamebanana_mod(
     })
 }
 
+/// Stops the download of this exact file; the install it is for then answers
+/// `cancelled`. Fails with `DownloadFinished` when nothing was left to stop.
+#[tauri::command]
+pub async fn cancel_deadlock_download(
+    downloads: tauri::State<'_, Downloads>,
+    id: u64,
+    file_id: u64,
+    section: Option<String>,
+) -> Result<(), CommandError> {
+    let section = GameBananaSection::parse(section.as_deref())?;
+    downloads.deadlock.cancel(&gamebanana_key(
+        gamebanana::section_key(section),
+        id,
+        file_id,
+    ))
+}
+
 #[tauri::command]
 pub async fn import_deadlock_mod_dialog(
     app: AppHandle,
     gate: tauri::State<'_, WriteGate>,
     pending: tauri::State<'_, PendingDeadlockModInstall>,
+    profile_id: String,
 ) -> Result<Option<DeadlockModInstallOutcome>, CommandError> {
-    let (started_root, started_profile) = blocking(|| {
-        execs_core::refuse_if_deadlock_running()?;
-        let root = confirmed_deadlock_root()?;
-        let profile_id = active_deadlock_profile_id(&root)?;
-        Ok((root, profile_id))
+    let started_root = blocking({
+        let profile_id = profile_id.clone();
+        move || {
+            execs_core::refuse_if_deadlock_running()?;
+            root_for_change(&profile_id)
+        }
     })
     .await?;
 
@@ -640,12 +751,11 @@ pub async fn import_deadlock_mod_dialog(
     let _guard = gate.lock_for_deadlock_write().await?;
     let pending_ref = pending.inner();
     let (root, profile_id, file_name, entries) = blocking(move || {
-        let root = confirmed_deadlock_root()?;
-        let profile_id = active_deadlock_profile_id(&root)?;
-        if root != started_root || profile_id != started_profile {
+        let root = root_for_change(&profile_id)?;
+        if root != started_root {
             return Err(CommandError::new(
-                "ProfileChanged",
-                "The active Deadlock profile changed while choosing that file. Try again.",
+                "InstallChanged",
+                "The confirmed Deadlock install changed. Try again.",
             ));
         }
         let meta =
@@ -750,6 +860,7 @@ where
         ));
     };
     if root != staged.root || profile_id != staged.profile_id {
+        restore_staged_archive(pending, staging_id, staged);
         return Err(CommandError::new(
             "ProfileChanged",
             "The active Deadlock profile changed before those files were installed. Try again.",
@@ -768,6 +879,7 @@ pub async fn confirm_deadlock_staged_mod(
     pending: tauri::State<'_, PendingDeadlockModInstall>,
     staging_id: String,
     selected_paths: Vec<String>,
+    profile_id: String,
 ) -> Result<DeadlockProfileDetail, CommandError> {
     if selected_paths.is_empty() {
         return Err(CommandError::unknown(
@@ -781,10 +893,9 @@ pub async fn confirm_deadlock_staged_mod(
         staging_id,
         selected_paths,
         || {
-            blocking(|| {
+            blocking(move || {
                 execs_core::refuse_if_deadlock_running()?;
-                let root = confirmed_deadlock_root()?;
-                let profile_id = active_deadlock_profile_id(&root)?;
+                let root = root_for_change(&profile_id)?;
                 Ok((root, profile_id))
             })
         },
@@ -824,31 +935,17 @@ pub async fn cancel_deadlock_staged_mod(
 }
 
 #[tauri::command]
-pub async fn set_deadlock_mod_enabled(
+pub async fn set_deadlock_mods(
     gate: tauri::State<'_, WriteGate>,
-    mod_id: String,
-    enabled: bool,
+    switches: Vec<execs_core::DeadlockModSwitch>,
+    order: Option<Vec<String>>,
+    profile_id: String,
 ) -> Result<DeadlockProfileDetail, CommandError> {
     let _guard = gate.lock_for_deadlock_write().await?;
     blocking(move || {
-        let root = confirmed_deadlock_root()?;
-        let profile_id = active_deadlock_profile_id(&root)?;
-        execs_core::set_deadlock_mod_enabled(&root, &profile_id, &mod_id, enabled)
+        let root = root_for_change(&profile_id)?;
+        execs_core::set_deadlock_mods(&root, &profile_id, &switches, order.as_deref())
             .map_err(map_deadlock_err)
-    })
-    .await
-}
-
-#[tauri::command]
-pub async fn reorder_deadlock_mods(
-    gate: tauri::State<'_, WriteGate>,
-    mod_ids: Vec<String>,
-) -> Result<DeadlockProfileDetail, CommandError> {
-    let _guard = gate.lock_for_deadlock_write().await?;
-    blocking(move || {
-        let root = confirmed_deadlock_root()?;
-        let profile_id = active_deadlock_profile_id(&root)?;
-        execs_core::reorder_deadlock_mods(&root, &profile_id, &mod_ids).map_err(map_deadlock_err)
     })
     .await
 }
@@ -857,11 +954,11 @@ pub async fn reorder_deadlock_mods(
 pub async fn remove_deadlock_mod(
     gate: tauri::State<'_, WriteGate>,
     mod_id: String,
+    profile_id: String,
 ) -> Result<DeadlockProfileDetail, CommandError> {
     let _guard = gate.lock_for_deadlock_write().await?;
     let detail = blocking(move || {
-        let root = confirmed_deadlock_root()?;
-        let profile_id = active_deadlock_profile_id(&root)?;
+        let root = root_for_change(&profile_id)?;
         execs_core::remove_deadlock_mod(&root, &profile_id, &mod_id).map_err(map_deadlock_err)
     })
     .await?;
@@ -884,11 +981,11 @@ pub async fn set_deadlock_launch_options(
     gate: tauri::State<'_, WriteGate>,
     options: String,
     write_steam: bool,
+    profile_id: String,
 ) -> Result<DeadlockSetLaunchResult, CommandError> {
     let _guard = gate.lock_for_deadlock_write().await?;
     blocking(move || {
-        let root = confirmed_deadlock_root()?;
-        let profile_id = active_deadlock_profile_id(&root)?;
+        root_for_change(&profile_id)?;
         execs_core::set_deadlock_launch_options(&profile_id, &options, write_steam)
             .map_err(map_deadlock_err)
     })
@@ -898,11 +995,11 @@ pub async fn set_deadlock_launch_options(
 #[tauri::command]
 pub async fn adopt_deadlock_steam_launch_options(
     gate: tauri::State<'_, WriteGate>,
+    profile_id: String,
 ) -> Result<DeadlockSetLaunchResult, CommandError> {
     let _guard = gate.lock_for_deadlock_write().await?;
-    blocking(|| {
-        let root = confirmed_deadlock_root()?;
-        let profile_id = active_deadlock_profile_id(&root)?;
+    blocking(move || {
+        root_for_change(&profile_id)?;
         execs_core::adopt_deadlock_steam_launch_options(&profile_id).map_err(map_deadlock_err)
     })
     .await
@@ -923,11 +1020,11 @@ pub async fn save_deadlock_cfg_file(
     gate: tauri::State<'_, WriteGate>,
     path: String,
     text: String,
+    profile_id: String,
 ) -> Result<Vec<DeadlockCfgFile>, CommandError> {
     let _guard = gate.lock_for_deadlock_write().await?;
     blocking(move || {
-        let root = confirmed_deadlock_root()?;
-        let profile_id = active_deadlock_profile_id(&root)?;
+        let root = root_for_change(&profile_id)?;
         execs_core::save_deadlock_cfg_file(&root, &profile_id, &path, &text)
             .map_err(map_deadlock_err)
     })
@@ -938,11 +1035,11 @@ pub async fn save_deadlock_cfg_file(
 pub async fn delete_deadlock_cfg_file(
     gate: tauri::State<'_, WriteGate>,
     path: String,
+    profile_id: String,
 ) -> Result<Vec<DeadlockCfgFile>, CommandError> {
     let _guard = gate.lock_for_deadlock_write().await?;
     blocking(move || {
-        let root = confirmed_deadlock_root()?;
-        let profile_id = active_deadlock_profile_id(&root)?;
+        let root = root_for_change(&profile_id)?;
         execs_core::delete_deadlock_cfg_file(&root, &profile_id, &path).map_err(map_deadlock_err)
     })
     .await
@@ -952,11 +1049,11 @@ pub async fn delete_deadlock_cfg_file(
 pub async fn set_deadlock_perf_config(
     gate: tauri::State<'_, WriteGate>,
     config: DeadlockPerfConfig,
+    profile_id: String,
 ) -> Result<DeadlockProfileDetail, CommandError> {
     let _guard = gate.lock_for_deadlock_write().await?;
     let detail = blocking(move || {
-        let root = confirmed_deadlock_root()?;
-        let profile_id = active_deadlock_profile_id(&root)?;
+        let root = root_for_change(&profile_id)?;
         execs_core::set_deadlock_perf_config(&root, &profile_id, config).map_err(map_deadlock_err)
     })
     .await?;
@@ -967,11 +1064,11 @@ pub async fn set_deadlock_perf_config(
 #[tauri::command]
 pub async fn rebuild_deadlock_perf_mods(
     gate: tauri::State<'_, WriteGate>,
+    profile_id: String,
 ) -> Result<DeadlockProfileDetail, CommandError> {
     let _guard = gate.lock_for_deadlock_write().await?;
     let detail = blocking(move || {
-        let root = confirmed_deadlock_root()?;
-        let profile_id = active_deadlock_profile_id(&root)?;
+        let root = root_for_change(&profile_id)?;
         execs_core::rebuild_deadlock_perf_mods(&root, &profile_id).map_err(map_deadlock_err)
     })
     .await?;
@@ -982,11 +1079,11 @@ pub async fn rebuild_deadlock_perf_mods(
 #[tauri::command]
 pub async fn clean_deadlock_video_dead_keys(
     gate: tauri::State<'_, WriteGate>,
+    profile_id: String,
 ) -> Result<DeadlockVideoCleanupResult, CommandError> {
     let _guard = gate.lock_for_deadlock_write().await?;
-    let result = blocking(|| {
-        let root = confirmed_deadlock_root()?;
-        let profile_id = active_deadlock_profile_id(&root)?;
+    let result = blocking(move || {
+        let root = root_for_change(&profile_id)?;
         execs_core::clean_deadlock_video_dead_keys(&root, &profile_id).map_err(map_deadlock_err)
     })
     .await?;
@@ -1003,12 +1100,14 @@ pub async fn import_deadlock_config_dialog(
     app: AppHandle,
     gate: tauri::State<'_, WriteGate>,
     pending: tauri::State<'_, PendingDeadlockModInstall>,
+    profile_id: String,
 ) -> Result<Option<DeadlockConfigImportReview>, CommandError> {
-    let (started_root, started_profile) = blocking(|| {
-        execs_core::refuse_if_deadlock_running()?;
-        let root = confirmed_deadlock_root()?;
-        let profile_id = active_deadlock_profile_id(&root)?;
-        Ok((root, profile_id))
+    let started_root = blocking({
+        let profile_id = profile_id.clone();
+        move || {
+            execs_core::refuse_if_deadlock_running()?;
+            root_for_change(&profile_id)
+        }
     })
     .await?;
 
@@ -1041,12 +1140,11 @@ pub async fn import_deadlock_config_dialog(
 
     if is_zip {
         let (root, profile_id, file_name, staged_pack) = blocking(move || {
-            let root = confirmed_deadlock_root()?;
-            let profile_id = active_deadlock_profile_id(&root)?;
-            if root != started_root || profile_id != started_profile {
+            let root = root_for_change(&profile_id)?;
+            if root != started_root {
                 return Err(CommandError::new(
-                    "ProfileChanged",
-                    "The active Deadlock profile changed while choosing that file. Try again.",
+                    "InstallChanged",
+                    "The confirmed Deadlock install changed. Try again.",
                 ));
             }
             let file_name = path
@@ -1078,12 +1176,11 @@ pub async fn import_deadlock_config_dialog(
     }
 
     blocking(move || {
-        let root = confirmed_deadlock_root()?;
-        let profile_id = active_deadlock_profile_id(&root)?;
-        if root != started_root || profile_id != started_profile {
+        let root = root_for_change(&profile_id)?;
+        if root != started_root {
             return Err(CommandError::new(
-                "ProfileChanged",
-                "The active Deadlock profile changed while choosing that file. Try again.",
+                "InstallChanged",
+                "The confirmed Deadlock install changed. Try again.",
             ));
         }
         let file_name = path
@@ -1113,16 +1210,16 @@ pub async fn apply_deadlock_config_import(
     extra_convars: BTreeMap<String, String>,
     pack_staging_id: Option<String>,
     selected_pack_vpks: Option<Vec<String>>,
+    profile_id: String,
 ) -> Result<DeadlockProfileDetail, CommandError> {
     let _guard = gate.lock_for_deadlock_write().await?;
     let selected_vpks = selected_pack_vpks.unwrap_or_default();
 
     // Run preflight before consuming the staged archive so transient blockers
     // (such as Deadlock running) leave the staged pack intact for retry.
-    let (root, profile_id) = blocking(|| {
+    let (root, profile_id) = blocking(move || {
         execs_core::refuse_if_deadlock_running()?;
-        let root = confirmed_deadlock_root()?;
-        let profile_id = active_deadlock_profile_id(&root)?;
+        let root = root_for_change(&profile_id)?;
         Ok((root, profile_id))
     })
     .await?;
@@ -1136,6 +1233,7 @@ pub async fn apply_deadlock_config_import(
                 ));
             };
             if root != staged.root || profile_id != staged.profile_id {
+                restore_staged_archive(pending.inner(), id.to_string(), staged);
                 return Err(CommandError::new(
                     "ProfileChanged",
                     "The active Deadlock profile changed before that pack was installed. Try again.",
@@ -1285,11 +1383,11 @@ pub async fn import_deadlock_comfig_sound(
 pub async fn set_deadlock_hitsounds_config(
     gate: tauri::State<'_, WriteGate>,
     config: DeadlockHitsoundConfig,
+    profile_id: String,
 ) -> Result<DeadlockProfileDetail, CommandError> {
     let _guard = gate.lock_for_deadlock_write().await?;
     let detail = blocking(move || {
-        let root = confirmed_deadlock_root()?;
-        let profile_id = active_deadlock_profile_id(&root)?;
+        let root = root_for_change(&profile_id)?;
         execs_core::set_deadlock_hitsounds_config(&root, &profile_id, config)
             .map_err(map_deadlock_err)
     })
@@ -1302,11 +1400,11 @@ pub async fn set_deadlock_hitsounds_config(
 pub async fn set_deadlock_hpbars_config(
     gate: tauri::State<'_, WriteGate>,
     config: DeadlockHpBarConfig,
+    profile_id: String,
 ) -> Result<DeadlockProfileDetail, CommandError> {
     let _guard = gate.lock_for_deadlock_write().await?;
     let detail = blocking(move || {
-        let root = confirmed_deadlock_root()?;
-        let profile_id = active_deadlock_profile_id(&root)?;
+        let root = root_for_change(&profile_id)?;
         execs_core::set_deadlock_hpbars_config(&root, &profile_id, config).map_err(map_deadlock_err)
     })
     .await?;
@@ -1318,11 +1416,11 @@ pub async fn set_deadlock_hpbars_config(
 pub async fn set_deadlock_crosshair_config(
     gate: tauri::State<'_, WriteGate>,
     config: DeadlockCrosshairConfig,
+    profile_id: String,
 ) -> Result<DeadlockProfileDetail, CommandError> {
     let _guard = gate.lock_for_deadlock_write().await?;
     let detail = blocking(move || {
-        let root = confirmed_deadlock_root()?;
-        let profile_id = active_deadlock_profile_id(&root)?;
+        let root = root_for_change(&profile_id)?;
         execs_core::set_deadlock_crosshair_config(&root, &profile_id, config)
             .map_err(map_deadlock_err)
     })
@@ -1335,11 +1433,11 @@ pub async fn set_deadlock_crosshair_config(
 pub async fn set_deadlock_gameplay_config(
     gate: tauri::State<'_, WriteGate>,
     config: DeadlockGameplayConfig,
+    profile_id: String,
 ) -> Result<DeadlockProfileDetail, CommandError> {
     let _guard = gate.lock_for_deadlock_write().await?;
     let detail = blocking(move || {
-        let root = confirmed_deadlock_root()?;
-        let profile_id = active_deadlock_profile_id(&root)?;
+        let root = root_for_change(&profile_id)?;
         execs_core::set_deadlock_gameplay_config(&root, &profile_id, config)
             .map_err(map_deadlock_err)
     })
@@ -1352,11 +1450,11 @@ pub async fn set_deadlock_gameplay_config(
 pub async fn set_deadlock_binds_config(
     gate: tauri::State<'_, WriteGate>,
     config: DeadlockBindsConfig,
+    profile_id: String,
 ) -> Result<DeadlockProfileDetail, CommandError> {
     let _guard = gate.lock_for_deadlock_write().await?;
     let detail = blocking(move || {
-        let root = confirmed_deadlock_root()?;
-        let profile_id = active_deadlock_profile_id(&root)?;
+        let root = root_for_change(&profile_id)?;
         execs_core::set_deadlock_binds_config(&root, &profile_id, config).map_err(map_deadlock_err)
     })
     .await?;
@@ -1496,11 +1594,28 @@ pub async fn apply_deadlock_setup_import(
     gate: tauri::State<'_, WriteGate>,
     pending: tauri::State<'_, PendingDeadlockSetupImport>,
     selection: DeadlockSetupImportSelection,
+    profile_id: Option<String>,
 ) -> Result<DeadlockSetupImportResult, CommandError> {
     // Preflight before consuming staged state so closing Deadlock allows a clean retry.
-    let started_root = blocking(|| {
-        execs_core::refuse_if_deadlock_running()?;
-        confirmed_deadlock_root()
+    let leaves_active_alone = matches!(
+        selection.target,
+        DeadlockSetupImportTarget::CreateNew {
+            activate: false,
+            ..
+        }
+    );
+    let same_profile = move || match leaves_active_alone {
+        true => Ok(()),
+        false => execs_core::refuse_inactive_deadlock_profile(profile_id.as_deref()),
+    };
+    let started_root = blocking({
+        let same_profile = same_profile.clone();
+        move || {
+            execs_core::refuse_if_deadlock_running()?;
+            let root = confirmed_deadlock_root()?;
+            same_profile()?;
+            Ok(root)
+        }
     })
     .await?;
 
@@ -1756,8 +1871,9 @@ pub async fn apply_deadlock_setup_import(
                 Some(staged_entry),
             ));
         }
-        let apply_res =
-            execs_core::apply_deadlock_setup_import(&root, commit).map_err(map_deadlock_err);
+        let apply_res = same_profile()
+            .and_then(|()| execs_core::apply_deadlock_setup_import(&root, commit))
+            .map_err(map_deadlock_err);
         let leftover = if apply_res.is_err() {
             Some(staged_entry)
         } else {
@@ -1782,6 +1898,126 @@ pub async fn apply_deadlock_setup_import(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::downloads::DownloadSlot;
+    use std::io::{Read, Write};
+    use std::time::{Duration, Instant};
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new() -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "execs-deadlock-install-{}",
+                execs_core::hash::random_token()
+            ));
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn start(slot: &DownloadSlot) -> RunningDownload {
+        tauri::async_runtime::block_on(slot.start("mod/1/2".into())).unwrap()
+    }
+
+    #[test]
+    fn a_cancelled_install_leaves_nothing_behind_and_is_not_an_error() {
+        let data = TempDir::new();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let (_open, closed) = std::sync::mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.read(&mut [0; 4096]).unwrap();
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 500000\r\n\r\n");
+            let _ = stream.write_all(&[7; 1000]);
+            // The rest never comes, so only the cancel can end this.
+            let _ = closed.recv();
+        });
+        let slot = DownloadSlot::default();
+        let job = start(&slot);
+        let scratch =
+            execs_core::deadlock::profiles::create_deadlock_download_scratch_in(&data.0).unwrap();
+        let file = scratch.path().to_path_buf();
+        let mut stopped = None;
+        let result = fetch_archive(&job, scratch, |path, cancel| {
+            crate::net::download_from_test_server(
+                address,
+                path,
+                DEADLOCK_MAX_MOD_BYTES,
+                Duration::from_secs(30),
+                cancel,
+                &mut |progress| {
+                    if progress.downloaded > 0 && stopped.is_none() {
+                        assert!(path.exists());
+                        slot.cancel("mod/1/2").unwrap();
+                        stopped = Some(Instant::now());
+                    }
+                },
+            )
+        });
+        assert!(stopped.unwrap().elapsed() < Duration::from_secs(5));
+        let result = result.and_then(|_| unreachable!("a cancelled download has no file"));
+        let answer = install_answer(&job, result).unwrap();
+        assert_eq!(
+            serde_json::to_value(answer).unwrap(),
+            serde_json::json!({ "kind": "cancelled" })
+        );
+        assert!(!file.parent().unwrap().exists());
+        let staging = file.parent().unwrap().parent().unwrap();
+        assert_eq!(std::fs::read_dir(staging).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_cancel_before_the_first_write_keeps_the_install_from_writing() {
+        let slot = DownloadSlot::default();
+        let job = start(&slot);
+        slot.cancel("mod/1/2").unwrap();
+        let result = write_if_wanted(&job, || -> Result<DeadlockModInstallOutcome, _> {
+            unreachable!("a cancelled install must not write")
+        });
+        let answer = install_answer(&job, result).unwrap();
+        assert!(matches!(answer, DeadlockModInstallOutcome::Cancelled));
+    }
+
+    #[test]
+    fn a_cancel_after_the_first_write_changes_nothing() {
+        let live = TempDir::new();
+        let slot = DownloadSlot::default();
+        let job = start(&slot);
+        let result = write_if_wanted(&job, || {
+            std::fs::write(live.0.join("pak01_dir.vpk"), "first").unwrap();
+            assert_eq!(slot.cancel("mod/1/2").unwrap_err().code, "DownloadFinished");
+            std::fs::write(live.0.join("pak02_dir.vpk"), "second").unwrap();
+            Ok(DeadlockModInstallOutcome::ChooseVpks {
+                staging_id: "staged".into(),
+                archive_name: "pack.zip".into(),
+                display_name: "Pack".into(),
+                entries: Vec::new(),
+            })
+        });
+        assert_eq!(slot.cancel("mod/1/2").unwrap_err().code, "DownloadFinished");
+        let answer = install_answer(&job, result).unwrap();
+        assert!(matches!(
+            answer,
+            DeadlockModInstallOutcome::ChooseVpks { .. }
+        ));
+        assert_eq!(std::fs::read_dir(&live.0).unwrap().count(), 2);
+
+        // A real failure while writing is still told as one.
+        drop(job);
+        let job = start(&slot);
+        let failed = write_if_wanted(&job, || {
+            let _ = slot.cancel("mod/1/2");
+            Err(CommandError::new("DiskFull", "Not enough disk space."))
+        });
+        assert_eq!(install_answer(&job, failed).unwrap_err().code, "DiskFull");
+    }
 
     fn sample_staged(root: &str, profile_id: &str) -> StagedDeadlockArchive {
         StagedDeadlockArchive {
@@ -1792,6 +2028,67 @@ mod tests {
             },
             entries: Vec::new(),
         }
+    }
+
+    #[test]
+    fn every_command_that_changes_a_profile_is_told_which_one() {
+        const ONLY_READS: &str = "only reads";
+        const OWN_ID: &str = "names its own profile";
+        const NEW_PROFILE: &str = "makes a new profile";
+        const SOUND_LIBRARY: &str = "adds to the sound library all profiles share";
+        const TEMPORARY: &str = "drops a temporary download by its own id";
+        const STOPS: &str = "stops a download by its own key";
+        let exceptions = BTreeMap::from([
+            ("switch_deadlock_profile", OWN_ID),
+            ("rename_deadlock_profile", OWN_ID),
+            ("delete_deadlock_profile", OWN_ID),
+            ("create_deadlock_profile", NEW_PROFILE),
+            ("capture_deadlock_profile", NEW_PROFILE),
+            ("pick_deadlock_hitsound_dialog", SOUND_LIBRARY),
+            ("import_deadlock_hitsound_bytes", SOUND_LIBRARY),
+            ("import_deadlock_comfig_sound", SOUND_LIBRARY),
+            ("cancel_deadlock_staged_mod", TEMPORARY),
+            ("cancel_deadlock_download", STOPS),
+            ("discard_deadlock_setup_import", TEMPORARY),
+            ("get_deadlock_library", ONLY_READS),
+            ("get_deadlock_profile_detail", ONLY_READS),
+            ("get_deadlock_cfg_files", ONLY_READS),
+            ("get_deadlock_launch_sync_status", ONLY_READS),
+            ("inspect_deadlock_hitsound_source", ONLY_READS),
+            ("render_deadlock_hitsound_preview", ONLY_READS),
+            ("preview_comfig_sound", ONLY_READS),
+            ("detect_deadlock_external_managers", ONLY_READS),
+            ("inspect_deadlock_manager_import", ONLY_READS),
+            ("inspect_deadlock_share_code", ONLY_READS),
+            ("pick_deadlock_setup_import_dialog", ONLY_READS),
+            ("deadlock_hideout_preview", ONLY_READS),
+        ]);
+        let source = include_str!("deadlock.rs").replace("\r\n", "\n");
+        let source = source.split("\n#[cfg(test)]").next().unwrap();
+        let mut found = Vec::new();
+        for command in source.split("\n#[tauri::command]").skip(1) {
+            let (_, command) = command.split_once("fn ").unwrap();
+            let (name, command) = command.split_once('(').unwrap();
+            let (arguments, body) = command.split_once(") ->").unwrap();
+            found.push(name);
+            match exceptions.get(name) {
+                Some(&ONLY_READS) => {
+                    assert!(!body.contains("lock_for_deadlock_write"), "{name} writes")
+                }
+                Some(_) => {}
+                None => {
+                    assert!(arguments.contains("profile_id: "), "{name} has no profile");
+                    let compares = body.contains("root_for_change(&profile_id)")
+                        || body.contains("refuse_inactive_deadlock_profile(profile_id");
+                    assert!(compares, "{name} does not compare its profile");
+                }
+            }
+        }
+        for (name, reason) in &exceptions {
+            assert!(found.contains(name), "{name} ({reason}) is gone");
+        }
+        // The function itself and the two reads that show the active profile.
+        assert_eq!(source.matches("active_deadlock_profile_id(").count(), 3);
     }
 
     #[test]
@@ -1832,6 +2129,24 @@ mod tests {
             .await
             .unwrap_err();
             assert_eq!(err.code, "DiskFull");
+            assert!(pending
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(kept, _)| *kept == id));
+
+            // Another profile's archive stays for when the player goes back to it.
+            let err = confirm_staged_with(
+                &pending,
+                id.clone(),
+                vec!["a.vpk".into()],
+                || async { Ok((PathBuf::from("/deadlock"), "p2".into())) },
+                |_, _, _, _| async { unreachable!("install must not run for another profile") },
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(err.code, "ProfileChanged");
             assert!(take_staged_archive(&pending, &id).is_some());
         });
     }

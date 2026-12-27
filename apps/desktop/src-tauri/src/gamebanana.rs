@@ -1449,6 +1449,24 @@ pub fn download_pick_to_file_with_progress(
         .map_err(|status| download_failure(&pick.file_name, status))
 }
 
+/// The same, and `cancel` can stop it.
+pub fn download_pick_to_file_cancellable(
+    pick: &DownloadPick,
+    dest: &Path,
+    max_bytes: u64,
+    cancel: &net::CancelToken,
+    mut on_progress: impl FnMut(net::DownloadProgress),
+) -> Result<(), String> {
+    net::download_to_file_or_status_cancellable(
+        &pick.url,
+        dest,
+        max_bytes,
+        cancel,
+        &mut on_progress,
+    )?
+    .map_err(|status| download_failure(&pick.file_name, status))
+}
+
 fn download_failure(file_name: &str, status: reqwest::StatusCode) -> String {
     if matches!(status.as_u16(), 404 | 410) {
         format!(

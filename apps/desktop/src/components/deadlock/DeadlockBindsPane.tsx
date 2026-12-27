@@ -1,29 +1,20 @@
-import { ArrowCounterClockwise, MagnifyingGlass, Plus, X } from "@phosphor-icons/react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useSeededDraft } from "../../hooks/useSeededDraft";
-import {
-  createBindMouseReleaseGuard,
-  setNativeBindMouseCapture,
-} from "../../lib/bind-mouse-capture";
-import {
-  bindKeyLabel,
-  sourceKeyFromKeyboardEvent,
-  sourceKeyFromMouseButton,
-  sourceKeyFromWheelDelta,
-} from "../../lib/binds-ui";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { BindRow, type RowBinding } from "../../binds/BindRow";
+import { CustomBinds } from "../../binds/CustomBinds";
+import { type KeyModifier, useKeyRecorder } from "../../binds/useKeyRecorder";
+import type { ConfigDraft } from "../../deadlock-scene/panel/host";
+import { bindKeyLabel, UNBINDABLE_KEY_NOTICE_MS } from "../../lib/binds-ui";
 import type { DeadlockBindsConfig, DeadlockProfileDetail } from "../../lib/bridge";
 import {
   cloneDeadlockActionBind,
   cloneDeadlockBindsConfig,
   countManagedDeadlockBinds,
   DEADLOCK_ALT_CAST_OPTIONS,
-  DEADLOCK_BIND_ACTIONS,
   DEADLOCK_BIND_GROUPS,
   DEADLOCK_QUICK_CAST_OPTIONS,
   DEADLOCK_QUICK_CAST_SLOTS,
   type DeadlockBindActionDef,
-  type DeadlockQuickCastField,
-  deadlockBindsConfigsEqual,
+  type DeadlockBindsDraft,
   effectiveActionBind,
   effectiveAltCast,
   effectiveQuickCast,
@@ -32,967 +23,557 @@ import {
   findDeadlockKeyActions,
   formatDeadlockKeyChord,
   hasQuickCastPressAndHoldConflict,
-  modifierFromKeyboardEvent,
   searchDeadlockBindActions,
-  serializeDeadlockBindsConfig,
   toDeadlockKeyName,
   validateDeadlockConsoleCommand,
 } from "../../lib/deadlock-binds-ui";
-import { Alert } from "../ui/Alert";
-import { ApplyBar } from "../ui/ApplyBar";
-import { ClassTabs } from "../ui/ClassTabs";
-import { PaneHeader } from "../ui/PaneHeader";
-import { PaneSection } from "../ui/PaneSection";
-import { Segmented } from "../ui/Segmented";
+import { Page, PageColumns } from "../../scene/panel/Page";
+import {
+  PanelFind,
+  PanelGroup,
+  PanelItem,
+  PanelPick,
+  PanelRows,
+  PanelSetting,
+} from "../../scene/panel/Panel";
 
-type RecordTarget =
-  { kind: "action"; actionId: string; slot: "primary" | "secondary" } | { kind: "console" };
-
-type PendingConflict = {
-  actionId: string;
-  slot: "primary" | "secondary";
-  key: string;
-  modifier?: string;
-  conflicts: DeadlockBindActionDef[];
-};
-
-type PendingConsoleConflict = { key: string; command: string; usedBy: string[] };
-
-const MODIFIER_ONLY_KEYS = new Set(["SHIFT", "CTRL", "ALT"]);
-
-const FILTER_TABS = [
+const TABS = [
   { id: "all", label: "All" },
+  ...DEADLOCK_BIND_GROUPS.map(({ id, title }) => ({ id, label: title })),
   { id: "casting", label: "Casting" },
-  ...DEADLOCK_BIND_GROUPS.map((g) => ({ id: g.id, label: g.title })),
   { id: "custom", label: "Custom" },
-] as const;
+];
+/** A longer category runs on into the next column. */
+const LONG_GROUP = 12;
+
+type Slot = "primary" | "secondary";
+
+/** What a recorded key is for. */
+type Target = {
+  /** The row it was asked in. */
+  row: string;
+  /** What it takes the place of: one of an action's two keys, or the key of a command. */
+  replaces: string | null;
+} & (
+  | { kind: "action"; action: DeadlockBindActionDef; slot: Slot }
+  | { kind: "command"; command: string }
+);
+
+const isSet = (key: string | undefined): key is string => Boolean(key && key !== "NONE");
+const pickOptions = (options: readonly { id: string; label: string }[]) =>
+  options.map(({ id, label }) => ({ id: Number(id), label }));
+const QUICK_CASTS = pickOptions(DEADLOCK_QUICK_CAST_OPTIONS);
+const ALT_CASTS = pickOptions(DEADLOCK_ALT_CAST_OPTIONS);
 
 export function DeadlockBindsPane({
   detail,
+  draft: { draft: config, replace },
   active,
-  running,
   busy,
-  onSaveBinds,
-  onDirtyChange,
 }: {
   detail: DeadlockProfileDetail;
+  draft: ConfigDraft<DeadlockBindsConfig>;
   active: boolean;
-  running: boolean;
+  /** Something else is being done; this page's own saves don't count. */
   busy: boolean;
-  onSaveBinds: (config: DeadlockBindsConfig) => Promise<void>;
-  onDirtyChange?: (dirty: boolean) => void;
 }) {
-  const saved = useMemo(() => cloneDeadlockBindsConfig(detail.binds), [detail.binds]);
-  const live = useMemo(
-    () => cloneDeadlockBindsConfig(detail.bindsStatus.live),
-    [detail.bindsStatus.live],
-  );
-  const [draft, setDraft] = useSeededDraft(saved, serializeDeadlockBindsConfig, detail.id);
-  const [saving, setSaving] = useState(false);
-  const [groupId, setGroupId] = useState<string>("all");
+  const { bindsStatus: status } = detail;
+  const draft = useMemo(() => cloneDeadlockBindsConfig(config), [config]);
+  const live = useMemo(() => cloneDeadlockBindsConfig(status.live), [status.live]);
+  const [groupId, setGroupId] = useState("all");
   const [query, setQuery] = useState("");
-  const [recording, setRecording] = useState<RecordTarget | null>(null);
+  const [recording, setRecording] = useState<Target | null>(null);
   const [recorderNotice, setRecorderNotice] = useState<string | null>(null);
-  const [pendingConflict, setPendingConflict] = useState<PendingConflict | null>(null);
-  const [consoleConflict, setConsoleConflict] = useState<PendingConsoleConflict | null>(null);
-  const [customCommand, setCustomCommand] = useState("");
-  const mouseReleaseGuard = useRef<ReturnType<typeof createBindMouseReleaseGuard> | null>(null);
-
-  useEffect(() => {
-    void detail.id;
-    setRecording(null);
-    setRecorderNotice(null);
-    setPendingConflict(null);
-    setConsoleConflict(null);
-  }, [detail.id]);
-
-  useEffect(() => {
-    const guard = createBindMouseReleaseGuard(window);
-    mouseReleaseGuard.current = guard;
-    return () => {
-      guard.dispose();
-      mouseReleaseGuard.current = null;
-    };
-  }, []);
-
-  const dirty = useMemo(() => !deadlockBindsConfigsEqual(draft, saved), [draft, saved]);
-  const managedCount = useMemo(() => countManagedDeadlockBinds(draft), [draft]);
-  const locked = running || busy || saving;
-  const canRecord = active && !locked;
-
-  useEffect(() => {
-    onDirtyChange?.(dirty);
-  }, [dirty, onDirtyChange]);
-
-  useEffect(() => {
-    return () => {
-      onDirtyChange?.(false);
-    };
-  }, [onDirtyChange]);
-
-  const customValidation = useMemo(
-    () => validateDeadlockConsoleCommand(customCommand),
-    [customCommand],
-  );
-
-  const commitActionSlot = useCallback(
-    (actionId: string, slot: "primary" | "secondary", key: string, modifier?: string) => {
-      const def = DEADLOCK_BIND_ACTIONS.find((a) => a.id === actionId);
-      if (!def) return;
-      setDraft((curr) => {
-        const next = cloneDeadlockBindsConfig(curr);
-        const base = cloneDeadlockActionBind(effectiveActionBind(def, curr, live));
-        if (slot === "primary") {
-          base.key = key;
-          if (key === "NONE" || !modifier) {
-            delete base.modifier;
-          } else {
-            base.modifier = modifier;
-          }
-        } else if (key === "NONE") {
-          delete base.key2;
-          delete base.modifier2;
-        } else {
-          base.key2 = key;
-          if (!modifier) {
-            delete base.modifier2;
-          } else {
-            base.modifier2 = modifier;
-          }
-        }
-        next.actions[actionId] = base;
-        return next;
-      });
-    },
-    [live, setDraft],
-  );
-
-  const commitConsoleBind = useCallback(
-    (key: string, command: string) => {
-      const trimmed = command.trim();
-      if (!trimmed) return;
-      setDraft((curr) => {
-        const next = cloneDeadlockBindsConfig(curr);
-        next.consoleBinds[key] = trimmed;
-        return next;
-      });
-      setCustomCommand("");
-    },
-    [setDraft],
-  );
-
-  useEffect(() => {
-    if (!recording || !canRecord) return;
-
-    let armed = false;
-    const armTimer = window.setTimeout(() => {
-      armed = true;
-    }, 0);
-    let cancelled = false;
-    let finished = false;
-    let heldSoloModifier: string | null = null;
-
-    void setNativeBindMouseCapture(true).catch(() => {
-      if (!cancelled) {
-        setRecorderNotice("Mouse capture could not start.");
-        setRecording(null);
-      }
-    });
-
-    function finish(rawSourceKey: string | null, modifier?: string) {
-      if (finished || !recording) return;
-      if (!rawSourceKey) {
-        setRecorderNotice("That key cannot be bound in Deadlock.");
-        return;
-      }
-      const lower = rawSourceKey.toLowerCase();
-      if (lower === "escape") {
-        finished = true;
-        setRecording(null);
-        setRecorderNotice(null);
-        return;
-      }
-
-      const key = toDeadlockKeyName(lower);
-      finished = true;
-      setRecording(null);
-      setRecorderNotice(null);
-
-      if (recording.kind === "console") {
-        if (customValidation.problem) return;
-        const command = customCommand.trim();
-        const boundCommand = draft.consoleBinds[key] ?? live.consoleBinds[key];
-        const usedBy = findDeadlockKeyActions(key, draft, live).map((a) => a.label);
-        if (boundCommand && boundCommand !== command) usedBy.push(boundCommand);
-        if (usedBy.length > 0) {
-          setConsoleConflict({ key, command, usedBy });
-          return;
-        }
-        commitConsoleBind(key, command);
-        return;
-      }
-
-      const conflicts = findDeadlockActionConflicts(recording.actionId, key, modifier, draft, live);
-      if (conflicts.length > 0) {
-        setPendingConflict({
-          actionId: recording.actionId,
-          slot: recording.slot,
-          key,
-          modifier,
-          conflicts,
-        });
-        return;
-      }
-      commitActionSlot(recording.actionId, recording.slot, key, modifier);
-    }
-
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.repeat) return;
-      event.preventDefault();
-      event.stopPropagation();
-      const source = sourceKeyFromKeyboardEvent(event);
-      if (!source) {
-        finish(null);
-        return;
-      }
-      const dlKey = toDeadlockKeyName(source);
-      // Allow holding Alt/Shift/Ctrl for a chord; bind solo modifier on keyup.
-      if (recording?.kind === "action" && MODIFIER_ONLY_KEYS.has(dlKey)) {
-        heldSoloModifier = dlKey;
-        return;
-      }
-      heldSoloModifier = null;
-      const mod =
-        recording?.kind === "action" ? modifierFromKeyboardEvent(event, dlKey) : undefined;
-      finish(source, mod);
-    }
-
-    function onKeyUp(event: KeyboardEvent) {
-      if (!heldSoloModifier || finished) return;
-      const source = sourceKeyFromKeyboardEvent(event);
-      if (source && toDeadlockKeyName(source) === heldSoloModifier) {
-        event.preventDefault();
-        event.stopPropagation();
-        const solo = heldSoloModifier;
-        heldSoloModifier = null;
-        finish(solo.toLowerCase());
-      }
-    }
-
-    function onMouseDown(event: MouseEvent) {
-      if (!armed) return;
-      event.preventDefault();
-      event.stopPropagation();
-      mouseReleaseGuard.current?.capture(event.button);
-      const source = sourceKeyFromMouseButton(event.button);
-      const dlKey = source ? toDeadlockKeyName(source) : "";
-      const mod =
-        recording?.kind === "action" && source
-          ? modifierFromKeyboardEvent(event, dlKey)
-          : undefined;
-      finish(source, mod);
-    }
-
-    function onWheel(event: WheelEvent) {
-      if (!armed) return;
-      const source = sourceKeyFromWheelDelta(event.deltaY);
-      if (!source) return;
-      event.preventDefault();
-      event.stopPropagation();
-      const mod =
-        recording?.kind === "action"
-          ? modifierFromKeyboardEvent(event, toDeadlockKeyName(source))
-          : undefined;
-      finish(source, mod);
-    }
-
-    function onContextMenu(event: MouseEvent) {
-      event.preventDefault();
-    }
-
-    function onBlur() {
-      if (finished) return;
-      finished = true;
-      setRecording(null);
-      setRecorderNotice(null);
-    }
-
-    window.addEventListener("keydown", onKeyDown, true);
-    window.addEventListener("keyup", onKeyUp, true);
-    window.addEventListener("mousedown", onMouseDown, true);
-    window.addEventListener("wheel", onWheel, { capture: true, passive: false });
-    window.addEventListener("contextmenu", onContextMenu, true);
-    window.addEventListener("blur", onBlur);
-
-    return () => {
-      cancelled = true;
-      window.clearTimeout(armTimer);
-      window.removeEventListener("keydown", onKeyDown, true);
-      window.removeEventListener("keyup", onKeyUp, true);
-      window.removeEventListener("mousedown", onMouseDown, true);
-      window.removeEventListener("wheel", onWheel, true);
-      window.removeEventListener("contextmenu", onContextMenu, true);
-      window.removeEventListener("blur", onBlur);
-      void setNativeBindMouseCapture(false).catch(() => {});
-    };
-  }, [
-    recording,
-    canRecord,
-    customCommand,
-    customValidation.problem,
-    draft,
-    live,
-    commitActionSlot,
-    commitConsoleBind,
-  ]);
-
-  function resetAction(actionId: string) {
-    setDraft((curr) => {
-      const next = cloneDeadlockBindsConfig(curr);
-      delete next.actions[actionId];
-      return next;
-    });
-  }
-
-  function setQuickCast(field: DeadlockQuickCastField, value: number) {
-    setDraft((curr) => ({ ...cloneDeadlockBindsConfig(curr), [field]: value }));
-  }
-
-  function resetQuickCast(field: DeadlockQuickCastField) {
-    setDraft((curr) => {
-      const next = cloneDeadlockBindsConfig(curr);
-      delete next[field];
-      return next;
-    });
-  }
-
-  function setAltCast(value: number) {
-    setDraft((curr) => ({ ...cloneDeadlockBindsConfig(curr), altCastMode: value }));
-  }
-
-  function resetAltCast() {
-    setDraft((curr) => {
-      const next = cloneDeadlockBindsConfig(curr);
-      delete next.altCastMode;
-      return next;
-    });
-  }
-
-  function removeConsoleBind(key: string) {
-    setDraft((curr) => {
-      const next = cloneDeadlockBindsConfig(curr);
-      delete next.consoleBinds[key];
-      return next;
-    });
-  }
-
-  async function handleSave() {
-    setSaving(true);
-    try {
-      await onSaveBinds(cloneDeadlockBindsConfig(draft));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  function handleDiscard() {
-    setDraft(cloneDeadlockBindsConfig(saved));
-    setRecording(null);
-    setPendingConflict(null);
-    setConsoleConflict(null);
-  }
-
+  const [pending, setPending] = useState<{
+    target: Target;
+    key: string;
+    modifier?: KeyModifier;
+    usedBy: string[];
+    /** A key runs one command, so another one gives way. */
+    replaces: boolean;
+  } | null>(null);
+  const [keyNotice, setKeyNotice] = useState<{ row: string; text: string } | null>(null);
+  const [command, setCommand] = useState("");
+  const validation = useMemo(() => validateDeadlockConsoleCommand(command), [command]);
+  const canRecord = active && !busy;
   const searching = query.trim().length > 0;
   const activeGroup = searching ? "all" : groupId;
-  const filteredActions = useMemo(() => searchDeadlockBindActions(query), [query]);
 
-  const visibleGroups = useMemo(() => {
-    return DEADLOCK_BIND_GROUPS.filter((g) => activeGroup === "all" || activeGroup === g.id)
-      .map((g) => ({
-        ...g,
-        actions: filteredActions.filter((a) => a.group === g.id),
-      }))
-      .filter((g) => g.actions.length > 0);
-  }, [activeGroup, filteredActions]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another profile's keys are not the ones asked about.
+  useEffect(() => {
+    cancel();
+    setKeyNotice(null);
+    setCommand("");
+  }, [detail.id]);
+  useEffect(() => {
+    if (!canRecord) setRecording(null);
+  }, [canRecord]);
+  useEffect(() => {
+    if (recorderNotice === null) return;
+    const timer = window.setTimeout(() => setRecorderNotice(null), UNBINDABLE_KEY_NOTICE_MS);
+    return () => window.clearTimeout(timer);
+  }, [recorderNotice]);
+
+  // The key that had the focus may be gone once another one takes its place.
+  const focusRow = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const row = focusRow.current;
+    focusRow.current = null;
+    if (row === null || (document.activeElement && document.activeElement !== document.body))
+      return;
+    document.getElementById(`bind-record-${row}`)?.focus({ preventScroll: true });
+  });
+
+  function cancel() {
+    setRecording(null);
+    setRecorderNotice(null);
+    setPending(null);
+  }
+
+  function change(name: string, edit: (next: DeadlockBindsDraft) => void) {
+    const next = cloneDeadlockBindsConfig(draft);
+    edit(next);
+    replace(next, name);
+  }
+
+  function setKey(action: DeadlockBindActionDef, slot: Slot, key: string, modifier?: string) {
+    const bind = cloneDeadlockActionBind(effectiveActionBind(action, draft, live));
+    if (slot === "primary") {
+      bind.key = key;
+      bind.modifier = modifier;
+    } else {
+      bind.key2 = key;
+      bind.modifier2 = modifier;
+    }
+    change(action.label, (next) => {
+      next.actions[action.id] = cloneDeadlockActionBind(bind);
+    });
+  }
+
+  function assign(target: Target, key: string, modifier?: KeyModifier) {
+    if (target.kind === "action") {
+      focusRow.current = target.row;
+      setKey(target.action, target.slot, key, modifier);
+      return;
+    }
+    focusRow.current = `command-${key}`;
+    change("custom command", (next) => {
+      if (target.replaces !== null) delete next.consoleBinds[target.replaces];
+      next.consoleBinds[key] = target.command;
+    });
+    if (target.command === command.trim()) setCommand("");
+  }
+
+  /** What the key does already, by name. */
+  function usersOf(target: Target, key: string, modifier?: KeyModifier): string[] {
+    if (target.kind === "action")
+      return findDeadlockActionConflicts(target.action.id, key, modifier, draft, live).map(
+        ({ label }) => label,
+      );
+    const users = findDeadlockKeyActions(key, draft, live).map(({ label }) => label);
+    const other = runs(key, target.command);
+    return other ? [...users, other] : users;
+  }
+
+  /** Another command the key runs. */
+  function runs(key: string, command: string): string | undefined {
+    const now = draft.consoleBinds[key] ?? live.consoleBinds[key];
+    return now && now !== command ? now : undefined;
+  }
+
+  useKeyRecorder({
+    on: recording !== null && canRecord,
+    chords: recording?.kind === "action",
+    onKey(source, modifier) {
+      if (!recording) return true;
+      if (source === null) {
+        setRecorderNotice("That key cannot be bound in Deadlock.");
+        return false;
+      }
+      cancel();
+      focusRow.current = recording.row;
+      if (source === "escape") return true;
+      const key = toDeadlockKeyName(source);
+      const usedBy = usersOf(recording, key, modifier);
+      const replaces = recording.kind === "command" && runs(key, recording.command) !== undefined;
+      if (usedBy.length > 0) setPending({ target: recording, key, modifier, usedBy, replaces });
+      else assign(recording, key, modifier);
+      return true;
+    },
+    onStop() {
+      setRecording(null);
+      setRecorderNotice(null);
+    },
+    onFail() {
+      if (recording)
+        setKeyNotice({ row: recording.row, text: "Mouse capture could not start. Try again." });
+      setRecording(null);
+    },
+  });
+
+  function record(target: Target) {
+    if (!canRecord) return;
+    cancel();
+    setKeyNotice(null);
+    setRecording(
+      recording?.row === target.row && recording.replaces === target.replaces ? null : target,
+    );
+  }
+
+  /** What every row shows of the recording and of the question it can lead to. */
+  function rowState(id: string) {
+    const listening = recording?.row === id;
+    const asked = pending?.target.row === id ? pending : null;
+    const label = asked ? formatDeadlockKeyChord(asked.key, asked.modifier) : "";
+    return {
+      id,
+      listening,
+      replaces: listening ? recording.replaces : null,
+      notice: listening ? recorderNotice : null,
+      canRecord,
+      keyNotice: keyNotice?.row === id ? keyNotice.text : null,
+      conflict: asked
+        ? {
+            key: asked.key,
+            command: "",
+            label,
+            taken: `${label} is bound to ${asked.usedBy.join(", ")}.`,
+            words: asked.replaces
+              ? undefined
+              : {
+                  assign: asked.usedBy.length === 1 ? "Use for both" : "Use anyway",
+                  keep: "Cancel",
+                },
+            onAssign: () => {
+              setPending(null);
+              assign(asked.target, asked.key, asked.modifier);
+            },
+            onKeep: () => {
+              focusRow.current = id;
+              setPending(null);
+            },
+          }
+        : null,
+    };
+  }
+
+  function keysOf(action: DeadlockBindActionDef): RowBinding[] {
+    const bind = effectiveActionBind(action, draft, live);
+    const owned = draft.actions[action.id] !== undefined;
+    const slots: [Slot, string | undefined, string | undefined][] = [
+      ["primary", bind.key, bind.modifier],
+      ["secondary", bind.key2, bind.modifier2],
+    ];
+    return slots.flatMap(([slot, key, modifier]) =>
+      isSet(key)
+        ? [
+            {
+              key: slot,
+              label: formatDeadlockKeyChord(key, modifier),
+              title: owned ? "Set in execs" : "Set in Deadlock",
+              source: null,
+              owned,
+            },
+          ]
+        : [],
+    );
+  }
+
+  function actionRow(action: DeadlockBindActionDef) {
+    const keys = keysOf(action);
+    const free: Slot = keys.some(({ key }) => key === "primary") ? "secondary" : "primary";
+    return (
+      <BindRow
+        key={action.id}
+        {...rowState(action.id)}
+        label={action.label}
+        keys={keys}
+        full={keys.length > 1}
+        onRecord={(replaces) =>
+          record({
+            kind: "action",
+            row: action.id,
+            action,
+            slot: replaces === null ? free : (replaces as Slot),
+            replaces,
+          })
+        }
+        onRemove={({ key }) => {
+          cancel();
+          focusRow.current = action.id;
+          setKey(action, key as Slot, "NONE");
+        }}
+        onReset={
+          draft.actions[action.id]
+            ? () => {
+                cancel();
+                focusRow.current = action.id;
+                change(action.label, (next) => {
+                  delete next.actions[action.id];
+                });
+              }
+            : undefined
+        }
+      />
+    );
+  }
+
+  const term = query.trim().toLowerCase();
+  const found = searching
+    ? searchDeadlockBindActions(query, (action) => keysOf(action).map(({ label }) => label ?? ""))
+    : null;
+  const groups = DEADLOCK_BIND_GROUPS.filter(
+    ({ id }) => activeGroup === "all" || activeGroup === id,
+  )
+    .map((group) => ({
+      ...group,
+      actions: (found ?? searchDeadlockBindActions("")).filter(
+        (action) => action.group === group.id,
+      ),
+    }))
+    .filter(({ actions }) => actions.length > 0);
+  const single = activeGroup !== "all";
 
   const showCasting =
     activeGroup === "casting" ||
-    (activeGroup === "all" && (!searching || /quick|cast|alt|ability|item/i.test(query.trim())));
+    (activeGroup === "all" && (!searching || /quick|cast|alt|ability|item/.test(term)));
+  const casting = { draft, live, blocked: busy ? "Something else is being saved" : null };
+
+  const customAsked = /custom|console|command|bind/.test(term);
+  const saved = detail.binds.consoleBinds ?? {};
+  const commands = [
+    ...new Set([
+      ...Object.keys(draft.consoleBinds),
+      // One that was just removed is still in the game's file until that is saved.
+      ...Object.keys(live.consoleBinds).filter((key) => saved[key] === undefined),
+    ]),
+  ]
+    .sort()
+    .map((key) => ({
+      key,
+      command: draft.consoleBinds[key] ?? live.consoleBinds[key],
+      owned: draft.consoleBinds[key] !== undefined,
+    }))
+    .filter(
+      (entry) =>
+        entry.command &&
+        (!searching ||
+          customAsked ||
+          `${entry.key} ${bindKeyLabel(entry.key.toLowerCase())} ${entry.command}`
+            .toLowerCase()
+            .includes(term)),
+    );
   const showCustom =
     activeGroup === "custom" ||
-    (activeGroup === "all" &&
-      (!searching ||
-        /custom|console|bind/i.test(query.trim()) ||
-        Object.entries(draft.consoleBinds).some(
-          ([k, cmd]) =>
-            k.toLowerCase().includes(query.trim().toLowerCase()) ||
-            cmd.toLowerCase().includes(query.trim().toLowerCase()),
-        )));
+    (activeGroup === "all" && (!searching || customAsked || commands.length > 0));
 
-  const pressHoldWarning = hasQuickCastPressAndHoldConflict(draft, live);
-  const noFilesFound =
-    !detail.bindsStatus.keybindsFileFound &&
-    !detail.bindsStatus.userKeysFound &&
-    !detail.bindsStatus.remoteUserKeysFound;
-
-  const mergedConsoleEntries = useMemo(() => {
-    const keys = new Set([
-      ...Object.keys(live.consoleBinds ?? {}),
-      ...Object.keys(draft.consoleBinds ?? {}),
-    ]);
-    return [...keys]
-      .sort()
-      .map((key) => ({
-        key,
-        command: draft.consoleBinds[key] ?? live.consoleBinds[key] ?? "",
-        managed: draft.consoleBinds[key] !== undefined,
-      }))
-      .filter((entry) => entry.command.length > 0);
-  }, [draft.consoleBinds, live.consoleBinds]);
-
-  const recorderStatus =
-    recorderNotice ??
-    (recording?.kind === "console"
-      ? "Press a key (Esc cancels)"
-      : "Press key or chord (Esc cancels)");
+  const managed = countManagedDeadlockBinds(draft);
+  const columns = [
+    ...groups.map((group) => (
+      <PanelGroup key={group.id} title={single ? undefined : group.title}>
+        <PanelRows>{group.actions.map(actionRow)}</PanelRows>
+      </PanelGroup>
+    )),
+    ...(showCasting
+      ? [
+          <QuickCast key="quick" {...casting} onChange={change} />,
+          <AlternateCast key="alternate" {...casting} onChange={change} />,
+        ]
+      : []),
+  ];
 
   return (
-    <section data-testid="deadlock-binds-pane" aria-hidden={!active} className="min-w-0 text-left">
-      <PaneHeader
-        title="Binds"
-        actions={
-          managedCount > 0 ? (
-            <button
-              type="button"
-              data-testid="deadlock-binds-reset-all"
-              disabled={locked}
-              onClick={() => {
-                setDraft(emptyDeadlockBindsConfig());
-                setPendingConflict(null);
-                setConsoleConflict(null);
-              }}
-              className="btn btn-ghost"
-            >
-              Reset all ({managedCount})
-            </button>
-          ) : undefined
-        }
-      />
-
-      <p role="status" className="sr-only">
-        {recording ? recorderStatus : ""}
-      </p>
-      {!recording && recorderNotice ? (
-        <Alert tone="warn" className="mb-4">
-          {recorderNotice}
-        </Alert>
-      ) : null}
-
-      {noFilesFound ? (
-        <div className="mb-4">
-          <Alert tone="warn">
-            Launch Deadlock once so Steam creates its keybind files before profile overrides can
-            write there.
-          </Alert>
-        </div>
-      ) : null}
-
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <ClassTabs
-          label="Bind categories"
-          idPrefix="deadlock-binds-group"
-          tabs={FILTER_TABS.map((t) => ({ id: t.id, label: t.label }))}
-          selected={activeGroup}
-          onSelect={(next) => {
-            setQuery("");
-            setGroupId(next);
+    <Page
+      title="Binds"
+      testId="deadlock-binds-pane"
+      actions={
+        managed > 0 ? (
+          <button
+            type="button"
+            data-bind-navigation
+            data-testid="deadlock-binds-reset-all"
+            className="panel-link"
+            disabled={busy}
+            onClick={() => {
+              cancel();
+              replace(emptyDeadlockBindsConfig(), "all binds");
+            }}
+          >
+            Reset all ({managed})
+          </button>
+        ) : null
+      }
+      tabs={TABS}
+      tab={activeGroup}
+      onTab={(id) => {
+        cancel();
+        setQuery("");
+        setGroupId(id);
+      }}
+      find={
+        <PanelFind
+          placeholder="Search actions or keys"
+          term={query}
+          onTerm={(next) => {
+            cancel();
+            setQuery(next);
           }}
         />
-        <div className="relative w-full sm:w-56">
-          <MagnifyingGlass
-            size={14}
-            aria-hidden="true"
-            className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-ink-muted"
-          />
-          <input
-            type="search"
-            data-testid="deadlock-binds-search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search binds…"
-            aria-label="Search Deadlock binds"
-            className="field w-full py-2 pr-3 pl-8 text-[13px] text-ink placeholder:text-ink-faint focus:outline-none"
-          />
-        </div>
-      </div>
-
-      {showCasting ? (
-        <PaneSection
-          id="deadlock-binds-casting"
-          title="Quick cast & alternate cast"
-          as="fieldset"
-          first
-        >
-          {pressHoldWarning ? (
-            <div className="mt-2">
-              <Alert tone="warn">
-                Press &amp; hold alternate cast conflicts with Quick cast (cast on release) in
-                Deadlock.
-              </Alert>
-            </div>
-          ) : null}
-          <div className="mt-1">
-            {DEADLOCK_QUICK_CAST_SLOTS.map((slot) => {
-              const overridden = draft[slot.field] !== undefined;
-              return (
-                <div key={slot.field} className="perf-row">
-                  <div className="flex flex-wrap items-center justify-between gap-4">
-                    <div className="flex items-center gap-2">
-                      <span className="t-row">{slot.label}</span>
-                      {overridden ? (
-                        <span
-                          className="inline-block h-1.5 w-1.5 rounded-full bg-brand"
-                          title="Managed by this profile"
-                          aria-hidden="true"
-                        />
-                      ) : null}
-                    </div>
-                    <div className="flex items-center gap-2">
-                      {overridden ? (
-                        <button
-                          type="button"
-                          disabled={locked}
-                          onClick={() => resetQuickCast(slot.field)}
-                          className="btn btn-quiet px-2 py-1 text-[12px]"
-                          aria-label={`Reset ${slot.label} quick cast`}
-                        >
-                          <ArrowCounterClockwise size={13} aria-hidden="true" />
-                        </button>
-                      ) : null}
-                      <Segmented
-                        label={`${slot.label} casting mode`}
-                        size="sm"
-                        testIdPrefix={`deadlock-bind-qc-${slot.field}`}
-                        value={String(effectiveQuickCast(slot.field, draft, live))}
-                        disabled={locked}
-                        options={DEADLOCK_QUICK_CAST_OPTIONS.map((o) => ({
-                          id: o.id,
-                          label: o.label,
-                        }))}
-                        onChange={(next) => setQuickCast(slot.field, Number(next))}
-                      />
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-            <div className="perf-row">
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div className="flex items-center gap-2">
-                  <span className="t-row">Alternate cast mode</span>
-                  {draft.altCastMode !== undefined ? (
-                    <span
-                      className="inline-block h-1.5 w-1.5 rounded-full bg-brand"
-                      title="Managed by this profile"
-                      aria-hidden="true"
-                    />
-                  ) : null}
-                </div>
-                <div className="flex items-center gap-2">
-                  {draft.altCastMode !== undefined ? (
-                    <button
-                      type="button"
-                      disabled={locked}
-                      onClick={resetAltCast}
-                      className="btn btn-quiet px-2 py-1 text-[12px]"
-                      aria-label="Reset Alternate cast mode"
-                    >
-                      <ArrowCounterClockwise size={13} aria-hidden="true" />
-                    </button>
-                  ) : null}
-                  <Segmented
-                    label="Alternate cast mode"
-                    size="sm"
-                    testIdPrefix="deadlock-bind-altcast"
-                    value={String(effectiveAltCast(draft, live))}
-                    disabled={locked}
-                    options={DEADLOCK_ALT_CAST_OPTIONS.map((o) => ({
-                      id: o.id,
-                      label: o.label,
-                    }))}
-                    onChange={(next) => setAltCast(Number(next))}
-                  />
-                </div>
-              </div>
-            </div>
-          </div>
-        </PaneSection>
+      }
+    >
+      {status.keybindsFileFound || status.userKeysFound || status.remoteUserKeysFound ? null : (
+        <p className="panel-note text-warn">
+          Launch Deadlock once so Steam creates its keybind files before profile overrides can write
+          there.
+        </p>
+      )}
+      {searching && columns.length === 0 && !showCustom ? (
+        <p data-testid="deadlock-binds-empty" className="panel-note">
+          Nothing found for "{query.trim()}".
+        </p>
       ) : null}
-
-      {visibleGroups.map((group, idx) => (
-        <PaneSection
-          key={group.id}
-          id={`deadlock-binds-${group.id}`}
-          title={group.title}
-          first={!showCasting && idx === 0}
-        >
-          <ul className="mt-1">
-            {group.actions.map((action) => {
-              const effective = effectiveActionBind(action, draft, live);
-              const overridden = draft.actions[action.id] !== undefined;
-              const listeningPrimary =
-                recording?.kind === "action" &&
-                recording.actionId === action.id &&
-                recording.slot === "primary";
-              const listeningSecondary =
-                recording?.kind === "action" &&
-                recording.actionId === action.id &&
-                recording.slot === "secondary";
-              const conflict = pendingConflict?.actionId === action.id ? pendingConflict : null;
-              const hasPrimary = effective.key !== "NONE";
-              const hasSecondary = Boolean(effective.key2 && effective.key2 !== "NONE");
-
-              return (
-                <li
-                  key={action.id}
-                  data-testid={`deadlock-bind-row-${action.id}`}
-                  className="group border-b border-edge last:border-b-0"
-                >
-                  <div
-                    className={`flex min-h-12 flex-wrap items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors duration-150 ${
-                      listeningPrimary || listeningSecondary
-                        ? "bg-brand/5 ring-1 ring-brand"
-                        : "hover:bg-panel"
-                    }`}
-                  >
-                    <div className="flex min-w-0 flex-1 items-center gap-2">
-                      <span className="t-row truncate">{action.label}</span>
-                      {overridden ? (
-                        <span
-                          className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-brand"
-                          title="Managed by this profile"
-                          aria-hidden="true"
-                        />
-                      ) : null}
-                      {listeningPrimary || listeningSecondary ? (
-                        <span className="t-meta shrink-0">{recorderStatus}</span>
-                      ) : null}
-                    </div>
-
-                    <div className="flex flex-wrap items-center justify-end gap-1.5">
-                      {overridden ? (
-                        <button
-                          type="button"
-                          data-testid={`deadlock-bind-reset-${action.id}`}
-                          disabled={locked}
-                          onClick={() => resetAction(action.id)}
-                          className="btn btn-quiet px-1.5 py-1 text-[12px]"
-                          title={`Keep Deadlock's own bind for ${action.label}`}
-                          aria-label={`Reset ${action.label}`}
-                        >
-                          <ArrowCounterClockwise size={13} aria-hidden="true" />
-                        </button>
-                      ) : null}
-
-                      {/* Primary key cap / recorder */}
-                      <div className="relative inline-flex items-center">
-                        <button
-                          type="button"
-                          data-testid={`deadlock-bind-primary-${action.id}`}
-                          disabled={!canRecord}
-                          aria-label={`${action.label} key: ${
-                            listeningPrimary
-                              ? "Press a key"
-                              : formatDeadlockKeyChord(effective.key, effective.modifier)
-                          }`}
-                          onClick={() => {
-                            setPendingConflict(null);
-                            setConsoleConflict(null);
-                            setRecorderNotice(null);
-                            setRecording(
-                              listeningPrimary
-                                ? null
-                                : { kind: "action", actionId: action.id, slot: "primary" },
-                            );
-                          }}
-                          className={`inline-flex h-7 min-w-10 items-center justify-center rounded border px-2 text-xs font-medium transition-colors ${
-                            listeningPrimary
-                              ? "border-brand bg-brand/10 text-ink"
-                              : hasPrimary
-                                ? "border-edge-strong bg-panel-raised text-ink shadow-[inset_0_-1px_0_rgb(0_0_0/0.35)] hover:border-brand/60"
-                                : "border-dashed border-edge-strong text-ink-faint hover:text-ink"
-                          }`}
-                        >
-                          {listeningPrimary
-                            ? "Press a key"
-                            : formatDeadlockKeyChord(effective.key, effective.modifier)}
-                        </button>
-                        {hasPrimary && !listeningPrimary ? (
-                          <button
-                            type="button"
-                            data-testid={`deadlock-bind-clear-primary-${action.id}`}
-                            disabled={locked}
-                            aria-label={`Unbind ${action.label}`}
-                            onClick={() => commitActionSlot(action.id, "primary", "NONE")}
-                            className="absolute -top-1.5 -right-1.5 flex size-4 items-center justify-center rounded-full border border-edge-strong bg-panel text-ink-muted opacity-0 transition-opacity group-hover:opacity-100 hover:text-ink focus-visible:opacity-100 disabled:hidden"
-                          >
-                            <X size={9} weight="bold" aria-hidden="true" />
-                          </button>
-                        ) : null}
-                      </div>
-
-                      {/* Secondary key cap / add button */}
-                      <div className="relative inline-flex items-center">
-                        <button
-                          type="button"
-                          data-testid={`deadlock-bind-secondary-${action.id}`}
-                          disabled={!canRecord}
-                          aria-label={
-                            listeningSecondary
-                              ? `${action.label} secondary key: Press a key`
-                              : hasSecondary
-                                ? `${action.label} secondary key: ${formatDeadlockKeyChord(effective.key2 ?? "NONE", effective.modifier2)}`
-                                : `Add secondary key for ${action.label}`
-                          }
-                          onClick={() => {
-                            setPendingConflict(null);
-                            setConsoleConflict(null);
-                            setRecorderNotice(null);
-                            setRecording(
-                              listeningSecondary
-                                ? null
-                                : { kind: "action", actionId: action.id, slot: "secondary" },
-                            );
-                          }}
-                          className={`inline-flex h-7 items-center justify-center gap-1 rounded border px-2 text-xs font-medium transition-colors ${
-                            listeningSecondary
-                              ? "border-brand bg-brand/10 text-ink"
-                              : hasSecondary
-                                ? "border-edge-strong bg-panel-raised text-ink shadow-[inset_0_-1px_0_rgb(0_0_0/0.35)] hover:border-brand/60"
-                                : "border-dashed border-edge-strong text-ink-muted opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-ink"
-                          }`}
-                          title={hasSecondary ? "Change secondary key" : "Add secondary key"}
-                        >
-                          {listeningSecondary ? (
-                            "Press a key"
-                          ) : hasSecondary ? (
-                            formatDeadlockKeyChord(effective.key2 ?? "NONE", effective.modifier2)
-                          ) : (
-                            <>
-                              <Plus size={11} aria-hidden="true" /> Alt
-                            </>
-                          )}
-                        </button>
-                        {hasSecondary && !listeningSecondary ? (
-                          <button
-                            type="button"
-                            data-testid={`deadlock-bind-clear-secondary-${action.id}`}
-                            disabled={locked}
-                            aria-label={`Remove secondary key for ${action.label}`}
-                            onClick={() => commitActionSlot(action.id, "secondary", "NONE")}
-                            className="absolute -top-1.5 -right-1.5 flex size-4 items-center justify-center rounded-full border border-edge-strong bg-panel text-ink-muted opacity-0 transition-opacity group-hover:opacity-100 hover:text-ink focus-visible:opacity-100 disabled:hidden"
-                          >
-                            <X size={9} weight="bold" aria-hidden="true" />
-                          </button>
-                        ) : null}
-                      </div>
-                    </div>
-                  </div>
-
-                  {conflict ? (
-                    <div
-                      data-testid={`deadlock-bind-conflict-${action.id}`}
-                      className="px-2 pt-1.5 pb-3"
-                    >
-                      <p className="t-meta">
-                        <span className="font-medium text-ink">
-                          {formatDeadlockKeyChord(conflict.key, conflict.modifier)}
-                        </span>{" "}
-                        is already bound to {conflict.conflicts.map((c) => c.label).join(", ")}.
-                      </p>
-                      <div className="mt-2 flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          data-testid={`deadlock-bind-conflict-use-${action.id}`}
-                          className="btn btn-primary"
-                          onClick={() => {
-                            commitActionSlot(
-                              conflict.actionId,
-                              conflict.slot,
-                              conflict.key,
-                              conflict.modifier,
-                            );
-                            setPendingConflict(null);
-                          }}
-                        >
-                          Use for {action.label}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-quiet"
-                          onClick={() => setPendingConflict(null)}
-                        >
-                          Keep current
-                        </button>
-                      </div>
-                    </div>
-                  ) : null}
-                </li>
-              );
-            })}
-          </ul>
-        </PaneSection>
-      ))}
-
+      {columns.length > 0 ? (
+        <PageColumns flow={!single || (groups[0]?.actions.length ?? 0) > LONG_GROUP}>
+          {columns}
+        </PageColumns>
+      ) : null}
       {showCustom ? (
-        <PaneSection
-          id="deadlock-binds-custom"
-          title="Custom console binds"
-          first={!showCasting && visibleGroups.length === 0}
+        <CustomBinds
+          titled={!single}
+          command={command}
+          placeholder="toggleconsole; say_team mid boss"
+          validation={validation}
+          onCommand={(next) => {
+            cancel();
+            setCommand(next);
+          }}
+          recorder={
+            <BindRow
+              {...rowState("command")}
+              label="Key for this command"
+              keys={[]}
+              canRecord={canRecord && !validation.problem}
+              onRecord={() =>
+                record({ kind: "command", row: "command", command: command.trim(), replaces: null })
+              }
+              onRemove={() => {}}
+            />
+          }
         >
-          <p className="t-meta mt-1">
-            Written to <code>user_keys_0_slot0.vcfg</code> and Steam Cloud{" "}
-            <code>remote/user_keys.vcfg</code>.
-          </p>
-          <div className="mt-3 flex flex-wrap items-start gap-2">
-            <div className="min-w-0 flex-1">
-              <input
-                type="text"
-                data-testid="deadlock-bind-custom-command"
-                value={customCommand}
-                disabled={locked}
-                maxLength={512}
-                placeholder="disconnect, toggleconsole, say_team mid boss…"
-                aria-label="Custom console command"
-                onChange={(e) => setCustomCommand(e.target.value)}
-                className="field w-full px-3 py-2 font-mono text-[13px] text-ink placeholder:text-ink-faint focus:outline-none"
+          {commands.map((entry) => {
+            const id = `command-${entry.key}`;
+            const label = bindKeyLabel(entry.key.toLowerCase());
+            return entry.owned ? (
+              <BindRow
+                key={entry.key}
+                {...rowState(id)}
+                label={entry.command}
+                keys={[{ key: entry.key, label, title: "Set in execs", source: null, owned: true }]}
+                full
+                onRecord={(replaces) =>
+                  record({ kind: "command", row: id, command: entry.command, replaces })
+                }
+                onRemove={({ key }) => {
+                  cancel();
+                  change("custom command", (next) => {
+                    delete next.consoleBinds[key];
+                  });
+                }}
               />
-              {customCommand && customValidation.problem ? (
-                <p className="t-meta mt-1 text-warn">{customValidation.problem}</p>
-              ) : null}
-              {recording?.kind === "console" ? (
-                <p className="t-meta mt-1">{recorderStatus}</p>
-              ) : null}
-            </div>
-            <button
-              type="button"
-              data-testid="deadlock-bind-custom-record"
-              disabled={!canRecord || customValidation.problem !== null}
-              onClick={() => {
-                setPendingConflict(null);
-                setConsoleConflict(null);
-                setRecorderNotice(null);
-                setRecording(recording?.kind === "console" ? null : { kind: "console" });
-              }}
-              className={`btn ${recording?.kind === "console" ? "btn-primary" : "btn-ghost"}`}
-            >
-              {recording?.kind === "console" ? "Press a key…" : "Bind key"}
-            </button>
-          </div>
-
-          {consoleConflict ? (
-            <div data-testid="deadlock-bind-custom-conflict" className="mt-3">
-              <p className="t-meta">
-                <span className="font-medium text-ink">
-                  {formatDeadlockKeyChord(consoleConflict.key)}
-                </span>{" "}
-                is already bound to {consoleConflict.usedBy.join(", ")}.
-              </p>
-              <div className="mt-2 flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  data-testid="deadlock-bind-custom-conflict-use"
-                  disabled={locked}
-                  className="btn btn-primary"
-                  onClick={() => {
-                    commitConsoleBind(consoleConflict.key, consoleConflict.command);
-                    setConsoleConflict(null);
-                  }}
-                >
-                  Bind anyway
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-quiet"
-                  onClick={() => setConsoleConflict(null)}
-                >
-                  Keep current
-                </button>
-              </div>
-            </div>
-          ) : null}
-
-          {mergedConsoleEntries.length > 0 ? (
-            <ul className="mt-3">
-              {mergedConsoleEntries.map((entry) => (
-                <li
-                  key={entry.key}
-                  data-testid={`deadlock-console-bind-${entry.key}`}
-                  className="flex min-h-11 items-center justify-between gap-3 border-b border-edge px-2 py-1.5 last:border-b-0"
-                >
-                  <div className="flex min-w-0 flex-1 items-center gap-2">
-                    <code className="t-row truncate font-mono text-[13px]">{entry.command}</code>
-                    {entry.managed ? (
-                      <span
-                        className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-brand"
-                        title="Managed by this profile"
-                        aria-hidden="true"
-                      />
-                    ) : (
-                      <span className="badge">Live</span>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="inline-flex h-7 min-w-8 items-center justify-center rounded border border-edge-strong bg-panel-raised px-2 text-xs font-medium text-ink">
-                      {bindKeyLabel(entry.key.toLowerCase())}
-                    </span>
-                    {entry.managed ? (
-                      <button
-                        type="button"
-                        data-testid={`deadlock-console-bind-remove-${entry.key}`}
-                        disabled={locked}
-                        aria-label={`Remove console bind ${entry.key}`}
-                        onClick={() => removeConsoleBind(entry.key)}
-                        className="btn btn-quiet px-1.5 py-1 text-[12px]"
-                      >
-                        <X size={13} aria-hidden="true" />
-                      </button>
-                    ) : null}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-        </PaneSection>
+            ) : (
+              <PanelItem
+                key={entry.key}
+                testId={`bind-row-${id}`}
+                name={entry.command}
+                note="Set in Deadlock"
+                end={
+                  <span className="bind-cap">
+                    <span className="bind-change">{label}</span>
+                  </span>
+                }
+              />
+            );
+          })}
+        </CustomBinds>
       ) : null}
+    </Page>
+  );
+}
 
-      {dirty ? (
-        <ApplyBar
-          status={
-            managedCount === 0
-              ? "Restore Deadlock's own keybinds"
-              : `${managedCount} ${managedCount === 1 ? "binding" : "bindings"} managed by this profile`
+type CastingProps = {
+  draft: DeadlockBindsDraft;
+  live: DeadlockBindsDraft;
+  blocked: string | null;
+  onChange: (name: string, edit: (next: DeadlockBindsDraft) => void) => void;
+};
+
+function QuickCast({ draft, live, blocked, onChange }: CastingProps) {
+  return (
+    <PanelGroup title="Quick cast">
+      <div data-bind-navigation>
+        {DEADLOCK_QUICK_CAST_SLOTS.map(({ field, label }) => (
+          <PanelSetting
+            key={field}
+            changed={draft[field] !== undefined}
+            back={`Reset ${label} quick cast`}
+            blocked={blocked}
+            onBack={() =>
+              onChange(`${label} quick cast`, (next) => {
+                delete next[field];
+              })
+            }
+          >
+            <PanelPick
+              title
+              label={label}
+              options={QUICK_CASTS}
+              value={effectiveQuickCast(field, draft, live)}
+              disabled={blocked !== null}
+              onPick={(mode) =>
+                onChange(`${label} quick cast`, (next) => {
+                  next[field] = mode;
+                })
+              }
+            />
+          </PanelSetting>
+        ))}
+      </div>
+    </PanelGroup>
+  );
+}
+
+function AlternateCast({ draft, live, blocked, onChange }: CastingProps) {
+  return (
+    <PanelGroup title="Alternate cast">
+      <div data-bind-navigation>
+        <PanelSetting
+          changed={draft.altCastMode !== undefined}
+          back="Reset alternate cast"
+          blocked={blocked}
+          onBack={() =>
+            onChange("alternate cast", (next) => {
+              delete next.altCastMode;
+            })
           }
-          actionLabel={saving ? "Saving…" : "Apply"}
-          lockedLabel="Close Deadlock to apply"
-          running={running}
-          locked={locked}
-          dirty={dirty}
-          testId="deadlock-binds-apply"
-          extra={
-            <button
-              type="button"
-              data-testid="deadlock-binds-discard"
-              disabled={busy || saving}
-              onClick={handleDiscard}
-              className="btn btn-ghost"
-            >
-              Discard
-            </button>
-          }
-          onApply={handleSave}
-        />
-      ) : null}
-    </section>
+        >
+          <PanelPick
+            label="Alternate cast"
+            options={ALT_CASTS}
+            value={effectiveAltCast(draft, live)}
+            disabled={blocked !== null}
+            onPick={(mode) =>
+              onChange("alternate cast", (next) => {
+                next.altCastMode = mode;
+              })
+            }
+          />
+        </PanelSetting>
+        {hasQuickCastPressAndHoldConflict(draft, live) ? (
+          <p role="status" className="panel-note text-warn">
+            Press & hold conflicts with Quick, which casts on release.
+          </p>
+        ) : null}
+      </div>
+    </PanelGroup>
   );
 }

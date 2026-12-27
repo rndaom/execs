@@ -1,14 +1,14 @@
 //! Builds the HP bar preview scene from the player's installed Deadlock files.
 
-mod bc7;
+pub(in crate::deadlock) mod bc7;
 mod glb;
-mod kv;
+pub(in crate::deadlock) mod kv;
 mod material;
-mod meshopt;
-mod model;
+pub(in crate::deadlock) mod meshopt;
+pub(in crate::deadlock) mod model;
 mod scene;
-mod texture;
-mod world;
+pub(in crate::deadlock) mod texture;
+pub(in crate::deadlock) mod world;
 
 pub use scene::build;
 

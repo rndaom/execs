@@ -23,10 +23,14 @@ const CROSSHAIR_SWATCHES: readonly { name: string; rgb: CrosshairColor }[] = [
  */
 export function ColorPicker({
   color,
+  swatches = CROSSHAIR_SWATCHES,
+  label = "Color",
   disabled = false,
   onChange,
 }: {
   color: CrosshairColor;
+  swatches?: readonly { name: string; rgb: CrosshairColor }[];
+  label?: string;
   disabled?: boolean;
   onChange: (color: CrosshairColor) => void;
 }) {
@@ -38,7 +42,7 @@ export function ColorPicker({
   const hue = hsv.s === 0 ? lastHue : hsv.h;
   const hex = rgbToHex(...color);
   const same = (rgb: CrosshairColor) => rgb.join() === color.join();
-  const common = CROSSHAIR_SWATCHES.some(({ rgb }) => same(rgb));
+  const common = swatches.some(({ rgb }) => same(rgb));
   function change(h: number, s: number, v: number) {
     setLastHue(h);
     setEntry(null);
@@ -54,8 +58,8 @@ export function ColorPicker({
   }
   return (
     <>
-      <fieldset className="crosshair-colors" aria-label="Color" data-setting="Color">
-        {CROSSHAIR_SWATCHES.map(({ name, rgb }) => (
+      <fieldset className="crosshair-colors" aria-label={label} data-setting={label}>
+        {swatches.map(({ name, rgb }) => (
           <button
             key={name}
             type="button"

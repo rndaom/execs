@@ -134,18 +134,40 @@ export function PanelTabs({
 /** Choices that belong together, under a short name. */
 export function PanelGroup({
   title,
+  picture,
   action,
+  onOpen,
   children,
 }: {
   title?: string;
+  /** Small, before the title. */
+  picture?: ReactNode;
   action?: ReactNode;
+  /** The title leads somewhere. */
+  onOpen?: () => void;
   children: ReactNode;
 }) {
   return (
     <div className="panel-group" data-setting={title}>
       {title || action ? (
         <header>
-          {title ? <h2>{title}</h2> : <span />}
+          {title ? (
+            <h2>
+              {onOpen ? (
+                <button type="button" onClick={onOpen}>
+                  {picture}
+                  {title}
+                </button>
+              ) : (
+                <>
+                  {picture}
+                  {title}
+                </>
+              )}
+            </h2>
+          ) : (
+            <span />
+          )}
           {action}
         </header>
       ) : null}

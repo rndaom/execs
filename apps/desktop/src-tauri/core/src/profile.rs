@@ -142,6 +142,7 @@ pub enum ProfileError {
     CfgLayerChanged,
     GameRunning,
     DeadlockRunning,
+    DeadlockProfileChanged,
     RootMismatch {
         library_root: String,
         confirmed_root: String,
@@ -190,7 +191,9 @@ impl ProfileError {
     pub fn code(&self) -> &'static str {
         match self {
             Self::FileConflict => "FileConflict",
-            Self::FilesProfileChanged | Self::ComfigMoveChanged(_) => "ProfileChanged",
+            Self::FilesProfileChanged
+            | Self::DeadlockProfileChanged
+            | Self::ComfigMoveChanged(_) => "ProfileChanged",
             Self::FilesRootChanged => "RootChanged",
             Self::CfgLayerChanged => "CfgLayerChanged",
             Self::GameRunning | Self::DeadlockRunning => "GameRunning",
@@ -235,6 +238,9 @@ impl ProfileError {
             }
             Self::GameRunning => WriteLockError::GameRunning.message().into(),
             Self::DeadlockRunning => WriteLockError::DeadlockRunning.message().into(),
+            Self::DeadlockProfileChanged => {
+                "The active profile changed. This change was not saved.".into()
+            }
             Self::RootMismatch {
                 library_root,
                 confirmed_root,

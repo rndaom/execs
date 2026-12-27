@@ -1,8 +1,10 @@
 # Home
 
-execs opens TF2 on Home: your nine classes and your own view, drawn from your TF2 files with everything your profile has turned on. Click what you want to change.
+execs opens each game on Home, drawn from your own game files with everything your profile has turned on. In TF2 you see your nine classes and your own view; in Deadlock, a hero and your own view. Click what you want to change.
 
-The row at the bottom is always there: **Team** and **Your view**, then **HUD**, **Crosshair**, **Weapon** and **Graphics**, which open beside your view, one at a time. **All settings** lists those and every other page, with a search on top: type the name of a setting, an everyday word for it or its console command, then click a result to go straight to that setting. Enter takes the first one. An orange dot in the list marks changes that aren't saved yet. Escape goes back a step: it closes what is open beside your view, or leaves a page as its arrow does.
+This page describes what both games share, and then TF2's Team and Your view. Deadlock's are in [Deadlock](deadlock.md#hero).
+
+The row at the bottom is always there: **Team** and **Your view**, then **HUD**, **Crosshair**, **Weapon** and **Graphics**, which open beside your view, one at a time. In Deadlock, **Hero** takes the place of Team and **Camera** the place of Weapon. **All settings** lists those and every other page, with a search on top: type the name of a setting, an everyday word for it or its console command, then click a result to go straight to that setting. Enter takes the first one. A dot in the list marks changes that aren't saved yet. Escape goes back a step: it closes what is open beside your view, or leaves a page as its arrow does.
 
 ## Team
 
@@ -38,10 +40,10 @@ The picture is close to TF2, not a copy of it: the health, ammo, timer and score
 
 ## Undo
 
-After a change, **Undo** appears at the top with the name of what it takes back, or press Ctrl+Z. It works on Home, Mods, Binds and Sounds and goes back through your changes since you opened execs, switched profile or came back from Deadlock, one for each press, also while a change is still saving. It waits while TF2 runs. Something you changed again elsewhere since then stays as it is; execs says so, and the next press takes back the change before it.
+After a change, **Undo** appears at the top with the name of what it takes back, or press Ctrl+Z. It works on Home, Mods, Binds and Sounds, and in Deadlock on Gameplay too. It goes back through your changes since you opened execs or switched profile or game, one for each press, also while a change is still saving. It waits while the game runs. Something you changed again elsewhere since then stays as it is; execs says so, and the next press takes back the change before it.
 
-Some things can't be undone this way: removing a mod, deleting an imported VTF or all your custom crosshairs, replacing or deleting your own VPK and deleting sound files. execs asks before each of these. A pack you added to another profile stays there until you remove it in that profile. Replacing a sound file you added in an earlier session can't be undone either, so keep the original. Files and Inventory have an undo of their own.
+Some things can't be undone this way: removing a mod, deleting an imported VTF or all your custom crosshairs, replacing or deleting your own VPK and deleting sound files. execs asks before each of these. A pack you added to another profile stays there until you remove it in that profile. Replacing a sound file you added in an earlier session can't be undone either, so keep the original. Files and Inventory have an undo of their own. What Deadlock's Undo leaves out is listed [there](deadlock.md#home).
 
 ## When it can't be drawn
 
-If your computer can't draw 3D, or TF2's files can't be read, Home says so and offers **Try again**. Your classes are listed by name instead, and every panel and page still works. While TF2 runs, the picture moves only when you point at it or something in it changes, then rests again.
+If your computer can't draw 3D, or the game's files can't be read, Home says so and offers **Try again**. Every panel and page still works, and TF2's classes are listed by name instead. While the game runs, the picture moves only when you point at it or something in it changes, then rests again.

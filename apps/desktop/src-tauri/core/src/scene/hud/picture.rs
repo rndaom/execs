@@ -323,7 +323,7 @@ impl Blend {
     }
 }
 
-fn png(w: usize, h: usize, data: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn png(w: usize, h: usize, data: &[u8]) -> Option<Vec<u8>> {
     let mut packer = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::new(4));
     let row = w * 4;
     let mut lines = [vec![0; row], vec![0; row], vec![0; row]];

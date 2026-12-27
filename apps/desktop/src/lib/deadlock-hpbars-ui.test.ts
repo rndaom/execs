@@ -2,11 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   classifyHpBarsOverlap,
   computeHpBarTicks,
-  countHpBarGameinfoConvars,
   DEADLOCK_HPBAR_PRESETS,
-  deadlockHpBarsSummary,
   EXECS_DEADLOCK_HPBARS_MOD_ID,
-  hpBarApplyStatus,
   hpBarClipPath,
   hpBarConfigsEqual,
   matchingHpBarPresetId,
@@ -39,10 +36,6 @@ describe("deadlock-hpbars-ui", () => {
     const flatClean = flatCleanPreset.config;
     expect(matchingHpBarPresetId(flatClean)).toBe("flat-clean");
     expect(matchingHpBarPresetId({ ...flatClean, widthPct: 120 })).toBeNull();
-    expect(deadlockHpBarsSummary(stock)).toBe("Stock");
-    expect(deadlockHpBarsSummary(flatClean, "pak01_dir.vpk")).toBe(
-      "Flat clean · 250 HP ticks · pak01_dir.vpk",
-    );
   });
 
   it("keeps the jcStani style flat and tick-free", () => {
@@ -54,25 +47,6 @@ describe("deadlock-hpbars-ui", () => {
       borderPx: 0,
       hpValueMode: "always",
     });
-  });
-
-  it("counts emitted gameinfo.gi ConVars accurately and describes what apply writes", () => {
-    const stock = stockHpBarConfig();
-    expect(countHpBarGameinfoConvars(stock)).toBe(0);
-    expect(hpBarApplyStatus(stock, stock)).toBe("Using stock Deadlock health bars.");
-
-    const beveled = {
-      ...stock,
-      enabled: true,
-      shape: "beveled" as const,
-      tickAmount: 500,
-      damageTrailSpeed: "fast" as const,
-    };
-    expect(countHpBarGameinfoConvars(beveled)).toBe(5);
-    expect(countHpBarGameinfoConvars({ ...stock, enabled: true, hpValueMode: "hidden" })).toBe(2);
-    expect(hpBarApplyStatus(beveled, stock)).toContain("styles + shape masks");
-    expect(hpBarApplyStatus(beveled, stock)).toContain("5 gameinfo.gi ConVars");
-    expect(hpBarApplyStatus(stock, beveled)).toContain("restores Valve defaults");
   });
 
   it("computes tick marks for early vs late HP pools and clip-paths for vector shapes", () => {

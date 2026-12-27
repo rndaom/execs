@@ -6,7 +6,7 @@ mod font;
 mod layout;
 mod panel;
 mod parts;
-mod picture;
+pub(crate) mod picture;
 mod scheme;
 mod tree;
 

@@ -20,6 +20,7 @@ import {
   type DeadlockCrosshairConfig,
   type DeadlockExternalManagerKind,
   type DeadlockGameInfoCheck,
+  type DeadlockGameinfo,
   type DeadlockGameplayConfig,
   type DeadlockHitsoundAssetInfo,
   type DeadlockHitsoundConfig,
@@ -147,6 +148,14 @@ import {
   previewUpdate,
   previewVanillaLayer,
 } from "./preview";
+import {
+  conflictsAmong,
+  previewDeadlockHero,
+  previewDeadlockPlace,
+  previewDeadlockPortrait,
+  previewDeadlockScene,
+  readExportedDeadlock,
+} from "./preview-deadlock-scene";
 import {
   exportedListing,
   previewSceneFor,
@@ -530,6 +539,52 @@ const PREVIEW_DEADLOCK_STAGED_VPKS: DeadlockArchiveVpkEntry[] = [
   },
 ];
 
+const previewGameinfo = `"GameInfo"
+{
+	game	"Deadlock"
+	FileSystem
+	{
+		SearchPaths
+		{
+			Game	citadel/addons
+			Game	citadel
+			Game	core
+		}
+	}
+
+	ConVars
+	{
+		"rate"
+		{
+			"min"		"98304"
+			"default"	"786432"
+			"max"		"1000000"
+		}
+	}
+}
+`;
+
+const gameinfoOf = (state: DeadlockGameinfo["state"]): DeadlockGameinfo => ({
+  state,
+  changes: [],
+  sure: true,
+  checked: [],
+  modsOff: false,
+  replaced: false,
+  updating: false,
+});
+
+const previewGameinfoUpdated: DeadlockGameinfo = {
+  ...gameinfoOf("updated"),
+  modsOff: true,
+  replaced: true,
+  changes: [
+    { section: "ConVars", key: "fps_max_ui", yours: "120", game: "60", fits: true },
+    { section: "ConVars", key: "r_farz", yours: "6000", game: null, fits: true },
+    { section: "ConVars/rate", key: "min", yours: "200000", game: null, fits: false },
+  ],
+};
+
 export function createPreviewApi(state: PreviewState): Api {
   let activeGame: GameId = previewGame(state);
   let appPreferences = { checkForUpdatesOnStartup: true, motion: "system" as "system" | "reduce" };
@@ -545,6 +600,7 @@ export function createPreviewApi(state: PreviewState): Api {
     updatedAt: number;
     gameinfoMode: "stock_managed" | "custom";
     gameinfoPgi: string | null;
+    gameinfo: DeadlockGameinfo;
     addonsEnabled: boolean;
     launchOptions: string;
     mods: DeadlockModView[];
@@ -564,7 +620,9 @@ export function createPreviewApi(state: PreviewState): Api {
       updatedAt: 1_761_000_000_000,
       gameinfoMode: state === "deadlock-gameinfo-mismatch" ? "custom" : "stock_managed",
       gameinfoPgi: state === "deadlock-gameinfo-mismatch" ? "0x7b1e0a44" : "0x8a4f2c91",
-      addonsEnabled: true,
+      gameinfo:
+        state === "deadlock-gameinfo-mismatch" ? previewGameinfoUpdated : gameinfoOf("game"),
+      addonsEnabled: state !== "deadlock-gameinfo-mismatch",
       launchOptions: "-console -novid",
       mods: [
         {
@@ -652,6 +710,7 @@ export function createPreviewApi(state: PreviewState): Api {
           ].join("\n"),
           readOnly: false,
         },
+        { path: "gameinfo.gi", text: previewGameinfo, readOnly: false },
         {
           path: "practice.cfg",
           text: ["sv_cheats 1", "noclip", ""].join("\n"),
@@ -721,6 +780,7 @@ export function createPreviewApi(state: PreviewState): Api {
       updatedAt: 1_759_000_000_000,
       gameinfoMode: "stock_managed",
       gameinfoPgi: "0x8a4f2c91",
+      gameinfo: gameinfoOf("game"),
       addonsEnabled: false,
       launchOptions: "",
       mods: [],
@@ -797,7 +857,7 @@ export function createPreviewApi(state: PreviewState): Api {
     const enabled = profile.mods.filter((m) => m.enabled);
     const hasOverlap =
       enabled.some((m) => m.id === "dl-mod-1") && enabled.some((m) => m.id === "dl-mod-2");
-    const conflicts: DeadlockModConflict[] = [];
+    const conflicts = conflictsAmong(exportedDeadlockConflicts, enabled);
     if (hasOverlap) {
       const firstIdx = enabled.findIndex((m) => m.id === "dl-mod-1");
       const secondIdx = enabled.findIndex((m) => m.id === "dl-mod-2");
@@ -863,6 +923,7 @@ export function createPreviewApi(state: PreviewState): Api {
       gameinfoMode: profile.gameinfoMode,
       gameinfoPgi: profile.gameinfoPgi,
       gameinfoCheck: deadlockGameInfoCheckFor(profile),
+      gameinfo: structuredClone(profile.gameinfo),
       launchOptions: profile.launchOptions,
       mods: mods.map((m) => ({ ...m })),
       conflicts,
@@ -973,6 +1034,28 @@ export function createPreviewApi(state: PreviewState): Api {
     };
   }
 
+  let exportedDeadlockConflicts: DeadlockModConflict[] = [];
+  let exportedDeadlockMods: Promise<void> | null = null;
+  /** The mods behind `pnpm dev`, installed in the first profile. */
+  function addExportedDeadlockMods() {
+    exportedDeadlockMods ??=
+      readExportedDeadlock()?.then((found) => {
+        const main = deadlockProfiles.find(({ id }) => id === "dl-main");
+        if (!found || !main) return;
+        main.mods = [...main.mods, ...found.mods];
+        exportedDeadlockConflicts = found.conflicts;
+      }) ?? null;
+    return exportedDeadlockMods;
+  }
+
+  function refuseOtherDeadlockProfile(profileId: string | null) {
+    if (profileId !== activeDeadlockProfileId)
+      throw new BridgeError(
+        "The active profile changed. This change was not saved.",
+        "ProfileChanged",
+      );
+  }
+
   function requireActiveDeadlockProfile() {
     const install = deadlockRootRequired();
     const profile = deadlockProfiles.find((p) => p.id === activeDeadlockProfileId);
@@ -980,6 +1063,12 @@ export function createPreviewApi(state: PreviewState): Api {
       throw new BridgeError("Save or switch to a Deadlock profile first.", "UnknownProfile");
     }
     return { install, profile };
+  }
+
+  function deadlockProfileForChange(profileId: string | null) {
+    deadlockRootRequired();
+    refuseOtherDeadlockProfile(profileId);
+    return requireActiveDeadlockProfile();
   }
   let previewDownloadBytes = 1_088_218;
   const previewPackPictures = new Map<string, string>();
@@ -1121,7 +1210,7 @@ export function createPreviewApi(state: PreviewState): Api {
     previewDownload.stage = "cancelled";
   }
   /** A pretend transfer, so its progress and Cancel can be seen. */
-  async function runPreviewDownload(key: string, onStep: (part: number) => void) {
+  async function runPreviewDownload(key: string, onStep: (part: number) => void, stepMs = 150) {
     if (previewDownload?.stage === "running")
       throw new BridgeError(
         "Another download is running. Wait for it or cancel it first.",
@@ -1131,7 +1220,7 @@ export function createPreviewApi(state: PreviewState): Api {
     previewDownload = own;
     for (let step = 0; step <= 10; step += 1) {
       onStep(step / 10);
-      await new Promise((resolve) => setTimeout(resolve, 150));
+      await new Promise((resolve) => setTimeout(resolve, stepMs));
       if (own.stage === "cancelled")
         throw new BridgeError("The download was cancelled.", "DownloadCancelled");
     }
@@ -1502,6 +1591,7 @@ export function createPreviewApi(state: PreviewState): Api {
       return buildDeadlockLibrary();
     },
     async getDeadlockProfileDetail() {
+      await addExportedDeadlockMods();
       const install = deadlockRootRequired();
       const profile = deadlockProfiles.find((p) => p.id === activeDeadlockProfileId);
       if (!profile) return null;
@@ -1524,6 +1614,7 @@ export function createPreviewApi(state: PreviewState): Api {
           updatedAt: now,
           gameinfoMode: active?.gameinfoMode ?? "stock_managed",
           gameinfoPgi: deadlockLivePgiVersion,
+          gameinfo: gameinfoOf("game"),
           addonsEnabled: true,
           launchOptions: active?.launchOptions ?? "",
           mods: active ? active.mods.map((m) => ({ ...m })) : [],
@@ -1565,6 +1656,7 @@ export function createPreviewApi(state: PreviewState): Api {
           updatedAt: now,
           gameinfoMode: "stock_managed",
           gameinfoPgi: deadlockLivePgiVersion,
+          gameinfo: gameinfoOf("game"),
           addonsEnabled: false,
           launchOptions: "",
           mods: [],
@@ -1586,17 +1678,6 @@ export function createPreviewApi(state: PreviewState): Api {
       deadlockRootRequired();
       const target = deadlockProfiles.find((p) => p.id === id);
       if (!target) throw new BridgeError("Deadlock profile not found.", "Io");
-      if (
-        target.gameinfoMode === "custom" &&
-        deadlockLivePgiVersion &&
-        target.gameinfoPgi &&
-        deadlockLivePgiVersion !== target.gameinfoPgi
-      ) {
-        throw new BridgeError(
-          `Deadlock updated gameinfo.gi (PGIVersion changed): installed is ${deadlockLivePgiVersion}, profile expects ${target.gameinfoPgi}.`,
-          "GameInfoVersionMismatch",
-        );
-      }
       activeDeadlockProfileId = target.id;
       return buildDeadlockLibrary();
     },
@@ -1619,19 +1700,40 @@ export function createPreviewApi(state: PreviewState): Api {
       }
       return buildDeadlockLibrary();
     },
-    async adoptDeadlockLiveGameinfo() {
+    async takeInDeadlockEdits() {
+      return null;
+    },
+    async repairDeadlockGameinfo(profileId: string) {
       refuseIfDeadlockRunningInPreview();
-      const { install, profile } = requireActiveDeadlockProfile();
-      profile.gameinfoMode = deadlockLiveIsCustom ? "custom" : "stock_managed";
+      const { install, profile } = deadlockProfileForChange(profileId);
+      const { changes } = profile.gameinfo;
+      const lines = changes
+        .filter(({ fits }) => fits)
+        .map(({ key, yours }) => `\t\t"${key}"\t"${yours}"\n`);
+      profile.cfgFiles = profile.cfgFiles.map((file) =>
+        file.path === "gameinfo.gi"
+          ? {
+              ...file,
+              text: file.text.replace("ConVars\n\t{\n", (block) => block + lines.join("")),
+            }
+          : file,
+      );
+      profile.gameinfo = { ...gameinfoOf("yours"), changes: changes.filter(({ fits }) => !fits) };
+      profile.gameinfoMode = "custom";
+      profile.addonsEnabled = profile.mods.some((mod) => mod.enabled);
       profile.gameinfoPgi = deadlockLivePgiVersion;
       profile.updatedAt = Date.now();
       return recomputeDeadlockProfile(profile, install.clientVersion);
     },
-    async resetDeadlockProfileGameinfoToStock() {
+    async resetDeadlockProfileGameinfoToStock(profileId: string) {
       refuseIfDeadlockRunningInPreview();
-      const { install, profile } = requireActiveDeadlockProfile();
+      const { install, profile } = deadlockProfileForChange(profileId);
       profile.gameinfoMode = "stock_managed";
       profile.gameinfoPgi = deadlockLivePgiVersion;
+      profile.gameinfo = gameinfoOf("game");
+      profile.cfgFiles = profile.cfgFiles.map((file) =>
+        file.path === "gameinfo.gi" ? { ...file, text: previewGameinfo } : file,
+      );
       deadlockLiveIsCustom = false;
       profile.updatedAt = Date.now();
       return recomputeDeadlockProfile(profile, install.clientVersion);
@@ -1640,13 +1742,32 @@ export function createPreviewApi(state: PreviewState): Api {
       id: number,
       fileId: number,
       section: GameBananaSection = "mod",
-    ): Promise<DeadlockModInstallOutcome> {
+      profileId: string,
+    ): Promise<DeadlockModInstallOutcome | { kind: "cancelled" }> {
       refuseIfDeadlockRunningInPreview();
-      const { install, profile } = requireActiveDeadlockProfile();
+      const { install, profile } = deadlockProfileForChange(profileId);
       const listing = previewGameBananaListing(id, section);
       const variants = await api.gameBananaDownloadVariants(id, section);
       const pickedVariant = variants.find((v) => v.id === fileId);
-      await new Promise((resolve) => setTimeout(resolve, 400));
+      const totalBytes = pickedVariant?.sizeBytes ?? 4_200_000;
+      const report = (stage: GameBananaInstallProgress["stage"], downloadedBytes: number) => {
+        for (const handler of installProgressHandlers)
+          handler({ section, id, fileId, stage, downloadedBytes, totalBytes });
+      };
+      try {
+        await runPreviewDownload(
+          `deadlock/${section}/${id}/${fileId}`,
+          (part) => report("downloading", Math.round(totalBytes * part)),
+          // Big files take long enough to reach for Cancel.
+          totalBytes > 100_000_000 ? 300 : 36,
+        );
+      } catch (error) {
+        if (error instanceof BridgeError && error.code === "DownloadCancelled")
+          return { kind: "cancelled" };
+        throw error;
+      }
+      report("installing", totalBytes);
+      refuseOtherDeadlockProfile(profileId);
       if (!listing || !pickedVariant) {
         throw notInPreview(`Installing Deadlock mod ${id}`);
       }
@@ -1700,9 +1821,9 @@ export function createPreviewApi(state: PreviewState): Api {
         detail: recomputeDeadlockProfile(profile, install.clientVersion),
       };
     },
-    async importDeadlockModDialog(): Promise<DeadlockModInstallOutcome | null> {
+    async importDeadlockModDialog(profileId: string): Promise<DeadlockModInstallOutcome | null> {
       refuseIfDeadlockRunningInPreview();
-      const { install, profile } = requireActiveDeadlockProfile();
+      const { install, profile } = deadlockProfileForChange(profileId);
       if (state === "deadlock-choose-mods") {
         return {
           kind: "chooseVpks",
@@ -1740,9 +1861,9 @@ export function createPreviewApi(state: PreviewState): Api {
         detail: recomputeDeadlockProfile(profile, install.clientVersion),
       };
     },
-    async confirmDeadlockStagedMod(_stagingId: string, selectedPaths: string[]) {
+    async confirmDeadlockStagedMod(_stagingId: string, selectedPaths: string[], profileId: string) {
       refuseIfDeadlockRunningInPreview();
-      const { install, profile } = requireActiveDeadlockProfile();
+      const { install, profile } = deadlockProfileForChange(profileId);
       for (const entry of PREVIEW_DEADLOCK_STAGED_VPKS) {
         if (!selectedPaths.includes(entry.archivePath)) continue;
         const id = `dl-local-${profile.mods.length + 1}`;
@@ -1771,27 +1892,30 @@ export function createPreviewApi(state: PreviewState): Api {
       return recomputeDeadlockProfile(profile, install.clientVersion);
     },
     async cancelDeadlockStagedMod() {},
-    async setDeadlockModEnabled(modId: string, enabled: boolean) {
+    async setDeadlockMods({ switches, order }, profileId: string) {
       refuseIfDeadlockRunningInPreview();
-      const { install, profile } = requireActiveDeadlockProfile();
-      profile.mods = profile.mods.map((m) => (m.id === modId ? { ...m, enabled } : m));
-      profile.addonsEnabled = profile.mods.some((m) => m.enabled);
+      const { install, profile } = deadlockProfileForChange(profileId);
+      const ids = new Set(profile.mods.map(({ id }) => id));
+      if (switches.some(({ id }) => !ids.has(id)))
+        throw new BridgeError("Deadlock mod not found.", "Io");
+      if (order && (order.length !== ids.size || new Set([...order, ...ids]).size !== ids.size))
+        throw new BridgeError(
+          "Reorder list must contain every mod in the profile exactly once.",
+          "Io",
+        );
+      const wanted = new Map(switches.map(({ id, enabled }) => [id, enabled]));
+      const mods = profile.mods.map((mod) => ({
+        ...mod,
+        enabled: wanted.get(mod.id) ?? mod.enabled,
+      }));
+      if (order) mods.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+      profile.mods = mods;
+      profile.addonsEnabled = mods.some((mod) => mod.enabled);
       return recomputeDeadlockProfile(profile, install.clientVersion);
     },
-    async reorderDeadlockMods(modIds: string[]) {
+    async removeDeadlockMod(modId: string, profileId: string) {
       refuseIfDeadlockRunningInPreview();
-      const { install, profile } = requireActiveDeadlockProfile();
-      const byId = new Map(profile.mods.map((m) => [m.id, m]));
-      const reordered = modIds
-        .map((id) => byId.get(id))
-        .filter((m): m is DeadlockModView => m !== undefined);
-      const rest = profile.mods.filter((m) => !modIds.includes(m.id));
-      profile.mods = [...reordered, ...rest];
-      return recomputeDeadlockProfile(profile, install.clientVersion);
-    },
-    async removeDeadlockMod(modId: string) {
-      refuseIfDeadlockRunningInPreview();
-      const { install, profile } = requireActiveDeadlockProfile();
+      const { install, profile } = deadlockProfileForChange(profileId);
       profile.mods = profile.mods.filter((m) => m.id !== modId);
       if (modId === "execs-deadlock-hitsounds") {
         profile.hitsounds = emptyHitsoundConfig();
@@ -1823,9 +1947,9 @@ export function createPreviewApi(state: PreviewState): Api {
         steamRunning: false,
       };
     },
-    async setDeadlockLaunchOptions(options: string, writeSteam: boolean) {
+    async setDeadlockLaunchOptions(options: string, writeSteam: boolean, profileId: string) {
       refuseIfDeadlockRunningInPreview();
-      const { profile } = requireActiveDeadlockProfile();
+      const { profile } = deadlockProfileForChange(profileId);
       const cleaned = Array.from(options)
         .filter((ch) => ch.charCodeAt(0) >= 32)
         .join("")
@@ -1840,9 +1964,9 @@ export function createPreviewApi(state: PreviewState): Api {
         steamWrite: writeSteam ? ("written" as const) : ("not_requested" as const),
       };
     },
-    async adoptDeadlockSteamLaunchOptions() {
+    async adoptDeadlockSteamLaunchOptions(profileId: string) {
       refuseIfDeadlockRunningInPreview();
-      const { profile } = requireActiveDeadlockProfile();
+      const { profile } = deadlockProfileForChange(profileId);
       const adopted = deadlockSteamLaunchOptions ?? "";
       profile.launchOptions = adopted;
       return {
@@ -1854,11 +1978,15 @@ export function createPreviewApi(state: PreviewState): Api {
       const { profile } = requireActiveDeadlockProfile();
       return profile.cfgFiles.map((f) => ({ ...f }));
     },
-    async saveDeadlockCfgFile(path: string, text: string) {
+    async saveDeadlockCfgFile(path: string, text: string, profileId: string) {
       refuseIfDeadlockRunningInPreview();
-      const { profile } = requireActiveDeadlockProfile();
-      const problem = validateDeadlockCfgPath(path);
+      const { profile } = deadlockProfileForChange(profileId);
+      const problem = path === "gameinfo.gi" ? null : validateDeadlockCfgPath(path);
       if (problem) throw new BridgeError(problem, "Io");
+      if (path === "gameinfo.gi") {
+        profile.gameinfoMode = "custom";
+        profile.gameinfo = gameinfoOf("yours");
+      }
       const existing = profile.cfgFiles.findIndex((f) => f.path === path);
       if (existing >= 0) {
         profile.cfgFiles = profile.cfgFiles.map((f, i) => (i === existing ? { ...f, text } : f));
@@ -1869,15 +1997,15 @@ export function createPreviewApi(state: PreviewState): Api {
       }
       return profile.cfgFiles.map((f) => ({ ...f }));
     },
-    async deleteDeadlockCfgFile(path: string) {
+    async deleteDeadlockCfgFile(path: string, profileId: string) {
       refuseIfDeadlockRunningInPreview();
-      const { profile } = requireActiveDeadlockProfile();
+      const { profile } = deadlockProfileForChange(profileId);
       profile.cfgFiles = profile.cfgFiles.filter((f) => f.path !== path);
       return profile.cfgFiles.map((f) => ({ ...f }));
     },
-    async setDeadlockPerfConfig(config: DeadlockPerfConfig) {
+    async setDeadlockPerfConfig(config: DeadlockPerfConfig, profileId: string) {
       refuseIfDeadlockRunningInPreview();
-      const { profile } = requireActiveDeadlockProfile();
+      const { profile } = deadlockProfileForChange(profileId);
       const mods = config.mods ?? {
         soundUpdateCap: false,
         particlePruning: "off" as const,
@@ -1982,9 +2110,9 @@ export function createPreviewApi(state: PreviewState): Api {
       profile.updatedAt = Date.now();
       return recomputeDeadlockProfile(profile, deadlockConfirmed?.clientVersion);
     },
-    async rebuildDeadlockPerfMods() {
+    async rebuildDeadlockPerfMods(profileId: string) {
       refuseIfDeadlockRunningInPreview();
-      const { profile } = requireActiveDeadlockProfile();
+      const { profile } = deadlockProfileForChange(profileId);
       const targetClient = deadlockConfirmed?.clientVersion ?? "6897";
       profile.mods = profile.mods.map((m) =>
         m.source.kind === "perfMod"
@@ -1999,9 +2127,9 @@ export function createPreviewApi(state: PreviewState): Api {
       profile.updatedAt = Date.now();
       return recomputeDeadlockProfile(profile, deadlockConfirmed?.clientVersion);
     },
-    async cleanDeadlockVideoDeadKeys() {
+    async cleanDeadlockVideoDeadKeys(profileId: string) {
       refuseIfDeadlockRunningInPreview();
-      const { profile } = requireActiveDeadlockProfile();
+      const { profile } = deadlockProfileForChange(profileId);
       const removedKeys = [...profile.deadVideoKeys];
       profile.deadVideoKeys = [];
       profile.updatedAt = Date.now();
@@ -2010,9 +2138,11 @@ export function createPreviewApi(state: PreviewState): Api {
         detail: recomputeDeadlockProfile(profile, deadlockConfirmed?.clientVersion),
       };
     },
-    async importDeadlockConfigDialog(): Promise<DeadlockConfigImportReview | null> {
+    async importDeadlockConfigDialog(
+      profileId: string,
+    ): Promise<DeadlockConfigImportReview | null> {
       refuseIfDeadlockRunningInPreview();
-      requireActiveDeadlockProfile();
+      deadlockProfileForChange(profileId);
       return {
         fileName: "community_gameinfo.gi",
         fileKind: "gameinfo",
@@ -2051,11 +2181,12 @@ export function createPreviewApi(state: PreviewState): Api {
     async applyDeadlockConfigImport(
       overrides: DeadlockPerfOverrides,
       extraConvars: Record<string, string>,
-      _packStagingId?: string | null,
-      _selectedPackVpks?: string[],
+      _packStagingId: string | null | undefined,
+      _selectedPackVpks: string[] | undefined,
+      profileId: string,
     ) {
       refuseIfDeadlockRunningInPreview();
-      const { profile } = requireActiveDeadlockProfile();
+      const { profile } = deadlockProfileForChange(profileId);
       const nextExtra = {
         ...(profile.performance.extraConvars ?? {}),
         ...extraConvars,
@@ -2117,9 +2248,9 @@ export function createPreviewApi(state: PreviewState): Api {
     async renderDeadlockHitsoundPreview(slot: DeadlockHitsoundSlot) {
       return buildPreviewHitsoundWav(slot);
     },
-    async setDeadlockHitsoundsConfig(config: DeadlockHitsoundConfig) {
+    async setDeadlockHitsoundsConfig(config: DeadlockHitsoundConfig, profileId: string) {
       refuseIfDeadlockRunningInPreview();
-      const { profile } = requireActiveDeadlockProfile();
+      const { profile } = deadlockProfileForChange(profileId);
       profile.hitsounds = cloneHitsoundConfig(config);
       const customSlots = customHitsoundCount(config);
       const modId = "execs-deadlock-hitsounds";
@@ -2154,13 +2285,9 @@ export function createPreviewApi(state: PreviewState): Api {
       profile.updatedAt = Date.now();
       return recomputeDeadlockProfile(profile, deadlockConfirmed?.clientVersion);
     },
-    async getDeadlockHideoutPreview() {
-      const { previewHideout } = await import("./preview-hideout");
-      return previewHideout();
-    },
-    async setDeadlockHpBarsConfig(config: DeadlockHpBarConfig) {
+    async setDeadlockHpBarsConfig(config: DeadlockHpBarConfig, profileId: string) {
       refuseIfDeadlockRunningInPreview();
-      const { profile } = requireActiveDeadlockProfile();
+      const { profile } = deadlockProfileForChange(profileId);
       profile.hpBars = cloneHpBarConfig(config);
       const modId = "execs-deadlock-hpbars";
       const existingIdx = profile.mods.findIndex((m) => m.id === modId);
@@ -2196,23 +2323,23 @@ export function createPreviewApi(state: PreviewState): Api {
       profile.updatedAt = Date.now();
       return recomputeDeadlockProfile(profile, deadlockConfirmed?.clientVersion);
     },
-    async setDeadlockCrosshairConfig(config: DeadlockCrosshairConfig) {
+    async setDeadlockCrosshairConfig(config: DeadlockCrosshairConfig, profileId: string) {
       refuseIfDeadlockRunningInPreview();
-      const { profile } = requireActiveDeadlockProfile();
+      const { profile } = deadlockProfileForChange(profileId);
       profile.crosshair = cloneDeadlockCrosshairConfig(config);
       profile.updatedAt = Date.now();
       return recomputeDeadlockProfile(profile, deadlockConfirmed?.clientVersion);
     },
-    async setDeadlockGameplayConfig(config: DeadlockGameplayConfig) {
+    async setDeadlockGameplayConfig(config: DeadlockGameplayConfig, profileId: string) {
       refuseIfDeadlockRunningInPreview();
-      const { profile } = requireActiveDeadlockProfile();
+      const { profile } = deadlockProfileForChange(profileId);
       profile.gameplay = cloneDeadlockGameplayConfig(config);
       profile.updatedAt = Date.now();
       return recomputeDeadlockProfile(profile, deadlockConfirmed?.clientVersion);
     },
-    async setDeadlockBindsConfig(config: DeadlockBindsConfig) {
+    async setDeadlockBindsConfig(config: DeadlockBindsConfig, profileId: string) {
       refuseIfDeadlockRunningInPreview();
-      const { profile } = requireActiveDeadlockProfile();
+      const { profile } = deadlockProfileForChange(profileId);
       profile.binds = cloneDeadlockBindsConfig(config);
       profile.updatedAt = Date.now();
       return recomputeDeadlockProfile(profile, deadlockConfirmed?.clientVersion);
@@ -2467,10 +2594,12 @@ export function createPreviewApi(state: PreviewState): Api {
     async discardDeadlockSetupImport(_stagingId: string): Promise<void> {},
     async applyDeadlockSetupImport(
       selection: DeadlockSetupImportSelection,
+      profileId: string | null,
     ): Promise<DeadlockSetupImportResult> {
       refuseIfDeadlockRunningInPreview();
       let targetProfile: (typeof deadlockProfiles)[number];
       if (selection.target.kind === "createNew") {
+        if (selection.target.activate) refuseOtherDeadlockProfile(profileId);
         const now = Date.now();
         const id = `dl-import-${now}`;
         targetProfile = {
@@ -2478,6 +2607,7 @@ export function createPreviewApi(state: PreviewState): Api {
           name: selection.target.name,
           gameinfoMode: "stock_managed",
           gameinfoPgi: deadlockLivePgiVersion,
+          gameinfo: gameinfoOf("game"),
           addonsEnabled: selection.enabledModKeys.length > 0,
           launchOptions: "",
           mods: [],
@@ -2507,7 +2637,7 @@ export function createPreviewApi(state: PreviewState): Api {
           activeDeadlockProfileId = id;
         }
       } else {
-        targetProfile = requireActiveDeadlockProfile().profile;
+        targetProfile = deadlockProfileForChange(profileId).profile;
       }
 
       const enabledSet = new Set(selection.enabledModKeys);
@@ -3001,6 +3131,9 @@ export function createPreviewApi(state: PreviewState): Api {
     },
     async cancelGameBananaDownload(id, fileId, section: GameBananaSection = "mod") {
       cancelPreviewDownload(`${section}/${id}/${fileId}`);
+    },
+    async cancelDeadlockDownload(id, fileId, section: GameBananaSection = "mod") {
+      cancelPreviewDownload(`deadlock/${section}/${id}/${fileId}`);
     },
     async cancelHudDownload(id) {
       cancelPreviewDownload(`hud/${id}`);
@@ -3870,7 +4003,7 @@ export function createPreviewApi(state: PreviewState): Api {
           id: id * 10 + 1,
           fileName: `${listing.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.zip`,
           description: "Main version from the author",
-          sizeBytes: 4_200_000,
+          sizeBytes: id === 900_005 ? 640_000_000 : 4_200_000,
           addedAt: listing.addedAt,
           supported: true,
           splitPart: false,
@@ -4147,6 +4280,33 @@ export function createPreviewApi(state: PreviewState): Api {
     },
     async scenePlace(id) {
       return readExportedPack("place", id, null);
+    },
+    async deadlockSceneState() {
+      await addExportedDeadlockMods();
+      const active = deadlockProfiles.find(({ id }) => id === activeDeadlockProfileId);
+      return previewDeadlockScene(active?.mods ?? [], ({ source }) => {
+        if (source.kind !== "gameBanana") return null;
+        const listing = previewGameBananaListing(
+          source.id,
+          source.section === "sound" ? "sound" : "mod",
+        );
+        return listing?.subCategoryId ?? listing?.categoryId;
+      });
+    },
+    async deadlockSceneHero(hero, look) {
+      const active = deadlockProfiles.find(({ id }) => id === activeDeadlockProfileId);
+      const on = (active?.mods ?? []).filter((mod) => mod.enabled);
+      return previewDeadlockHero(
+        hero,
+        look,
+        on.map(({ id }) => id),
+      );
+    },
+    async deadlockScenePlace(id) {
+      return previewDeadlockPlace(id);
+    },
+    async deadlockScenePortrait(hero) {
+      return previewDeadlockPortrait(hero);
     },
     async sceneHud(look) {
       return readExportedPack("hud", "", look, hudState.installed ? [hudState.installed.id] : []);

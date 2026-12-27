@@ -19,7 +19,13 @@ import {
 export type AddedSounds = { files: PickedHitsound[]; from?: string };
 
 /** The library's sources, and what of it is on screen. */
-export function useSoundLibrary(api: Api, picked: AddedSounds, target: HitsoundKind) {
+export function useSoundLibrary(
+  api: Pick<Api, "listStockHitsounds" | "comfigHitsoundIndex">,
+  picked: AddedSounds,
+  target: HitsoundKind,
+  /** Off for a game that has none of TF2's own sounds. */
+  stock = true,
+) {
   const [stockStems, setStockStems] = useState<string[] | null>(null);
   const [comfigIndex, setComfigIndex] = useState<ComfigHitsound[] | null>(null);
   const [stockError, setStockError] = useState<string | null>(null);
@@ -38,8 +44,7 @@ export function useSoundLibrary(api: Api, picked: AddedSounds, target: HitsoundK
     setLoading(true);
     setStockError(null);
     setComfigError(null);
-    const stockRead = api
-      .listStockHitsounds()
+    const stockRead = (stock ? api.listStockHitsounds() : Promise.resolve([]))
       .then((stems) => {
         if (!cancelled) setStockStems(stems);
       })
@@ -63,15 +68,15 @@ export function useSoundLibrary(api: Api, picked: AddedSounds, target: HitsoundK
     return () => {
       cancelled = true;
     };
-  }, [api, reloadKey]);
+  }, [api, stock, reloadKey]);
 
   const all = useMemo<SoundLibraryEntry[]>(
     () => [
       ...picked.files.map((file) => ownEntry(file, picked.from)),
-      ...stockEntries(),
+      ...(stock ? stockEntries() : []),
       ...comfigEntries(comfigIndex ?? []),
     ],
-    [picked, comfigIndex],
+    [picked, stock, comfigIndex],
   );
   const rows = useMemo(
     () => filterSoundLibrary(all, query, sort, { filter, favorites, target }),
@@ -79,6 +84,11 @@ export function useSoundLibrary(api: Api, picked: AddedSounds, target: HitsoundK
   );
   const paged = useMemo(() => pageSoundLibrary(rows, page), [rows, page]);
   const names = useMemo(() => soundAccessibleNames(all), [all]);
+  const single = useMemo(() => {
+    const labels = new Map<string, boolean>();
+    for (const { label } of all) labels.set(label, !labels.has(label));
+    return labels;
+  }, [all]);
   const first = <T>(set: (value: T) => void) => {
     return (value: T) => {
       set(value);
@@ -90,6 +100,8 @@ export function useSoundLibrary(api: Api, picked: AddedSounds, target: HitsoundK
     count: rows.length,
     paged,
     names,
+    /** Whether no other sound has the same name. */
+    single: (entry: SoundLibraryEntry) => single.get(entry.label) === true,
     loading,
     stockError,
     comfigError,

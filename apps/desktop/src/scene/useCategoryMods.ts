@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useReducer } from "react";
 import type { Api } from "../lib/api";
-import type { GameBananaMod, GameBananaSort } from "../lib/bridge";
+import type { GameBananaMod, GameBananaSection, GameBananaSort } from "../lib/bridge";
+import type { GameId } from "../lib/game";
 import { gameBananaQueryError, normalizeGameBananaQuery } from "../lib/gamebanana-browser-ui";
 import { readMaturePreference } from "../lib/mods-ui";
 
@@ -29,12 +30,14 @@ function keep(key: string, listing: Listing) {
   for (const redraw of watchers) redraw();
 }
 
-/** GameBanana's mods for one class or weapon in the chosen order, page after page. */
+/** GameBanana's mods in the chosen order, page after page; null waits for a category. */
 export function useCategoryMods(
   api: Pick<Api, "searchGameBananaMods">,
-  category: number | null,
+  category: number | null | "all",
   sort: GameBananaSort = "downloads",
   query = "",
+  section: GameBananaSection = "mod",
+  game: GameId = "tf2",
 ): {
   records: GameBananaMod[];
   loading: boolean;
@@ -50,7 +53,7 @@ export function useCategoryMods(
   const key =
     category === null || refused
       ? null
-      : JSON.stringify([category, mature, sort, term.toLowerCase()]);
+      : JSON.stringify([game, section, category, mature, sort, term.toLowerCase()]);
   const [, redraw] = useReducer((count: number) => count + 1, 0);
 
   const load = useCallback(
@@ -70,11 +73,12 @@ export function useCategoryMods(
         const found = await api.searchGameBananaMods(
           term,
           sort,
-          category,
+          category === "all" ? null : category,
           page,
           mature,
           false,
-          "mod",
+          section,
+          ...((game === "tf2" ? [] : [game]) as [GameId?]),
         );
         const shown = page === 1 ? [] : asked.records;
         const known = new Set(shown.map((mod) => mod.id));
@@ -90,7 +94,7 @@ export function useCategoryMods(
       }
       if (kept.get(key) === asked) keep(key, listing);
     },
-    [api, category, key, mature, sort, term],
+    [api, category, game, key, mature, section, sort, term],
   );
 
   useEffect(() => {

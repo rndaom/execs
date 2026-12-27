@@ -49,7 +49,7 @@ it.each([
       return h(
         "div",
         null,
-        h(AppFooter, { api, update, pinned: true }),
+        h(AppFooter, { api, update }),
         h(UpdateBanner, { update, blocked: false }),
       );
     }

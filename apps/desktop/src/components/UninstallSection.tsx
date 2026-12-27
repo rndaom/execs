@@ -1,4 +1,3 @@
-import { Copy } from "@phosphor-icons/react";
 import { useCallback, useEffect, useState } from "react";
 import { useCopyFeedback } from "../hooks/useCopyFeedback";
 import type { Api } from "../lib/api";
@@ -62,7 +61,7 @@ export function UninstallSection({
         {error}
       </p>
     ) : (
-      <SettingsNote className="">
+      <SettingsNote>
         <Loading>Checking how execs was installed…</Loading>
       </SettingsNote>
     );
@@ -110,7 +109,7 @@ export function UninstallSection({
 
       {casualCopy ? (
         <div className="mt-3" data-testid="uninstall-casual">
-          <SettingsNote className="">{casualCopy}</SettingsNote>
+          <SettingsNote>{casualCopy}</SettingsNote>
           <div className="mt-2">
             <SettingsAction
               disabled={working !== null || blockedReason !== null || info.casual === null}
@@ -131,7 +130,7 @@ export function UninstallSection({
           onChange={setDeleteData}
         />
       </div>
-      <SettingsNote className="mt-1">
+      <SettingsNote>
         {casualInstalled
           ? "Restore TF2's own files first: execs keeps them in its data."
           : `Profiles, restore points and settings in ${info.dataDirectory}. Export any you want to keep.`}
@@ -139,15 +138,12 @@ export function UninstallSection({
 
       {debCommand ? (
         <div className="mt-4">
-          <SettingsNote className="">
+          <SettingsNote>
             execs was installed as a system package. Remove it with your package manager:
           </SettingsNote>
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <code className="t-meta rounded bg-panel-raised px-2 py-1 text-ink">{debCommand}</code>
-            <SettingsAction
-              icon={<Copy size={15} aria-hidden="true" />}
-              onClick={() => void command.copy(debCommand)}
-            >
+            <SettingsAction onClick={() => void command.copy(debCommand)}>
               <span aria-live="polite">{copyButtonLabel(command.feedback, "Copy command")}</span>
             </SettingsAction>
           </div>
@@ -155,7 +151,7 @@ export function UninstallSection({
       ) : null}
 
       {info.install.kind === "unmanaged" ? (
-        <SettingsNote className="mt-4" data-testid="uninstall-unmanaged">
+        <SettingsNote data-testid="uninstall-unmanaged">
           This copy of execs was not installed by an execs installer, so there is nothing to
           uninstall here.
         </SettingsNote>

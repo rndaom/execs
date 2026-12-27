@@ -12,6 +12,13 @@ pub enum Format {
     Bc1,
     Bc2,
     Bc3,
+    /// One channel.
+    Bc4,
+    /// Two channels.
+    Bc5,
+    /// Light brighter than white, without alpha or negative values.
+    Bc6h,
+    Bc7,
     Rgba8,
     /// Three colours sharing one exponent, for baked light brighter than white.
     Rgb9e5,
@@ -23,6 +30,10 @@ impl Format {
             Self::Bc1 => "bc1",
             Self::Bc2 => "bc2",
             Self::Bc3 => "bc3",
+            Self::Bc4 => "bc4",
+            Self::Bc5 => "bc5",
+            Self::Bc6h => "bc6h",
+            Self::Bc7 => "bc7",
             Self::Rgba8 => "rgba8",
             Self::Rgb9e5 => "rgb9e5",
         }
@@ -31,8 +42,8 @@ impl Format {
     pub fn size(self, width: u32, height: u32) -> usize {
         let blocks = width.div_ceil(4) as usize * height.div_ceil(4) as usize;
         match self {
-            Self::Bc1 => blocks * 8,
-            Self::Bc2 | Self::Bc3 => blocks * 16,
+            Self::Bc1 | Self::Bc4 => blocks * 8,
+            Self::Bc2 | Self::Bc3 | Self::Bc5 | Self::Bc6h | Self::Bc7 => blocks * 16,
             Self::Rgba8 | Self::Rgb9e5 => width as usize * height as usize * 4,
         }
     }
@@ -213,12 +224,12 @@ fn rgb565(v: u16) -> [i32; 3] {
     [r << 3 | r >> 2, g << 2 | g >> 4, b << 3 | b >> 2]
 }
 
-/// Unpacks a compressed level to RGBA. Shared-exponent light has no RGBA form.
+/// Unpacks the formats VTF files use to RGBA; `None` for the others.
 pub fn decode(format: Format, w: u32, h: u32, data: &[u8]) -> Option<Vec<u8>> {
     if format == Format::Rgba8 {
         return Some(data.to_vec());
     }
-    if format == Format::Rgb9e5 {
+    if !matches!(format, Format::Bc1 | Format::Bc2 | Format::Bc3) {
         return None;
     }
     let (w, h) = (w as usize, h as usize);

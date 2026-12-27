@@ -8,16 +8,17 @@ import { SETTINGS_TAB_GROUPS, SETTINGS_TAB_LABELS, type SettingsTab } from "./se
 /** App settings belongs to execs, not to a profile, but is found the same way. */
 export type SettingsPlace = SettingsTab | "app";
 
-export type SettingMatch = {
+export type SettingMatch<Tab extends string = SettingsTab> = {
   name: string;
-  tab: SettingsPlace;
+  /** The panel or page, or App settings, which belongs to execs and not to a profile. */
+  tab: Tab | "app";
   /** The tab it is on in that panel or page, or null. */
   part: string | null;
   /** Where it is, or null for the panel or page itself. */
   place: string | null;
 };
 
-type Entry = SettingMatch & {
+export type SettingEntry<Tab extends string = SettingsTab> = SettingMatch<Tab> & {
   /** Other words for it, such as its console command. */
   also: string;
 };
@@ -101,7 +102,7 @@ export function placeName(tab: SettingsPlace): string {
 /** Weapon has this as its own setting. */
 const ELSEWHERE = "transparent-viewmodels";
 
-const ENTRIES: readonly Entry[] = [
+const ENTRIES: readonly SettingEntry[] = [
   ...[...SETTINGS_TAB_GROUPS.flat(), "app" as const].map((tab) => ({
     name: placeName(tab),
     tab,
@@ -135,30 +136,38 @@ const ENTRIES: readonly Entry[] = [
   })),
 ];
 
-/** Panels, pages and settings with every word of a search; names that start with it come first. */
-export function searchSettings(query: string): SettingMatch[] {
+/** The entries with every word of a search, and what `matched` it already; names that start with it come first. */
+export function foundSettings<Tab extends string>(
+  query: string,
+  entries: readonly SettingEntry<Tab>[],
+  matched: readonly SettingMatch<Tab>[] = [],
+): SettingMatch<Tab>[] {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return [];
   const has = (text: string) => words.every((word) => text.toLowerCase().includes(word));
-  const found: SettingMatch[] = ENTRIES.filter(({ name, also }) => has(`${name} ${also}`));
-
-  const binds = searchBindActions(query, () => []);
-  for (const { id: part, title, ids } of BIND_GROUPS) {
-    for (const id of ids) {
-      const name = binds.has(id) ? bindActionById(id)?.label : undefined;
-      if (name) found.push({ name, tab: "binds", part, place: `${placeName("binds")}, ${title}` });
-    }
-  }
-  for (const { label } of searchLaunchPresets(query)) {
-    found.push({ name: label, tab: "launch", part: null, place: placeName("launch") });
-  }
-
-  const rank = ({ name }: SettingMatch) => {
+  const rank = ({ name }: SettingMatch<Tab>) => {
     const text = name.toLowerCase();
     if (text.startsWith(words[0])) return 0;
     return has(text) ? 1 : 2;
   };
-  return found
+  return [...entries.filter(({ name, also }) => has(`${name} ${also}`)), ...matched]
     .map(({ name, tab, part, place }) => ({ name, tab, part, place }))
     .sort((a, b) => rank(a) - rank(b));
+}
+
+/** Panels, pages and settings with every word of a search. */
+export function searchSettings(query: string): SettingMatch[] {
+  const matched: SettingMatch[] = [];
+  const binds = searchBindActions(query, () => []);
+  for (const { id: part, title, ids } of BIND_GROUPS) {
+    for (const id of ids) {
+      const name = binds.has(id) ? bindActionById(id)?.label : undefined;
+      if (name)
+        matched.push({ name, tab: "binds", part, place: `${placeName("binds")}, ${title}` });
+    }
+  }
+  for (const { label } of searchLaunchPresets(query)) {
+    matched.push({ name: label, tab: "launch", part: null, place: placeName("launch") });
+  }
+  return foundSettings(query, ENTRIES, matched);
 }

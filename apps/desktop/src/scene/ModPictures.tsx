@@ -1,10 +1,22 @@
 import { X } from "@phosphor-icons/react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { Spinner } from "../components/ui/Spinner";
 import type { GameBananaMod } from "../lib/bridge";
-import { gameBananaVariantFacts, gameBananaVariantOversized } from "../lib/gamebanana-browser-ui";
+import type { GameId } from "../lib/game";
+import {
+  canStopInstall,
+  gameBananaVariantFacts,
+  gameBananaVariantOversized,
+} from "../lib/gamebanana-browser-ui";
 import type { SceneInstall } from "./useSceneInstall";
 import "./scene.css";
+
+/** For listings whose files are mods of their own, such as a skin and its portraits. */
+export type SeveralFiles = {
+  /** The files the profile has already. */
+  have: ReadonlySet<number>;
+  onChoose: (fileIds: number[]) => void;
+};
 
 export function picturesOf(mod: GameBananaMod): string[] {
   if (mod.images && mod.images.length > 0) return mod.images;
@@ -47,6 +59,8 @@ export function ModPictures({
   action = "Install",
   notes,
   inDialog = false,
+  game = "tf2",
+  several,
   onGet,
   onChoose,
   onCancel,
@@ -65,15 +79,23 @@ export function ModPictures({
   notes?: ReactNode;
   /** A dialog around it brings the frame. */
   inDialog?: boolean;
+  game?: GameId;
+  /** More than one file can be chosen, also when some are installed. */
+  several?: SeveralFiles;
   onGet: () => void;
   onChoose: (fileId: number) => void;
-  onCancel: (fileId: number) => void;
+  /** Leave it out where a download can't be stopped. */
+  onCancel?: (fileId: number) => void;
   onOpen: () => void;
   onClose?: () => void;
 }) {
   const [index, setIndex] = useState(0);
   const pictures = picturesOf(mod);
   const working = install?.at === "installing" || install?.at === "files";
+  const variants = install?.at === "choose" ? install.variants : null;
+  const [picked, setPicked] = useState<readonly number[]>([]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another list starts without a choice.
+  useEffect(() => setPicked([]), [variants]);
   return (
     <figure
       className={`scene-shots ${inDialog ? "is-dialog" : ""}`}
@@ -82,7 +104,7 @@ export function ModPictures({
       <div className={pictures.length > 0 ? "scene-shot" : "scene-shot is-empty"}>
         {pictures[index] ? (
           <img key={pictures[index]} src={pictures[index]} alt={mod.name} />
-        ) : (
+        ) : working ? null : (
           <span className="t-meta">No picture</span>
         )}
         <InstallCover install={install} />
@@ -107,15 +129,42 @@ export function ModPictures({
             ))}
           </span>
         ) : null}
-        {installed && !working ? (
-          <span className="scene-shot-on">Installed</span>
-        ) : install?.at === "choose" ? null : install?.at === "installing" &&
-          install.progress?.stage === "downloading" ? (
+        {several && variants ? (
+          <button
+            type="button"
+            data-testid="scene-get-several"
+            className="btn btn-primary"
+            disabled={picked.length === 0 || blocked !== null}
+            title={blocked ?? undefined}
+            onClick={() => several.onChoose([...picked])}
+          >
+            {picked.length > 1 ? `Install ${picked.length} files` : "Install"}
+          </button>
+        ) : installed && !working && !(several && install?.at === "failed") ? (
+          <>
+            <span className="scene-shot-on">Installed</span>
+            {several ? (
+              <button
+                type="button"
+                data-testid="scene-more-files"
+                className="btn btn-ghost"
+                disabled={blocked !== null}
+                title={blocked ?? undefined}
+                onClick={onGet}
+              >
+                Other files
+              </button>
+            ) : null}
+          </>
+        ) : install?.at === "choose" ? null : onCancel &&
+          install?.at === "installing" &&
+          canStopInstall(install.progress, game) ? (
           <button
             type="button"
             data-testid="scene-cancel"
             className="btn btn-ghost"
-            onClick={() => onCancel(install.fileId)}
+            // Of several files, the one that is on its way now.
+            onClick={() => onCancel(install.progress?.fileId ?? install.fileId)}
           >
             Cancel
           </button>
@@ -152,22 +201,45 @@ export function ModPictures({
         </p>
       ) : null}
       {notes}
-      {install?.at === "choose" ? (
-        <ul className="scene-files" data-testid="scene-files">
-          {install.variants.map((variant) => (
-            <li key={variant.id}>
-              <button
-                type="button"
-                disabled={
-                  !variant.supported || gameBananaVariantOversized(variant) || blocked !== null
-                }
-                onClick={() => onChoose(variant.id)}
-              >
-                <b>{variant.description || variant.fileName}</b>
-                <small>{gameBananaVariantFacts(variant)}</small>
-              </button>
-            </li>
-          ))}
+      {variants ? (
+        <ul
+          className="scene-files"
+          data-testid="scene-files"
+          data-several={several ? "true" : undefined}
+        >
+          {variants.map((variant) => {
+            const own = [
+              several?.have.has(variant.id) ? "Installed" : null,
+              several && variant.description ? variant.fileName : null,
+              gameBananaVariantFacts(variant, undefined, game),
+            ];
+            return (
+              <li key={variant.id}>
+                <button
+                  type="button"
+                  data-testid={several ? `scene-file-${variant.id}` : undefined}
+                  aria-pressed={several ? picked.includes(variant.id) : undefined}
+                  disabled={
+                    !variant.supported ||
+                    gameBananaVariantOversized(variant, game) ||
+                    blocked !== null
+                  }
+                  onClick={() => {
+                    if (!several) onChoose(variant.id);
+                    else
+                      setPicked((current) =>
+                        current.includes(variant.id)
+                          ? current.filter((id) => id !== variant.id)
+                          : [...current, variant.id],
+                      );
+                  }}
+                >
+                  <b>{variant.description || variant.fileName}</b>
+                  <small>{own.filter(Boolean).join(" · ")}</small>
+                </button>
+              </li>
+            );
+          })}
         </ul>
       ) : null}
     </figure>

@@ -189,7 +189,7 @@ pub fn decode_block(block: &[u8], out: &mut [[u8; 4]; 16]) {
 }
 
 /// Subset of each texel, two bits per texel, for the 64 two-subset shapes.
-const PARTITION2: [u32; 64] = [
+pub const PARTITION2: [u32; 64] = [
     0x50505050, 0x40404040, 0x54545454, 0x54505040, 0x50404000, 0x55545450, 0x55545040, 0x54504000,
     0x50400000, 0x55555450, 0x55544000, 0x54400000, 0x55555440, 0x55550000, 0x55555500, 0x55000000,
     0x55150100, 0x00004054, 0x15010000, 0x00405054, 0x00004050, 0x15050100, 0x05010000, 0x40505054,
@@ -211,7 +211,7 @@ const PARTITION3: [u32; 64] = [
     0xaaaa1414, 0xa05050a0, 0xa0a5a5a0, 0x96000000, 0x40804080, 0xa9a8a9a8, 0xaaaaaa44, 0x2a4a5254,
 ];
 /// Anchor texel of the second subset for each two-subset shape.
-const ANCHOR2: [u8; 64] = [
+pub const ANCHOR2: [u8; 64] = [
     15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 2, 8, 2, 2, 8, 8, 15, 2, 8,
     2, 2, 8, 8, 2, 2, 15, 15, 6, 8, 2, 8, 15, 15, 2, 8, 2, 2, 2, 15, 15, 6, 6, 2, 6, 8, 15, 15, 2,
     2, 15, 15, 15, 15, 15, 2, 2, 15,

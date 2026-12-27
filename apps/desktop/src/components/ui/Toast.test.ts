@@ -53,6 +53,17 @@ describe("ToastProvider completion lifetime", () => {
     expect(visible()).toBeNull();
   });
 
+  it("keeps the result of a save that ends just as the wait is over", async () => {
+    await act(async () => toast.startSave());
+    await act(async () => {
+      vi.advanceTimersByTime(TOAST_SAVING_DELAY_MS - 1);
+      toast.finishSave("Installed 2 files");
+      // The delay ends before the page is drawn again.
+      vi.advanceTimersByTime(1);
+    });
+    expect(visible()?.textContent).toBe("Installed 2 files");
+  });
+
   it("never lets an older success timer dismiss a newer failure", async () => {
     await act(async () => toast.finishSave());
     await advance(1500);

@@ -315,9 +315,10 @@ function findPacks(mods: ModRecord[], term: string, sort: PackSort): ModRecord[]
 }
 
 /** One pack in two lines; the rest of what is known about it opens below. */
-function PackCell({
+export function PackCell({
   ref,
   mod,
+  shown,
   marked,
   picture,
   casual,
@@ -331,6 +332,8 @@ function PackCell({
 }: {
   ref?: Ref<HTMLLIElement>;
   mod: ModRecord;
+  /** The name in two parts, where the end of it is what tells packs apart. */
+  shown?: { name: string; part?: string };
   /** Asked for from another page. */
   marked: boolean;
   /** Null for the stand-in, undefined where no pack has a picture. */
@@ -442,8 +445,8 @@ function PackCell({
             </span>
           )}
           <span className="panel-row-text">
-            <b>{mod.name}</b>
-            <small data-tone={tone}>{line}</small>
+            <b>{shown?.name ?? mod.name}</b>
+            <small data-tone={tone}>{shown?.part ? `${shown.part} · ${line}` : line}</small>
           </span>
         </button>
         {open ? null : <span className="pack-tools">{buttons}</span>}

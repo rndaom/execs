@@ -10,7 +10,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { Modal } from "../components/ui/Modal";
+import { RemoveModDialog } from "../components/RemoveModDialog";
 import { Spinner } from "../components/ui/Spinner";
 import { CrosshairThumb } from "../crosshair/CrosshairThumb";
 import { crosshairPixelsFor, crosshairThumbSize } from "../crosshair/crosshairPixels";
@@ -1105,31 +1105,16 @@ export default function ScenePane(props: ScenePaneProps) {
             places,
           )
         : null}
-      <Modal
-        open={removing !== null}
-        role="alertdialog"
-        testId="scene-remove-confirm"
-        title={`Remove ${removing?.name ?? ""}?`}
-        description={removingSource ? modRemovalNote(removingSource) : undefined}
+      <RemoveModDialog
+        name={removing?.name ?? null}
+        note={removingSource ? modRemovalNote(removingSource) : undefined}
+        blocked={blocked}
+        onRemove={() => {
+          if (removing) void onRemoveMod(removing.id);
+          setRemoving(null);
+        }}
         onClose={() => setRemoving(null)}
-      >
-        <div className="mt-5 flex justify-end gap-2">
-          <button type="button" className="btn btn-ghost" onClick={() => setRemoving(null)}>
-            Cancel
-          </button>
-          <button
-            type="button"
-            className="btn btn-danger"
-            disabled={blocked !== null}
-            onClick={() => {
-              if (removing) void onRemoveMod(removing.id);
-              setRemoving(null);
-            }}
-          >
-            Remove mod
-          </button>
-        </div>
-      </Modal>
+      />
     </div>
   );
 }

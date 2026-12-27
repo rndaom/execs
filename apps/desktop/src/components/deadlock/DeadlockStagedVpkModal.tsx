@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { DeadlockArchiveVpkEntry } from "../../lib/bridge";
 import { formatDeadlockBytes } from "../../lib/deadlock-ui";
 import { Modal } from "../ui/Modal";
-import { OptionTile } from "../ui/OptionTile";
+import "../../scene/scene.css";
 
 export type DeadlockStagedPrompt = {
   stagingId: string;
@@ -11,10 +11,7 @@ export type DeadlockStagedPrompt = {
   entries: DeadlockArchiveVpkEntry[];
 };
 
-/**
- * Multi-VPK archive picker shared across Deadlock Mods and Sounds GameBanana
- * installs and local archive imports.
- */
+/** Which mods of an archive to install, when it has more than one. */
 export function DeadlockStagedVpkModal({
   open,
   prompt,
@@ -41,10 +38,10 @@ export function DeadlockStagedVpkModal({
   return (
     <Modal
       open={prompt !== null && open}
-      title={prompt ? `Choose files from ${prompt.displayName}` : ""}
+      title={prompt?.displayName ?? ""}
       description={
         prompt
-          ? `${prompt.archiveName} contains ${prompt.entries.length} .vpk mods. Select which ones to install.`
+          ? `${prompt.archiveName} has ${prompt.entries.length} mods. Choose those you want.`
           : undefined
       }
       testId="deadlock-vpk-choice"
@@ -55,69 +52,62 @@ export function DeadlockStagedVpkModal({
     >
       {prompt ? (
         <>
-          <div className="mt-3 flex items-center justify-end gap-2">
+          <div className="panel-actions mt-3">
             <button
               type="button"
-              className="btn btn-quiet"
+              className="panel-link"
               disabled={installLocked}
               onClick={() => setSelectedPaths(prompt.entries.map((entry) => entry.archivePath))}
             >
-              Select all
+              All
             </button>
             <button
               type="button"
-              className="btn btn-quiet"
+              className="panel-link"
               disabled={installLocked || selectedPaths.length === 0}
               onClick={() => setSelectedPaths([])}
             >
-              Clear
+              None
             </button>
           </div>
-          <fieldset
-            aria-label="Mods in archive"
-            className="m-0 mt-2 grid max-h-[55vh] gap-2 overflow-y-auto border-0 p-0 pb-4"
-          >
+          <ul className="scene-files max-h-[50vh]!" aria-label="Mods in the archive">
             {prompt.entries.map((entry, index) => {
               const selected = selectedPaths.includes(entry.archivePath);
-              const metaParts = [
+              const facts = [
+                entry.archivePath,
                 `${entry.filesCount} ${entry.filesCount === 1 ? "file" : "files"}`,
                 formatDeadlockBytes(entry.bytes),
+                entry.builtForClient ? `made for build ${entry.builtForClient}` : null,
               ];
-              if (entry.builtForClient) {
-                metaParts.push(`Build ${entry.builtForClient}`);
-              }
               return (
-                <OptionTile
-                  key={entry.archivePath}
-                  id={`deadlock-vpk-choice-${index}`}
-                  type="checkbox"
-                  value={entry.archivePath}
-                  testId={`deadlock-vpk-entry-${index}`}
-                  selected={selected}
-                  disabled={installLocked}
-                  title={entry.title}
-                  description={<span className="font-mono break-all">{entry.archivePath}</span>}
-                  meta={<span className="t-meta tnum">{metaParts.join(" · ")}</span>}
-                  onSelect={() =>
-                    setSelectedPaths((current) =>
-                      current.includes(entry.archivePath)
-                        ? current.filter((path) => path !== entry.archivePath)
-                        : [...current, entry.archivePath],
-                    )
-                  }
-                />
+                <li key={entry.archivePath}>
+                  <button
+                    type="button"
+                    data-testid={`deadlock-vpk-entry-${index}`}
+                    aria-pressed={selected}
+                    disabled={installLocked}
+                    onClick={() =>
+                      setSelectedPaths((current) =>
+                        selected
+                          ? current.filter((path) => path !== entry.archivePath)
+                          : [...current, entry.archivePath],
+                      )
+                    }
+                  >
+                    <b>{entry.title}</b>
+                    <small>{facts.filter(Boolean).join(" · ")}</small>
+                  </button>
+                </li>
               );
             })}
-          </fieldset>
-          {running ? (
-            <p className="t-meta mb-3 text-ink-muted">
-              Close Deadlock before installing selected mods.
-            </p>
-          ) : null}
-          <div className="flex flex-wrap justify-end gap-2 border-t border-edge pt-3">
+          </ul>
+          <div className="mt-5 flex items-center justify-end gap-2">
+            {running ? (
+              <p className="panel-note mt-0! flex-1">Close Deadlock to install them.</p>
+            ) : null}
             <button
               type="button"
-              className="btn btn-quiet"
+              className="btn btn-ghost"
               disabled={locked}
               onClick={() => void onCancel()}
             >
@@ -130,7 +120,7 @@ export function DeadlockStagedVpkModal({
               disabled={installLocked || selectedPaths.length === 0}
               onClick={() => void onConfirm(selectedPaths)}
             >
-              Install selected ({selectedPaths.length})
+              {selectedPaths.length > 1 ? `Install ${selectedPaths.length} mods` : "Install"}
             </button>
           </div>
         </>

@@ -1,4 +1,4 @@
-import { ArrowLeft, BookOpen, GearSix } from "@phosphor-icons/react";
+import { BookOpen, GearSix } from "@phosphor-icons/react";
 import {
   useCallback,
   useEffect,
@@ -12,8 +12,6 @@ import { AppSettingsPane } from "./AppSettingsPane";
 import { AppFooter } from "./components/AppFooter";
 import { BootSplash } from "./components/BootSplash";
 import { DeadlockWorkspace } from "./components/DeadlockWorkspace";
-import { DotBackdrop } from "./components/DotBackdrop";
-import { FinderPanel } from "./components/FinderPanel";
 import { FindTf2 } from "./components/FindTf2";
 import { GameContext } from "./components/GameContext";
 import { GameSwitcher } from "./components/GameSwitcher";
@@ -58,7 +56,6 @@ import {
 import { invokeErrorMessage, type LaunchSyncStatus, openExternal } from "./lib/bridge";
 import { motionHold, revealPane, revealScreen } from "./lib/entrance";
 import { createFilesDraftStore } from "./lib/files-drafts";
-import { confirmEnabled } from "./lib/finder-ui";
 import { firstRunSurface, showStartFromChoice } from "./lib/first-run-ui";
 import type { GameId } from "./lib/game";
 import { guideUrl } from "./lib/guide";
@@ -67,7 +64,6 @@ import { previewSwitchStep } from "./lib/library-ui";
 import {
   type PreviewState,
   previewCreating,
-  previewDeadlockHudTask,
   previewDeadlockModsTask,
   previewDeadlockTab,
   previewGame,
@@ -337,15 +333,6 @@ export function App({
     />
   );
 
-  const onboardingGameSwitcher = (
-    <GameSwitcher
-      game={activeGame}
-      align="right"
-      disabled={anyBusy || deadlockWorkspaceBusy || launchingDeadlock || progress.state.active}
-      onChange={switchGame}
-    />
-  );
-
   const install = useTf2Install(api, {
     setError,
     setBusy,
@@ -557,8 +544,6 @@ export function App({
     activeGame === "deadlock" &&
     deadlockInstall.screen === "ready" &&
     deadlockInstall.confirmed !== null;
-  // Deadlock's finder is a centered block; every other screen fills the window.
-  const fillsWindow = activeGame === "tf2" || deadlockReady;
 
   // Startup and a confirmed install each wait for the first screen's reads.
   const stageInput = {
@@ -603,9 +588,8 @@ export function App({
     return () => window.clearTimeout(timer);
   }, [handoffSince, handoffSettled]);
 
-  // Each new screen arrives in order: header, sidebar, then the pane's
-  // sections, or an onboarding frame top to bottom. The first one enters as
-  // the startup screen lifts off it.
+  // Each new screen arrives in order: header, then the pane's sections.
+  // The first one enters as the startup screen lifts off it.
   const screen =
     splash === "shown"
       ? "boot"
@@ -684,6 +668,19 @@ export function App({
       });
   }
 
+  /** What was just changed is saved first; until then Launch says so. */
+  function launchOnceSaved(launch: () => void) {
+    setLaunchWaits(true);
+    filesExit.request(
+      () => {
+        setLaunchWaits(false);
+        launch();
+      },
+      false,
+      () => setLaunchWaits(false),
+    );
+  }
+
   function onLaunchDeadlock() {
     setLaunchingDeadlock(true);
     void api
@@ -722,12 +719,6 @@ export function App({
           ready={filesExit.ready}
           update={update}
           confirmedRoot={deadlockInstall.confirmed?.path ?? null}
-          backAction={
-            <button type="button" className="btn btn-ghost" onClick={closeAppSettings}>
-              <ArrowLeft size={15} aria-hidden="true" />
-              {deadlockReady ? "Back to Deadlock" : "Back to setup"}
-            </button>
-          }
           onChangeInstall={() =>
             filesExit.request(() => {
               setAppSettingsOpen(false);
@@ -833,19 +824,77 @@ export function App({
   }
 
   /** Version, updates, help and App settings where no App settings page holds them. */
-  function appFooter(pinned: boolean) {
+  function appFooter() {
     return (
       <AppFooter
         api={api}
-        game={activeGame}
         update={{
           ...update,
           install: async () => {
             filesExit.request(update.install);
           },
         }}
-        pinned={pinned}
         onSettings={openAppSettings}
+      />
+    );
+  }
+
+  function renderDeadlock() {
+    if (deadlockReady && deadlockInstall.confirmed) {
+      return (
+        <DeadlockWorkspace
+          api={api}
+          install={deadlockInstall.confirmed}
+          running={deadlockLock.running}
+          busy={
+            busy || deadlockLaunchPending || lifecycle.installingUpdate || update.progress !== null
+          }
+          error={error}
+          onDismissError={dismissError}
+          gameSwitcher={gameSwitcher}
+          appSettingsOpen={appSettingsOpen}
+          appSettingsContent={appSettingsOpen ? renderAppPreferences() : null}
+          appVersion={update.version}
+          initialTab={preview ? previewDeadlockTab(preview) : undefined}
+          initialModsTask={preview ? previewDeadlockModsTask(preview) : undefined}
+          settingsDraftStore={settingsDraftStore}
+          requestExit={filesExit.request}
+          onBusyChange={setDeadlockWorkspaceBusy}
+          launching={deadlockLaunchPending}
+          launchWaits={launchWaits}
+          onLaunch={(ready) =>
+            launchOnceSaved(async () => {
+              if (await ready()) onLaunchDeadlock();
+            })
+          }
+          onCancelLaunch={onCancelDeadlockLaunch}
+          onChangeInstall={deadlockInstall.change}
+          onOpenAppSettings={openAppSettings}
+          onCloseAppSettings={closeAppSettings}
+        />
+      );
+    }
+    if (appSettingsOpen) {
+      return (
+        <SetupFrame gameSwitcher={gameSwitcher} onBack={closeAppSettings} back="Back to setup">
+          {renderAppPreferences()}
+        </SetupFrame>
+      );
+    }
+    return (
+      <FindTf2
+        game="Deadlock"
+        gameSwitcher={gameSwitcher}
+        scanning={deadlockInstall.scanning}
+        installs={deadlockInstall.installs}
+        selected={deadlockInstall.selected}
+        busy={busy}
+        missing={deadlockInstall.missing}
+        onSelect={deadlockInstall.select}
+        onBrowse={() => void deadlockInstall.browse()}
+        onConfirm={() => void deadlockInstall.confirm()}
+        onRetryMissing={() => void deadlockInstall.retryMissing()}
+        onKeepCurrent={deadlockInstall.previous ? deadlockInstall.keepCurrent : undefined}
       />
     );
   }
@@ -1004,9 +1053,7 @@ export function App({
         gameSwitcher={gameSwitcher}
         launchWarning={launchSyncWarning(launchSync)}
         onLaunch={() => {
-          setLaunchWaits(true);
-          const launch = () => {
-            setLaunchWaits(false);
+          launchOnceSaved(() => {
             setLaunching(true);
             void refreshLaunchSync().then((status) => {
               const action = launchSyncAction(status);
@@ -1017,8 +1064,7 @@ export function App({
               }
               startLaunch(action === "write-then-launch");
             });
-          };
-          filesExit.request(launch, false, () => setLaunchWaits(false));
+          });
         }}
         onCancelLaunch={() => {
           void api
@@ -1336,81 +1382,11 @@ export function App({
               }
             />
 
-            {/* The dot field stays anchored to the window while the finder scrolls. */}
-            <div className="relative flex min-h-0 w-full flex-1 flex-col">
-              {fillsWindow ? null : <DotBackdrop game={activeGame} />}
-              <main
-                className={`relative flex min-h-0 w-full flex-1 flex-col ${
-                  fillsWindow
-                    ? "items-stretch overflow-hidden"
-                    : "mx-auto items-center justify-start overflow-y-auto px-10 py-14"
-                }`}
-              >
-                {activeGame === "deadlock" ? (
-                  deadlockReady && deadlockInstall.confirmed ? (
-                    <DeadlockWorkspace
-                      api={api}
-                      install={deadlockInstall.confirmed}
-                      running={deadlockLock.running}
-                      busy={
-                        busy ||
-                        deadlockLaunchPending ||
-                        lifecycle.installingUpdate ||
-                        update.progress !== null
-                      }
-                      error={error}
-                      onDismissError={dismissError}
-                      gameSwitcher={gameSwitcher}
-                      appSettingsOpen={appSettingsOpen}
-                      appSettingsContent={appSettingsOpen ? renderAppPreferences() : null}
-                      appVersion={update.version}
-                      initialTab={preview ? previewDeadlockTab(preview) : undefined}
-                      initialHudTask={preview ? previewDeadlockHudTask(preview) : undefined}
-                      initialModsTask={preview ? previewDeadlockModsTask(preview) : undefined}
-                      settingsDraftStore={settingsDraftStore}
-                      requestExit={filesExit.request}
-                      onBusyChange={setDeadlockWorkspaceBusy}
-                      launching={deadlockLaunchPending}
-                      onLaunch={() => filesExit.request(onLaunchDeadlock)}
-                      onCancelLaunch={onCancelDeadlockLaunch}
-                      onChangeInstall={deadlockInstall.change}
-                      onOpenAppSettings={openAppSettings}
-                      onCloseAppSettings={closeAppSettings}
-                    />
-                  ) : appSettingsOpen ? (
-                    <section className="w-full max-w-[960px]">{renderAppPreferences()}</section>
-                  ) : (
-                    <FinderPanel
-                      gameSwitcher={onboardingGameSwitcher}
-                      scanning={deadlockInstall.scanning}
-                      installs={deadlockInstall.installs}
-                      selected={deadlockInstall.selected}
-                      error={error}
-                      onDismissError={dismissError}
-                      canConfirm={confirmEnabled(
-                        deadlockInstall.selected,
-                        deadlockInstall.scanning || busy,
-                      )}
-                      busy={busy}
-                      onSelect={deadlockInstall.select}
-                      onBrowse={() => void deadlockInstall.browse()}
-                      onConfirm={() => void deadlockInstall.confirm()}
-                      missing={deadlockInstall.missing}
-                      onRetryMissing={() => void deadlockInstall.retryMissing()}
-                      onKeepCurrent={
-                        deadlockInstall.previous ? deadlockInstall.keepCurrent : undefined
-                      }
-                    />
-                  )
-                ) : (
-                  <SetupLinks.Provider value={appSettingsOpen ? null : appFooter(true)}>
-                    {renderTf2()}
-                  </SetupLinks.Provider>
-                )}
-
-                {fillsWindow ? null : appFooter(false)}
-              </main>
-            </div>
+            <main className="relative flex min-h-0 w-full flex-1 flex-col items-stretch overflow-hidden">
+              <SetupLinks.Provider value={appSettingsOpen ? null : appFooter()}>
+                {activeGame === "deadlock" ? renderDeadlock() : renderTf2()}
+              </SetupLinks.Provider>
+            </main>
           </div>
         </ToastProvider>
       </AppStatusProvider>

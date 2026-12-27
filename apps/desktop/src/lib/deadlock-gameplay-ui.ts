@@ -1,4 +1,4 @@
-import type { DeadlockGameplayConfig } from "./bridge";
+import type { DeadlockGameplayConfig, DeadlockPerfConfig } from "./bridge";
 
 export type DeadlockGameplayKey = keyof DeadlockGameplayConfig;
 
@@ -91,12 +91,6 @@ export const DAMAGE_TEXT_MODE_OPTIONS = [
   { value: 2, label: "End total" },
 ] as const;
 
-export const HERO_NAME_MODE_OPTIONS = [
-  { value: 0, label: "Player name" },
-  { value: 1, label: "Hero name" },
-  { value: 2, label: "Hidden" },
-] as const;
-
 export const TELEMETRY_SHOW_OPTIONS = [
   { value: 0, label: "Never" },
   { value: 1, label: "If poor" },
@@ -128,20 +122,6 @@ export function countManagedGameplayFields(config: DeadlockGameplayConfig): numb
   return count;
 }
 
-export function serializeDeadlockGameplayConfig(config: DeadlockGameplayConfig): string {
-  return JSON.stringify(cloneDeadlockGameplayConfig(config));
-}
-
-export function deadlockGameplayConfigsEqual(
-  a: DeadlockGameplayConfig,
-  b: DeadlockGameplayConfig,
-): boolean {
-  for (const key of DEADLOCK_GAMEPLAY_KEYS) {
-    if (a[key] !== b[key]) return false;
-  }
-  return true;
-}
-
 export function effectiveGameplayValue<K extends DeadlockGameplayKey>(
   draft: DeadlockGameplayConfig,
   live: DeadlockGameplayConfig,
@@ -152,25 +132,6 @@ export function effectiveGameplayValue<K extends DeadlockGameplayKey>(
   const liveVal = live[key];
   if (liveVal !== undefined) return liveVal as Required<DeadlockGameplayConfig>[K];
   return DEADLOCK_GAMEPLAY_DEFAULTS[key];
-}
-
-export function clearGameplayField<K extends DeadlockGameplayKey>(
-  config: DeadlockGameplayConfig,
-  key: K,
-): DeadlockGameplayConfig {
-  const next = cloneDeadlockGameplayConfig(config);
-  delete next[key];
-  return next;
-}
-
-export function setGameplayField<K extends DeadlockGameplayKey>(
-  config: DeadlockGameplayConfig,
-  key: K,
-  value: Required<DeadlockGameplayConfig>[K],
-): DeadlockGameplayConfig {
-  const next = cloneDeadlockGameplayConfig(config);
-  (next as Record<string, unknown>)[key] = value;
-  return next;
 }
 
 export function parseBoundedFloat(raw: string, min: number, max: number): number | null {
@@ -185,4 +146,123 @@ export function parseBoundedFloat(raw: string, min: number, max: number): number
 export function formatGameplayFloat(value: number): string {
   const rounded = Math.round(value * 10000) / 10000;
   return String(rounded);
+}
+
+/** What each setting is called in its panel or page, in search and by Undo. */
+export const GAMEPLAY_NAMES: Record<DeadlockGameplayKey, string> = {
+  mouseSensitivity: "Mouse sensitivity",
+  mouseSensitivityYScale: "Vertical sensitivity",
+  mouseZoomSensitivityRatio: "Zoom sensitivity",
+  invertY: "Invert up and down",
+  cameraFov: "Field of view",
+  reduceCameraShake: "Reduce camera shake",
+  lightSensitivityMode: "Reduce flashing effects",
+  zoomIsToggle: "Toggle zoom",
+  crouchIsToggle: "Toggle crouch",
+  cancelWithAbilityKey: "Cancel with the ability key",
+  autoFire: "Auto-fire",
+  autoMantleForward: "Auto-mantle forward",
+  autoMantleBackward: "Auto-mantle backward",
+  autoMantleInAir: "Auto-mantle in the air",
+  altCastHoldMs: "Hold time",
+  altCastDoubleTapMs: "Double-tap time",
+  damageTextMode: "Damage numbers",
+  heroNameMode: "Name above health bars",
+  showHealthValue: "Health numbers",
+  showAllyHealthValue: "Health numbers of allies",
+  showUnitDistance: "Distance to units",
+  speedometerEnabled: "Speedometer",
+  quickbuyEnabled: "Quickbuy",
+  quickbuyAutoBuy: "Buy queued items at the shop",
+  autoQueueBuild: "Queue items from the build",
+  shopFocusSearch: "Search when the shop opens",
+  telemetryFpsShow: "FPS and frame time",
+  telemetryPingShow: "Ping",
+  telemetryNetShow: "Network problems",
+  telemetryNetDetailed: "Packet loss and jitter",
+  clampHudUltrawide: "Keep the HUD central on wide screens",
+  streamingMode: "Streamer mode",
+  muteUnfocused: "Mute in the background",
+  consoleEnabled: "Developer console",
+};
+
+/** The settings the Camera panel has. */
+export const CAMERA_KEYS = [
+  "cameraFov",
+  "reduceCameraShake",
+  "lightSensitivityMode",
+  "zoomIsToggle",
+] as const satisfies readonly DeadlockGameplayKey[];
+
+/** The settings the HUD panel has, beside the health bars they belong to. */
+export const HP_BAR_KEYS = [
+  "heroNameMode",
+  "showHealthValue",
+  "showAllyHealthValue",
+] as const satisfies readonly DeadlockGameplayKey[];
+
+export const ASPECT_NAME = "Aspect ratio";
+export const CAMERA_SETTINGS: readonly string[] = [
+  ...CAMERA_KEYS.map((key) => GAMEPLAY_NAMES[key]),
+  ASPECT_NAME,
+];
+export const PAGE_KEYS: readonly DeadlockGameplayKey[] = DEADLOCK_GAMEPLAY_KEYS.filter(
+  (key) => !([...CAMERA_KEYS, ...HP_BAR_KEYS] as readonly DeadlockGameplayKey[]).includes(key),
+);
+export const GAMEPLAY_SETTINGS: readonly string[] = PAGE_KEYS.map((key) => GAMEPLAY_NAMES[key]);
+
+/** Other words the settings are searched by, such as their console commands. */
+export const GAMEPLAY_WORDS: Readonly<Record<string, string>> = {
+  [ASPECT_NAME]: "fov wide stretched r_aspectratio",
+  [GAMEPLAY_NAMES.cameraFov]: "fov citadel_camera_hero_fov",
+  [GAMEPLAY_NAMES.reduceCameraShake]: "citadel_reduce_camera_shake",
+  [GAMEPLAY_NAMES.lightSensitivityMode]: "epilepsy photosensitive r_light_sensitivity_mode",
+  [GAMEPLAY_NAMES.zoomIsToggle]: "aim hold cl_citadel_zoom_is_toggle",
+  [GAMEPLAY_NAMES.mouseSensitivity]: "aim sens sensitivity",
+  [GAMEPLAY_NAMES.mouseSensitivityYScale]: "aim y-axis sensitivity_y_scale",
+  [GAMEPLAY_NAMES.mouseZoomSensitivityRatio]: "aim zoom_sensitivity_ratio",
+  [GAMEPLAY_NAMES.invertY]: "y-axis citadel_camera_pitch_inverted",
+  [GAMEPLAY_NAMES.crouchIsToggle]: "hold duck option_duck_method",
+  [GAMEPLAY_NAMES.autoFire]: "shoot cl_citadel_auto_fire",
+  [GAMEPLAY_NAMES.autoMantleForward]: "climb ledge cl_citadel_auto_mantle_forward",
+  [GAMEPLAY_NAMES.autoMantleBackward]: "climb ledge cl_citadel_auto_mantle_backward",
+  [GAMEPLAY_NAMES.autoMantleInAir]: "climb ledge cl_citadel_auto_mantle_in_air",
+  [GAMEPLAY_NAMES.altCastHoldMs]: "alternate cast alt cl_citadel_ability_alt_cast_hold_time",
+  [GAMEPLAY_NAMES.altCastDoubleTapMs]: "alternate cast alt self",
+  [GAMEPLAY_NAMES.damageTextMode]: "citadel_damage_text_cumulative_mode",
+  [GAMEPLAY_NAMES.showUnitDistance]: "range meters",
+  [GAMEPLAY_NAMES.speedometerEnabled]: "speed movement speedometer_ui_enable",
+  [GAMEPLAY_NAMES.quickbuyEnabled]: "shop items citadel_quickbuy_enable",
+  [GAMEPLAY_NAMES.quickbuyAutoBuy]: "auto-buy citadel_quickbuy_auto_buy_default",
+  [GAMEPLAY_NAMES.autoQueueBuild]: "quickbuy citadel_auto_queue_build",
+  [GAMEPLAY_NAMES.shopFocusSearch]: "citadel_shop_open_focus_search",
+  [GAMEPLAY_NAMES.telemetryFpsShow]: "counter net_graph cl_hud_telemetry_frametime_show",
+  [GAMEPLAY_NAMES.telemetryPingShow]: "latency net_graph cl_hud_telemetry_ping_show",
+  [GAMEPLAY_NAMES.telemetryNetShow]: "lag net_graph cl_hud_telemetry_net_misdelivery_show",
+  [GAMEPLAY_NAMES.telemetryNetDetailed]: "net_graph cl_hud_telemetry_net_detailed",
+  [GAMEPLAY_NAMES.clampHudUltrawide]: "ultrawide 21:9 clamp",
+  [GAMEPLAY_NAMES.streamingMode]: "stream names citadel_streaming_mode_enabled",
+  [GAMEPLAY_NAMES.muteUnfocused]: "sound alt-tab snd_mute_losefocus",
+  [GAMEPLAY_NAMES.consoleEnabled]: "con_enable",
+};
+
+/** What Undo calls the change from one to the other. */
+export function gameplayChange(
+  before: DeadlockGameplayConfig,
+  after: DeadlockGameplayConfig,
+): string {
+  const changed = DEADLOCK_GAMEPLAY_KEYS.filter((key) => before[key] !== after[key]);
+  return changed.length === 1 ? GAMEPLAY_NAMES[changed[0]] : "Gameplay changes";
+}
+
+/** The camera as the game has it, for the scene. An `aspect` of 0 is the screen's own. */
+export function cameraOf(
+  gameplay: DeadlockGameplayConfig,
+  performance: DeadlockPerfConfig,
+  live: DeadlockGameplayConfig,
+): { fov: number; aspect: number } {
+  return {
+    fov: effectiveGameplayValue(gameplay, live, "cameraFov"),
+    aspect: performance.overrides.aspectRatio ?? 0,
+  };
 }

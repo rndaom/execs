@@ -77,6 +77,40 @@ function getAudioContext(): AudioContext | null {
 const sounding = new Set<AudioScheduledSourceNode>();
 let generation = 0;
 
+/**
+ * Plays a finished clip `times` in a row, each `spacingMs` after the one before
+ * it. Resolves once the last one has ended or been stopped.
+ */
+export async function playClip(
+  read: () => Promise<ArrayBuffer>,
+  { level, times = 1, spacingMs = 0 }: { level: number; times?: number; spacingMs?: number },
+): Promise<void> {
+  stopTestSounds();
+  const request = generation;
+  const ctx = getAudioContext();
+  if (!ctx || level <= 0.001) return;
+  const bytes = await read();
+  if (request !== generation) return;
+  if (bytes.byteLength < 44) throw Error("Could not play that sound.");
+  const buffer = await ctx.decodeAudioData(bytes.slice(0)).catch(() => {
+    throw Error("Could not play that sound.");
+  });
+  if (request !== generation) return;
+  await Promise.all(
+    Array.from({ length: times }, (_, index) => {
+      const source = ctx.createBufferSource();
+      const amp = ctx.createGain();
+      source.buffer = buffer;
+      amp.gain.value = level;
+      source.connect(amp);
+      amp.connect(ctx.destination);
+      const ended = untilEnded(source);
+      source.start(ctx.currentTime + 0.01 + (index * spacingMs) / 1000);
+      return ended;
+    }),
+  );
+}
+
 /** Silence every test sound, including burst hits that have not started yet. */
 export function stopTestSounds() {
   generation += 1;

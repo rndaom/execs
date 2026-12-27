@@ -105,6 +105,57 @@ impl Pack {
         at
     }
 
+    /// Directions, from -1 to 1. The last number may say which way something is mirrored.
+    pub fn directions(&mut self, data: &[[f32; 4]]) -> usize {
+        let whole = |v: &f32| (v.clamp(-1.0, 1.0) * 32767.0).round() as i16;
+        let bytes: Vec<u8> = data
+            .iter()
+            .flatten()
+            .flat_map(|v| whole(v).to_le_bytes())
+            .collect();
+        let view = self.view(&bytes, Some(VERTICES));
+        let at = self.accessor(view, 5122, "VEC4", data.len());
+        self.accessors[at]["normalized"] = true.into();
+        at
+    }
+
+    /// Bones of each vertex, as bytes when their numbers fit.
+    pub fn joints(&mut self, data: &[[u16; 4]]) -> usize {
+        if data.iter().flatten().all(|&j| j < 256) {
+            let small: Vec<[u8; 4]> = data.iter().map(|j| j.map(|j| j as u8)).collect();
+            return self.bytes4(&small, false);
+        }
+        let bytes: Vec<u8> = data
+            .iter()
+            .flatten()
+            .flat_map(|j| j.to_le_bytes())
+            .collect();
+        let view = self.view(&bytes, Some(VERTICES));
+        self.accessor(view, 5123, "VEC4", data.len())
+    }
+
+    /// Directions, exact enough for shading in a byte per axis.
+    pub fn small_directions(&mut self, data: &[[f32; 3]]) -> usize {
+        let byte = |v: f32| (v.clamp(-1.0, 1.0) * 127.0).round() as i8 as u8;
+        let four = |v: &[f32; 3]| [byte(v[0]), byte(v[1]), byte(v[2]), 0];
+        let bytes: Vec<u8> = data.iter().flat_map(four).collect();
+        let view = self.view(&bytes, Some(VERTICES));
+        self.views[view]["byteStride"] = 4.into();
+        let at = self.accessor(view, 5120, "VEC3", data.len());
+        self.accessors[at]["normalized"] = true.into();
+        at
+    }
+
+    /// Places in a picture, from 0 to 1.
+    pub fn shares(&mut self, data: &[[f32; 2]]) -> usize {
+        let short = |v: &f32| ((v.clamp(0.0, 1.0) * 65535.0).round() as u16).to_le_bytes();
+        let bytes: Vec<u8> = data.as_flattened().iter().flat_map(short).collect();
+        let view = self.view(&bytes, Some(VERTICES));
+        let at = self.accessor(view, 5123, "VEC2", data.len());
+        self.accessors[at]["normalized"] = true.into();
+        at
+    }
+
     pub fn indices(&mut self, data: &[u32]) -> usize {
         if data.iter().all(|&i| i < 0xffff) {
             let bytes: Vec<u8> = data
@@ -118,6 +169,11 @@ impl Pack {
             let view = self.view(&bytes, Some(INDICES));
             self.accessor(view, 5125, "SCALAR", data.len())
         }
+    }
+
+    pub fn texture_side(&self, index: usize) -> u32 {
+        let side = |key: &str| self.textures[index][key].as_u64().unwrap_or(0) as u32;
+        side("width").max(side("height"))
     }
 
     pub fn texture(&mut self, texture: &Texture) -> usize {
@@ -199,5 +255,24 @@ mod tests {
         assert_eq!(json["accessors"][0]["min"], json!([0.0, -1.0, 0.0]));
         assert_eq!(json["scenes"][0]["extras"]["map"], "x");
         assert_eq!(json["accessors"][1]["componentType"], 5123);
+    }
+
+    #[test]
+    fn directions_take_two_bytes_a_number() {
+        let mut pack = Pack::new();
+        pack.directions(&[[1.0, -1.0, 0.0, 7.0]]);
+        assert_eq!(pack.accessors[0]["componentType"], 5122);
+        assert_eq!(pack.accessors[0]["normalized"], true);
+        assert_eq!(pack.bin, [0xff, 0x7f, 0x01, 0x80, 0, 0, 0xff, 0x7f]);
+    }
+
+    #[test]
+    fn many_bones_take_two_bytes_each() {
+        let mut pack = Pack::new();
+        pack.joints(&[[1, 255, 0, 0]]);
+        pack.joints(&[[1, 256, 0, 0]]);
+        assert_eq!(pack.accessors[0]["componentType"], 5121);
+        assert_eq!(pack.accessors[1]["componentType"], 5123);
+        assert_eq!(pack.views[1]["byteLength"], 8);
     }
 }
