@@ -144,6 +144,7 @@ impl Cache {
         if write_atomic(&pack, &bytes).is_ok() && write_lists(&list, &lists).is_some() {
             self.trim(&pack);
         }
+        super::return_scattered_memory();
         Ok(bytes)
     }
 
