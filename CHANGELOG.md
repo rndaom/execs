@@ -52,6 +52,9 @@ User-facing changes only. The release workflow publishes the matching
 
 ### Fixed
 
+- Comfig: Voice chat now works. It was saved under a name mastercomfig doesn't know, so the choice
+  did nothing. A choice you saved earlier starts working after this update: if you once picked Off
+  or Hidden, voice chat will now be off in the game.
 - Reinstalling TF2 or clearing `tf/cfg` no longer removes the saved cfgs from the active profile.
   When several are missing at once, execs asks whether to restore them or remove them.
 - A HUD with a dropdown that lists no choices no longer turns the whole window blank.
