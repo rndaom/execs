@@ -101,6 +101,7 @@ User-facing changes only. The release workflow publishes the matching
 - Escape leaves a page, as its back arrow does.
 - Switching profile, launching TF2 or installing an update right after a change saves it first, without
   asking. execs still asks when a save fails, or when Files or Casual setup has unsaved changes.
+- Switching profiles is several times faster, most of all with a large HUD or many loose mod files.
 - Settings follow a cfg you changed in another program as soon as you come back to execs.
 - While TF2 runs, choices that have to wait until you close it look switched off.
 - Setup and New profile look like the rest of the app: choices in columns, the buttons always in
