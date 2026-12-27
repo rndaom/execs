@@ -15,6 +15,9 @@ import type { SwitchProgressController } from "./useSwitchProgress";
 export type FirstRunState = {
   kind: FirstRunKind | null;
   reasons: string[];
+  /** Why the install could not be checked; `retry` checks it again. */
+  problem: string | null;
+  retry: () => void;
   preset: ComfigPresetId;
   addons: OfficialAddonId[];
   /** The Create-new wizard is open over an existing library. */
@@ -60,6 +63,8 @@ export function useFirstRun(
 ): FirstRunState {
   const [kind, setKind] = useState<FirstRunKind | null>(null);
   const [reasons, setReasons] = useState<string[]>([]);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [preset, setPreset] = useState<ComfigPresetId>("medium");
   const [addons, setAddons] = useState<OfficialAddonId[]>([]);
   const [creating, setCreating] = useState(seedCreating);
@@ -69,7 +74,9 @@ export function useFirstRun(
   const [chosenStartFrom, setChosenStartFrom] = useState<StartFrom | null>(null);
   const startFrom = chosenStartFrom ?? defaultStartFrom(library);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` checks again on request.
   useEffect(() => {
+    setProblem(null);
     if (!confirmed || !library) {
       return;
     }
@@ -90,16 +97,17 @@ export function useFirstRun(
       })
       .catch((err) => {
         if (!cancelled) {
-          setError(
-            err instanceof Error ? err.message : "Could not check this install.",
-            "setup:read",
-          );
+          const message = err instanceof Error ? err.message : "Could not check this install.";
+          setProblem(message);
+          setError(message, "setup:read");
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [api, confirmed, library, setError]);
+  }, [api, attempt, confirmed, library, setError]);
+
+  const retry = useCallback(() => setAttempt((current) => current + 1), []);
 
   const clear = useCallback(() => {
     setKind(null);
@@ -195,6 +203,8 @@ export function useFirstRun(
   return {
     kind,
     reasons,
+    problem,
+    retry,
     preset,
     addons,
     creating,

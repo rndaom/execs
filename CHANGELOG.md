@@ -52,6 +52,9 @@ User-facing changes only. The release workflow publishes the matching
 
 ### Fixed
 
+- A damaged `.vpk` in `tf/custom`, such as a download that was cut off, no longer keeps execs on
+  "Checking this install…" or stops you from saving and switching profiles. If execs can't tell
+  whether the file changes your cfg setup, it now names the file so you can replace or remove it.
 - Reinstalling TF2 or clearing `tf/cfg` no longer removes the saved cfgs from the active profile.
   When several are missing at once, execs asks whether to restore them or remove them.
 - A HUD with a dropdown that lists no choices no longer turns the whole window blank.

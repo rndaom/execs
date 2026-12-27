@@ -6,7 +6,12 @@ use std::io::{Read, Seek, SeekFrom};
 
 const MAX_INFO_BYTES: u64 = 1024 * 1024;
 
-pub(crate) fn refuse_hud_vpk(path: &Path, expected_hash: Option<&str>) -> Result<(), ProfileError> {
+/// `rel` names the pack in errors; `path` may be a library copy of it.
+pub(crate) fn refuse_hud_vpk(
+    path: &Path,
+    rel: &str,
+    expected_hash: Option<&str>,
+) -> Result<(), ProfileError> {
     let mut file = fs::File::open(path).map_err(|err| ProfileError::Io(err.to_string()))?;
     let mut signature = Vec::with_capacity(4);
     file.by_ref()
@@ -19,12 +24,17 @@ pub(crate) fn refuse_hud_vpk(path: &Path, expected_hash: Option<&str>) -> Result
     }
     file.seek(SeekFrom::Start(0))
         .map_err(|err| ProfileError::Io(err.to_string()))?;
-    let (archive, hash) = crate::vpk::read_vpk_file_filtered_hashed(
+    let (archive, hash) = crate::vpk::read_mounted_vpk_file_filtered_hashed(
         &mut file,
         &|member| member.eq_ignore_ascii_case("info.vdf"),
         MAX_INFO_BYTES,
     )
-    .map_err(|err| ProfileError::Io(err.message()))?;
+    .map_err(|err| {
+        ProfileError::Io(format!(
+            "Could not check {rel} for a HUD: {}. Replace or remove this file.",
+            err.message().trim_end_matches('.')
+        ))
+    })?;
     if expected_hash.is_some_and(|expected| !expected.eq_ignore_ascii_case(&hash)) {
         return Err(ProfileError::Io(
             "A profile VPK changed while checking its HUD metadata.".into(),
@@ -59,7 +69,7 @@ pub(crate) fn refuse_profile_hud_vpks(
         };
         crate::hash::validate_file_within(profiles, &source)
             .map_err(|err| ProfileError::Io(err.to_string()))?;
-        refuse_hud_vpk(&source, Some(&file.sha256))?;
+        refuse_hud_vpk(&source, &file.path, Some(&file.sha256))?;
     }
     Ok(())
 }

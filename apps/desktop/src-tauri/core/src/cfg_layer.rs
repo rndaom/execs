@@ -168,11 +168,13 @@ pub(crate) fn cfg_layer_from_sources<'a>(
                     .and_then(|mut file| file.read(&mut signature))
                     .map_err(|err| ProfileError::Io(err.to_string()))?;
                 // Historical opaque .vpk files can remain in a profile, but
-                // cannot prove a loader exists. A signed malformed VPK fails.
+                // cannot prove a loader exists. A signed VPK fails when its
+                // directory or a loader file it lists cannot be read; damage
+                // to anything else cannot change the layer.
                 if read != 4 || signature != [0x34, 0x12, 0xaa, 0x55] {
                     continue;
                 }
-                let mut archive = crate::vpk::read_vpk_dir_file_filtered_bounded(
+                let mut archive = crate::vpk::read_mounted_vpk_filtered_bounded(
                     source,
                     &|path| {
                         (autoexec.is_none() && path == AUTOEXEC)
@@ -183,8 +185,8 @@ pub(crate) fn cfg_layer_from_sources<'a>(
                 )
                 .map_err(|err| {
                     ProfileError::Io(format!(
-                        "Could not inspect the cfg loader in {rel}: {}",
-                        err.message()
+                        "Could not inspect the cfg loader in {rel}: {}. Replace or remove this file.",
+                        err.message().trim_end_matches('.')
                     ))
                 })?;
                 if autoexec.is_none() {
