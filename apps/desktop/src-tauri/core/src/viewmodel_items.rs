@@ -6,13 +6,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
 
 use crate::finder::normalize_tf2_root;
 use crate::hash::{read_small_file_bounded, sha256_hex, validate_file_within};
 use crate::steam_inf::parse_steam_inf;
 use crate::vdf::{parse_hud_vdf, VdfMap, VdfValue};
 use crate::viewmodel_source::{StockAnimationIndex, StockAnimationModel, StockSourceError};
-use crate::vpk::{crc32, map_vpk_entries, read_vpk_entry, VpkEntryLocation};
+use crate::vpk::{crc32, mapped_vpk_entries, read_vpk_entry, VpkEntryLocation};
 
 const SCHEMA_PATH: &str = "scripts/items/items_game.txt";
 const MAX_SCHEMA_BYTES: usize = 16 * 1024 * 1024;
@@ -402,6 +403,23 @@ pub fn parse_stock_item_schema(
     })
 }
 
+/// Parsing the schema takes far longer than reading and hashing it, and one
+/// build asks for it several times. The last catalog is kept, and answers only
+/// for the same bytes and patch.
+fn parsed_once(schema: &[u8], patch_version: String) -> Result<StockItemCatalog, StockSourceError> {
+    static LAST: Mutex<Option<StockItemCatalog>> = Mutex::new(None);
+    let schema_sha256 = sha256_hex(schema);
+    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(catalog) = last.as_ref() {
+        if catalog.schema_sha256 == schema_sha256 && catalog.patch_version == patch_version {
+            return Ok(catalog.clone());
+        }
+    }
+    let catalog = parse_stock_item_schema(schema, patch_version)?;
+    *last = Some(catalog.clone());
+    Ok(catalog)
+}
+
 enum SchemaLocation {
     Loose,
     Vpk(VpkEntryLocation),
@@ -417,7 +435,7 @@ fn read_schema(root: &Path) -> Result<(Vec<u8>, SchemaLocation), StockSourceErro
         return Ok((bytes, SchemaLocation::Loose));
     }
     let vpk = root.join("tf/tf2_misc_dir.vpk");
-    let entries = map_vpk_entries(&vpk)
+    let entries = mapped_vpk_entries(&vpk)
         .map_err(|error| invalid(format!("could not map item schema VPK: {}", error.0)))?;
     let entry = entries
         .get(SCHEMA_PATH)
@@ -446,7 +464,7 @@ pub fn read_stock_item_catalog(tf2_root: &Path) -> Result<StockItemCatalog, Stoc
         .filter(|value| !value.is_empty())
         .ok_or_else(|| invalid("TF2 patch version is missing"))?;
     let (schema, location) = read_schema(&root)?;
-    let catalog = parse_stock_item_schema(&schema, patch_version)?;
+    let catalog = parsed_once(&schema, patch_version)?;
     let updated_inf = read_small_file_bounded(&inf_path, MAX_STEAM_INF_BYTES)
         .map_err(|error| invalid(format!("could not recheck tf/steam.inf: {error}")))?;
     if updated_inf != inf {
@@ -680,6 +698,21 @@ mod tests {
         let catalog = read_stock_item_catalog(&dir.join("Team Fortress 2")).unwrap();
         assert_eq!(catalog.patch_version, "fixture");
         assert_eq!(catalog.schema_sha256, sha256_hex(SCHEMA.as_bytes()));
+        let root = dir.join("Team Fortress 2");
+        assert_eq!(read_stock_item_catalog(&root).unwrap(), catalog);
+        let changed = SCHEMA.replace("tf_weapon_pistol", "tf_weapon_wrench");
+        assert_eq!(changed.len(), SCHEMA.len());
+        fs::write(&path, &changed).unwrap();
+        let reread = read_stock_item_catalog(&root).unwrap();
+        assert_eq!(
+            reread,
+            parse_stock_item_schema(changed.as_bytes(), "fixture".into()).unwrap()
+        );
+        assert_ne!(reread.items, catalog.items);
+        fs::write(&inf, b"appID=440\nPatchVersion=next\n").unwrap();
+        let updated = read_stock_item_catalog(&root).unwrap();
+        assert_eq!(updated.patch_version, "next");
+        assert_eq!(updated.items, reread.items);
         fs::write(&inf, b"appID=730\nPatchVersion=fixture\n").unwrap();
         assert!(read_stock_item_catalog(&dir.join("Team Fortress 2")).is_err());
         fs::remove_dir_all(dir).unwrap();
@@ -702,7 +735,7 @@ mod tests {
         .unwrap();
         let root = dir.join("Team Fortress 2");
         assert_eq!(read_stock_item_catalog(&root).unwrap().items.len(), 3);
-        let entry = map_vpk_entries(&vpk).unwrap()[SCHEMA_PATH].clone();
+        let entry = mapped_vpk_entries(&vpk).unwrap()[SCHEMA_PATH].clone();
         let mut bytes = fs::read(&vpk).unwrap();
         let at = (entry.data_base + u64::from(entry.offset)) as usize;
         bytes[at + 20] ^= 1;

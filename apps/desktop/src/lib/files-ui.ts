@@ -32,8 +32,6 @@ export type CfgFinding = {
 
 export type LintBundleResult = {
   ok: boolean;
-  safetyComplete: boolean;
-  executionComplete: boolean;
   findings: CfgFinding[];
 };
 
@@ -155,8 +153,6 @@ export function lintBundle(
   });
   return {
     ok: result.ok,
-    safetyComplete: result.safetyComplete,
-    executionComplete: result.executionComplete,
     findings: result.findings.map((finding) => ({
       ruleId: finding.ruleId,
       tier: finding.tier,

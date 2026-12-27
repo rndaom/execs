@@ -28,6 +28,7 @@ export const PREVIEW_STATES = [
   "first-unused",
   "first-unused-locked",
   "create",
+  "home",
   "settings-comfig",
   "settings-comfig-vanilla",
   "welcome",
@@ -109,6 +110,7 @@ const READY: PreviewState[] = [
   "first-unused",
   "first-unused-locked",
   "create",
+  "home",
   "settings-comfig",
   "settings-comfig-vanilla",
   "welcome",
@@ -390,6 +392,8 @@ export function previewVanillaLayer(state: PreviewState): boolean {
 
 export function previewSettingsTab(state: PreviewState): SettingsTab | null {
   switch (state) {
+    case "home":
+      return "home";
     case "settings-inventory":
       return "inventory";
     case "settings-comfig":

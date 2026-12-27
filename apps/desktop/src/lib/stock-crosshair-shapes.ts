@@ -52,12 +52,12 @@ export function stockCrosshairRenderedSize(scale: number, spriteSize = 64): numb
 
 export const STOCK_CROSSHAIR_LABELS: Record<StockCrosshairFile, string> = {
   "": "Weapon default",
-  crosshair1: "Cross with gaps + dot",
+  crosshair1: "Gap cross + dot",
   crosshair2: "Three-arm cross + dot",
   crosshair3: "Open circle",
   crosshair4: "Diagonal X",
   crosshair5: "Dot",
-  crosshair6: "Cross with gaps",
+  crosshair6: "Gap cross",
   crosshair7: "Solid plus",
 };
 

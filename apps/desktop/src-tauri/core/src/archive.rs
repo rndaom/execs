@@ -1545,6 +1545,41 @@ pub fn read_regular_file_bounded_within(
     read_regular_file_bounded(path, max_bytes)
 }
 
+/// The length and SHA-256 of what [`read_regular_file_bounded_within`] would
+/// return, without holding it in memory.
+pub(crate) fn hash_regular_file_bounded_within(
+    root: &Path,
+    path: &Path,
+    max_bytes: u64,
+) -> Result<Option<(u64, String)>, ProfileError> {
+    let io = |err: std::io::Error| ProfileError::Io(err.to_string());
+    crate::hash::validate_file_within(root, path).map_err(io)?;
+    let (mut file, metadata, identity) = open_untrusted_regular(path)?;
+    if metadata.len() > max_bytes {
+        return Ok(None);
+    }
+    let mut limited = Read::by_ref(&mut file).take(max_bytes.saturating_add(1));
+    let hash = crate::hash::sha256_reader(&mut limited).map_err(io)?;
+    let len = max_bytes.saturating_add(1) - limited.limit();
+    verify_open_identity(path, &file, &metadata, &identity)?;
+    Ok((len <= max_bytes).then_some((len, hash)))
+}
+
+/// Inspect a file through the one no-follow handle those two would read it
+/// with, under the same ancestor and replacement checks.
+pub(crate) fn inspect_regular_file_within<T>(
+    root: &Path,
+    path: &Path,
+    inspect: impl FnOnce(&mut File) -> Result<T, ProfileError>,
+) -> Result<T, ProfileError> {
+    crate::hash::validate_file_within(root, path)
+        .map_err(|err| ProfileError::Io(err.to_string()))?;
+    let (mut file, metadata, identity) = open_untrusted_regular(path)?;
+    let found = inspect(&mut file)?;
+    verify_open_identity(path, &file, &metadata, &identity)?;
+    Ok(found)
+}
+
 fn read_bounded(reader: &mut impl Read, max_bytes: u64) -> std::io::Result<Option<Vec<u8>>> {
     let mut bytes = Vec::new();
     reader
@@ -1675,6 +1710,30 @@ pub fn sanitize_entry_path(raw: &str) -> Result<String, ProfileError> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn hashing_in_pieces_keeps_the_checks_of_a_whole_read() {
+        use super::{hash_regular_file_bounded_within, read_regular_file_bounded_within};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mod.vpk");
+        let bytes = vec![7u8; 200_000];
+        std::fs::write(&path, &bytes).unwrap();
+        let hash = |max: u64| hash_regular_file_bounded_within(dir.path(), &path, max);
+        let expected = (200_000, crate::hash::sha256_hex(&bytes));
+        assert_eq!(hash(200_000).unwrap(), Some(expected));
+        assert_eq!(hash(199_999).unwrap(), None);
+        let whole = read_regular_file_bounded_within(dir.path(), &path, 199_999);
+        assert_eq!(whole.unwrap(), None);
+        let elsewhere = dir.path().join("inner");
+        std::fs::create_dir(&elsewhere).unwrap();
+        assert!(hash_regular_file_bounded_within(&elsewhere, &path, 200_000).is_err());
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("link.vpk");
+            std::os::unix::fs::symlink(&path, &link).unwrap();
+            assert!(hash_regular_file_bounded_within(dir.path(), &link, 200_000).is_err());
+        }
+    }
+
     use super::*;
 
     use std::io::Write;

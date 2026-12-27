@@ -1,8 +1,7 @@
 import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Segmented } from "./components/ui/Segmented";
 import { Spinner } from "./components/ui/Spinner";
 import type { Api } from "./lib/api";
-import type { InventorySnapshot } from "./lib/bridge";
+import { type InventorySnapshot, invokeErrorMessage } from "./lib/bridge";
 import {
   type CraftPlan,
   type CraftRecipeId,
@@ -18,6 +17,7 @@ import {
   executeReviewedInventoryOperation,
   type InventoryLiveApi,
 } from "./lib/inventory-operations";
+import { PanelPick } from "./scene/panel/Panel";
 
 // Switching tabs or accounts must not turn an unacknowledged operation into a
 // retry. A new simulator API is an explicit fresh fixture; live APIs stay gated.
@@ -259,7 +259,7 @@ export function InventoryCrafting({
           // Checked before sending, so a changed ingredient is a plain refusal.
           validateInventoryCraft(current, request);
         } catch (error) {
-          last = failed("refused", error instanceof Error ? error.message : String(error));
+          last = failed("refused", invokeErrorMessage(error));
           break;
         }
         try {
@@ -323,17 +323,19 @@ export function InventoryCrafting({
   return (
     <section aria-label="Crafting" className="mt-4 space-y-4">
       {review && review.plans.length > 1 && choice ? (
-        <Segmented
-          label="Recipe"
-          size="sm"
-          options={review.plans.map((entry) => ({
-            id: entry.recipe.id,
-            label: CHOICE_LABELS[entry.recipe.id],
-          }))}
-          value={choice}
-          disabled={busy}
-          onChange={setChoice}
-        />
+        <div>
+          <PanelPick
+            label="Recipe"
+            wrap="words"
+            options={review.plans.map((entry) => ({
+              id: entry.recipe.id,
+              label: CHOICE_LABELS[entry.recipe.id],
+            }))}
+            value={choice}
+            disabled={busy}
+            onPick={setChoice}
+          />
+        </div>
       ) : null}
       {plan ? (
         <div>

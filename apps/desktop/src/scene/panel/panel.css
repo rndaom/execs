@@ -1,0 +1,810 @@
+/* The list beside the scene: one look for every choice. Flat surface, no
+   boxes in boxes; the orange dot marks the choice in use. */
+.panel {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  width: var(--panel-width);
+  background: var(--color-panel);
+  animation: panel-slide 260ms 120ms var(--ease-out) backwards;
+}
+
+:root {
+  --panel-width: min(400px, 44vw);
+}
+
+@keyframes panel-slide {
+  from {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+}
+
+.panel-list {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  padding: 22px 12px 32px 64px;
+  overflow: hidden auto;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+.panel-list:hover,
+.panel-list:focus-within {
+  scrollbar-color: var(--color-edge-strong) transparent;
+}
+
+.panel h1 {
+  font-size: 40px;
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+}
+
+.panel-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.panel-back {
+  position: absolute;
+  top: 26px;
+  left: 16px;
+  display: grid;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  color: var(--color-ink-muted);
+}
+
+.panel-foot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px 12px 64px;
+  border-top: 1px solid var(--color-edge);
+}
+
+/* ---- tabs and sorting: words with a dot ---- */
+
+.panel-tabs,
+.panel-find nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 14px;
+}
+
+.panel-tabs {
+  margin-top: 14px;
+}
+
+.panel-tabs button,
+.panel-find nav button {
+  position: relative;
+  padding: 11px 0 5px;
+  color: var(--color-ink-faint);
+  font-size: 13.5px;
+  font-weight: 500;
+  transition: color var(--motion) ease;
+}
+
+.panel-tabs button[aria-pressed="true"]::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 50%;
+  width: 5px;
+  height: 5px;
+  margin-left: -2.5px;
+  border-radius: 50%;
+  background: var(--color-brand);
+}
+
+/* The Engineer and the Spy have the most lists; theirs stay on one line too. */
+:where(.panel) .panel-tabs:where(:has(> :nth-child(5))) {
+  gap: 0 8px;
+  margin-right: -12px;
+}
+
+:where(.panel) .panel-tabs:where(:has(> :nth-child(5))) button {
+  font-size: 13px;
+}
+
+.panel-find {
+  margin: 10px 0 12px;
+}
+
+.panel-find label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  background: rgb(242 235 228 / 0.05);
+  color: var(--color-ink-faint);
+}
+
+.panel-find label:focus-within {
+  box-shadow: inset 0 0 0 1.5px var(--color-brand);
+}
+
+.panel-find input {
+  flex: 1;
+  min-width: 0;
+  background: none;
+  color: var(--color-ink);
+  font-size: 14px;
+}
+
+.panel-find input:focus-visible {
+  outline: none;
+}
+
+.panel-find nav {
+  gap: 0 12px;
+}
+
+.panel-find nav button {
+  padding: 8px 0 4px;
+  font-size: 13px;
+}
+
+/* ---- groups ---- */
+
+.panel-group {
+  margin-top: 24px;
+}
+
+.panel-group > header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+:is(.panel h2, .panel-group > header h2) {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.panel-link {
+  color: var(--color-brand);
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+.panel-link:disabled {
+  color: var(--color-ink-faint);
+  cursor: not-allowed;
+}
+
+.panel-note {
+  margin-top: 8px;
+  color: var(--color-ink-faint);
+  font-size: 13px;
+}
+
+/* These rules are outside Tailwind's layers, so its colors need a hand here. */
+.panel-note.text-warn {
+  color: var(--color-warn);
+}
+
+.panel-note.text-error {
+  color: var(--color-error);
+}
+
+.panel-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  margin-top: 8px;
+}
+
+.panel-links > span {
+  color: var(--color-ink-faint);
+  font-size: 13.5px;
+}
+
+.panel-actions {
+  display: flex;
+  gap: 14px;
+}
+
+/* ---- rows ---- */
+
+.panel-rows {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.panel-group > .panel-rows {
+  margin-top: 0;
+}
+
+.panel-rows li {
+  position: relative;
+}
+
+.panel-rows li + li {
+  border-top: 1px solid var(--color-edge);
+}
+
+.panel-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 44px;
+  padding: 9px 0;
+  color: var(--color-ink-muted);
+  text-align: left;
+  transition: color var(--motion) ease;
+}
+
+.panel-row-picture {
+  display: grid;
+  flex: none;
+  width: 60px;
+  height: 60px;
+  overflow: hidden;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  background: var(--color-panel-raised);
+}
+
+.panel-row-picture img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.panel-row-picture img.is-icon {
+  padding: 4px;
+  object-fit: contain;
+}
+
+.panel-row-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.panel-row b {
+  display: block;
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.panel-row small,
+.panel-switch small {
+  display: block;
+  color: var(--color-ink-faint);
+  font-size: 12.5px;
+}
+
+.panel-row:is([aria-pressed="true"], [data-on])::after {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--color-brand);
+}
+
+/* The name ends before the bin. */
+.panel-rows .is-removable:is(:hover, :focus-within) .panel-row-text {
+  margin-right: 58px;
+}
+
+.panel-rows .is-removable:is(:hover, :focus-within) [aria-pressed="true"] .panel-row-text {
+  margin-right: 31px;
+}
+
+.panel-remove {
+  position: absolute;
+  top: 50%;
+  right: 22px;
+  display: grid;
+  width: 32px;
+  height: 32px;
+  margin-top: -16px;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  background: var(--color-panel);
+  color: var(--color-ink-muted);
+  opacity: 0;
+}
+
+.panel-remove:focus-visible,
+.panel-rows li:hover .panel-remove {
+  opacity: 1;
+}
+
+/* Only being looked at: a light ring. Orange is for what was chosen. */
+.panel-row[aria-current] .panel-row-picture {
+  box-shadow: 0 0 0 1.5px var(--color-ink);
+}
+
+.panel-item {
+  padding: 9px 0;
+}
+
+.panel-item[data-focused] {
+  box-shadow: -14px 0 0 -12px var(--color-brand);
+}
+
+.panel-item > div:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  min-height: 26px;
+}
+
+.panel-item > div:first-child > :first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.panel-item > div:first-child > :last-child:not(:first-child) {
+  flex: none;
+}
+
+.panel-item b {
+  display: block;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.panel-item small {
+  display: block;
+  color: var(--color-ink-faint);
+  font-size: 12.5px;
+}
+
+.panel-item > .panel-actions {
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  margin-top: 4px;
+}
+
+/* ---- the one thing left to do ---- */
+
+.panel-offer {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.panel-offer b,
+.panel-offer small {
+  display: block;
+}
+
+.panel-offer b {
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.panel-offer small {
+  color: var(--color-ink-faint);
+  font-size: 12.5px;
+}
+
+.panel-offer small[role="alert"] {
+  color: var(--color-error);
+}
+
+.panel-offer > div {
+  display: flex;
+  flex-wrap: wrap;
+  grid-column: 1 / -1;
+  gap: 4px 16px;
+}
+
+/* ---- tiles ---- */
+
+.panel-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.panel-tiles[data-small] {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.panel-tiles[data-small] .panel-tile-name {
+  display: none;
+}
+
+.panel-tiles li {
+  position: relative;
+  min-width: 0;
+}
+
+.panel-tile {
+  display: block;
+  width: 100%;
+}
+
+.panel-tile-picture {
+  display: grid;
+  overflow: hidden;
+  aspect-ratio: 1;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  background: var(--color-panel-raised);
+}
+
+.hud-character {
+  color: var(--color-ink);
+  font-size: 16px;
+  line-height: 1;
+}
+
+.hud-character[data-drawn] {
+  font-size: 32px;
+}
+
+.panel-tile-name {
+  display: -webkit-box;
+  margin-top: 5px;
+  overflow: hidden;
+  color: var(--color-ink-muted);
+  font-size: 12px;
+  line-height: 1.3;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.panel-tile-actions {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  display: flex;
+  opacity: 0;
+}
+
+.panel-tiles li:is(:hover, :focus-within) .panel-tile-actions {
+  opacity: 1;
+}
+
+.panel-tile-actions button {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  background: var(--color-panel);
+  color: var(--color-ink-muted);
+}
+
+/* ---- cards ---- */
+
+.panel-cards {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px 10px;
+}
+
+.panel-cards button {
+  min-width: 0;
+  text-align: left;
+}
+
+.panel-card-picture,
+.panel-card-wait {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  aspect-ratio: 16 / 10;
+  border-radius: var(--radius-sm);
+  background: rgb(242 235 228 / 0.06);
+}
+
+.panel-card-picture img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.panel-cards :is(b, small) {
+  display: block;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.3;
+}
+
+/* Many names differ only at their end. */
+.panel-cards b {
+  position: relative;
+  display: -webkit-box;
+  margin-top: 6px;
+  color: var(--color-ink-muted);
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.panel-cards small {
+  color: var(--color-ink-faint);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.panel-cards [data-on] b {
+  padding-right: 16px;
+}
+
+.panel-cards [data-on] b::after {
+  content: "";
+  position: absolute;
+  top: 6px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-brand);
+}
+
+/* ---- sliders, switches and short choices ---- */
+
+.panel-slide {
+  display: grid;
+  grid-template-columns: 84px 1fr 34px;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  font-size: 14px;
+}
+
+.panel-slide[data-wide] {
+  grid-template-columns: 112px 1fr 76px;
+}
+
+.panel-slide .range {
+  width: 100%;
+  min-width: 0;
+}
+
+.panel-slide output {
+  color: var(--color-ink-muted);
+  font-size: 13px;
+  text-align: right;
+}
+
+.panel-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 40px;
+  font-size: 14px;
+}
+
+.panel-switch:has(small) {
+  padding: 5px 0;
+}
+
+.panel-pick {
+  display: grid;
+  grid-auto-columns: 1fr;
+  grid-auto-flow: column;
+  gap: 6px;
+  margin: 6px 0;
+}
+
+.panel-pick button {
+  min-height: 36px;
+  padding: 7px 8px;
+  border: 1px solid var(--color-edge);
+  border-radius: var(--radius-sm);
+  color: var(--color-ink-muted);
+  font-size: 13.5px;
+  transition:
+    border-color var(--motion) ease,
+    color var(--motion) ease;
+}
+
+.panel-titled {
+  padding: 8px 0;
+  font-size: 14px;
+}
+
+.panel-titled > .panel-tiles {
+  margin: 6px 0;
+}
+
+.panel-pick[data-wrap] {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.panel-number {
+  width: 76px;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  background: rgb(242 235 228 / 0.05);
+  color: var(--color-ink);
+  text-align: right;
+}
+
+.panel-field {
+  width: 100%;
+  min-height: 36px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: rgb(242 235 228 / 0.05);
+  color: var(--color-ink);
+  font-size: 14px;
+}
+
+:is(.panel-number, .panel-field)[aria-invalid] {
+  box-shadow: inset 0 0 0 1.5px var(--color-warn);
+}
+
+:is(.panel-number, .panel-field):focus {
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px var(--color-brand);
+}
+
+.panel-color input[type="color"] {
+  width: 40px;
+  height: 26px;
+  border: 1px solid var(--color-edge-strong);
+  border-radius: var(--radius-sm);
+  background: none;
+  cursor: pointer;
+}
+
+.panel-color .panel-slide {
+  color: var(--color-ink-muted);
+  font-size: 13px;
+}
+
+/* The way back sits in the margin, so nothing moves when it comes. */
+.panel-setting {
+  position: relative;
+}
+
+.panel-setting-back {
+  position: absolute;
+  top: 4px;
+  left: -36px;
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  color: var(--color-brand);
+}
+
+/* Two pictures of the game to compare fill the frame beside the panel. */
+.scene-shots .before-after-wrap {
+  max-width: none;
+}
+
+.scene-shots .before-after-stage {
+  border: 0;
+  border-radius: 0;
+}
+
+/* ---- under the pointer, chosen or off: after every plain button ---- */
+
+.panel button:disabled {
+  cursor: not-allowed;
+}
+
+/* A choice that can't be made now. A short save is over before it shows. */
+:is(.panel-row, .panel-tile, .panel-tile-actions button, .panel-pick button):disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+  transition: opacity var(--motion) ease 250ms;
+}
+
+.panel-rows li:hover .panel-remove:disabled {
+  opacity: 0.45;
+}
+
+.panel-setting-back:not(:disabled):hover {
+  background: var(--color-panel-raised);
+}
+
+.panel-back:hover {
+  color: var(--color-ink);
+  background: var(--color-panel-raised);
+}
+
+:is(.panel-tabs, .panel-find nav) button:is(:hover, [aria-pressed="true"]) {
+  color: var(--color-ink);
+}
+
+.panel-link:not(:disabled):hover {
+  color: var(--color-brand-hover);
+}
+
+button.panel-row:not(:disabled):hover,
+.panel-row:is([aria-pressed="true"], [data-on]),
+.panel-remove:not(:disabled):hover,
+.panel-cards button:hover b {
+  color: var(--color-ink);
+}
+
+.panel-row:is([aria-pressed="true"], [data-on]) b {
+  font-weight: 600;
+}
+
+.panel-tile:hover .panel-tile-name,
+.panel-tile[aria-pressed="true"] .panel-tile-name,
+.panel-tile-actions button:not(:disabled):hover {
+  color: var(--color-ink);
+}
+
+.panel-tile:hover .panel-tile-picture {
+  box-shadow: 0 0 0 1px var(--color-ink-faint);
+}
+
+.panel-tile[aria-pressed="true"] .panel-tile-picture {
+  box-shadow: 0 0 0 1.5px var(--color-brand);
+}
+
+.panel-cards button:hover .panel-card-picture {
+  box-shadow: 0 0 0 1px var(--color-ink-faint);
+}
+
+.panel-cards button[aria-pressed="true"] .panel-card-picture {
+  box-shadow: 0 0 0 1.5px var(--color-ink);
+}
+
+.panel-pick button[aria-pressed="true"] {
+  border-color: var(--color-brand);
+  color: var(--color-ink);
+}
+
+.panel-pick button[data-danger][aria-pressed="true"] {
+  border-color: var(--color-danger);
+  background: var(--color-danger);
+}
+
+.panel-pick button:not(:disabled, [aria-pressed="true"]):hover {
+  border-color: var(--color-ink-faint);
+  color: var(--color-ink);
+}
+
+@media (max-width: 1080px) {
+  .panel h1 {
+    font-size: 32px;
+  }
+
+  .panel-back {
+    top: 21px;
+  }
+}

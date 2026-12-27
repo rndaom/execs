@@ -39,7 +39,7 @@ export function bootStage(input: BootInput): BootStage {
   }
   if (input.failed) return { settled: true, status: "" };
   if (!input.libraryLoaded) return { settled: false, status: "Reading your profiles…" };
-  if (input.surface === "loading") return { settled: false, status: "Checking this install…" };
+  if (input.surface === "loading") return { settled: false, status: "Checking your setup…" };
   if (input.settingsOpen && !input.settingsSettled) {
     return { settled: false, status: `Loading ${input.paneLabel}…` };
   }

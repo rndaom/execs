@@ -26,6 +26,7 @@ export function GameBananaPagination({
   loading,
   onPage,
   compact = false,
+  links: words = false,
 }: {
   position: "top" | "bottom";
   page: number;
@@ -33,7 +34,10 @@ export function GameBananaPagination({
   loading: boolean;
   onPage: (page: number) => void;
   compact?: boolean;
+  /** Plain words instead of buttons. */
+  links?: boolean;
 }) {
+  const step = words ? "panel-link" : "btn btn-ghost";
   const links = pager.pageCount ? gameBananaPageLinks(page, pager.pageCount) : [];
   const legacy = position === "bottom";
   return (
@@ -44,7 +48,9 @@ export function GameBananaPagination({
           ? ""
           : position === "top"
             ? "mt-3 border-y border-edge py-3"
-            : "mt-4 border-t border-edge pt-4"
+            : words
+              ? "mt-6"
+              : "mt-4 border-t border-edge pt-4"
       }`}
     >
       <p
@@ -55,16 +61,16 @@ export function GameBananaPagination({
       >
         {pager.label}
       </p>
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className={`flex flex-wrap items-center ${words ? "gap-x-3.5 gap-y-1" : "gap-1.5"}`}>
         <button
           type="button"
           data-testid={legacy ? "mods-gb-page-prev" : "mods-gb-page-prev-top"}
-          className="btn btn-ghost"
+          className={step}
           aria-label="Previous GameBanana page"
           disabled={loading || !pager.hasPrevious}
           onClick={() => onPage(page - 1)}
         >
-          <ArrowLeft size={13} />
+          {words ? null : <ArrowLeft size={13} />}
           Previous
         </button>
         {links.map((link) =>
@@ -76,7 +82,7 @@ export function GameBananaPagination({
             <button
               key={link}
               type="button"
-              className="btn btn-quiet min-w-8 px-2"
+              className={words ? "panel-link min-w-4" : "btn btn-quiet min-w-8 px-2"}
               aria-label={`GameBanana page ${link}`}
               aria-current={link === page ? "page" : undefined}
               disabled={loading || link === page}
@@ -89,13 +95,13 @@ export function GameBananaPagination({
         <button
           type="button"
           data-testid={legacy ? "mods-gb-page-next" : "mods-gb-page-next-top"}
-          className="btn btn-ghost"
+          className={step}
           aria-label="Next GameBanana page"
           disabled={loading || !pager.hasNext}
           onClick={() => onPage(page + 1)}
         >
           Next
-          <ArrowRight size={13} />
+          {words ? null : <ArrowRight size={13} />}
         </button>
       </div>
     </nav>

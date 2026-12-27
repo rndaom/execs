@@ -53,9 +53,7 @@ afterEach(async () => {
 it("names the profile, distinguishes library from TF2, and initially focuses Cancel", async () => {
   await render();
   expect(box.textContent).toContain("Delete Experiments?");
-  expect(box.textContent).toContain(
-    "Your installed TF2 setup and other saved profiles stay in place",
-  );
+  expect(box.textContent).toContain("TF2 and your other profiles stay as they are.");
   expect(document.activeElement).toBe(button("Cancel"));
   await act(async () => button("Cancel").click());
   expect(props.profiles.cancelDelete).toHaveBeenCalledOnce();

@@ -116,7 +116,7 @@ function HudOwnershipReview({
               disabled={working}
               onClick={() => void ownership.reload()}
             >
-              Read HUD folders again
+              Try again
             </button>
           </Alert>
         ) : null}
@@ -125,7 +125,7 @@ function HudOwnershipReview({
         ) : null}
         {candidates.length > 0 ? (
           <fieldset className="mt-5 space-y-2" disabled={working || ownership.applied !== null}>
-            <legend className="t-row mb-3">HUD to keep active</legend>
+            <legend className="t-row mb-3">HUD to use</legend>
             {candidates.map((candidate, index) => (
               <OptionTile
                 key={`${candidate.source}:${candidate.folder}`}
@@ -139,7 +139,7 @@ function HudOwnershipReview({
                     <span className="break-all">{candidate.folder}</span>
                   </span>
                 }
-                description={`${candidate.source === "live" ? "Installed in TF2" : "Saved in profile"} · ${candidate.files.toLocaleString()} ${candidate.files === 1 ? "file" : "files"}${candidate.folder === ownership.review?.selectedHud ? " · Current selection" : ""}`}
+                description={`${candidate.source === "live" ? "Installed in TF2" : "Saved in profile"} · ${candidate.files.toLocaleString()} ${candidate.files === 1 ? "file" : "files"}${candidate.folder === ownership.review?.selectedHud ? " · In use" : ""}`}
                 selected={ownership.selectedFolder === candidate.folder}
                 disabled={working || ownership.applied !== null}
                 onSelect={() => ownership.select(candidate.folder)}
@@ -200,9 +200,9 @@ function HudOwnershipReview({
           ) : refreshing ? (
             <Loading>Refreshing profile…</Loading>
           ) : ownership.applied ? (
-            "Refresh profile view"
+            "Refresh"
           ) : (
-            "Use selected HUD"
+            "Use this HUD"
           )}
         </button>
       </div>

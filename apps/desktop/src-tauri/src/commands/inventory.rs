@@ -136,7 +136,7 @@ fn enrich(root: &std::path::Path, snapshot: Snapshot) -> Result<Inventory, Comma
     let data = execs_core::try_execs_data_dir().map_err(failure)?;
     let journal =
         execs_core::inventory_journal::read(&data, &snapshot.steam_id).map_err(failure)?;
-    let pending_operation = journal.filter(|journal| journal.pending).map(|journal| PendingOperation { operation_id: journal.operation_id, kind: journal.kind, message: "An earlier operation has an unconfirmed outcome. Reconcile it before making another change.".into() });
+    let pending_operation = journal.filter(|journal| journal.pending).map(|journal| PendingOperation { operation_id: journal.operation_id, kind: journal.kind, message: "An earlier operation has an unconfirmed outcome. Refresh before making another change.".into() });
     Ok(Inventory {
         snapshot,
         definitions,

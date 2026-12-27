@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 
 use execs_core::ProfileError;
 
-use crate::error::CommandError;
+use crate::error::{CommandError, Refused};
+use crate::WriteGate;
 
 #[derive(Debug, Clone)]
 pub struct RootContext(PathBuf);
@@ -100,6 +101,38 @@ pub async fn blocking<T: Send + 'static>(
         .map_err(|err| CommandError::unknown(err.to_string()))?
 }
 
+/// A read that may meet a save. It holds nothing back: only a read refused
+/// because of a save's journal waits for that save and runs once more. A
+/// journal that is still there then was left by a crash, and stays an error.
+pub async fn read_beside_saves<T: Send + 'static>(
+    gate: &WriteGate,
+    read: impl Fn() -> Result<T, CommandError> + Clone + Send + 'static,
+) -> Result<T, CommandError> {
+    let first = read.clone();
+    let refused = match blocking(move || Refused::catch(first)).await? {
+        Ok(value) => return Ok(value),
+        Err(refused) => refused,
+    };
+    if gate.save_finished().await {
+        blocking(read).await
+    } else {
+        Err(refused.into_error())
+    }
+}
+
+/// `with_profile` for a read that may meet a save.
+pub async fn read_profile<T: Send + 'static>(
+    gate: &WriteGate,
+    read: impl Fn(PathBuf, String) -> Result<T, CommandError> + Clone + Send + 'static,
+) -> Result<T, CommandError> {
+    read_beside_saves(gate, move || {
+        let root = confirmed_root()?;
+        let profile_id = active_profile_id(&root)?;
+        read(root, profile_id)
+    })
+    .await
+}
+
 pub fn confirmed_root() -> Result<PathBuf, CommandError> {
     execs_core::remembered_tf2_root().ok_or_else(|| ProfileError::NoConfirmedRoot.into())
 }
@@ -128,6 +161,10 @@ pub fn refuse_pending_switch(root: &Path) -> Result<(), CommandError> {
     } else {
         Ok(())
     }
+}
+
+pub fn data_dir() -> Result<PathBuf, CommandError> {
+    execs_core::try_execs_data_dir().map_err(CommandError::unknown)
 }
 
 /// Inspect the durable preloader transaction without mutating it. Ordinary
@@ -313,4 +350,126 @@ pub fn prepare_profile_switch(root: &Path) -> Result<(), CommandError> {
         .map_err(CommandError::preloader)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use super::*;
+    use crate::ExclusiveOperation;
+
+    struct Profile {
+        dir: PathBuf,
+        id: String,
+        reads: Arc<AtomicUsize>,
+    }
+
+    impl Profile {
+        fn new() -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "execs-read-beside-saves-{}",
+                execs_core::hash::random_token()
+            ));
+            let root = dir.join("TF2");
+            std::fs::create_dir_all(root.join("tf")).unwrap();
+            std::fs::write(root.join("tf/steam.inf"), "appID=440\n").unwrap();
+            let library = execs_core::profile::create_profile_record_to(
+                &dir.join("profiles"),
+                &root,
+                "A",
+                ["test"],
+            )
+            .unwrap();
+            Self {
+                id: library.profiles[0].id.clone(),
+                dir,
+                reads: Arc::default(),
+            }
+        }
+
+        fn journal(&self) -> PathBuf {
+            let profiles = self.dir.join("profiles");
+            let manifest = execs_core::profile::manifest_file(&profiles, &self.id);
+            manifest.parent().unwrap().join(".mutation-journal.json")
+        }
+
+        fn read(&self) -> impl Fn() -> Result<String, CommandError> + Clone + Send + 'static {
+            let (profiles, id) = (self.dir.join("profiles"), self.id.clone());
+            let reads = self.reads.clone();
+            move || {
+                reads.fetch_add(1, Ordering::SeqCst);
+                Ok(execs_core::load_manifest(&profiles, &id)?.id)
+            }
+        }
+    }
+
+    impl Drop for Profile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    #[test]
+    fn a_read_during_a_save_succeeds_after_it() {
+        let profile = Profile::new();
+        let gate = Arc::new(WriteGate::new());
+        tauri::async_runtime::block_on(async {
+            let save = gate.writes.lock().await;
+            std::fs::write(profile.journal(), "{}").unwrap();
+            // On its own, a read is refused because of the save's own journal.
+            assert_eq!(profile.read()().unwrap_err().code, "InterruptedUpdate");
+
+            let (waiting, read) = (gate.clone(), profile.read());
+            let reading =
+                tauri::async_runtime::spawn(async move { read_beside_saves(&waiting, read).await });
+            while profile.reads.load(Ordering::SeqCst) < 2 {
+                blocking(|| {
+                    std::thread::sleep(Duration::from_millis(5));
+                    Ok(())
+                })
+                .await
+                .unwrap();
+            }
+            std::fs::remove_file(profile.journal()).unwrap();
+            drop(save);
+            assert_eq!(reading.await.unwrap().unwrap(), profile.id);
+            assert_eq!(profile.reads.load(Ordering::SeqCst), 3);
+        });
+    }
+
+    #[test]
+    fn a_journal_left_by_a_crash_is_still_an_error() {
+        let profile = Profile::new();
+        let gate = WriteGate::new();
+        std::fs::write(profile.journal(), "{}").unwrap();
+        let read = read_beside_saves(&gate, profile.read());
+        let error = tauri::async_runtime::block_on(read).unwrap_err();
+        assert_eq!(error.code, "InterruptedUpdate");
+        assert_eq!(profile.reads.load(Ordering::SeqCst), 2);
+        assert!(profile.journal().exists());
+    }
+
+    #[test]
+    fn a_launch_is_not_waited_for() {
+        let profile = Profile::new();
+        let gate = WriteGate::new();
+        std::fs::write(profile.journal(), "{}").unwrap();
+        gate.begin_operation_unlocked(ExclusiveOperation::LaunchingTf2)
+            .unwrap();
+        let read = read_beside_saves(&gate, profile.read());
+        let error = tauri::async_runtime::block_on(read).unwrap_err();
+        assert_eq!(error.code, "InterruptedUpdate");
+        assert_eq!(profile.reads.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_read_never_holds_a_save_back() {
+        let gate = Arc::new(WriteGate::new());
+        let during = gate.clone();
+        let read = read_beside_saves(&gate, move || Ok(during.is_writing()));
+        assert!(!tauri::async_runtime::block_on(read).unwrap());
+    }
 }

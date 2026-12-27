@@ -1,15 +1,42 @@
-import { ArrowSquareOut, Package } from "@phosphor-icons/react";
-import { useEffect, useRef, useState } from "react";
+import { ArrowSquareOut, CopySimple, Package, Trash } from "@phosphor-icons/react";
+import {
+  type CSSProperties,
+  type ReactNode,
+  type Ref,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { useOpenLink } from "../hooks/useOpenLink";
 import type { ModRecord, ModUpdateStatus, ProfileSummary } from "../lib/bridge";
-import { formatModBytes, modDomId, modMetaLine, modOwnsPack, modSourceUrl } from "../lib/mods-ui";
-import { ModImport } from "./ModImport";
+import type { PackAuditNote } from "../lib/mod-audit-ui";
+import {
+  formatModBytes,
+  modDomId,
+  modMetaLine,
+  modOwnsPack,
+  modRemovalNote,
+  modSourceUrl,
+} from "../lib/mods-ui";
+import { usePackPictures } from "../lib/pack-pictures";
+import { PanelFind, PanelGroup } from "../scene/panel/Panel";
+import "../packs.css";
 import { Modal } from "./ui/Modal";
-import { PaneSection } from "./ui/PaneSection";
 import { Switch } from "./ui/Switch";
 
+/** From this many packs on, looking for one by eye takes long. */
+const FIND_FROM = 12;
+
+const SORTS = [
+  { id: "new", label: "New" },
+  { id: "name", label: "A to Z" },
+  { id: "size", label: "Size" },
+] as const;
+type PackSort = (typeof SORTS)[number]["id"];
+
 /**
- * The packs the user brought in themselves, and the two ways to add another.
+ * The packs the user brought in themselves.
  * Removal always reviews the named pack. A selected particle source must be
  * changed and applied in Casual setup before its underlying pack can go.
  */
@@ -18,15 +45,13 @@ export function ModList({
   locked,
   running,
   active = true,
-  first = false,
-  showImport = true,
   selectedParticleMods = [],
   onManageParticles,
   onBrowse,
-  onImportArchive,
-  onImportFolder,
   onRemove,
   casualNotes,
+  casualState = null,
+  fileCheck,
   onSetEnabled,
   onCopy,
   profiles = [],
@@ -43,15 +68,15 @@ export function ModList({
   locked: boolean;
   running: boolean;
   active?: boolean;
-  first?: boolean;
-  showImport?: boolean;
   selectedParticleMods?: string[];
   onManageParticles?: () => void;
   onBrowse?: () => void;
-  onImportArchive: () => void;
-  onImportFolder: () => void;
   onRemove: (id: string) => void;
-  casualNotes?: Record<string, string>;
+  casualNotes?: Record<string, PackAuditNote>;
+  /** What the Casual check says about the packs together. */
+  casualState?: "unchecked" | "needsSetup" | null;
+  /** The file check, when it is one line. */
+  fileCheck?: ReactNode;
   onSetEnabled?: (id: string, enabled: boolean) => void;
   onCopy?: (id: string, targetProfileId: string) => Promise<boolean>;
   profiles?: ProfileSummary[];
@@ -60,7 +85,6 @@ export function ModList({
   managementError?: string | null;
   onCheckUpdates?: () => void;
 }) {
-  const openLink = useOpenLink();
   const [confirming, setConfirming] = useState<ModRecord | null>(null);
   const [copying, setCopying] = useState<string | null>(null);
   const [copyBusy, setCopyBusy] = useState(false);
@@ -77,174 +101,111 @@ export function ModList({
   useEffect(() => {
     if (focusKey && active) focusedRow.current?.scrollIntoView?.({ block: "center" });
   }, [focusKey, active]);
+  const [term, setTerm] = useState("");
+  const [sort, setSort] = useState<PackSort>("new");
+  useEffect(() => {
+    // A pack that is asked for must not be hidden by an earlier search.
+    if (focusKey) setTerm("");
+  }, [focusKey]);
+  const pictureOf = usePackPictures();
+  const finds = mods.length >= FIND_FROM;
+  const shown = finds ? findPacks(mods, term, sort) : findPacks(mods, "", "new");
+  // All words, or a picture or its stand-in for every pack.
+  const pictured = mods.some((mod) => pictureOf(mod));
+  const updatesFailed = updates.length > 0 && updates.every((update) => update.error);
   const copyMod = mods.find((mod) => mod.id === copying);
   // A status refresh may protect or remove a pack while its dialog is open.
   const current = confirming ? mods.find((mod) => mod.id === confirming.id) : undefined;
   const removalBlocked = locked || !current || selectedParticleMods.includes(current.id);
 
   return (
-    <PaneSection
-      // Under the Custom packs tab the tab already names the list.
-      title={showImport ? "Custom packs" : <span className="sr-only">Custom packs</span>}
-      description={
-        showImport
-          ? "The packs in this profile’s custom folder."
-          : `${mods.length} ${mods.length === 1 ? "pack" : "packs"} in this profile’s custom folder.`
-      }
-      id="mods-yours"
-      first={first}
-      meta={
-        showImport ? (
-          <ModImport
-            active={active}
-            locked={locked}
-            onImportArchive={onImportArchive}
-            onImportFolder={onImportFolder}
-          />
+    <PanelGroup
+      title={`${mods.length} ${mods.length === 1 ? "pack" : "packs"} in this profile`}
+      action={
+        onCheckUpdates ? (
+          <button type="button" className="panel-link" disabled={checking} onClick={onCheckUpdates}>
+            Check for updates
+          </button>
         ) : undefined
       }
     >
       {onCheckUpdates ? (
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-          <p className="t-meta" role="status">
-            {managementError ?? (checking ? "Checking GameBanana…" : null)}
-          </p>
-          <button
-            type="button"
-            className="btn btn-ghost"
-            disabled={checking}
-            onClick={onCheckUpdates}
-          >
-            Check for updates
-          </button>
-        </div>
-      ) : null}
-      {locked ? (
-        <p className="t-meta mt-3">
-          {running ? "Close TF2 to add mods." : "Finish the current task first."}
+        <p className="panel-note empty:hidden" role="status">
+          {managementError ??
+            (checking
+              ? "Checking GameBanana…"
+              : updatesFailed
+                ? "GameBanana could not be checked for updates."
+                : null)}
         </p>
       ) : null}
+      {locked && running ? <p className="panel-note">Close TF2 to add mods.</p> : null}
 
       {focus && !focused ? (
-        <p className="pane-note mt-3" data-testid="mods-focus-missing">
+        <p className="panel-note text-warn" data-testid="mods-focus-missing">
           tf/custom/{focus.pack} isn't one of this profile's custom packs.
         </p>
       ) : null}
 
       {mods.length === 0 ? (
-        <div
-          data-testid="mods-yours-empty"
-          className="mt-5 flex items-start gap-4 border-y border-edge py-8"
-        >
-          <Package size={28} className="shrink-0 text-ink-muted" />
-          <div>
-            <h3 className="t-row">Make this profile yours</h3>
-            <p className="t-meta mt-1">Browse GameBanana or import a mod you already have.</p>
-            {onBrowse ? (
-              <button type="button" className="btn btn-ghost mt-4" onClick={onBrowse}>
-                Browse mods
-              </button>
-            ) : null}
-          </div>
+        <div data-testid="mods-yours-empty">
+          <p className="panel-note">Browse GameBanana or import a mod you already have.</p>
+          {onBrowse ? (
+            <button type="button" className="panel-link mt-2" onClick={onBrowse}>
+              Browse mods
+            </button>
+          ) : null}
         </div>
       ) : (
-        <ul data-testid="mods-yours-list" className="mt-2 list-none p-0">
-          {mods.map((mod) => {
-            const url = modSourceUrl(mod.source);
-            const selected = selectedParticleMods.includes(mod.id);
-            const update = updates.find((entry) => entry.id === mod.id);
-            return (
-              <li
+        <>
+          <div className="packs-notes">
+            {fileCheck}
+            {casualState === "unchecked" ? (
+              <p className="panel-note">Casual check unavailable.</p>
+            ) : casualState === "needsSetup" ? (
+              <p className="panel-note">
+                Models and textures need Casual setup to load on Valve's Casual servers.{" "}
+                {onManageParticles ? (
+                  <button type="button" className="panel-link" onClick={onManageParticles}>
+                    Casual setup
+                  </button>
+                ) : null}
+              </p>
+            ) : null}
+          </div>
+          {finds ? (
+            <PanelFind
+              term={term}
+              placeholder="Search packs"
+              onTerm={setTerm}
+              sorts={SORTS}
+              sort={sort}
+              onSort={setSort}
+            />
+          ) : null}
+          {shown.length === 0 ? (
+            <p className="panel-note">Nothing found for "{term.trim()}".</p>
+          ) : null}
+          <ul className="pack-grid" data-testid="mods-yours-list">
+            {shown.map((mod) => (
+              <PackCell
                 key={mod.id}
                 ref={mod === focused ? focusedRow : undefined}
-                data-testid={`mods-row-${modDomId(mod.id)}`}
-                data-focused={mod === focused ? "true" : undefined}
-                className={`flex min-h-20 flex-wrap items-center gap-x-4 gap-y-2 border-b border-edge py-4 last:border-b-0 ${
-                  mod === focused ? "rounded-md px-3 ring-2 ring-brand" : ""
-                }`}
-              >
-                <span
-                  aria-hidden="true"
-                  className="grid h-11 w-11 shrink-0 place-items-center rounded-md border border-edge bg-panel text-ink-muted"
-                >
-                  <Package size={22} />
-                </span>
-                <span className="min-w-48 flex-1">
-                  <span className="t-row block break-words">{mod.name}</span>
-                  <span className="t-meta mt-0.5 block">{modMetaLine(mod)}</span>
-                  {mod.inactivePack ? (
-                    <span className="t-meta mt-1 block">Off · saved in this profile</span>
-                  ) : null}
-                  {update?.updateAvailable ? (
-                    <span className="t-meta mt-1 block text-accent">
-                      Update available on GameBanana
-                    </span>
-                  ) : null}
-                  {update?.error ? (
-                    <span className="t-meta mt-1 block">
-                      Update check unavailable: {update.error}
-                    </span>
-                  ) : null}
-                  {!mod.inactivePack && casualNotes?.[mod.id] ? (
-                    <span className="t-meta mt-1 block">{casualNotes[mod.id]}</span>
-                  ) : null}
-                  {selected ? (
-                    <span id={`mods-protected-${modDomId(mod.id)}`} className="t-meta mt-1 block">
-                      Used by Casual setup. Change that selection first.
-                    </span>
-                  ) : null}
-                </span>
-                {onSetEnabled ? (
-                  <Switch
-                    label={`Enable ${mod.name}`}
-                    checked={!mod.inactivePack}
-                    disabled={locked || selected}
-                    onChange={(enabled) => onSetEnabled(mod.id, enabled)}
-                  />
-                ) : null}
-                {onCopy ? (
-                  <button
-                    type="button"
-                    className="btn btn-ghost"
-                    disabled={locked}
-                    aria-label={`Add ${mod.name} to another profile`}
-                    onClick={() => setCopying(mod.id)}
-                  >
-                    Add to another profile…
-                  </button>
-                ) : null}
-                {selected && onManageParticles ? (
-                  <button type="button" className="btn btn-ghost" onClick={onManageParticles}>
-                    Change selection
-                  </button>
-                ) : null}
-                {url ? (
-                  <button
-                    type="button"
-                    data-testid={`mods-link-${modDomId(mod.id)}`}
-                    className="btn btn-quiet p-2"
-                    aria-label={`${mod.name} on GameBanana`}
-                    title="Open on GameBanana"
-                    onClick={() => void openLink(url)}
-                  >
-                    <ArrowSquareOut size={15} />
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  data-testid={`mods-remove-${modDomId(mod.id)}`}
-                  className="btn btn-ghost"
-                  aria-label={`Remove ${mod.name}`}
-                  disabled={locked || selected}
-                  aria-describedby={selected ? `mods-protected-${modDomId(mod.id)}` : undefined}
-                  onClick={() => setConfirming(mod)}
-                >
-                  Remove
-                </button>
-              </li>
-            );
-          })}
-        </ul>
+                mod={mod}
+                marked={mod === focused}
+                picture={pictured ? (pictureOf(mod) ?? null) : undefined}
+                casual={casualNotes?.[mod.id]}
+                update={updates.find((entry) => entry.id === mod.id)}
+                selected={selectedParticleMods.includes(mod.id)}
+                locked={locked}
+                onSetEnabled={onSetEnabled && ((enabled) => onSetEnabled(mod.id, enabled))}
+                onManageParticles={onManageParticles}
+                onCopy={onCopy && (() => setCopying(mod.id))}
+                onRemove={() => setConfirming(mod)}
+              />
+            ))}
+          </ul>
+        </>
       )}
 
       {copyMod && active && onCopy ? (
@@ -306,7 +267,7 @@ export function ModList({
           role="alertdialog"
           testId="mods-remove-confirm"
           title={`Remove ${confirming.name}?`}
-          description={`${formatModBytes(confirming.bytes)} will be removed from this profile and its active TF2 setup. ${confirming.source.kind === "gamebanana" ? "You can download it again from GameBanana." : "Keep the original file if you want to import it again."}`}
+          description={`${formatModBytes(confirming.bytes)} will be removed from this profile and its active TF2 setup. ${modRemovalNote(confirming.source)}`}
           onClose={() => setConfirming(null)}
         >
           {current && selectedParticleMods.includes(current.id) ? (
@@ -339,6 +300,177 @@ export function ModList({
           </div>
         </Modal>
       ) : null}
-    </PaneSection>
+    </PanelGroup>
+  );
+}
+
+function findPacks(mods: ModRecord[], term: string, sort: PackSort): ModRecord[] {
+  const wanted = term.trim().toLowerCase();
+  const found = mods.filter((mod) =>
+    [mod.name, mod.inactivePack ?? mod.pack].some((name) => name.toLowerCase().includes(wanted)),
+  );
+  if (sort === "name") return found.sort((a, b) => a.name.localeCompare(b.name));
+  if (sort === "size") return found.sort((a, b) => b.bytes - a.bytes);
+  return found.sort((a, b) => b.installedAt.localeCompare(a.installedAt));
+}
+
+/** One pack in two lines; the rest of what is known about it opens below. */
+function PackCell({
+  ref,
+  mod,
+  marked,
+  picture,
+  casual,
+  update,
+  selected,
+  locked,
+  onSetEnabled,
+  onManageParticles,
+  onCopy,
+  onRemove,
+}: {
+  ref?: Ref<HTMLLIElement>;
+  mod: ModRecord;
+  /** Asked for from another page. */
+  marked: boolean;
+  /** Null for the stand-in, undefined where no pack has a picture. */
+  picture: string | null | undefined;
+  casual?: PackAuditNote;
+  update?: ModUpdateStatus;
+  /** Casual setup uses its particles. */
+  selected: boolean;
+  locked: boolean;
+  onSetEnabled?: (enabled: boolean) => void;
+  onManageParticles?: () => void;
+  onCopy?: () => void;
+  onRemove: () => void;
+}) {
+  const openLink = useOpenLink();
+  const [open, setOpen] = useState(false);
+  const [broken, setBroken] = useState<string | null>(null);
+  const moreId = useId();
+  const url = modSourceUrl(mod.source);
+  const facts = modMetaLine(mod);
+  const inUse = "Used by Casual setup. Change that selection first.";
+  const [line, tone] = casual?.problem
+    ? [casual.problem, "warn"]
+    : selected
+      ? ["Used by Casual setup", undefined]
+      : update?.updateAvailable
+        ? ["Update available", "new"]
+        : [facts, undefined];
+  const more = [
+    facts,
+    mod.inactivePack ? "Off · saved in this profile" : null,
+    update?.updateAvailable ? "Update available on GameBanana" : null,
+    update?.error ? `Update check unavailable: ${update.error}` : null,
+    casual?.note,
+    selected ? inUse : null,
+  ].filter((text): text is string => !!text);
+  const tools = [
+    onCopy
+      ? {
+          id: undefined,
+          name: `Add ${mod.name} to another profile`,
+          label: "Add to another profile…",
+          icon: <CopySimple size={16} />,
+          blocked: locked,
+          why: undefined,
+          run: onCopy,
+        }
+      : null,
+    url
+      ? {
+          id: `mods-link-${modDomId(mod.id)}`,
+          name: `${mod.name} on GameBanana`,
+          label: "GameBanana",
+          icon: <ArrowSquareOut size={16} />,
+          blocked: false,
+          why: undefined,
+          run: () => void openLink(url),
+        }
+      : null,
+    {
+      id: `mods-remove-${modDomId(mod.id)}`,
+      name: `Remove ${mod.name}`,
+      label: "Remove…",
+      icon: <Trash size={16} />,
+      blocked: locked || selected,
+      why: selected ? inUse : undefined,
+      run: onRemove,
+    },
+  ].filter((tool) => tool !== null);
+  const buttons = tools.map((tool) => (
+    <button
+      key={tool.label}
+      type="button"
+      data-testid={tool.id}
+      className={open ? "panel-link" : undefined}
+      aria-label={tool.name}
+      title={tool.why ?? (open ? undefined : tool.label)}
+      disabled={tool.blocked}
+      onClick={tool.run}
+    >
+      {open ? tool.label : tool.icon}
+    </button>
+  ));
+
+  return (
+    <li
+      ref={ref}
+      className="pack"
+      data-testid={`mods-row-${modDomId(mod.id)}`}
+      data-focused={marked || undefined}
+      data-off={mod.inactivePack ? "true" : undefined}
+    >
+      <div className="pack-line" style={{ "--pack-tools": tools.length } as CSSProperties}>
+        <button
+          type="button"
+          className="panel-row"
+          aria-expanded={open}
+          aria-controls={open ? moreId : undefined}
+          title={open ? undefined : [mod.name, ...more].join("\n")}
+          onClick={() => setOpen(!open)}
+        >
+          {picture === undefined ? null : (
+            <span className="panel-row-picture">
+              {picture && picture !== broken ? (
+                <img src={picture} alt="" onError={() => setBroken(picture)} />
+              ) : (
+                <Package size={24} aria-hidden="true" />
+              )}
+            </span>
+          )}
+          <span className="panel-row-text">
+            <b>{mod.name}</b>
+            <small data-tone={tone}>{line}</small>
+          </span>
+        </button>
+        {open ? null : <span className="pack-tools">{buttons}</span>}
+        {onSetEnabled ? (
+          <Switch
+            label={`Enable ${mod.name}`}
+            checked={!mod.inactivePack}
+            disabled={locked || selected}
+            onChange={onSetEnabled}
+          />
+        ) : null}
+      </div>
+      {open ? (
+        <div id={moreId} className="pack-more">
+          {more.map((text) => (
+            <p key={text}>{text}</p>
+          ))}
+          <div className="panel-actions">
+            {selected && onManageParticles ? (
+              <button type="button" className="panel-link" onClick={onManageParticles}>
+                Change selection
+              </button>
+            ) : null}
+            {buttons}
+          </div>
+        </div>
+      ) : null}
+    </li>
   );
 }

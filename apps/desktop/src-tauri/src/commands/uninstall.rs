@@ -121,7 +121,7 @@ pub async fn uninstall_execs(
                 Some(_) => {
                     return Err(CommandError::new(
                         "CasualChangesInstalled",
-                        "Restore stock files first. execs keeps the original game files it needs to undo Casual setup in its data.",
+                        "Restore TF2's own files first. execs keeps the original game files it needs to undo Casual setup in its data.",
                     ))
                 }
                 None => {

@@ -7,10 +7,13 @@ use serde::Serialize;
 use crate::archive::{extract_archive, read_dir_entries, ArchiveLimits};
 use crate::hash::sha256_hex;
 use crate::mods::{ModBatchBudget, ModContent, MAX_MOD_BYTES, MOD_CONTENT_ROOTS};
-use crate::profile::ProfileError;
+use crate::profile::{portable_path_key, ProfileError};
 
 const LIMITS: ArchiveLimits = ArchiveLimits::new(20_000, MAX_MOD_BYTES, MAX_MOD_BYTES);
 const MAX_CHOICES: usize = 256;
+/// Each one is unpacked in full, whatever it says about its size.
+const MAX_INNER_ARCHIVES: usize = 16;
+const ARCHIVE_ENDS: [&str; 3] = [".zip", ".7z", ".rar"];
 const MAX_READMES: usize = 8;
 const MAX_README_BYTES: usize = 16 * 1024;
 const SPLIT_VPK: &str = "This VPK is split into several files, which execs can't install yet.";
@@ -78,7 +81,17 @@ impl PreparedModImport {
     }
 
     pub fn from_archive(name: &str, bytes: &[u8]) -> Result<Self, ProfileError> {
-        let mut prepared = Self::from_entries(name, extract_archive(bytes, LIMITS)?)?;
+        let mut entries = extract_archive(bytes, LIMITS)?;
+        // Some uploads are nothing but archives, one for each version.
+        let nested = !entries.iter().any(|(path, _)| installs(path))
+            && entries.iter().any(|(path, _)| is_archive(path));
+        if nested {
+            entries = open_inner_archives(entries, LIMITS)?;
+        }
+        let mut prepared = Self::from_entries(name, entries)?;
+        if nested {
+            prepared.refuse_huds();
+        }
         prepared.fingerprint = sha256_hex(bytes);
         Ok(prepared)
     }
@@ -165,7 +178,7 @@ impl PreparedModImport {
                 disabled_metadata.insert(path.clone(), (1, bytes.len() as u64));
                 packs.push((
                     path.clone(),
-                    vpk_label(&path),
+                    Some(vpk_label(&path)),
                     None,
                     Some(SPLIT_VPK_PIECE.into()),
                 ));
@@ -179,10 +192,10 @@ impl PreparedModImport {
                 } else {
                     None
                 };
-                packs.push((path.clone(), vpk_label(&path), content, disabled));
+                packs.push((path.clone(), Some(vpk_label(&path)), content, disabled));
             } else if split_archive(&path) {
                 disabled_metadata.insert(path.clone(), (1, bytes.len() as u64));
-                packs.push((path.clone(), path.clone(), None, Some("Split archive volumes cannot be installed. Extract the complete archive first.".into())));
+                packs.push((path.clone(), Some(path.clone()), None, Some("Split archive volumes cannot be installed. Extract the complete archive first.".into())));
             } else if let Some(root) = roots
                 .values()
                 .filter(|root| root.is_empty() || path.starts_with(&format!("{root}/")))
@@ -197,21 +210,16 @@ impl PreparedModImport {
             }
         }
         for (root, files) in trees {
-            let label = if root.is_empty() {
-                archive_label(name)
-            } else {
-                root.clone()
-            };
             packs.push((
                 if root.is_empty() { ".".into() } else { root },
-                label,
+                None,
                 Some(ModContent::Tree(files)),
                 None,
             ));
         }
         for (bsp, files) in map_trees {
             let label = file_stem(&bsp).to_string();
-            packs.push((bsp, label, Some(ModContent::Tree(files)), None));
+            packs.push((bsp, Some(label), Some(ModContent::Tree(files)), None));
         }
         packs.sort_by(|a, b| a.0.cmp(&b.0));
         if packs.is_empty() {
@@ -233,10 +241,16 @@ impl PreparedModImport {
                 "This selection contains more than {MAX_CHOICES} mod choices."
             )));
         }
+        let paths: Vec<(&str, Option<&str>)> = packs
+            .iter()
+            .map(|(path, label, ..)| (path.as_str(), label.as_deref()))
+            .collect();
+        let choice_names = choice_names(&paths, &archive_label(name));
         let mut choices = Vec::new();
         let mut payloads = Vec::new();
         let mut budget = ModBatchBudget::default();
-        for (index, (path, name, mut content, mut disabled_reason)) in packs.into_iter().enumerate()
+        for (index, ((path, _, mut content, mut disabled_reason), name)) in
+            packs.into_iter().zip(choice_names).enumerate()
         {
             let mut content_roots = BTreeSet::new();
             let mut sound_slots = BTreeSet::new();
@@ -328,6 +342,19 @@ impl PreparedModImport {
         })
     }
 
+    /// The HUD importer reads the same source again, and does not look inside
+    /// inner archives.
+    fn refuse_huds(&mut self) {
+        for (choice, payload) in self.choices.iter_mut().zip(&mut self.payloads) {
+            if choice.hud.take().is_some() {
+                choice.disabled_reason = Some(
+                    "This HUD is in an archive of its own. Extract that archive first.".into(),
+                );
+                *payload = None;
+            }
+        }
+    }
+
     /// A download with one installable choice installs under the mod's own
     /// title, not a wrapper folder such as `team fortress 2/tf`. Greyed-out
     /// choices beside it (a leftover split-VPK piece) do not count.
@@ -374,6 +401,77 @@ impl PreparedModImport {
     }
 }
 
+fn is_archive(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    ARCHIVE_ENDS.iter().any(|end| lower.ends_with(end))
+}
+
+/// Whether a file alone is enough for the review to offer something.
+fn installs(path: &str) -> bool {
+    is_vpk(path)
+        || split_archive(path)
+        || path.to_ascii_lowercase().ends_with(".bsp")
+        || in_content_root(path)
+}
+
+/// Puts what the archives hold in their place, under their own names. The
+/// limits cover everything unpacked, the inner archives themselves included.
+/// Archives inside those are refused.
+fn open_inner_archives(
+    entries: Vec<(String, Vec<u8>)>,
+    limits: ArchiveLimits,
+) -> Result<Vec<(String, Vec<u8>)>, ProfileError> {
+    let inner = entries.iter().filter(|(path, _)| is_archive(path)).count();
+    if inner > MAX_INNER_ARCHIVES {
+        return Err(ProfileError::Io(format!(
+            "This archive holds more than {MAX_INNER_ARCHIVES} other archives. Extract it first."
+        )));
+    }
+    let mut left = limits;
+    let mut out: Vec<(String, Vec<u8>)> = Vec::new();
+    let spend = |left: &mut ArchiveLimits, files: &[(String, Vec<u8>)]| {
+        let bytes: u64 = files.iter().map(|(_, bytes)| bytes.len() as u64).sum();
+        left.max_entries = left.max_entries.saturating_sub(files.len());
+        left.max_total_bytes = left.max_total_bytes.saturating_sub(bytes);
+    };
+    spend(&mut left, &entries);
+    for (path, bytes) in entries {
+        if !is_archive(&path) {
+            out.push((path, bytes));
+            continue;
+        }
+        let failed = |err: ProfileError| {
+            let reason = match err {
+                ProfileError::Io(reason) => reason,
+                other => other.message().to_string(),
+            };
+            ProfileError::Io(format!("{path}: {reason}"))
+        };
+        let files = extract_archive(&bytes, left).map_err(failed)?;
+        drop(bytes);
+        if files.iter().any(|(file, _)| is_archive(file)) {
+            return Err(ProfileError::Io(format!(
+                "{path} holds more archives. Extract it first."
+            )));
+        }
+        spend(&mut left, &files);
+        out.extend(
+            files
+                .into_iter()
+                .map(|(file, bytes)| (format!("{path}/{file}"), bytes)),
+        );
+    }
+    let mut seen = BTreeSet::new();
+    for (path, _) in &out {
+        if !seen.insert(portable_path_key(path)?) {
+            return Err(ProfileError::Io(format!(
+                "That archive contains colliding file paths: {path}"
+            )));
+        }
+    }
+    Ok(out)
+}
+
 fn is_vpk(path: &str) -> bool {
     path.to_ascii_lowercase().ends_with(".vpk")
 }
@@ -384,10 +482,83 @@ enum MapGroup {
     Map(String),
 }
 
+/// A folder that only says where its content goes.
+fn is_wrapper(folder: &str) -> bool {
+    let lower = folder.trim().to_ascii_lowercase();
+    [
+        "tf",
+        "custom",
+        "team fortress 2",
+        "steamapps",
+        "common",
+        ".",
+    ]
+    .contains(&lower.as_str())
+        || lower == "extract"
+        || lower.starts_with("extract ")
+}
+
+/// A name to show for each choice, no two alike. `choices` holds the path of
+/// each and, for one that is a file, the file's own name. A folder keeps the
+/// folder above it (`Skins - Red`), because a color or a class alone says
+/// little in a list of mods. `title` names what has no name of its own.
+fn choice_names(choices: &[(&str, Option<&str>)], title: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    // The nearest folder that is not in the name, to tell two choices apart.
+    let mut unused = Vec::new();
+    for (path, label) in choices {
+        let above = if label.is_some() { parent(path) } else { path };
+        let mut folders: Vec<&str> = above
+            .split('/')
+            .filter(|folder| !folder.trim().is_empty() && !is_wrapper(folder))
+            .collect();
+        names.push(match label.filter(|label| !is_wrapper(label)) {
+            Some(label) => label.to_string(),
+            None => match folders.pop().map(archive_label) {
+                Some(name) => match folders.pop_if(|folder| !is_archive(folder)) {
+                    Some(above) => format!("{above} - {name}"),
+                    None => name,
+                },
+                None => title.to_string(),
+            },
+        });
+        unused.push(folders.pop().map(archive_label));
+    }
+    add_to_repeated(&mut names, |index| unused[index].clone());
+    add_to_repeated(&mut names, |index| {
+        is_vpk(choices[index].0).then(|| "VPK".to_string())
+    });
+    let mut taken = BTreeSet::new();
+    for name in &mut names {
+        let plain = name.clone();
+        let mut number = 1;
+        while !taken.insert(name.to_lowercase()) {
+            number += 1;
+            *name = format!("{plain} ({number})");
+        }
+    }
+    names
+}
+
+/// Puts `more` in brackets behind every name that is there more than once.
+fn add_to_repeated(names: &mut [String], more: impl Fn(usize) -> Option<String>) {
+    let mut count = BTreeMap::<String, usize>::new();
+    for name in names.iter() {
+        *count.entry(name.to_lowercase()).or_default() += 1;
+    }
+    for (index, name) in names.iter_mut().enumerate() {
+        if count[&name.to_lowercase()] > 1 {
+            if let Some(more) = more(index) {
+                *name = format!("{name} ({more})");
+            }
+        }
+    }
+}
+
 /// An archive's file name without its extension, as a pack label.
 fn archive_label(name: &str) -> String {
     let lower = name.to_ascii_lowercase();
-    [".zip", ".7z", ".rar"]
+    ARCHIVE_ENDS
         .iter()
         .find(|ext| lower.ends_with(*ext))
         .map_or(name, |ext| &name[..name.len() - ext.len()])
@@ -401,6 +572,12 @@ fn file_name(path: &str) -> &str {
 fn file_stem(path: &str) -> &str {
     let name = file_name(path);
     name.rsplit_once('.').map_or(name, |(stem, _)| stem)
+}
+
+fn in_content_root(path: &str) -> bool {
+    parent(path)
+        .split('/')
+        .any(|part| MOD_CONTENT_ROOTS.contains(&part.to_ascii_lowercase().as_str()))
 }
 
 fn parent(path: &str) -> &str {
@@ -417,11 +594,6 @@ fn loose_map_files(
     entries: &[(String, Vec<u8>)],
     roots: &BTreeMap<String, String>,
 ) -> BTreeMap<String, (MapGroup, String)> {
-    let in_content_root = |path: &str| {
-        parent(path)
-            .split('/')
-            .any(|part| MOD_CONTENT_ROOTS.contains(&part.to_ascii_lowercase().as_str()))
-    };
     let mut moved = BTreeMap::new();
     for (bsp, _) in entries {
         if !bsp.to_ascii_lowercase().ends_with(".bsp") || in_content_root(bsp) {
@@ -547,6 +719,132 @@ mod tests {
         assert_eq!(prepared.choices[0].content_roots, ["materials", "models"]);
         let packs = prepared.select(&["1".into()]).unwrap();
         assert_eq!(packs, vec![("red".into(), ModContent::Vpk(bytes))]);
+    }
+
+    fn error_of(archive: &[u8]) -> String {
+        let prepared = PreparedModImport::from_archive("mod.zip", archive);
+        match prepared.unwrap_err() {
+            ProfileError::Io(reason) => reason,
+            other => panic!("{}", other.message()),
+        }
+    }
+
+    #[test]
+    fn an_upload_of_archives_offers_what_they_hold() {
+        let model = |text: &str| zip(&[("models/gun.mdl", text.as_bytes().to_vec())]);
+        let archive = zip(&[
+            ("How to install.txt", b"Pick one.".to_vec()),
+            ("red.zip", model("red")),
+            ("other/Blue.ZIP", model("blue")),
+            ("packed.zip", zip(&[("gun.vpk", vpk())])),
+        ]);
+        let prepared = PreparedModImport::from_archive("mod.zip", &archive).unwrap();
+        assert_eq!(prepared.fingerprint, sha256_hex(&archive));
+        assert_eq!(prepared.readmes.len(), 1);
+        let shown: Vec<_> = prepared
+            .choices
+            .iter()
+            .map(|choice| (choice.name.as_str(), choice.path.as_str()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("other - Blue", "other/Blue.ZIP"),
+                ("gun", "packed.zip/gun.vpk"),
+                ("red", "red.zip"),
+            ]
+        );
+        let red = prepared.select(&["2".into()]).unwrap().remove(0).1;
+        let files = vec![("models/gun.mdl".to_string(), b"red".to_vec())];
+        assert_eq!(red, ModContent::Tree(files));
+    }
+
+    #[test]
+    fn archives_beside_content_stay_closed() {
+        let archive = zip(&[
+            ("materials/a.vmt", vec![1]),
+            ("source.zip", b"not an archive".to_vec()),
+        ]);
+        let prepared = PreparedModImport::from_archive("mod.zip", &archive).unwrap();
+        assert_eq!(prepared.choices.len(), 1);
+    }
+
+    #[test]
+    fn a_third_level_of_archives_is_refused() {
+        let inner = zip(&[("materials/a.vmt", vec![1])]);
+        let middle = zip(&[("materials/b.vmt", vec![1]), ("inner.zip", inner)]);
+        let error = error_of(&zip(&[("middle.zip", middle)]));
+        assert_eq!(error, "middle.zip holds more archives. Extract it first.");
+    }
+
+    #[test]
+    fn inner_archives_cannot_leave_their_folder_or_collide() {
+        for path in [
+            "../materials/a.vmt",
+            "/materials/a.vmt",
+            "C:/materials/a.vmt",
+        ] {
+            let error = error_of(&zip(&[("inner.zip", zip(&[(path, vec![1])]))]));
+            assert!(error.starts_with("inner.zip: "), "{path}: {error}");
+        }
+        let entries = vec![
+            ("a.zip/materials/a.vmt".to_string(), vec![1]),
+            ("A.zip".to_string(), zip(&[("materials/a.vmt", vec![1])])),
+        ];
+        assert!(open_inner_archives(entries, LIMITS).is_err());
+        assert!(error_of(&zip(&[("inner.7z", b"broken".to_vec())])).starts_with("inner.7z: "));
+    }
+
+    #[test]
+    fn files_past_the_limit_are_refused_before_they_are_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("large.vpk");
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_len(MAX_MOD_BYTES + 1).unwrap();
+        for refused in [
+            PreparedModImport::from_vpk_file(&path),
+            PreparedModImport::from_archive_file(&path),
+        ] {
+            let message = refused.unwrap_err().message();
+            assert!(message.contains("mods up to 1 GB"), "{message}");
+        }
+    }
+
+    #[test]
+    fn inner_archives_share_the_limits_of_the_whole() {
+        let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let packed = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        out.start_file("materials/a.vtf", packed).unwrap();
+        out.write_all(&vec![0; 60_000]).unwrap();
+        let bomb = out.finish().unwrap().into_inner();
+        assert!(bomb.len() < 1000);
+        let inner = |count: usize| -> Vec<(String, Vec<u8>)> {
+            let one = |n: usize| (format!("{n}.zip"), bomb.clone());
+            (0..count).map(one).collect()
+        };
+        let small = |files, bytes| ArchiveLimits::new(files, 100_000, bytes);
+        // One fits, two do not, though each is within the limits.
+        assert!(open_inner_archives(inner(1), small(10, 100_000)).is_ok());
+        assert!(open_inner_archives(inner(2), small(10, 100_000)).is_err());
+        assert!(open_inner_archives(inner(2), small(10, 200_000)).is_ok());
+        // The archives count as files too.
+        assert!(open_inner_archives(inner(2), small(4, 200_000)).is_ok());
+        assert!(open_inner_archives(inner(2), small(3, 200_000)).is_err());
+        let most = inner(MAX_INNER_ARCHIVES + 1);
+        assert!(open_inner_archives(most, small(1000, 10_000_000)).is_err());
+    }
+
+    #[test]
+    fn a_hud_in_an_inner_archive_cannot_be_picked() {
+        let hud = zip(&[
+            ("info.vdf", b"\"hud\" { \"ui_version\" \"3\" }".to_vec()),
+            ("resource/ui/hudlayout.res", vec![1]),
+        ]);
+        let archive = zip(&[("hud.zip", hud)]);
+        let prepared = PreparedModImport::from_archive("mod.zip", &archive).unwrap();
+        assert!(prepared.choices[0].hud.is_none() && prepared.choices[0].disabled_reason.is_some());
+        assert!(prepared.select(&["0".into()]).is_err());
     }
 
     #[test]
@@ -798,12 +1096,9 @@ mod tests {
             )],
         )
         .unwrap();
-        assert_eq!(wrapped.choices[0].name, "Team Fortress 2/tf");
-        wrapped.name_single_choice("tr_aim_training");
-        assert_eq!(
-            wrapped.select(&["0".into()]).unwrap()[0].0,
-            "tr_aim_training"
-        );
+        assert_eq!(wrapped.choices[0].name, "tr_aim_training");
+        wrapped.name_single_choice("Aim Training");
+        assert_eq!(wrapped.select(&["0".into()]).unwrap()[0].0, "Aim Training");
 
         let rooted = PreparedModImport::from_entries(
             "trade_complex.ZIP",
@@ -811,6 +1106,49 @@ mod tests {
         )
         .unwrap();
         assert_eq!(rooted.choices[0].name, "trade_complex");
+    }
+
+    #[test]
+    fn choices_are_named_after_what_they_are_and_never_alike() {
+        let names = |choices: &[&str]| {
+            let choices: Vec<_> = choices
+                .iter()
+                .map(|path| (*path, is_vpk(path).then(|| vpk_label(path))))
+                .collect();
+            let choices: Vec<_> = choices
+                .iter()
+                .map(|(path, label)| (*path, label.as_deref()))
+                .collect();
+            choice_names(&choices, "The Mod")
+        };
+        for (path, name) in [
+            (".", "The Mod"),
+            ("tf", "The Mod"),
+            ("Team Fortress 2/tf/custom", "The Mod"),
+            ("Femme Pyro/Extract Contents to TF", "Femme Pyro"),
+            ("Extractor", "Extractor"),
+            ("medigun/tf", "medigun"),
+            ("skins/half", "skins - half"),
+            (
+                "release.zip/custom/two_hand_cannon_V2",
+                "two_hand_cannon_V2",
+            ),
+            ("red.zip", "red"),
+            ("Pistol/tf/custom.vpk", "Pistol"),
+            ("a/b/Clean Rockets.vpk", "Clean Rockets"),
+        ] {
+            assert_eq!(names(&[path]), [name], "{path}");
+        }
+        assert_eq!(names(&["Rocket", "Rocket.vpk"]), ["Rocket", "Rocket (VPK)"]);
+        assert_eq!(
+            names(&["blue.zip/tf/Gun", "red.zip/tf/gun"]),
+            ["Gun (blue)", "gun (red)"]
+        );
+        assert_eq!(
+            names(&["hd/gun.vpk", "sd/gun.vpk", "gun.vpk"]),
+            ["gun (hd)", "gun (sd)", "gun"]
+        );
+        assert_eq!(names(&["tf", "."]), ["The Mod", "The Mod (2)"]);
     }
 
     #[test]

@@ -13,7 +13,9 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+use crate::hud_fetch::{HudDownloadError, NO_HUD_DOWNLOAD};
 use crate::net::{self, RemoteSource, MIB};
+use execs_core::scene::categories::includes;
 
 pub const TF2_GAME_ID: u64 = 297;
 pub const DEADLOCK_GAME_ID: u64 = 20948;
@@ -104,6 +106,8 @@ impl GameBananaSection {
 /// the Sounds pane, which owns `sound/ui/hitsound.wav` and `killsound.wav`.
 const HITSOUND_CATEGORY: u64 = 381;
 const KILLSOUND_CATEGORY: u64 = 2630;
+/// Pictures kept per mod; pages can hold dozens.
+const MAX_IMAGES: usize = 8;
 
 /// One mod as the browse UI needs it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -128,6 +132,9 @@ pub struct GameBananaMod {
     pub updated_at: Option<i64>,
     pub modified_at: Option<i64>,
     pub thumb: Option<String>,
+    /// The author's pictures at full size, in the page's order.
+    #[serde(default)]
+    pub images: Vec<String>,
     /// Direct preview audio clip (`https://files.gamebanana.com/preview/sounds/...`)
     /// carried on Sound listings so users can audition them in-app.
     #[serde(default)]
@@ -452,7 +459,17 @@ pub fn search_mods_for_game(
         page,
         include_mature,
     )?;
-    let (response, cache): (IndexResponse, _) = fetch_json(&url, LIST_TTL, refresh)?;
+    let (mut response, cache): (IndexResponse, _) = fetch_json(&url, LIST_TTL, refresh)?;
+    if sort == "downloads" {
+        // Lists are ordered by it but leave the number out. They do without
+        // it when it can't be read either.
+        if let Some(url) = download_counts_url(section, &response.records) {
+            if let Ok((counts, _)) = fetch_json(&url, LIST_TTL, refresh) {
+                add_download_counts(&mut response.records, counts);
+            }
+        }
+    }
+    unknown_last(&mut response.records, sort);
     Ok(page_from_for_game(
         game_id,
         section,
@@ -481,6 +498,44 @@ fn search_url(
         page,
         include_mature,
     )
+}
+
+#[derive(Deserialize)]
+struct DownloadCount {
+    #[serde(rename = "_idRow")]
+    id: u64,
+    #[serde(rename = "_nDownloadCount")]
+    downloads: u64,
+}
+
+/// One request for the download counts of a whole page.
+fn download_counts_url(section: GameBananaSection, records: &[RawRecord]) -> Option<String> {
+    let ids: Vec<String> = records.iter().map(|record| record.id.to_string()).collect();
+    (!ids.is_empty()).then(|| {
+        format!(
+            "{API}/{}/Multi?_csvRowIds={}&_csvProperties=_idRow,_nDownloadCount",
+            section.model(),
+            ids.join(",")
+        )
+    })
+}
+
+fn add_download_counts(records: &mut [RawRecord], counts: Vec<DownloadCount>) {
+    for record in records {
+        let count = counts.iter().find(|count| count.id == record.id);
+        record.downloads = record.downloads.or(count.map(|count| count.downloads));
+    }
+}
+
+/// Moves the records without the number the page is ordered by to its end.
+/// The others keep the server's order.
+fn unknown_last(records: &mut [RawRecord], sort: &str) {
+    records.sort_by_key(|record| match sort {
+        "downloads" => record.downloads.is_none(),
+        "likes" => record.likes.is_none(),
+        "views" => record.views.is_none(),
+        _ => false,
+    });
 }
 
 fn search_url_for_game(
@@ -602,7 +657,10 @@ impl CategoryFilter for Option<u64> {
     fn is_none_or_matches(&self, record: &GameBananaMod) -> bool {
         match self {
             None => true,
-            Some(id) => record.category_id == *id || record.sub_category_id == Some(*id),
+            Some(id) => {
+                let own = record.sub_category_id;
+                record.category_id == *id || own.is_some_and(|own| includes(*id, own))
+            }
         }
     }
 }
@@ -652,6 +710,7 @@ fn record_to_mod_for_game(
         updated_at: valid_timestamp(record.updated),
         modified_at: valid_timestamp(record.modified),
         thumb: record.preview.as_ref().and_then(thumb_url),
+        images: record.preview.as_ref().map(image_urls).unwrap_or_default(),
         audio_preview_url: record.preview.as_ref().and_then(audio_preview_url),
         url: validated_mod_page(&record.profile_url, record.id, section)
             .unwrap_or_else(|| section.page_url(record.id)),
@@ -699,18 +758,24 @@ fn category_id_from_url(url: &str, section: GameBananaSection) -> Option<u64> {
 
 fn thumb_url(preview: &PreviewMedia) -> Option<String> {
     let image = preview.images.first()?;
-    if image.base_url.is_empty() {
-        return None;
-    }
     let file = image
         .file220
         .as_deref()
         .or(image.file100.as_deref())
         .unwrap_or(image.file.as_str());
-    if file.is_empty() {
-        return None;
-    }
-    if file.contains(['\\', '\0']) {
+    image_url(image, file)
+}
+
+fn image_urls(preview: &PreviewMedia) -> Vec<String> {
+    let images = preview.images.iter();
+    images
+        .filter_map(|image| image_url(image, &image.file))
+        .take(MAX_IMAGES)
+        .collect()
+}
+
+fn image_url(image: &PreviewImage, file: &str) -> Option<String> {
+    if image.base_url.is_empty() || file.is_empty() || file.contains(['\\', '\0']) {
         return None;
     }
     let url = reqwest::Url::parse(&format!(
@@ -1191,9 +1256,10 @@ pub fn download_file_in(
 /// hud-db's GameBanana entries have no file-choice UI. Only a single listed
 /// ZIP, 7z or RAR is safe to choose automatically; any alternatives require
 /// the author page and an explicit manual HUD import.
-pub fn download_url_for_page(page_url: &str) -> Result<String, String> {
-    let id = mod_id_from_url(page_url).ok_or("That GameBanana link has no mod id.")?;
-    pick_hud_archive(download_files(GameBananaSection::Mod, id)?)
+pub fn download_url_for_page(page_url: &str) -> Result<String, HudDownloadError> {
+    let id = mod_id_from_url(page_url).ok_or_else(HudDownloadError::none)?;
+    let files = download_files(GameBananaSection::Mod, id).map_err(HudDownloadError::Failed)?;
+    pick_hud_archive(files).map_err(HudDownloadError::NoFile)
 }
 
 #[cfg(test)]
@@ -1252,7 +1318,7 @@ fn pick_hud_archive(files: Vec<DownloadFile>) -> Result<String, String> {
     variants_from_files_for_game(TF2_GAME_ID, files.clone(), FileUse::Pack)?;
     if files.len() > 1 {
         return Err(
-            "That HUD offers multiple files. Choose one on the author's page, then import it in HUD."
+            "This HUD comes in several files. Get the one you want from its page, then import it."
                 .into(),
         );
     }
@@ -1261,10 +1327,7 @@ fn pick_hud_archive(files: Vec<DownloadFile>) -> Result<String, String> {
         || is_split_part(only)
         || only.size_bytes.is_some_and(|size| size > MOD_MAX_BYTES)
     {
-        return Err(
-            "That HUD has no supported ZIP, 7z or RAR. Open the author's page and import a compatible HUD archive."
-                .into(),
-        );
+        return Err(NO_HUD_DOWNLOAD.into());
     }
     Ok(validated_download_url(only).expect("validated above"))
 }
@@ -1346,13 +1409,22 @@ pub fn download_pick(pick: &DownloadPick) -> Result<Vec<u8>, String> {
         .map_err(|status| download_failure(&pick.file_name, status))
 }
 
-/// Downloads the chosen file while reporting byte progress.
-pub fn download_pick_with_progress(
+/// Streams the chosen TF2 file to `dest`, reporting byte progress, until
+/// `cancel` stops it.
+pub fn download_pick_cancellable(
     pick: &DownloadPick,
+    dest: &Path,
+    cancel: &net::CancelToken,
     mut on_progress: impl FnMut(net::DownloadProgress),
-) -> Result<Vec<u8>, String> {
-    net::download_bytes_or_status_with_progress(&pick.url, MOD_MAX_BYTES, &mut on_progress)?
-        .map_err(|status| download_failure(&pick.file_name, status))
+) -> Result<(), String> {
+    net::download_to_file_or_status_cancellable(
+        &pick.url,
+        dest,
+        MOD_MAX_BYTES,
+        cancel,
+        &mut on_progress,
+    )?
+    .map_err(|status| download_failure(&pick.file_name, status))
 }
 
 /// Streams the chosen file directly to `dest` under `max_bytes`.
@@ -1705,6 +1777,43 @@ mod tests {
     }
 
     #[test]
+    fn a_page_gets_its_download_counts_with_one_request() {
+        let mut records: Vec<RawRecord> =
+            serde_json::from_str(r#"[{"_idRow": 12592}, {"_idRow": 7}]"#).unwrap();
+        let url = download_counts_url(GameBananaSection::Mod, &records).unwrap();
+        assert!(
+            url.ends_with("/Mod/Multi?_csvRowIds=12592,7&_csvProperties=_idRow,_nDownloadCount")
+        );
+        assert_eq!(download_counts_url(GameBananaSection::Mod, &[]), None);
+        let counts = r#"[{"_idRow": 12592, "_nDownloadCount": 253420}]"#;
+        add_download_counts(&mut records, serde_json::from_str(counts).unwrap());
+        assert_eq!(records[0].downloads, Some(253_420));
+        assert_eq!(records[1].downloads, None);
+    }
+
+    #[test]
+    fn mods_without_the_number_of_the_order_come_last() {
+        for (sort, field) in [
+            ("downloads", "_nDownloadCount"),
+            ("likes", "_nLikeCount"),
+            ("views", "_nViewCount"),
+        ] {
+            let mut records: Vec<RawRecord> = serde_json::from_value(serde_json::json!([
+                { "_idRow": 1 },
+                { "_idRow": 2, field: 9 },
+                { "_idRow": 3, field: null },
+                { "_idRow": 4, field: 0 },
+            ]))
+            .unwrap();
+            let ids = |records: &[RawRecord]| records.iter().map(|r| r.id).collect::<Vec<_>>();
+            unknown_last(&mut records, "new");
+            assert_eq!(ids(&records), [1, 2, 3, 4]);
+            unknown_last(&mut records, sort);
+            assert_eq!(ids(&records), [2, 4, 1, 3], "{sort}");
+        }
+    }
+
+    #[test]
     fn index_order_and_missing_source_fields_are_preserved() {
         let raw = r#"{
             "_aMetadata": { "_nRecordCount": 1000, "_nPerpage": 20, "_bIsComplete": false },
@@ -1762,6 +1871,34 @@ mod tests {
         assert_eq!(page.filters.category, GameBananaFilterScope::Page);
         assert_eq!(page.filters.content_rating, GameBananaFilterScope::Global);
         assert_eq!(page.filters.installability, GameBananaFilterScope::Page);
+    }
+
+    #[test]
+    fn buildings_are_found_under_the_category_that_holds_them() {
+        let row = |id: u64, sub: u64| {
+            format!(
+                r#"{{ "_idRow": {id}, "_sModelName": "Mod",
+                "_aRootCategory": {{ "_sName": "Skins", "_sProfileUrl": "https://gamebanana.com/mods/cats/7951" }},
+                "_aSubCategory": {{ "_sName": "Own", "_sProfileUrl": "https://gamebanana.com/mods/cats/{sub}" }} }}"#
+            )
+        };
+        let rows = [row(1, 16439), row(2, 8146), row(3, 16440), row(4, 7998)].join(",");
+        let found = |category| {
+            let raw = format!(r#"{{ "_aMetadata": {{}}, "_aRecords": [{rows}] }}"#);
+            let response: IndexResponse = serde_json::from_str(&raw).unwrap();
+            let section = GameBananaSection::Mod;
+            let page = page_from(
+                section,
+                response,
+                Some(category),
+                true,
+                network_cache_info(),
+            );
+            page.records.iter().map(|r| r.id).collect::<Vec<_>>()
+        };
+        assert_eq!(found(7998), [1, 3, 4]);
+        assert_eq!(found(8146), [2]);
+        assert_eq!(found(16439), [1]);
     }
 
     #[test]
@@ -2178,7 +2315,7 @@ mod tests {
         .unwrap();
         assert!(pick_hud_archive(files.clone())
             .unwrap_err()
-            .contains("multiple files"));
+            .contains("several files"));
         assert_eq!(
             pick_hud_archive(files.iter().skip(1).cloned().collect()).unwrap(),
             "https://gamebanana.com/dl/2"
@@ -2190,10 +2327,10 @@ mod tests {
         .unwrap();
         assert!(pick_hud_archive([files.clone(), vec![another]].concat())
             .unwrap_err()
-            .contains("multiple files"));
+            .contains("several files"));
         assert!(pick_hud_archive(files.into_iter().take(1).collect())
             .unwrap_err()
-            .contains("no supported ZIP, 7z or RAR"));
+            .contains("can't be downloaded here"));
         let rar: DownloadFile = serde_json::from_value(serde_json::json!({
             "_idRow": 4, "_sFile": "hud.rar", "_sDownloadUrl": "https://gamebanana.com/dl/4"
         }))
@@ -2253,6 +2390,43 @@ mod tests {
             metadata: None,
         };
         assert_eq!(thumb_url(&hostile), None);
+        assert!(image_urls(&hostile).is_empty());
+    }
+
+    #[test]
+    fn full_size_pictures_are_listed_in_order_and_capped() {
+        let image = |host: &str, file: &str| {
+            serde_json::json!({
+                "_sBaseUrl": format!("https://{host}/img/ss/mods"),
+                "_sFile": file,
+                "_sFile220": format!("220-90_{file}"),
+            })
+        };
+        let images: Vec<_> = [
+            image("images.gamebanana.com", "a.jpg"),
+            image("evil.test", "b.jpg"),
+            image("images.gamebanana.com:8443", "c.jpg"),
+            image("images.gamebanana.com", ""),
+            image("images.gamebanana.com", "d\\e.jpg"),
+        ]
+        .into_iter()
+        .chain((0..20).map(|n| image("images.gamebanana.com", &format!("{n}.jpg"))))
+        .collect();
+        let preview: PreviewMedia =
+            serde_json::from_value(serde_json::json!({ "_aImages": images })).unwrap();
+        let urls = image_urls(&preview);
+        assert_eq!(urls.len(), MAX_IMAGES);
+        assert_eq!(
+            urls[..2],
+            [
+                "https://images.gamebanana.com/img/ss/mods/a.jpg",
+                "https://images.gamebanana.com/img/ss/mods/0.jpg",
+            ]
+        );
+        assert_eq!(
+            thumb_url(&preview).as_deref(),
+            Some("https://images.gamebanana.com/img/ss/mods/220-90_a.jpg")
+        );
     }
 
     #[test]
@@ -2715,6 +2889,8 @@ mod tests {
             let page = search_mods(GameBananaSection::Mod, "", sort, None, 1, false, true).unwrap();
             assert!(!page.records.is_empty(), "{sort}");
             assert_eq!(page.ordering, GameBananaOrdering::Server);
+            let counted = page.records.iter().all(|record| record.downloads.is_some());
+            assert!(sort != "downloads" || counted);
             pages.push(page);
         }
         let page = &pages[0];
@@ -2816,7 +2992,7 @@ mod tests {
     }
 
     #[test]
-    fn deadlock_allows_larger_variants_up_to_four_gib_while_tf2_stays_at_512_mib() {
+    fn deadlock_allows_larger_variants_up_to_four_gib_while_tf2_stops_at_one() {
         let size_710m = (710.8_f64 * 1024.0 * 1024.0) as u64;
         let size_3_9g = 3_900u64 * 1024 * 1024;
         let size_4_5g = (4.5_f64 * 1024.0 * 1024.0 * 1024.0) as u64;
@@ -2829,10 +3005,13 @@ mod tests {
 
         let tf2_variants =
             variants_from_files_for_game(TF2_GAME_ID, files.clone(), FileUse::Pack).unwrap();
-        assert!(!tf2_variants[0].supported);
+        assert!(tf2_variants[0].supported);
         assert!(!tf2_variants[1].supported);
         assert!(!tf2_variants[2].supported);
-        assert!(pick_file_by_id_for_game(TF2_GAME_ID, files.clone(), 1, FileUse::Pack).is_err());
+        assert!(pick_file_by_id_for_game(TF2_GAME_ID, files.clone(), 1, FileUse::Pack).is_ok());
+        let err =
+            pick_file_by_id_for_game(TF2_GAME_ID, files.clone(), 2, FileUse::Pack).unwrap_err();
+        assert!(err.contains("up to 1 GB"), "{err}");
 
         let dl_variants =
             variants_from_files_for_game(DEADLOCK_GAME_ID, files.clone(), FileUse::Pack).unwrap();

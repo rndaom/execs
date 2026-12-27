@@ -977,19 +977,6 @@ describe("DeadlockWorkspace", () => {
     });
     await flushUi();
 
-    const guard = document.querySelector('[data-testid="files-exit-guard"]');
-    expect(guard).not.toBeNull();
-    expect(guard?.textContent).toContain("Launch");
-
-    const saveAndContinue = Array.from(guard?.querySelectorAll("button") ?? []).find((b) =>
-      b.textContent?.includes("Save and continue"),
-    );
-    expect(saveAndContinue).toBeDefined();
-    await act(async () => {
-      saveAndContinue?.click();
-    });
-    await flushUi();
-
     expect(setLaunchSpy).toHaveBeenCalledWith("-novid -high", false);
     expect(onExited).toHaveBeenCalledOnce();
     expect(document.querySelector('[data-testid="files-exit-guard"]')).toBeNull();

@@ -19,6 +19,19 @@ export const FOV_MAX = 90;
 /** TF2's viewmodel ConVar limits are independent of world FOV and menu limits. */
 export const VIEWMODEL_FOV_MIN = 0.1;
 export const VIEWMODEL_FOV_MAX = 179.9;
+/** What the Gameplay panel calls each setting it changes. */
+export const GAMEPLAY_NAMES = {
+  fov_desired: "World FOV",
+  sensitivity: "Sensitivity",
+  zoom_sensitivity_ratio: "Zoomed ratio",
+  cl_autoreload: "Auto reload",
+  hud_fastswitch: "Fast weapon switch",
+  tf_medigun_autoheal: "Medigun auto-heal",
+  hud_combattext: "Damage numbers",
+  hud_combattext_batching: "Combine damage numbers",
+  hud_combattext_healing: "Healing numbers",
+} as const;
+
 /** Neither mouse cvar has a documented range; this only rejects typos. */
 export const SENSITIVITY_MAX = 1000;
 /** Mouse cvars kept at full precision; only positive values are valid. */
@@ -347,17 +360,17 @@ export type ManagedCfgScope = "gameplay" | "crosshair" | "sounds" | "viewmodels"
  */
 export const GAMEPLAY_SCOPE_CVARS: ReadonlySet<string> = new Set([
   "fov_desired",
-  "r_drawtracers_firstperson",
   "r_drawtracers",
   ...GAME_SYNCED_CVARS,
 ]);
 
-/** The Viewmodels pane's lines in the same file (the native scope agrees). */
+/** The weapon panel's lines in the same file (the native scope agrees). */
 export const VIEWMODEL_SCOPE_CVARS: ReadonlySet<string> = new Set([
   "viewmodel_fov",
   "r_drawviewmodel",
   "tf_use_min_viewmodels",
   "cl_flipviewmodels",
+  "r_drawtracers_firstperson",
 ]);
 
 /**

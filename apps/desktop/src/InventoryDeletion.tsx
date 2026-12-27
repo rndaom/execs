@@ -157,7 +157,7 @@ export function InventoryDeletion({
         snapshot: null,
         deletedIds: [],
         message:
-          "No deletion result was received. Reconcile the backpack before another operation; do not repeat this deletion.",
+          "No deletion result was received. Refresh before another change; do not repeat this deletion.",
       };
       setMessage(result.message);
       onResult(result);
@@ -171,7 +171,7 @@ export function InventoryDeletion({
   }
   return (
     <section aria-label="Single item deletion" className="mt-4 space-y-4">
-      <div className="inventory-delete-target">
+      <div>
         <p
           className="t-row break-words"
           style={{ color: item ? qualityColor(review.baseline, item.quality) : undefined }}
@@ -199,8 +199,7 @@ export function InventoryDeletion({
         </p>
       ) : pending.has(review.steamId) && !busy ? (
         <p role="alert" className="t-meta text-warn">
-          A deletion outcome is unresolved for this account. Reconcile before trying another
-          operation.
+          Steam didn't confirm the last deletion. Refresh before you make another change.
         </p>
       ) : null}
       <div className="modal-actions">

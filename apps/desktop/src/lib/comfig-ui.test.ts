@@ -2,18 +2,19 @@ import { describe, expect, it } from "vitest";
 import {
   COMFIG_MODULES,
   COMFIG_PRESETS,
-  comfigModuleById,
+  comfigLevelName,
   comfigPresetLabel,
+  comfigPresetLevel,
   oldComfigPresetMessage,
 } from "./comfig-catalog";
 import {
   addonsFromFilePaths,
   canUseTransparentViewmodels,
+  comfigReleaseView,
   comfigUpdateAvailable,
   defaultComfigState,
   inferComfigState,
   setModuleLevel,
-  toggleComfigAddon,
 } from "./comfig-ui";
 
 describe("comfig module overrides", () => {
@@ -34,11 +35,6 @@ describe("comfig addons", () => {
     expect(canUseTransparentViewmodels("comfig")).toBe(true);
     expect(canUseTransparentViewmodels("vanilla")).toBe(false);
     expect(canUseTransparentViewmodels(null)).toBe(false);
-  });
-  it("toggles official addons", () => {
-    expect(toggleComfigAddon([], "no-tutorial")).toEqual(["no-tutorial"]);
-    expect(toggleComfigAddon(["no-tutorial"], "no-tutorial")).toEqual([]);
-    expect(toggleComfigAddon(["no-tutorial"], "lowmem")).toEqual(["no-tutorial", "lowmem"]);
   });
 
   it("reads addon stems from manifest paths", () => {
@@ -76,12 +72,44 @@ describe("comfig addons", () => {
 });
 
 describe("comfig catalog", () => {
-  it("has snapshot_buffer and texture_quality", () => {
-    const ids = COMFIG_MODULES.map((module) => module.id);
-    expect(ids).toContain("snapshot_buffer");
-    expect(ids).toContain("texture_quality");
-    expect(comfigModuleById("snapshot_buffer")?.levels).toContain("auto");
-    expect(comfigModuleById("texture_quality")?.levels).toContain("high");
+  it("names each module once and gives it only levels it has", () => {
+    expect(new Set(COMFIG_MODULES.map((module) => module.id)).size).toBe(COMFIG_MODULES.length);
+    for (const preset of ["ultra", "high", "medium", "low"] as const) {
+      for (const module of COMFIG_MODULES) {
+        const level = comfigPresetLevel(preset, module.id);
+        if (level !== null) expect(module.levels).toContain(level);
+      }
+      expect(comfigPresetLevel(preset, "shadows")).not.toBeNull();
+    }
+    expect(comfigPresetLevel("medium", "water")).toBe("medium");
+    expect(comfigPresetLevel("medium", "fpscap")).toBeNull();
+    expect(comfigPresetLevel("none", "water")).toBeNull();
+  });
+
+  it("writes levels the way they are read", () => {
+    expect(comfigLevelName("very_low")).toBe("Very low");
+    expect(comfigLevelName("msaa_4x")).toBe("MSAA 4x");
+    expect(comfigLevelName("1.0Mbps")).toBe("1.0 Mbps");
+    expect(comfigLevelName("144")).toBe("144");
+  });
+});
+
+describe("comfigReleaseView", () => {
+  const view = (update: Partial<Parameters<typeof comfigReleaseView>[0]>) =>
+    comfigReleaseView({
+      installed: "9.100.0",
+      packagesInstalled: true,
+      latest: "9.100.0",
+      error: null,
+      ...update,
+    });
+  it("offers an action only when there is something to get", () => {
+    expect(view({})).toEqual({ status: "Up to date.", action: null });
+    expect(view({ latest: "9.100.1" }).action?.label).toBe("Update to 9.100.1");
+    expect(view({ latest: null }).action).toBeNull();
+    expect(view({ latest: null, error: "Offline" })).toEqual({ status: "Offline", action: null });
+    expect(view({ installed: null }).action?.label).toBe("Update to 9.100.0");
+    expect(view({ packagesInstalled: false, latest: null }).action?.label).toBe("Install packages");
   });
 });
 

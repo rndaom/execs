@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use execs_core::hud::catalog_cache_file;
@@ -106,8 +107,13 @@ impl CatalogCache {
     }
 
     fn payload(&self) -> HudCatalogPayload {
+        let no_file = no_file();
+        let entries = self.entries.iter().map(|entry| HudCatalogEntry {
+            install: known_install(entry, &no_file),
+            ..entry.clone()
+        });
         HudCatalogPayload {
-            entries: self.entries.clone(),
+            entries: entries.collect(),
             warning: (self.failures > 0).then(|| format!(
                 "The catalog is incomplete: {} HUD {} could not be refreshed. Available cached entries are still shown. Retry Refresh to load the rest.",
                 self.failures, if self.failures == 1 { "document" } else { "documents" }
@@ -198,7 +204,9 @@ pub fn load_catalog_payload(refresh: bool) -> Result<HudCatalogPayload, String> 
     let root = execs_core::try_execs_data_dir()?;
     let dir = root.join("hud-catalog");
     let cached = load_catalog_cache(&root, &dir)?;
-    if !refresh {
+    if refresh {
+        no_file().clear();
+    } else {
         if let Some(cache) = &cached {
             if cache.is_fresh(now_secs()) {
                 return Ok(cache.payload());
@@ -462,11 +470,21 @@ pub fn catalog_entry(id: &str) -> Result<HudCatalogEntry, String> {
 /// The archive for any catalog entry the app can fetch mechanically. GitHub
 /// stays the pinned codeload zip; the other hosts are resolved to a direct
 /// file URL first (see `HudInstallKind`).
-pub fn fetch_hud_archive(entry: &HudCatalogEntry) -> Result<Vec<u8>, String> {
-    let url = resolve_hud_download(entry)?;
-    let bytes = net::download_bytes(&url, HUD_ZIP_MAX_BYTES)?;
+pub fn fetch_hud_archive(
+    entry: &HudCatalogEntry,
+    cancel: &net::CancelToken,
+) -> Result<Vec<u8>, HudDownloadError> {
+    let url = resolve_hud_download(entry).inspect_err(|error| {
+        if matches!(error, HudDownloadError::NoFile(_)) {
+            no_file().insert(entry.id.clone());
+        }
+    })?;
+    let bytes =
+        net::download_bytes(&url, HUD_ZIP_MAX_BYTES, cancel).map_err(HudDownloadError::Failed)?;
     if !archive_header_is_supported(&bytes) {
-        return Err("The HUD download is not a ZIP, 7z or RAR archive.".into());
+        return Err(HudDownloadError::Failed(
+            "The HUD download is not a ZIP, 7z or RAR archive.".into(),
+        ));
     }
     Ok(bytes)
 }
@@ -478,27 +496,65 @@ fn archive_header_is_supported(bytes: &[u8]) -> bool {
         || bytes.starts_with(b"Rar!\x1a\x07")
 }
 
-/// One wording for the dead end every unfetchable HUD shares. The sites
-/// differ in why there is no archive, never in what the user can do next.
-pub const OPEN_AUTHORS_PAGE: &str = "open the author's page.";
+/// The sites differ in why there is no archive, never in what to do next.
+pub const NO_HUD_DOWNLOAD: &str =
+    "This HUD can't be downloaded here. Get it from its page, then import it.";
+
+#[derive(Debug)]
+pub enum HudDownloadError {
+    /// The page was read, and nothing on it can be installed by itself.
+    NoFile(String),
+    Failed(String),
+}
+
+impl HudDownloadError {
+    pub fn none() -> Self {
+        Self::NoFile(NO_HUD_DOWNLOAD.into())
+    }
+}
+
+/// Catalog HUDs whose page turned out to have no file, until a refresh.
+static NO_FILE: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+fn no_file() -> MutexGuard<'static, BTreeSet<String>> {
+    NO_FILE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// How a HUD can be installed as far as that is known without its page.
+fn known_install(entry: &HudCatalogEntry, no_file: &BTreeSet<String>) -> HudInstallKind {
+    let usable = match entry.install {
+        HudInstallKind::Github => github_download_url(entry).is_ok(),
+        HudInstallKind::Direct => direct_download_url(&entry.repo).is_ok(),
+        _ => !no_file.contains(&entry.id),
+    };
+    if usable {
+        entry.install
+    } else {
+        HudInstallKind::None
+    }
+}
 
 /// A direct archive URL for the entry, or why there is none.
-pub fn resolve_hud_download(entry: &HudCatalogEntry) -> Result<String, String> {
+fn resolve_hud_download(entry: &HudCatalogEntry) -> Result<String, HudDownloadError> {
     match entry.install {
-        HudInstallKind::Github => {
-            if !valid_github_repo(&entry.repo) || !valid_git_sha(&entry.hash) {
-                return Err("That HUD is not a pinned GitHub download.".into());
-            }
-            let url = execs_core::hud_zip_url(&entry.repo, &entry.hash)
-                .ok_or_else(|| "That HUD is not a pinned GitHub download.".to_string())?;
-            net::validate_url_for(&url, RemoteSource::GitHubCodeload)?;
-            Ok(url)
+        HudInstallKind::Github => github_download_url(entry).map_err(|_| HudDownloadError::none()),
+        HudInstallKind::Direct => {
+            direct_download_url(&entry.repo).map_err(|_| HudDownloadError::none())
         }
-        HudInstallKind::Direct => direct_download_url(&entry.repo),
         HudInstallKind::Gamebanana => crate::gamebanana::download_url_for_page(&entry.repo),
         HudInstallKind::Thread => resolve_thread(&entry.repo),
-        HudInstallKind::None => Err(no_download_message()),
+        HudInstallKind::None => Err(HudDownloadError::none()),
     }
+}
+
+fn github_download_url(entry: &HudCatalogEntry) -> Result<String, String> {
+    let unpinned = || "That HUD is not a pinned GitHub download.".to_string();
+    if !valid_github_repo(&entry.repo) || !valid_git_sha(&entry.hash) {
+        return Err(unpinned());
+    }
+    let url = execs_core::hud_zip_url(&entry.repo, &entry.hash).ok_or_else(unpinned)?;
+    net::validate_url_for(&url, RemoteSource::GitHubCodeload)?;
+    Ok(url)
 }
 
 fn valid_github_repo(repo: &str) -> bool {
@@ -532,12 +588,6 @@ fn valid_github_repo(repo: &str) -> bool {
         && parts.all(|part| part.is_empty())
 }
 
-/// Why a catalog entry cannot be installed. `install_hud_from_catalog`
-/// refuses these before any fetch, so it is the message the user sees.
-pub fn no_download_message() -> String {
-    format!("That HUD has no download this app can fetch — {OPEN_AUTHORS_PAGE}")
-}
-
 /// A lowercase URL path naming an archive the HUD importer reads.
 fn is_hud_archive_path(path: &str) -> bool {
     path.ends_with(".zip") || path.ends_with(".7z") || path.ends_with(".rar")
@@ -564,19 +614,20 @@ pub fn direct_download_url(url: &str) -> Result<String, String> {
 
 /// A teamfortress.tv thread: the last Dropbox archive link posted by the
 /// original author. Replies are not trusted to replace an install source.
-fn resolve_thread(repo: &str) -> Result<String, String> {
-    net::validate_url_for(repo, RemoteSource::TeamFortressTv)?;
-    let html = net::get_text_for(
-        &net::api_client()?,
-        repo.trim(),
-        RemoteSource::TeamFortressTv,
-    )
-    .map_err(|err| format!("Could not read that thread ({err})"))?;
+fn resolve_thread(repo: &str) -> Result<String, HudDownloadError> {
+    let read = || {
+        net::validate_url_for(repo, RemoteSource::TeamFortressTv)?;
+        net::get_text_for(
+            &net::api_client()?,
+            repo.trim(),
+            RemoteSource::TeamFortressTv,
+        )
+    };
+    let html = read()
+        .map_err(|err| HudDownloadError::Failed(format!("Could not read that thread ({err})")))?;
     thread_download_link(&html)
         .and_then(|link| direct_download_url(&link).ok())
-        .ok_or_else(|| {
-            format!("That thread has no Dropbox download this app can fetch — {OPEN_AUTHORS_PAGE}")
-        })
+        .ok_or_else(HudDownloadError::none)
 }
 
 fn thread_download_link(html: &str) -> Option<String> {
@@ -1167,6 +1218,30 @@ mod tests {
         assert!(direct_download_url("https://example.com/hud.zip").is_err());
         assert!(direct_download_url("http://www.dropbox.com/s/x/Hud.7z").is_err());
         assert!(direct_download_url("https://www.dropbox.com/s/x/not-an-archive").is_err());
+    }
+
+    #[test]
+    fn a_hud_known_to_have_no_file_is_listed_so() {
+        let known = |repo: &str, hash: &str, no_file: &[&str]| {
+            let mut entry = entry("rayshud");
+            entry.repo = repo.into();
+            entry.hash = hash.into();
+            entry.install = HudInstallKind::from_repo(repo);
+            known_install(&entry, &no_file.iter().map(|id| id.to_string()).collect())
+        };
+        let sha = "a".repeat(40);
+        let github = "https://github.com/raysfire/rayshud";
+        assert_eq!(known(github, &sha, &[]), HudInstallKind::Github);
+        assert_eq!(known(github, "main", &[]), HudInstallKind::None);
+        let dropbox = "https://www.dropbox.com/s/x/";
+        assert_eq!(
+            known(&format!("{dropbox}Hud.7z"), "1", &[]),
+            HudInstallKind::Direct
+        );
+        assert_eq!(known(dropbox, "1", &[]), HudInstallKind::None);
+        let thread = "https://www.teamfortress.tv/51395/quartzhu";
+        assert_eq!(known(thread, "1", &["other"]), HudInstallKind::Thread);
+        assert_eq!(known(thread, "1", &["rayshud"]), HudInstallKind::None);
     }
 
     #[test]

@@ -1,5 +1,8 @@
 import { useEffect, useState } from "react";
 import type { LibraryMoveReview } from "../../lib/bridge";
+import { Page } from "../../scene/panel/Page";
+import { foldAtSlashes } from "../AppSettingsParts";
+import { SetupPage } from "../SetupFrame";
 import { Loading } from "../ui/Spinner";
 
 /**
@@ -39,45 +42,48 @@ export function LibraryMove({
   const count = review?.profileCount ?? 0;
   const profiles = count === 1 ? "1 profile" : `${count} profiles`;
   return (
-    <div data-testid="library-move" className="max-w-lg">
-      <p className="eyebrow">Profile library</p>
-      <h1 className="t-pane mt-3">Your profiles are saved for another TF2 folder</h1>
-      {failed ? (
-        <p className="t-body mt-3 text-ink-muted">
-          Profiles belong to another TF2 install. Choose that folder with Change install.
-        </p>
-      ) : !review ? (
-        <p className="t-body mt-3 text-ink-muted">
-          <Loading>Checking your profiles…</Loading>
-        </p>
-      ) : (
+    <SetupPage
+      actions={
         <>
-          <p className="t-body mt-3 text-ink-muted">
-            {profiles} {count === 1 ? "was" : "were"} saved for TF2 at{" "}
-            <span className="break-all text-ink">{review.libraryRoot}</span>.
-          </p>
-          <p className="t-body mt-2 text-ink-muted">
-            {review.blockedReason ??
-              "That folder no longer has TF2. If Steam moved TF2 here, move your profiles to this install. Their files stay the same and nothing in TF2 changes."}
-          </p>
-        </>
-      )}
-      <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-        {review && !review.blockedReason ? (
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={busy || running}
-            title={running ? "Close TF2 before moving your profiles." : undefined}
-            onClick={() => void onMove()}
-          >
-            Move profiles here
+          <button type="button" onClick={onChangeInstall} disabled={busy} className="btn btn-ghost">
+            Change TF2 folder
           </button>
-        ) : null}
-        <button type="button" onClick={onChangeInstall} disabled={busy} className="btn btn-ghost">
-          Change install
-        </button>
-      </div>
-    </div>
+          {review && !review.blockedReason ? (
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={busy || running}
+              title={running ? "Close TF2 before moving your profiles." : undefined}
+              onClick={() => void onMove()}
+            >
+              Move profiles here
+            </button>
+          ) : null}
+        </>
+      }
+    >
+      <Page title="Your profiles are for another TF2 folder" testId="library-move">
+        <div className="mt-5 grid max-w-[62ch] gap-2 text-ink-muted">
+          {failed ? (
+            <p>Choose that folder with Change TF2 folder.</p>
+          ) : !review ? (
+            <p>
+              <Loading>Checking your profiles…</Loading>
+            </p>
+          ) : (
+            <>
+              <p>
+                {profiles} {count === 1 ? "was" : "were"} saved for TF2 at{" "}
+                <span className="break-words text-ink">{foldAtSlashes(review.libraryRoot)}</span>.
+              </p>
+              <p>
+                {review.blockedReason ??
+                  "TF2 isn't there any more. If it moved here, move your profiles too. Their files stay the same and nothing in TF2 changes."}
+              </p>
+            </>
+          )}
+        </div>
+      </Page>
+    </SetupPage>
   );
 }

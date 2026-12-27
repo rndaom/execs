@@ -1,0 +1,79 @@
+/* The pages before a profile is open: the same frame as every page, with the
+   page's buttons in the row below it. */
+.setup {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.setup-top {
+  position: relative;
+  z-index: 40;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 20px;
+  height: 56px;
+  padding: 0 24px;
+  border-bottom: 1px solid var(--color-edge);
+  background: var(--color-panel);
+}
+
+/* The buttons come first for the keyboard and stand at the end. */
+.setup-row {
+  display: flex;
+  flex: none;
+  flex-flow: row-reverse wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 24px;
+  min-height: 60px;
+  padding: 8px 32px 8px 64px;
+  border-top: 1px solid var(--color-edge);
+  background: var(--color-panel);
+}
+
+.setup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.setup-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.setup-links {
+  margin-right: auto;
+  color: var(--color-ink-faint);
+  font-size: 12px;
+}
+
+.setup-links > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 14px;
+}
+
+.setup-links button {
+  color: var(--color-ink-muted);
+  transition: color var(--motion) ease;
+}
+
+.setup-links button:disabled {
+  opacity: 0.4;
+}
+
+.setup-links button:not(:disabled):hover {
+  color: var(--color-ink);
+}
+
+/* Folders on different drives often differ only in their path. */
+.setup-folders small {
+  overflow-wrap: anywhere;
+}

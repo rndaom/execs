@@ -6,7 +6,7 @@ import { gameplayPath, syncGameOptionsFromConfig } from "./gameplay-ui";
 
 export type CfgText = { path: string; text: string; source?: FilesSource };
 
-type SettingsLoadSnapshot = {
+export type SettingsLoadSnapshot = {
   detail: ProfileDetail | null;
   context: FilesContext | null;
   files: CfgText[];
@@ -148,4 +148,38 @@ export async function readSettingsSnapshot(
     comfigState,
     launchOptions,
   };
+}
+
+const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
+
+/** `next` with everything that did not change taken from `now`, or `now` when nothing did. */
+export function withUnchanged(
+  now: SettingsLoadSnapshot | null,
+  next: SettingsLoadSnapshot,
+): SettingsLoadSnapshot {
+  if (!now) return next;
+  const files = (before: CfgText[], after: CfgText[]) => {
+    const kept = after.map((file) => {
+      const old = before.find(({ path }) => path === file.path);
+      return old && same(old, file) ? old : file;
+    });
+    return kept.length === before.length && kept.every((file, at) => file === before[at])
+      ? before
+      : kept;
+  };
+  const merged = Object.fromEntries(
+    Object.entries({
+      ...next,
+      files: files(now.files, next.files),
+      inspectedFiles: files(now.inspectedFiles, next.inspectedFiles),
+    }).map(([name, value]) => {
+      const old = now[name as keyof SettingsLoadSnapshot];
+      return [name, same(old, value) ? old : value];
+    }),
+  ) as SettingsLoadSnapshot;
+  return Object.entries(merged).every(
+    ([name, value]) => now[name as keyof SettingsLoadSnapshot] === value,
+  )
+    ? now
+    : merged;
 }

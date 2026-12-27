@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
@@ -26,11 +26,40 @@ function bootEmblem(): Plugin {
   };
 }
 
+/**
+ * `pnpm dev` can draw the real scene from packs exported into an untracked
+ * `.scene` folder. Development only: a build never sees the folder.
+ */
+function scenePacks(): Plugin {
+  const folder = path.resolve(__dirname, ".scene");
+  return {
+    name: "execs-scene-packs",
+    apply: "serve",
+    configureServer(server) {
+      server.middlewares.use("/.scene", (request, response) => {
+        const name = decodeURIComponent((request.url ?? "").split("?")[0]).replace(/^\/+/, "");
+        const file = path.join(folder, name);
+        const known = /^[\w.\-/ ]+$/.test(name) && !name.split("/").includes("..");
+        if (!known || !existsSync(file)) {
+          response.statusCode = 404;
+          response.end();
+          return;
+        }
+        response.setHeader(
+          "Content-Type",
+          file.endsWith(".json") ? "application/json" : "application/octet-stream",
+        );
+        response.end(readFileSync(file));
+      });
+    },
+  };
+}
+
 export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(desktopPackage.version),
   },
-  plugins: [react(), tailwindcss(), bootEmblem()],
+  plugins: [react(), tailwindcss(), bootEmblem(), scenePacks()],
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "src"),
@@ -50,7 +79,7 @@ export default defineConfig({
         }
       : undefined,
     watch: {
-      ignored: ["**/src-tauri/**"],
+      ignored: ["**/src-tauri/**", "**/.scene/**"],
     },
   },
   envPrefix: ["VITE_", "TAURI_ENV_*"],

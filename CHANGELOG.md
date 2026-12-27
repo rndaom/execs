@@ -7,6 +7,25 @@ User-facing changes only. The release workflow publishes the matching
 
 ### Added
 
+- Home, a new first page drawn from your own TF2. Your nine classes stand there with the mods in your
+  profile, and Your view shows your HUD, crosshair, weapon, field of view and graphics together, as in
+  a match, in a place you pick in the bottom row. Click what you want to change: its settings open
+  beside the picture, and the picture follows. The sidebar is gone; every other page is under All
+  settings, where you can also search for a setting by its name, an everyday word or its console
+  command, and go straight to it.
+- Home: click a class to see its looks, its weapons and the Engineer's buildings. Point at a mod to
+  try it, turn it on or off with one click, and find more on GameBanana for exactly that class or
+  weapon, with search, sorting and the author's pictures.
+- HUD: click any HUD to see it in your own view before you use it, also while TF2 runs. Copies execs
+  kept of earlier HUDs are in the same list; one click looks at them, another puts them back with
+  their options.
+- Graphics: a profile without mastercomfig can get it by picking a preset, and TF2's own takes it out
+  again. Your cfgs, binds and launch options keep working both ways, leaving puts back every setting
+  you had before, and a restore point is saved first. You no longer need a new profile for it.
+- Undo in the header (or Ctrl+Z) takes back your last changes on Home, Mods, Binds and Sounds, one
+  by one. Removing a mod can't be undone.
+- Weapon: hide a weapon or show only your hands for one weapon, a slot, a class or everything,
+  right beside the weapon it changes. execs names the weapons that share its animations.
 - Deadlock support. A game switcher in the header moves between Team Fortress 2 and Deadlock, each
   with its own profiles and colors. As with TF2, files change only while the game is closed.
 - Deadlock profiles: save your current setup, start from stock, and switch, rename or delete
@@ -43,17 +62,64 @@ User-facing changes only. The release workflow publishes the matching
   files, and keep launch options per profile and in step with Steam.
 - Sounds: trim the start and end of a hit or kill sound, cut silence with one click, and hear how
   it sounds for a small hit, a normal shot, a crit or a rapid burst.
-- Previews in Comfig, Gameplay, Viewmodels, Crosshair and Casual setup show what a preset or
-  setting looks like in TF2 before you apply it, including field of view, viewmodel position and
-  your crosshair over real maps.
+- Graphics and Casual setup have before and after pictures from TF2 for presets, visual modules and
+  add-ons.
 - Mods: sounds on GameBanana can be played from their card.
 - Mods: installing from GameBanana now shows on the card how much has downloaded and when it is
   unpacking and installing.
+- Mods: browsing sorts by downloads, likes, views, new or updated, and remembers your choice. Cards
+  show how often a mod was downloaded.
+- Mods and HUDs: a download can be cancelled, and one that stops moving ends by itself after a minute.
+  If TF2 was opened while a GameBanana file downloaded, execs keeps the file, so installing it later
+  does not download it again.
+- Mods: mods up to 1 GB can be installed, twice the old limit, and turning a large mod on or off or
+  copying it to another profile uses less memory.
+- Mods: an upload made of several archives, such as one for each version, now lists what is inside
+  each of them. Before, execs said it had nothing to install.
+
+### Changed
+
+- Crosshair and weapon choices save on their own, like everything else. There is no Apply changes bar
+  to remember any more; only Casual setup still has one, because it changes TF2's own files.
+- HUD: a HUD's own crosshairs are shown as pictures in its options, drawn in the HUD's font, instead
+  of a list of letters.
+- Crosshair has three tabs: Pick, Draw and Per weapon. Pointing at a crosshair shows it in your view,
+  at the size it has in your game.
+- Comfig is now called Graphics, and Viewmodels is called Weapon. Graphics lists every
+  mastercomfig module with its real levels and shows which ones differ from your preset. Bullet
+  tracers moved from Gameplay to Weapon.
+- Binds, Sounds, Mods, Launch options and App settings use the whole window in one common layout, and
+  Files and Inventory fill it with your files and your backpack.
+- Binds: click anywhere on an action and press a key: it now replaces the old one, and + gives an
+  action another key. A key that is already used asks right there whether to use it here or keep it.
+- Sounds: click a sound in the library to use it. Pitch, repeat delay and trimming are always in
+  view.
+- Mods: click a mod to see its author's pictures in execs. Install starts at once when there is only
+  one file to choose. For a HUD, it first shows which one it replaces.
+- Custom packs shows your packs in a grid you can search and sort.
+- Transparent weapons are now switched in Weapon only.
+- Escape leaves a page, as its back arrow does.
+- Switching profile, launching TF2 or installing an update right after a change saves it first, without
+  asking. execs still asks when a save fails, or when Files or Casual setup has unsaved changes.
+- Settings follow a cfg you changed in another program as soon as you come back to execs.
+- While TF2 runs, choices that have to wait until you close it look switched off.
+- Setup and New profile look like the rest of the app: choices in columns, the buttons always in
+  sight at the bottom.
 
 ### Fixed
 
+- A click made while execs reads your settings again is no longer lost.
+- Changing to another HUD takes seconds instead of a minute or more when the HUD has many files, and
+  execs recovers several times faster from a save that was cut off.
+- Hiding a weapon, or showing only your hands, saves in about a second instead of several.
+- A profile that couldn't be opened after a cut-off save is repaired from another copy of the missing
+  file. If there is none, the message says which file it is and where it goes.
+- execs refuses to write when it can't read the list of running programs. Before, it took that as TF2
+  being closed.
 - Reinstalling TF2 or clearing `tf/cfg` no longer removes the saved cfgs from the active profile.
-  When several are missing at once, execs asks whether to restore them or remove them.
+  When several are missing at once, execs asks whether to restore them or delete the saved copies.
+- When packs are missing from `tf/custom`, execs no longer picks an answer for you, so a saved copy is
+  never deleted unless you choose that.
 - A HUD with a dropdown that lists no choices no longer turns the whole window blank.
 - Linux on Hyprland: execs no longer gets stuck on the startup logo, waits for another click to
   show the tab you picked, or shows a second titlebar.
@@ -62,41 +128,68 @@ User-facing changes only. The release workflow publishes the matching
 - Sounds: an MP3 or OGG file with a sample rate outside 8,000–192,000 Hz is refused with a clear
   message instead of using too much memory.
 - Mods: an outdated HUD can no longer be installed as a custom pack. The file review greys it out
-  and says to get an updated copy from the author, as Import HUD does.
+  and says to get an updated copy from the author, as importing a HUD does.
+- Profiles: Save current as… keeps the names and switches of your mods, and what execs knows about
+  your HUD, crosshairs, viewmodels, hit and kill sounds and mastercomfig version. Before, the new
+  profile had only their files, so mods couldn't be turned off or removed and a HUD lost its options.
+- HUD: closing execs in the middle of an install no longer leaves an empty HUD folder in
+  `tf/custom`, and closing it in the middle of an update no longer stops execs from saving anything
+  afterwards.
+- Mods: a pack from an archive is named after the mod instead of a folder such as `tf` or
+  `Extract Contents to TF`, and two parts of one archive no longer get the same name. Mods you
+  already installed keep their names.
+- Mods: mods that were already in `tf/custom` when you first saved your setup are now listed in Custom
+  packs and on Home, where you can turn them off and on or remove them. Before, they were part of
+  the profile but not listed.
+- HUD options: changing one option no longer moves or recolors other parts of the HUD. execs used to
+  write every option's default into the files with the first change, also where the HUD's author had
+  chosen something else. A HUD whose options you changed before keeps how it looks now; to get
+  the author's own values back, switch to TF2's own HUD and then use yours again.
+- HUD: choosing which of several HUDs in TF2's folder a profile uses no longer makes a second copy of
+  the one you choose.
+- HUD: leaving a HUD no longer keeps a copy of it if you changed neither the HUD nor its options and
+  execs can download the same version again. HUDs installed before this update still leave a copy.
+  A HUD you did change leaves one copy instead of two if execs can download its version again;
+  otherwise the original is kept beside your edited one. TF2's own sound cache no longer counts as
+  a change.
+- Weapon: hiding a weapon that can't be hidden alone now hides the ones that move like it too.
+  Before, hiding only the Rocket Launcher left it fully visible because of the Black Box.
+- Changing pages while something saves, or right after removing a mod, no longer shows an error.
 - Crosshair and Sounds: when another pack replaces the same files, Show in Mods now opens Custom
   packs with that pack marked, instead of only opening Mods.
-- HUD and Viewmodels: importing something that belongs in Mods now says so and offers Open Mods,
+- Mods: importing an archive or VPK that holds a single pack no longer stops with "another change is
+  still saving".
+- HUD and Weapon: importing something that belongs in Mods now says so and offers Open Mods,
   instead of only failing.
-- Settings panes: changing a setting back to a value it had earlier now saves, even if the setting
-  was changed somewhere else in between.
+- Changing a setting back to a value it had earlier now saves, even if the setting was
+  changed somewhere else in between.
 - Closing execs or changing profile now waits while execs launches a game or installs an update, and
   unsaved edits can't be written while Steam starts TF2 or verifies its files.
 - Files: launching TF2 with unsaved edits now stops and offers Review changes, so the game never
   starts without them unnoticed.
 - Inventory: an item with a draft move can't be favorited or protected until the move is undone;
   before, that blocked Undo, Redo and applying the draft.
-- Inventory: Refresh and Retry connection now work while the draft has unsaved moves.
+- Inventory: when Steam is closed or signed out, the message now says to start Steam and sign in.
+- Inventory: Refresh now works while the draft has unsaved moves.
 - Inventory: items that left the backpack no longer stay selected, and Inspect doesn't reopen by
   itself.
 - Inventory: switching Steam accounts and back no longer locks the organizer when nothing was moved.
-- Sounds: Stop now silences pitch tests, they no longer overlap other previews, and a sound that
-  can't be read shows an error instead of a stand-in ding.
 - Sounds: a new sound no longer picks up the hidden Boost of a saved sound it replaces
-- Sounds: a sound you picked counts as saved once it is, so Copy to other profiles works and Remove
-  sound files stays removed
-- Sounds: trimming no longer uses the previous sound's waveform while a new one loads
+- Sounds: a sound you picked counts as saved once it is, so Copy to profiles works and
+  deleted sound files stay deleted
 - Sounds: adding another file stops the one still playing
+- Files no longer shows "Safety check incomplete" or "Execution unresolved" for cfgs you can save.
+  When there is too much to check, it says that saving is off.
 - Files: going back to a file keeps your place and selection instead of jumping to the cursor.
 - Files: Undo, Find and Copy reset as soon as an edit is discarded or the file reloads.
 - Files: typing right after Save no longer reports a change made outside execs.
-- Files: Ctrl+S, Ctrl+Shift+S and Ctrl+N work anywhere in the pane, not only in the editor.
-- GameBanana: only one download runs at a time, and its progress stays when you leave the pane and
+- Files: Ctrl+S, Ctrl+Shift+S and Ctrl+N work anywhere on the page, not only in the editor.
+- GameBanana: only one download runs at a time, and its progress stays when you leave the page and
   come back.
 - Setup: a TF2 folder picked with Browse stays selected when the install scan finishes.
 - App settings: cancelling the unsaved changes prompt during an uninstall frees the Uninstall
   buttons.
 - Binds: clicking a recording row again stops it, and a key's remove icon no longer binds Mouse 1.
-- Gameplay: the Weapon FOV shown in the preview follows changes made in Viewmodels or Files.
 - The tidy-up summary after an update no longer goes missing when execs is busy at that moment.
 - HUD: number options are kept within their limits as you type and are never saved empty.
 - Mods: the GameBanana link on an installed sound pack opens the sound's page instead of an
@@ -112,19 +205,19 @@ User-facing changes only. The release workflow publishes the matching
 - The dot background stays still as soon as Reduced motion is on
 - If the TF2 folder or profile changes while settings load, execs now asks you to retry instead of
   listing files as unreadable
-- Opening Files to review an unreadable cfg no longer shows a false save error for the pane you
-  left, and other panes keep saving
-- Edits made while TF2 was running now save once it closes, and quick edits in two panes no longer
+- Opening Files to review an unreadable cfg no longer shows a false save error for the page you
+  left, and other pages keep saving
+- Edits made while TF2 was running now save once it closes, and quick edits in two places no longer
   fail with "another change is still saving"
 - App settings: Tidy up again waits until TF2 is closed, asks about unsaved changes first, and
   refreshes your profiles afterwards
 - Links that your system cannot open now show an error instead of doing nothing
-- HUD: an imported HUD that is also in the catalog now offers Match to catalog, so it can get
-  updates. The button was missing for imported HUDs.
+- HUD: an imported HUD that is also in the catalog now offers Get updates.
+  The button was missing for imported HUDs.
 - Mods: when a mod you import or download turns out to be a HUD, the file review now offers
   Install as HUD. Before, the install was refused and you had to import the file again in HUD.
-- Mods: a HUD found on GameBanana can now be installed from its card with Install HUD. Open HUD
-  used to lead to the HUD pane, where a HUD outside the HUD list could not be found.
+- Mods: a HUD found on GameBanana can now be installed from its card with Install. Before,
+  Open HUD led to a list that didn't have it.
 - Uninstall: deleting execs data now waits until Deadlock is closed too, says that the saved
   Deadlock originals are deleted, and keeps the data if the TF2 folder is missing while
   gameinfo.txt may still be changed.
@@ -133,9 +226,9 @@ User-facing changes only. The release workflow publishes the matching
   that backpack.
 - Inventory: a craft that Steam refuses is reported right away. Before, execs waited 45 seconds
   and then blocked other backpack changes on that account.
-- Inventory: Reconcile now always clears an unclear operation once your current backpack has
-  loaded. Before, an operation that never went through, or an item drop or trade in the
-  meantime, blocked backpack changes on that account for good.
+- Inventory: when Steam doesn't confirm a change, reading your backpack again now always clears it.
+  Before, a change that never went through, or an item drop or trade in the meantime, blocked
+  backpack changes on that account for good.
 - Downloads: when one of a site's addresses does not answer, such as on a network with broken
   IPv6, execs now tries the next one. Before, every online feature failed with a timeout.
 - Downloads: when a VPN or proxy blocks downloads with its fake-IP DNS mode, the error now says
@@ -146,18 +239,22 @@ User-facing changes only. The release workflow publishes the matching
   started from that app.
 - Inventory item art that was cut off while saving is downloaded again instead of staying
   broken.
-- Install as HUD refuses a file that changed after you reviewed it, including one replaced on
-  GameBanana.
 - HUD showcases that link a single Imgur image with extra text after the file name show it
   again.
 - HUD downloads and views show for more HUDs, including those with an underscore in their id.
 - The HUD catalog shows HUDs with a dot in their id, such as m0re-black-2.0.
 - Casual setup: when a TF2 update replaces or removes a particle file that Casual mods had
-  changed, Apply, Restore stock files and profile switches work again instead of failing.
+  changed, applying, restoring TF2's own files and switching profiles work again instead of failing.
 - Casual setup: closing execs or losing power while it tidied up after an Apply no longer blocks
   every later change.
 - An interrupted Restore, HUD update or cfg save no longer leaves a profile that can't be opened,
   and a HUD replacement that stops early leaves your existing HUD folder untouched.
+- Linux: when an update that only changed upper and lower case in a file name was interrupted, execs
+  no longer refuses every save after that. Profiles stuck this way recover at the next start.
+- Linux: switching between profiles whose file names differ only in upper and lower case no longer
+  leaves the other profile's files in TF2.
+- When you edit a file while execs is saving it, the message names the file and says how to keep
+  your version and go on.
 - Tidying up no longer deletes the older Casual mod library while a profile from an earlier
   version still needs it.
 - Restore points of profiles that keep more than one HUD can be restored.

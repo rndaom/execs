@@ -4,9 +4,6 @@ import casualDevAfter from "../assets/tf2-previews/casual-dev-after.webp";
 import casualFlatAfter from "../assets/tf2-previews/casual-flat-after.webp";
 import casualSentryAfter from "../assets/tf2-previews/casual-sentry-after.webp";
 import casualSentryBefore from "../assets/tf2-previews/casual-sentry-before.webp";
-import combatBatchOff from "../assets/tf2-previews/combat-batch-off.webp";
-import combatBatchOn from "../assets/tf2-previews/combat-batch-on.webp";
-import combatDmgOff from "../assets/tf2-previews/combat-dmg-off.webp";
 import fov90 from "../assets/tf2-previews/fov-90.webp";
 import mod3dskyOff from "../assets/tf2-previews/mod-3dsky-off.webp";
 import mod3dskyOn from "../assets/tf2-previews/mod-3dsky-on.webp";
@@ -28,26 +25,7 @@ import presetHigh from "../assets/tf2-previews/preset-high.webp";
 import presetLow from "../assets/tf2-previews/preset-low.webp";
 import presetMedium from "../assets/tf2-previews/preset-medium.webp";
 import presetUltra from "../assets/tf2-previews/preset-ultra.webp";
-import vmLeftMin54 from "../assets/tf2-previews/vm-left-min-54.webp";
-import vmLeftMin70 from "../assets/tf2-previews/vm-left-min-70.webp";
-import vmLeftMin90 from "../assets/tf2-previews/vm-left-min-90.webp";
-import vmLeftMin110 from "../assets/tf2-previews/vm-left-min-110.webp";
-import vmLeftNormal54 from "../assets/tf2-previews/vm-left-normal-54.webp";
-import vmLeftNormal70 from "../assets/tf2-previews/vm-left-normal-70.webp";
-import vmLeftNormal90 from "../assets/tf2-previews/vm-left-normal-90.webp";
-import vmLeftNormal110 from "../assets/tf2-previews/vm-left-normal-110.webp";
-import vmMin54 from "../assets/tf2-previews/vm-min-54.webp";
-import vmMin70 from "../assets/tf2-previews/vm-min-70.webp";
-import vmMin90 from "../assets/tf2-previews/vm-min-90.webp";
-import vmMin110 from "../assets/tf2-previews/vm-min-110.webp";
-import vmNormal54 from "../assets/tf2-previews/vm-normal-54.webp";
-import vmNormal70 from "../assets/tf2-previews/vm-normal-70.webp";
-import vmNormal90 from "../assets/tf2-previews/vm-normal-90.webp";
-import vmNormal110 from "../assets/tf2-previews/vm-normal-110.webp";
-import xhairIndoor from "../assets/tf2-previews/xhair-indoor.webp";
-import xhairSky from "../assets/tf2-previews/xhair-sky.webp";
 import type { BeforeAfterMedia } from "../components/ui/BeforeAfterPreview";
-import type { ViewmodelCaptureFrames } from "../components/ViewmodelPreviewStage";
 import {
   DIRECT_BURNING_OVERLAY_ID,
   DIRECT_DEVELOPER_TEXTURES_ID,
@@ -215,63 +193,6 @@ export const COMFIG_MODULE_PREVIEWS: Readonly<Record<string, Tf2BeforeAfterSpec>
   },
 };
 
-export const TF2_FOV_PREVIEW_SRC = fov90;
-
-export const TF2_COMBAT_PREVIEWS: Readonly<Record<"damage" | "batching", Tf2BeforeAfterSpec>> = {
-  damage: {
-    id: "damage",
-    beforeLabel: "Off",
-    afterLabel: "On",
-    media: {
-      kind: "image",
-      beforeSrc: combatDmgOff,
-      afterSrc: combatBatchOn,
-      altBefore: "Damage numbers off shows no floating damage total when hitting an enemy.",
-      altAfter: "Damage numbers on shows the floating -72 damage total directly above the enemy.",
-    },
-  },
-  batching: {
-    id: "batching",
-    beforeLabel: "Separate",
-    afterLabel: "Combined",
-    media: {
-      kind: "image",
-      beforeSrc: combatBatchOff,
-      afterSrc: combatBatchOn,
-      altBefore: "Uncombined rapid hits stack separate -24 damage numbers on top of each other.",
-      altAfter: "Combined damage numbers add rapid hits into one clean -72 total.",
-    },
-  },
-};
-
-export const TF2_VIEWMODEL_FRAMES: ViewmodelCaptureFrames = {
-  background: fov90,
-  rightNormal: {
-    54: vmNormal54,
-    70: vmNormal70,
-    90: vmNormal90,
-    110: vmNormal110,
-  },
-  rightMin: {
-    54: vmMin54,
-    70: vmMin70,
-    90: vmMin90,
-    110: vmMin110,
-  },
-  leftNormal: {
-    54: vmLeftNormal54,
-    70: vmLeftNormal70,
-    90: vmLeftNormal90,
-    110: vmLeftNormal110,
-  },
-  leftMin: {
-    54: vmLeftMin54,
-    70: vmLeftMin70,
-    90: vmLeftMin90,
-    110: vmLeftMin110,
-  },
-};
-
 export const CASUAL_ADDON_PREVIEWS: Readonly<Record<string, Tf2BeforeAfterSpec>> = {
   [DIRECT_FLAT_TEXTURES_ID]: {
     id: "flat-textures",
@@ -326,9 +247,3 @@ export const CASUAL_ADDON_PREVIEWS: Readonly<Record<string, Tf2BeforeAfterSpec>>
     },
   },
 };
-
-export const CROSSHAIR_TF2_BACKDROPS = {
-  upward: { label: "Upward mid-fight", src: fov90 },
-  sky: { label: "Bright sky", src: xhairSky },
-  indoor: { label: "Dark interior", src: xhairIndoor },
-} as const;

@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import type { AppUpdateState } from "../hooks/useAppUpdate";
 import { useCopyFeedback } from "../hooks/useCopyFeedback";
 import { useOpenLink } from "../hooks/useOpenLink";
@@ -17,8 +18,8 @@ const SHORT_DISCLAIMER = "Fan project — not affiliated with Valve or Steam.";
 
 const LINK_CLASS = "text-ink underline decoration-edge underline-offset-2 hover:text-ink";
 
-/** Version line, Check for updates, Report a bug, Copy diagnostics, and the
- * not-affiliated disclaimer. */
+/** Version, updates, help and the not-affiliated line, for screens without the
+ * App settings page beside them. */
 export function AppFooter({
   api,
   game = "tf2",
@@ -29,6 +30,7 @@ export function AppFooter({
   api: Api;
   game?: GameId;
   update: AppUpdateState;
+  /** Quiet words in the row below a setup page, instead of a centered block. */
   pinned: boolean;
   onSettings?: () => void;
 }) {
@@ -45,78 +47,77 @@ export function AppFooter({
     await diagnostics.copy(text);
   }
 
-  return (
-    <div
-      className={
-        pinned
-          ? // Pinned, not min-height: this bar sits next to a flex-1 sibling
-            // and must never take height from the pane above it.
-            "flex min-h-8 shrink-0 grow-0 items-center justify-between gap-4 border-t border-edge bg-panel px-4 py-1 text-[11px] text-ink-muted"
-          : "mt-12 flex max-w-md flex-col items-center gap-2 text-center"
-      }
+  const linkClass = pinned ? undefined : LINK_CLASS;
+  // A failed get_app_version must not cost the user their only way to check
+  // for updates, so only the version string is optional.
+  const parts = [
+    update.version ? (
+      <span
+        key="version"
+        data-testid="app-version"
+        title={`execs ${releaseVersionCopy(update.version)}`}
+      >
+        {appVersionCopy(update.version)}
+      </span>
+    ) : null,
+    <button
+      key="update"
+      type="button"
+      data-testid="app-update-check"
+      onClick={() => void update.check()}
+      disabled={update.checking || update.progress !== null}
+      className={pinned ? undefined : `${LINK_CLASS} disabled:opacity-40`}
     >
-      {/* A failed get_app_version must not cost the user their only way to
-          check for updates — only the version string is optional. */}
-      <p
-        className={
-          pinned ? "flex shrink-0 items-center gap-1 text-[11px] text-ink-muted" : "t-meta"
-        }
-      >
-        {update.version ? (
-          <>
-            <span data-testid="app-version" title={`execs ${releaseVersionCopy(update.version)}`}>
-              {appVersionCopy(update.version)}
-            </span>
-            {" · "}
-          </>
-        ) : null}
-        <button
-          type="button"
-          data-testid="app-update-check"
-          onClick={() => void update.check()}
-          disabled={update.checking || update.progress !== null}
-          className={`${LINK_CLASS} disabled:opacity-40`}
-        >
-          {update.checking ? (
-            <Loading size={12}>Checking…</Loading>
-          ) : (
-            updateCheckButtonLabel(update.checkMessage)
-          )}
-        </button>
-        {" · "}
-        <button
-          type="button"
-          data-testid="app-report-bug"
-          onClick={() => void openLink(ISSUES_URL)}
-          className={LINK_CLASS}
-        >
-          Report a bug
-        </button>
-        {" · "}
-        <button
-          type="button"
-          data-testid="app-copy-diagnostics"
-          onClick={() => void copyDiagnostics()}
-          className={LINK_CLASS}
-        >
-          {copyButtonLabel(diagnostics.feedback, "Copy diagnostics")}
-        </button>
-        {onSettings ? (
-          <>
-            {" · "}
-            <button type="button" className={LINK_CLASS} onClick={onSettings}>
-              App settings
-            </button>
-          </>
-        ) : null}
+      {update.checking ? (
+        <Loading size={12}>Checking…</Loading>
+      ) : (
+        updateCheckButtonLabel(update.checkMessage)
+      )}
+    </button>,
+    <button
+      key="report"
+      type="button"
+      data-testid="app-report-bug"
+      onClick={() => void openLink(ISSUES_URL)}
+      className={linkClass}
+    >
+      Report a bug
+    </button>,
+    <button
+      key="diagnostics"
+      type="button"
+      data-testid="app-copy-diagnostics"
+      onClick={() => void copyDiagnostics()}
+      className={linkClass}
+    >
+      {copyButtonLabel(diagnostics.feedback, "Copy diagnostics")}
+    </button>,
+    onSettings ? (
+      <button key="settings" type="button" className={linkClass} onClick={onSettings}>
+        App settings
+      </button>
+    ) : null,
+  ].filter((part) => part !== null);
+
+  if (pinned) {
+    return (
+      <div className="setup-links">
+        <div>{parts}</div>
+        <p>{SHORT_DISCLAIMER}</p>
+      </div>
+    );
+  }
+  return (
+    <div className="mt-12 flex max-w-md flex-col items-center gap-2 text-center">
+      <p className="t-meta">
+        {parts.map((part, index) => (
+          <Fragment key={part.key}>
+            {index > 0 ? " · " : null}
+            {part}
+          </Fragment>
+        ))}
       </p>
-      <p
-        className={
-          pinned ? "hidden min-w-0 truncate text-[11px] text-ink-muted md:block" : "t-meta"
-        }
-      >
-        {pinned ? SHORT_DISCLAIMER : longDisclaimer(game)}
-      </p>
+      <p className="t-meta">{longDisclaimer(game)}</p>
     </div>
   );
 }

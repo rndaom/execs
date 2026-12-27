@@ -353,3 +353,22 @@ it("acknowledges the committed hash rather than a later reload's external hash",
   });
   expect(committedHash).not.toBe(externalHash);
 });
+
+it("says nothing beside a file that is fine when another file runs a missing one", async () => {
+  const [other] = store.documents(profile).filter((file) => file.path.endsWith("danger.cfg"));
+  await edit("echo fine\n");
+  await act(async () => store.edit(profile, other.path, "exec not_in_this_profile\n"));
+  await edit("echo still fine\n");
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(box.querySelector('[data-testid="files-lint-badge"]')?.textContent).toBe(
+      "No blocking issues",
+    );
+  });
+  await click("Problems");
+  const all = [...box.querySelectorAll("button")].find((button) =>
+    button.textContent?.startsWith("All files"),
+  );
+  await act(async () => all?.click());
+  expect(box.textContent).toContain("not_in_this_profile");
+});

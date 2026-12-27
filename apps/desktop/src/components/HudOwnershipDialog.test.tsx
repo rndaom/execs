@@ -89,7 +89,7 @@ it("focuses Cancel and lets Escape close without selecting a HUD", async () => {
   expect(document.activeElement).toBe(button("Cancel"));
   expect(choice(0).checked).toBe(false);
   expect(choice(1).checked).toBe(false);
-  expect(button("Use selected HUD").disabled).toBe(true);
+  expect(button("Use this HUD").disabled).toBe(true);
   expect(container.textContent).toContain("The other HUDs are kept as copies");
   expect(container.textContent).toContain("not selectable here");
   await act(async () =>
@@ -106,7 +106,7 @@ it.each(["running", "busy"] as const)(
     expect(choice(1).disabled).toBe(false);
     await act(async () => choice(1).click());
     expect(choice(1).checked).toBe(true);
-    expect(button("Use selected HUD").disabled).toBe(true);
+    expect(button("Use this HUD").disabled).toBe(true);
     expect(button("Cancel").disabled).toBe(false);
     await act(async () => button("Cancel").click());
     expect(props.onClose).toHaveBeenCalledOnce();
@@ -129,7 +129,7 @@ it("holds the dialog and parent busy guard until the selected HUD and profile re
   } as unknown as Api;
   const props = await renderDialog({ api, onApplied: vi.fn().mockReturnValue(refresh) });
   await act(async () => choice(1).click());
-  await act(async () => button("Use selected HUD").click());
+  await act(async () => button("Use this HUD").click());
   expect(api.selectProfileHud).toHaveBeenCalledExactlyOnceWith("profile-a", "toonhud", "review-1");
   expect(button("Cancel").disabled).toBe(true);
   expect(choice(0).disabled).toBe(true);
@@ -155,15 +155,15 @@ it("retries a failed parent refresh without repeating the committed file operati
     .mockResolvedValueOnce(undefined);
   const props = await renderDialog({ onApplied });
   await act(async () => choice(0).click());
-  await act(async () => button("Use selected HUD").click());
+  await act(async () => button("Use this HUD").click());
   expect(container.textContent).toContain(
     "The HUD was selected, but the profile view could not refresh.",
   );
   expect(container.textContent).toContain("Library is unavailable");
   expect(props.onClose).not.toHaveBeenCalled();
   expect(choice(0).disabled).toBe(true);
-  expect(button("Refresh profile view").disabled).toBe(false);
-  await act(async () => button("Refresh profile view").click());
+  expect(button("Refresh").disabled).toBe(false);
+  await act(async () => button("Refresh").click());
   expect(props.api.selectProfileHud).toHaveBeenCalledOnce();
   expect(onApplied).toHaveBeenCalledTimes(2);
   expect(props.onClose).toHaveBeenCalledOnce();
@@ -182,15 +182,15 @@ it("removes stale controls until the user requests and selects a fresh review", 
   } as unknown as Api;
   const props = await renderDialog({ api });
   await act(async () => choice(0).click());
-  await act(async () => button("Use selected HUD").click());
+  await act(async () => button("Use this HUD").click());
   expect(container.querySelector('input[type="radio"]')).toBeNull();
   expect(container.textContent).toContain("HUD files changed");
-  expect(button("Use selected HUD").disabled).toBe(true);
-  await act(async () => button("Read HUD folders again").click());
+  expect(button("Use this HUD").disabled).toBe(true);
+  await act(async () => button("Try again").click());
   expect(choice(0).checked).toBe(false);
-  expect(button("Use selected HUD").disabled).toBe(true);
+  expect(button("Use this HUD").disabled).toBe(true);
   await act(async () => choice(1).click());
-  await act(async () => button("Use selected HUD").click());
+  await act(async () => button("Use this HUD").click());
   expect(api.selectProfileHud).toHaveBeenLastCalledWith("profile-a", "toonhud", "review-2");
   expect(props.onClose).toHaveBeenCalledOnce();
 });
@@ -203,7 +203,7 @@ it("shows an empty read without inventing a selectable none option", async () =>
   await renderDialog({ api });
   expect(container.textContent).toContain("No HUD folders were found for this profile.");
   expect(container.querySelector('input[type="radio"]')).toBeNull();
-  expect(button("Use selected HUD").disabled).toBe(true);
+  expect(button("Use this HUD").disabled).toBe(true);
   expect(button("Cancel").disabled).toBe(false);
   expect(api.selectProfileHud).not.toHaveBeenCalled();
 });
@@ -247,9 +247,9 @@ it("discloses pending imported option cleanup even when only one HUD remains to 
   expect(
     container.querySelector('[data-testid="hud-ownership-option-reset"]')?.textContent,
   ).toContain("tf/cfg/overrides/execs_hud.cfg");
-  expect(button("Use selected HUD").disabled).toBe(true);
+  expect(button("Use this HUD").disabled).toBe(true);
   await act(async () => choice(0).click());
-  expect(button("Use selected HUD").disabled).toBe(false);
+  expect(button("Use this HUD").disabled).toBe(false);
   expect(container.querySelector('[data-testid="hud-ownership-option-reset"]')).not.toBeNull();
   expect(api.selectProfileHud).not.toHaveBeenCalled();
 });

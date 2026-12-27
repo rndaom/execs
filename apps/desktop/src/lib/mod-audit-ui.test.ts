@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PackContent, PreloaderStatusPayload } from "./bridge";
-import { packCasualNote } from "./mod-audit-ui";
+import { packAuditNotes, packCasualNote, packsCasualState } from "./mod-audit-ui";
 import { PREVIEW_MODS_STATUS, PREVIEW_PROFILE_MODS } from "./mods-ui";
 
 const pack: PackContent = {
@@ -21,21 +21,19 @@ const payload: PreloaderStatusPayload = {
 describe("installed pack Casual notes", () => {
   it("exempts hit and kill sounds while identifying restricted sounds and scripts", () => {
     const note = packCasualNote({ ...pack, exemptHitSounds: true }, undefined, payload);
-    expect(note).toContain("Hit and kill sounds still work");
-    expect(note).not.toContain("won't load");
+    expect(note).toContain("hit and kill sounds work");
+    expect(note).not.toContain("don't load");
     expect(
       packCasualNote(
         { ...pack, restrictedSounds: true, soundScripts: ["scripts/game_sounds_weapons.txt"] },
         undefined,
         payload,
       ),
-    ).toContain("Its custom sounds and sound scripts won't load on Valve's Casual servers");
+    ).toContain("Its sounds and sound scripts don't load on Casual");
   });
   it("does not turn enabled preloading or an incomplete scan into a works claim", () => {
     const model = { ...pack, modelsMaterials: true };
-    expect(packCasualNote(model, undefined, payload)).toContain(
-      "isn't confirmed in a real match yet",
-    );
+    expect(packCasualNote(model, undefined, payload)).toContain("should load on Casual");
     expect(packCasualNote(model, undefined, { ...payload, profilePreload: false })).toContain(
       "need Preload",
     );
@@ -69,5 +67,27 @@ describe("installed pack Casual notes", () => {
         ],
       }),
     ).toContain("No stock carrier");
+  });
+  it("names a problem only for packs that have one and says the rest once", () => {
+    const mods = PREVIEW_PROFILE_MODS.map((mod) => ({ ...mod }));
+    const audit = (packs: PackContent[]): PreloaderStatusPayload => ({
+      ...payload,
+      profilePreload: true,
+      preloadLaunchInSteam: true,
+      status: { ...payload.status, gameinfoBypassed: true },
+      contentAudit: { packs, overlaps: [], splitModels: [], incomplete: [], omittedDetails: 0 },
+    });
+    const found = audit([
+      { ...pack, pack: mods[0].pack, restrictedSounds: true },
+      { ...pack, pack: mods[1].pack, modelsMaterials: true },
+    ]);
+    const notes = packAuditNotes(mods, found);
+    expect(notes[mods[0].id].problem).toBe("Sounds don't load on Casual");
+    expect(notes[mods[1].id].problem).toBeNull();
+    expect(packsCasualState(mods, found)).toBeNull();
+    expect(packsCasualState(mods, { ...found, profilePreload: false })).toBe("needsSetup");
+    expect(packsCasualState(mods, audit([]))).toBe("unchecked");
+    expect(packAuditNotes(mods, audit([]))[mods[0].id]).toEqual({ problem: null, note: null });
+    expect(packsCasualState([], audit([]))).toBeNull();
   });
 });

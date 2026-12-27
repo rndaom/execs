@@ -235,6 +235,14 @@ pub(crate) fn cfg_layer_from_sources<'a>(
     )
 }
 
+/// The cfgs of one package contain the whole supported loader.
+pub(crate) fn is_comfig_loader(files: &std::collections::BTreeMap<String, Vec<u8>>) -> bool {
+    files
+        .get(AUTOEXEC)
+        .zip(files.get(COMFIG))
+        .is_some_and(|(autoexec, comfig)| supported_loader(autoexec, comfig))
+}
+
 fn supported_loader(autoexec: &[u8], comfig: &[u8]) -> bool {
     let Ok(comfig) = std::str::from_utf8(comfig) else {
         return false;

@@ -1,12 +1,8 @@
 import type { ReactNode } from "react";
-import { OnboardingFrame } from "./components/OnboardingFrame";
-import { PresetSummary } from "./components/PresetSummary";
-import { OperationError } from "./components/ui/OperationError";
-import { OptionTile } from "./components/ui/OptionTile";
-import { PaneSection } from "./components/ui/PaneSection";
-import { SwitchRow } from "./components/ui/Switch";
+import { SetupFrame } from "./components/SetupFrame";
 import { useToast } from "./components/ui/Toast";
 import { useAppStatus } from "./hooks/useAppStatus";
+import { useLeaveOnEscape } from "./hooks/useLeaveOnEscape";
 import { useOpenLink } from "./hooks/useOpenLink";
 import type { StartFrom, WizardSpec } from "./lib/bridge";
 import { COMFIG_PRESETS } from "./lib/comfig-catalog";
@@ -19,6 +15,8 @@ import {
   START_FROM_OPTIONS,
   wizardApplyCopy,
 } from "./lib/first-run-ui";
+import { Page, PageColumn, PageColumns } from "./scene/panel/Page";
+import { PanelGroup, PanelRow, PanelRows, PanelSwitch } from "./scene/panel/Panel";
 
 export function SetupWizard({
   draftName,
@@ -34,6 +32,7 @@ export function SetupWizard({
   onApply,
   onCreateOnly,
   onCancel,
+  onChangeFolder,
 }: {
   draftName: string;
   preset: ComfigPresetId;
@@ -50,172 +49,184 @@ export function SetupWizard({
   /** Create without switching; offered only when creating another profile. */
   onCreateOnly?: () => Promise<boolean>;
   onCancel?: () => void;
+  /** Offered on first run, where this page is all there is. */
+  onChangeFolder?: () => void;
 }) {
   const openLink = useOpenLink();
-  const { running, busy, error, dismissError } = useAppStatus();
+  const { running, busy, error } = useAppStatus();
   const toast = useToast();
   const canApply = canApplyWizard(draftName, running, busy);
+  const blocked = busy ? "Wait for the current operation to finish." : null;
+  useLeaveOnEscape(onCancel !== undefined && !busy && !error, () => onCancel?.());
 
-  return (
-    <OnboardingFrame
-      title="Build your TF2 profile"
-      width="wide"
-      compact
-      headerRight={creating ? undefined : gameSwitcher}
-      steps={
-        creating
-          ? undefined
-          : [
-              { label: "Find TF2", state: "complete" },
-              { label: "Confirm folder", state: "complete" },
-              { label: "Create profile", state: "current" },
-            ]
+  const name = (
+    <PanelGroup
+      title="Profile name"
+      action={draftName.trim() ? undefined : <span className="t-meta">Needed</span>}
+    >
+      <input
+        id="wizard-name"
+        data-testid="wizard-name"
+        aria-label="Profile name"
+        value={draftName}
+        onChange={(event) => onDraftName(event.target.value)}
+        placeholder="My TF2 setup"
+        disabled={busy}
+        autoComplete="off"
+        className="panel-field"
+      />
+    </PanelGroup>
+  );
+  const presets = (
+    <PanelGroup title="Graphics">
+      <PanelRows testId="wizard-presets">
+        {COMFIG_PRESETS.map((item) => (
+          <PanelRow
+            key={item.id}
+            name={item.label}
+            note={item.description}
+            on={preset === item.id}
+            blocked={blocked}
+            onPick={() => onPreset(item.id)}
+          />
+        ))}
+      </PanelRows>
+      <p className="panel-note">
+        Packages by{" "}
+        <button
+          type="button"
+          className="panel-link"
+          onClick={() => void openLink("https://comfig.app")}
+        >
+          mastercomfig
+        </button>
+        , not affiliated with execs
+      </p>
+    </PanelGroup>
+  );
+  const extras = (
+    <PanelGroup
+      title="Add-ons"
+      action={
+        addons.length > 0 ? <span className="t-meta tnum">{addons.length} on</span> : undefined
       }
     >
-      <form
-        id="setup-wizard"
-        data-testid="setup-wizard"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (canApply) onApply();
-        }}
-      >
-        <div className="surface p-4">
-          <div className="flex flex-wrap items-center gap-3">
-            <label htmlFor="wizard-name" className="t-row shrink-0 sm:w-[120px]">
-              Profile name
-            </label>
-            <input
-              id="wizard-name"
-              data-testid="wizard-name"
-              value={draftName}
-              onChange={(event) => onDraftName(event.target.value)}
-              placeholder="My TF2 setup"
+      <div data-testid="wizard-addons">
+        {OFFICIAL_ADDONS.map((item) => (
+          <PanelSwitch
+            key={item.id}
+            label={item.label}
+            note={OFFICIAL_ADDON_DETAILS[item.id]}
+            on={addons.includes(item.id)}
+            disabled={busy}
+            onChange={() => onToggleAddon(item.id)}
+          />
+        ))}
+      </div>
+    </PanelGroup>
+  );
+
+  return (
+    <SetupFrame
+      gameSwitcher={gameSwitcher}
+      onBack={onCancel && !busy ? onCancel : undefined}
+      back="Back to your profile"
+      actions={
+        <>
+          {onCancel ? (
+            <button
+              type="button"
+              data-testid="wizard-cancel"
               disabled={busy}
-              autoComplete="off"
-              className="input min-w-[200px] flex-1"
-            />
-            <div className="pane-actions">
-              {onCancel ? (
-                <button
-                  type="button"
-                  data-testid="wizard-cancel"
-                  disabled={busy}
-                  onClick={onCancel}
-                  className="btn btn-ghost"
-                >
-                  Cancel
-                </button>
-              ) : null}
-              {creating && onCreateOnly ? (
-                <button
-                  type="button"
-                  data-testid="wizard-create-only"
-                  disabled={!canApply}
-                  onClick={() => {
-                    const name = draftName.trim();
-                    toast.startSave("wizard:create", "Creating profile…");
-                    void onCreateOnly().then((created) =>
-                      created
-                        ? toast.finishSave(`${name} created`, "wizard:create")
-                        : toast.cancelSave("wizard:create"),
-                    );
-                  }}
-                  className="btn btn-ghost"
-                >
-                  Create
-                </button>
-              ) : null}
-              <button
-                type="submit"
-                data-testid="wizard-apply"
-                disabled={!canApply}
-                className="btn btn-primary"
-              >
-                {wizardApplyCopy(running, creating)}
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <OperationError message={error} onDismiss={dismissError} className="mt-4" />
-
-        <div className="section">
-          <div>
-            {startFrom && onStartFrom ? (
-              <PaneSection id="wizard-start-from" title="Start from" first>
-                <div data-testid="wizard-start-from" className="mt-4 grid gap-3 sm:grid-cols-2">
-                  {START_FROM_OPTIONS.map((option) => (
-                    <OptionTile
-                      key={option.id}
-                      id={`wizard-start-from-${option.id}`}
-                      name="wizard-start-from"
-                      value={option.id}
-                      title={option.label}
-                      description={option.description}
-                      selected={startFrom === option.id}
-                      disabled={busy}
-                      onSelect={() => onStartFrom(option.id)}
-                    />
-                  ))}
-                </div>
-              </PaneSection>
-            ) : null}
-
-            <PaneSection id="wizard-preset" title="Preset" first={!(startFrom && onStartFrom)}>
-              <div className="mt-4 grid grid-cols-3 gap-2 sm:grid-cols-5">
-                {COMFIG_PRESETS.map((item) => (
-                  <OptionTile
-                    key={item.id}
-                    id={`comfig-preset-${item.id}`}
-                    name="comfig-preset"
-                    value={item.id}
-                    title={item.label}
-                    selected={preset === item.id}
-                    disabled={busy}
-                    onSelect={() => onPreset(item.id)}
-                  />
-                ))}
-              </div>
-              <PresetSummary preset={preset} />
-            </PaneSection>
-          </div>
-
-          <PaneSection
-            id="wizard-addons"
-            title="Official addons"
-            meta={<span className="tnum">{addons.length} selected</span>}
-          >
-            <div className="comfig-addons mt-1">
-              {OFFICIAL_ADDONS.map((item) => (
-                <SwitchRow
-                  key={item.id}
-                  id={`wizard-addon-input-${item.id}`}
-                  testId={`wizard-addon-${item.id}`}
-                  label={item.label}
-                  description={OFFICIAL_ADDON_DETAILS[item.id]}
-                  checked={addons.includes(item.id)}
-                  disabled={busy}
-                  onChange={() => onToggleAddon(item.id)}
-                />
-              ))}
-            </div>
-          </PaneSection>
-        </div>
-
-        <p className="t-meta mt-6 border-t border-edge pt-4 text-ink-faint">
-          Packages by{" "}
+              onClick={onCancel}
+              className="btn btn-ghost"
+            >
+              Cancel
+            </button>
+          ) : null}
+          {creating && onCreateOnly ? (
+            <button
+              type="button"
+              data-testid="wizard-create-only"
+              disabled={!canApply}
+              onClick={() => {
+                const created = draftName.trim();
+                toast.startSave("wizard:create", "Creating profile…");
+                void onCreateOnly().then((done) =>
+                  done
+                    ? toast.finishSave(`${created} created`, "wizard:create")
+                    : toast.cancelSave("wizard:create"),
+                );
+              }}
+              className="btn btn-ghost"
+            >
+              Create
+            </button>
+          ) : null}
           <button
-            type="button"
-            onClick={() => void openLink("https://comfig.app")}
-            className="text-ink-muted underline decoration-edge-strong underline-offset-2 hover:text-ink"
+            type="submit"
+            form="setup-wizard"
+            data-testid="wizard-apply"
+            disabled={!canApply}
+            className="btn btn-primary"
           >
-            mastercomfig
+            {wizardApplyCopy(running, creating)}
           </button>
-          , not affiliated with execs
-        </p>
-      </form>
-    </OnboardingFrame>
+        </>
+      }
+    >
+      <Page
+        title={creating ? "New profile" : "Your first profile"}
+        actions={
+          onChangeFolder ? (
+            <button type="button" className="panel-link" disabled={busy} onClick={onChangeFolder}>
+              Change TF2 folder
+            </button>
+          ) : undefined
+        }
+      >
+        <form
+          id="setup-wizard"
+          data-testid="setup-wizard"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (canApply) onApply();
+          }}
+        >
+          {startFrom && onStartFrom ? (
+            <PageColumns>
+              <PageColumn>
+                {name}
+                <PanelGroup title="Start from">
+                  <PanelRows testId="wizard-start-from">
+                    {START_FROM_OPTIONS.map((option) => (
+                      <PanelRow
+                        key={option.id}
+                        name={option.label}
+                        note={option.description}
+                        on={startFrom === option.id}
+                        blocked={blocked}
+                        onPick={() => onStartFrom(option.id)}
+                      />
+                    ))}
+                  </PanelRows>
+                </PanelGroup>
+              </PageColumn>
+              <PageColumn>{presets}</PageColumn>
+              <PageColumn>{extras}</PageColumn>
+            </PageColumns>
+          ) : (
+            <PageColumns>
+              <PageColumn>
+                {name}
+                {presets}
+              </PageColumn>
+              <PageColumn>{extras}</PageColumn>
+            </PageColumns>
+          )}
+        </form>
+      </Page>
+    </SetupFrame>
   );
 }
 

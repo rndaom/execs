@@ -140,9 +140,8 @@ export function ProfileImportDialog({
           ) : null}
           {review.creator ? (
             <p className="t-body mt-4 text-ink-muted">
-              Import only if you trust this creator. Their cfg commands run when TF2 loads them.
-              Saved passwords and remote-console settings are kept too. Review the listed files
-              before sharing an exported profile.
+              Import only if you trust its creator: its commands run in TF2. Saved passwords come
+              along too.
             </p>
           ) : null}
           {review.creator || review.notes.length > 0 || review.warnings.length > 0 ? (
@@ -158,7 +157,7 @@ export function ProfileImportDialog({
               </h3>
               <div className="t-meta mt-2 max-h-48 space-y-3 overflow-y-auto break-words">
                 {review.creator ? (
-                  <p>Launch options start empty. Extras outside cfg and custom stay in the ZIP.</p>
+                  <p>Launch options start empty. Files outside cfg and custom are left out.</p>
                 ) : null}
                 {review.notes.map((note) => (
                   <p key={note}>{note}</p>

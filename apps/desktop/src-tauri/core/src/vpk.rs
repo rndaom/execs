@@ -50,8 +50,9 @@ const MAX_IMPORTED_TREE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_DIRECTORY_VPK_ENTRIES: usize = 500_000;
 const MAX_DIRECTORY_PATH_BYTES: usize = 64 * 1024 * 1024;
 const MAX_VPK_TREE_BYTES: usize = 64 * 1024 * 1024;
-const MAX_VPK_ENTRY_BYTES: u64 = 512 * 1024 * 1024;
-const MAX_MATERIALIZED_VPK_BYTES: u64 = 512 * 1024 * 1024;
+/// Every pack the importer accepts has to stay readable.
+const MAX_VPK_ENTRY_BYTES: u64 = crate::mods::MAX_MOD_BYTES;
+const MAX_MATERIALIZED_VPK_BYTES: u64 = crate::mods::MAX_MOD_BYTES;
 
 const DEADLOCK_IMPORT_LIMITS: TreeLimits = TreeLimits {
     entries: 100_000,
@@ -261,7 +262,7 @@ pub fn read_vpk_dir_file_prefixes_filtered(
 
 /// Validate a single-file VPK on disk and extract only selected metadata
 /// entries in a single pass, without materializing large asset payloads or
-/// clamping `on_disk_len` to TF2's 512 MiB materialization budget.
+/// clamping `on_disk_len` to TF2's materialization budget.
 pub fn inspect_single_vpk_file(
     path: &Path,
     max_entry_bytes: u64,
@@ -482,6 +483,91 @@ pub fn read_vpk_file_filtered_hashed(
     keep: &dyn Fn(&str) -> bool,
     max_entry_bytes: u64,
 ) -> Result<(VpkArchive, String), VpkError> {
+    let SelectedMembers {
+        tree,
+        on_disk_len,
+        mut files,
+        ranges,
+    } = select_members(file, keep, max_entry_bytes)?;
+    let mut hasher = sha2::Sha256::new();
+    hasher.update(&tree);
+    let mut offset = tree.len() as u64;
+    let mut buffer = [0u8; 64 * 1024];
+    let mut first = 0;
+    loop {
+        let read = file
+            .read(&mut buffer)
+            .map_err(|err| VpkError(err.to_string()))?;
+        if read == 0 {
+            break;
+        }
+        let end = offset + read as u64;
+        if end > on_disk_len {
+            return Err(VpkError("VPK changed while it was being inspected.".into()));
+        }
+        hasher.update(&buffer[..read]);
+        while first < ranges.len() && ranges[first].1 <= offset {
+            first += 1;
+        }
+        for (start, stop, path) in ranges[first..].iter().take_while(|range| range.0 < end) {
+            let from = (*start).max(offset);
+            let to = (*stop).min(end);
+            if from < to {
+                files
+                    .get_mut(path)
+                    .expect("selected member")
+                    .extend_from_slice(&buffer[(from - offset) as usize..(to - offset) as usize]);
+            }
+        }
+        offset = end;
+    }
+    if offset != on_disk_len {
+        return Err(VpkError("VPK changed while it was being inspected.".into()));
+    }
+    Ok((VpkArchive { files }, format!("{:x}", hasher.finalize())))
+}
+
+/// The same members without the digest: only the tree and the members' own
+/// bytes are read. For a file nothing has a digest of to compare with.
+pub(crate) fn read_vpk_file_filtered(
+    file: &mut File,
+    keep: &dyn Fn(&str) -> bool,
+    max_entry_bytes: u64,
+) -> Result<VpkArchive, VpkError> {
+    let io = |err: std::io::Error| VpkError(err.to_string());
+    let SelectedMembers {
+        on_disk_len,
+        mut files,
+        ranges,
+        ..
+    } = select_members(file, keep, max_entry_bytes)?;
+    for (start, end, path) in ranges {
+        file.seek(SeekFrom::Start(start)).map_err(io)?;
+        file.by_ref()
+            .take(end - start)
+            .read_to_end(files.get_mut(&path).expect("selected member"))
+            .map_err(io)?;
+    }
+    if file.metadata().map_err(io)?.len() != on_disk_len {
+        return Err(VpkError("VPK changed while it was being inspected.".into()));
+    }
+    Ok(VpkArchive { files })
+}
+
+struct SelectedMembers {
+    tree: Vec<u8>,
+    on_disk_len: u64,
+    /// The preloaded part of every selected member.
+    files: BTreeMap<String, Vec<u8>>,
+    /// Where the rest of each one lies in the file, in file order.
+    ranges: Vec<(u64, u64, String)>,
+}
+
+fn select_members(
+    file: &mut File,
+    keep: &dyn Fn(&str) -> bool,
+    max_entry_bytes: u64,
+) -> Result<SelectedMembers, VpkError> {
     let (tree, on_disk_len) = read_tree_from_file(file, IMPORT_LIMITS)?;
     let mut files = BTreeMap::new();
     let mut ranges = Vec::new();
@@ -520,42 +606,12 @@ pub fn read_vpk_file_filtered_hashed(
         ));
     }
     ranges.sort_unstable();
-    let mut hasher = sha2::Sha256::new();
-    hasher.update(&tree);
-    let mut offset = tree.len() as u64;
-    let mut buffer = [0u8; 64 * 1024];
-    let mut first = 0;
-    loop {
-        let read = file
-            .read(&mut buffer)
-            .map_err(|err| VpkError(err.to_string()))?;
-        if read == 0 {
-            break;
-        }
-        let end = offset + read as u64;
-        if end > on_disk_len {
-            return Err(VpkError("VPK changed while it was being inspected.".into()));
-        }
-        hasher.update(&buffer[..read]);
-        while first < ranges.len() && ranges[first].1 <= offset {
-            first += 1;
-        }
-        for (start, stop, path) in ranges[first..].iter().take_while(|range| range.0 < end) {
-            let from = (*start).max(offset);
-            let to = (*stop).min(end);
-            if from < to {
-                files
-                    .get_mut(path)
-                    .expect("selected member")
-                    .extend_from_slice(&buffer[(from - offset) as usize..(to - offset) as usize]);
-            }
-        }
-        offset = end;
-    }
-    if offset != on_disk_len {
-        return Err(VpkError("VPK changed while it was being inspected.".into()));
-    }
-    Ok((VpkArchive { files }, format!("{:x}", hasher.finalize())))
+    Ok(SelectedMembers {
+        tree,
+        on_disk_len,
+        files,
+        ranges,
+    })
 }
 
 /// Open a VPK component without following a final symlink/reparse point and
@@ -743,6 +799,44 @@ pub fn validate_vpk_dir_bytes(bytes: &[u8]) -> Result<VpkSummary, VpkError> {
     validate_vpk_dir_bytes_with_paths(bytes, &mut |_| Ok(()))
 }
 
+/// [`validate_vpk_dir_bytes_with_paths`] for a file on disk, with the digest
+/// of the bytes it checked. One pass, and only the tree is held in memory.
+pub(crate) fn validate_vpk_file_with_paths_hashed(
+    file: &mut File,
+    visit_path: &mut dyn FnMut(&str) -> Result<(), VpkError>,
+) -> Result<(u64, String), VpkError> {
+    let (tree, on_disk_len) = read_tree_from_file(file, IMPORT_LIMITS)?;
+    inspect_import_vpk(&tree, on_disk_len, visit_path, false)?;
+    let mut hasher = sha2::Sha256::new();
+    hasher.update(&tree);
+    let mut hashed = tree.len() as u64;
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = file
+            .read(&mut buffer)
+            .map_err(|err| VpkError(err.to_string()))?;
+        if read == 0 {
+            break;
+        }
+        hashed += read as u64;
+        if hashed > on_disk_len {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    if hashed != on_disk_len {
+        return Err(VpkError("VPK changed while it was being inspected.".into()));
+    }
+    Ok((on_disk_len, format!("{:x}", hasher.finalize())))
+}
+
+/// The same checks as [`validate_vpk_file_with_paths_hashed`], reading only the
+/// tree.
+pub(crate) fn validate_vpk_file(path: &Path) -> Result<(), VpkError> {
+    let (tree, on_disk_len) = read_tree_from_path(path, IMPORT_LIMITS)?;
+    inspect_import_vpk(&tree, on_disk_len, &mut |_| Ok(()), false).map(|_| ())
+}
+
 /// Validate a single-file VPK and inspect each normalized virtual path without
 /// materializing entry bodies. The imported-pack entry, tree, path-metadata,
 /// entry-size, and aggregate-byte limits also apply to the callback.
@@ -750,7 +844,7 @@ pub fn validate_vpk_dir_bytes_with_paths(
     bytes: &[u8],
     visit_path: &mut dyn FnMut(&str) -> Result<(), VpkError>,
 ) -> Result<VpkSummary, VpkError> {
-    inspect_import_vpk(bytes, visit_path, false).map(|(summary, _)| summary)
+    inspect_import_vpk(bytes, bytes.len() as u64, visit_path, false).map(|(summary, _)| summary)
 }
 
 /// Review metadata only. External members are reported, never read or accepted for install.
@@ -758,19 +852,22 @@ pub(crate) fn review_vpk_dir_bytes(
     bytes: &[u8],
     visit_path: &mut dyn FnMut(&str) -> Result<(), VpkError>,
 ) -> Result<(VpkSummary, bool), VpkError> {
-    inspect_import_vpk(bytes, visit_path, true)
+    inspect_import_vpk(bytes, bytes.len() as u64, visit_path, true)
 }
 
+/// `bytes` has to hold the header and the tree; `on_disk_len` counts the
+/// entry bodies behind them as well.
 fn inspect_import_vpk(
     bytes: &[u8],
+    on_disk_len: u64,
     visit_path: &mut dyn FnMut(&str) -> Result<(), VpkError>,
     allow_external_metadata: bool,
 ) -> Result<(VpkSummary, bool), VpkError> {
     let mut summary = VpkSummary::default();
     let mut external = false;
     let mut in_memory_bytes = 0;
-    let budget = materialize_budget(bytes.len() as u64);
-    walk_vpk_tree(bytes, bytes.len() as u64, IMPORT_LIMITS, &mut |entry| {
+    let budget = materialize_budget(on_disk_len);
+    walk_vpk_tree(bytes, on_disk_len, IMPORT_LIMITS, &mut |entry| {
         let length = entry.length as usize;
         let total_len = entry
             .preload
@@ -802,7 +899,7 @@ fn inspect_import_vpk(
             if end > entry.data_end {
                 return Err(VpkError("VPK entry leaves its data section.".into()));
             }
-            if end > bytes.len() as u64 {
+            if end > on_disk_len {
                 return Err(VpkError("VPK file data is truncated.".into()));
             }
         }
@@ -1251,7 +1348,8 @@ pub fn with_directory_memo<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
-fn mapped_vpk_entries(
+/// [`map_vpk_entries`] without a copy of the map for each caller.
+pub(crate) fn mapped_vpk_entries(
     path: &Path,
 ) -> Result<std::rc::Rc<BTreeMap<String, VpkEntryLocation>>, VpkError> {
     let (tree, on_disk_len) = read_tree_from_path(path, DIRECTORY_LIMITS)?;
@@ -1894,6 +1992,9 @@ mod tests {
             archive.files["cfg/streamed.cfg"],
             [preload.as_slice(), &body].concat()
         );
+        let keep = |path: &str| path.ends_with(".cfg");
+        let unhashed = read_vpk_file_filtered(&mut source, &keep, 256 * 1024).unwrap();
+        assert_eq!(unhashed.files, archive.files);
         let error = read_vpk_file_filtered_hashed(&mut source, &|_| true, 1024).unwrap_err();
         assert!(error.message().contains("too large"));
         fs::remove_dir_all(dir).unwrap();
@@ -2140,7 +2241,7 @@ mod tests {
 
     /// Entries may overlap in a real pack (deduplicated textures), but a
     /// crafted directory can point fifty entries at one data region and make
-    /// a 512 MiB file materialize 25 GiB. Both readers stop at the budget,
+    /// a large file materialize fifty times its size. Both readers stop at the budget,
     /// before the allocation that would abort the process.
     #[test]
     fn overlapping_entries_far_past_the_file_size_are_refused_before_allocating() {
@@ -2160,6 +2261,34 @@ mod tests {
         assert_eq!(read_vpk_dir_bytes(&bytes).unwrap().files.len(), 3);
     }
 
+    /// Only the tree is written, so nothing here is as large as it says.
+    #[test]
+    fn a_pack_may_be_as_large_as_the_importer_allows() {
+        let review = |lengths: &[u64]| {
+            let mut tree = b"vtf\0materials\0".to_vec();
+            for (index, length) in lengths.iter().enumerate() {
+                tree.extend_from_slice(format!("t{index}\0").as_bytes());
+                tree.extend_from_slice(&0u32.to_le_bytes());
+                tree.extend_from_slice(&0u16.to_le_bytes());
+                tree.extend_from_slice(&0u16.to_le_bytes());
+                tree.extend_from_slice(&0u32.to_le_bytes());
+                tree.extend_from_slice(&(*length as u32).to_le_bytes());
+                tree.extend_from_slice(&0xffffu16.to_le_bytes());
+            }
+            tree.extend_from_slice(&[0, 0, 0]);
+            let mut out = SIGNATURE.to_le_bytes().to_vec();
+            out.extend_from_slice(&1u32.to_le_bytes());
+            out.extend_from_slice(&(tree.len() as u32).to_le_bytes());
+            out.extend_from_slice(&tree);
+            review_vpk_dir_bytes(&out, &mut |_| Ok(())).map(|(summary, _)| summary.bytes)
+        };
+        let most = crate::mods::MAX_MOD_BYTES;
+        assert_eq!(review(&[most]).unwrap(), most);
+        assert_eq!(review(&[most / 2, most / 2]).unwrap(), most);
+        assert!(review(&[most + 1]).is_err());
+        assert!(review(&[most / 2, most / 2, 1]).is_err());
+    }
+
     /// The validate pass is a pure bounds check: a truncated body, a split
     /// reference and a bad terminator all fail exactly as a read would.
     #[test]
@@ -2173,6 +2302,26 @@ mod tests {
         assert!(validate_vpk_dir_bytes(truncated).is_err());
         assert!(read_vpk_dir_bytes(truncated).is_err());
         assert!(validate_vpk_dir_bytes(b"not a vpk").is_err());
+
+        let dir = crate::test_temp_dir();
+        let path = dir.join("pack.vpk");
+        for (case, valid) in [(&bytes[..], true), (truncated, false), (b"no vpk", false)] {
+            fs::write(&path, case).unwrap();
+            let mut seen = Vec::new();
+            let found =
+                validate_vpk_file_with_paths_hashed(&mut File::open(&path).unwrap(), &mut |rel| {
+                    seen.push(rel.to_string());
+                    Ok(())
+                });
+            assert_eq!(found.is_ok(), valid);
+            if valid {
+                let (len, hash) = found.unwrap();
+                assert_eq!(len, bytes.len() as u64);
+                assert_eq!(hash, crate::hash::sha256_hex(&bytes));
+                assert_eq!(seen, ["materials/a.vmt"]);
+            }
+        }
+        fs::remove_dir_all(dir).unwrap();
     }
 
     /// The tree reads an empty string as the end of a group, so a dotfile or

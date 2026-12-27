@@ -46,7 +46,7 @@ fn move_blocked_reason(
     // leave that install's setup without a profile.
     if crate::finder::normalize_tf2_root(Path::new(old)).is_ok() {
         return Ok(Some(format!(
-            "TF2 is still installed at {old}. Choose that folder with Change install to use these profiles."
+            "TF2 is still installed at {old}. Choose that folder with Change TF2 folder to use these profiles."
         )));
     }
     // Recovery records name the old folder and can only finish there.

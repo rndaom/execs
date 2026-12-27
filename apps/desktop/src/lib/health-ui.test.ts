@@ -72,13 +72,13 @@ describe("installation health", () => {
       status: "attention",
       lines: [
         "Switching to Casual was interrupted. Switch to it again to finish.",
-        "A Casual setup change was interrupted. Open Mods, Casual setup to recover it.",
+        "A Casual setup change was interrupted. Open Mods > Casual setup to finish it.",
       ],
     });
     const profiles = byId(items, "profiles");
     expect(profiles.status).toBe("attention");
     expect(profiles.lines[0]).toContain("missing 12 saved files (tf/cfg/a.cfg, …)");
-    expect(profiles.lines[1]).toContain("cannot be downloaded again");
+    expect(profiles.lines[1]).toContain("whose download is missing");
     expect(byId(items, "offline").lines[0]).toBe(
       "Switching to Main needs a connection to download Flat Textures v1.",
     );

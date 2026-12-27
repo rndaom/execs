@@ -22,9 +22,9 @@ use crate::wizard::{
     file_name_for_rel, pick_release_asset, ComfigPreset, GitHubRelease, OfficialAddon, WizardAsset,
 };
 
-const SETUP_HOOK: &str = "tf/cfg/overrides/setup_hook.cfg";
-const MODULES_CFG: &str = "tf/cfg/overrides/modules.cfg";
-const BASE_VPK: &str = "tf/custom/mastercomfig-base.vpk";
+pub(crate) const SETUP_HOOK: &str = "tf/cfg/overrides/setup_hook.cfg";
+pub(crate) const MODULES_CFG: &str = "tf/cfg/overrides/modules.cfg";
+pub(crate) const BASE_VPK: &str = "tf/custom/mastercomfig-base.vpk";
 const CUSTOM_PREFIX: &str = "tf/custom/comfig-custom/";
 const MAX_COMFIG_CFG_BYTES: u64 = 1024 * 1024;
 
@@ -92,8 +92,8 @@ impl ComfigRelease {
     }
 }
 
-/// Adding a loader changes Source's cfg search path. Until that migration is
-/// reviewed as a whole, this pane may only edit an existing supported loader.
+/// Adding a loader changes which cfgs TF2 runs, which only `comfig_move` does.
+/// Every other write needs a supported loader to be there already.
 pub fn ensure_comfig_profile(tf2_root: &Path, profile_id: &str) -> Result<(), ProfileError> {
     ensure_comfig_profile_from(&profiles_dir(), tf2_root, profile_id)
 }
@@ -104,7 +104,7 @@ fn ensure_comfig_profile_from(profiles: &Path, root: &Path, id: &str) -> Result<
     if crate::cfg_layer::cfg_layer_from_manifest(profiles, &manifest)?
         != crate::surface::CfgLayer::Comfig
     {
-        return Err(ProfileError::Io("This profile does not use a supported mastercomfig loader. Installing it needs a review of autoexec and class cfgs before moving them into overrides. Comfig changes are blocked to preserve your current setup.".into()));
+        return Err(ProfileError::Io("This profile does not use a supported mastercomfig loader. Comfig changes are blocked to preserve your current setup.".into()));
     }
     if library.active_profile_id.as_deref() == Some(id)
         && crate::cfg_layer::cfg_layer_from_live(root)? != crate::surface::CfgLayer::Comfig
@@ -532,6 +532,7 @@ where
         .into_iter()
         .map(|(path, bytes)| (path, FileSource::Bytes(bytes)))
         .collect();
+    let before = before_comfig_now(profiles_dir, tf2_root, profile_id)?;
     let identity = release.cloned().or_else(|| {
         if puts.is_empty() {
             current.release.clone()
@@ -548,6 +549,7 @@ where
         ProfileLiveProjection::MirrorIfActive,
         &running,
         |manifest| {
+            manifest.before_comfig = before;
             manifest.comfig_release = identity.map(|mut record| {
                 record.packages.retain(|path, _| {
                     path == BASE_VPK || desired.iter().any(|addon| addon.rel_path() == *path)
@@ -766,6 +768,7 @@ where
     if !is_official_vpk_rel(&path) {
         return Err(ProfileError::ForbiddenPath(path));
     }
+    let before = before_comfig_now(profiles_dir, tf2_root, profile_id)?;
     let manifest = mutate_profile_files_to(
         profiles_dir,
         tf2_root,
@@ -774,7 +777,10 @@ where
         &[],
         ProfileLiveProjection::MirrorIfActive,
         &running,
-        |_| Ok(()),
+        |manifest| {
+            manifest.before_comfig = before;
+            Ok(())
+        },
     )?;
     crate::apply::detail_from_manifest(profiles_dir, &manifest)
 }
@@ -844,6 +850,7 @@ where
         }
         validated.push((path, FileSource::Bytes(bytes.as_slice())));
     }
+    let before = before_comfig_now(profiles_dir, tf2_root, profile_id)?;
     let manifest = mutate_profile_files_to(
         profiles_dir,
         tf2_root,
@@ -860,11 +867,26 @@ where
                     ));
                 }
             }
+            manifest.before_comfig = before;
             manifest.comfig_release = release.cloned();
             Ok(())
         },
     )?;
     crate::apply::detail_from_manifest(profiles_dir, &manifest)
+}
+
+fn before_comfig_now(
+    profiles_dir: &Path,
+    tf2_root: &Path,
+    profile_id: &str,
+) -> Result<Option<crate::comfig_move::BeforeComfig>, ProfileError> {
+    let library = load_library_from(profiles_dir, Some(tf2_root))?;
+    Ok(crate::comfig_move::before_comfig_now(
+        profiles_dir,
+        tf2_root,
+        &load_manifest(profiles_dir, profile_id)?,
+        library.active_profile_id.as_deref() == Some(profile_id),
+    ))
 }
 
 fn is_official_vpk_rel(path: &str) -> bool {
@@ -1255,7 +1277,10 @@ mod tests {
                 unlocked(),
             ),
         ] {
-            assert!(result.unwrap_err().message().contains("review"));
+            assert!(result
+                .unwrap_err()
+                .message()
+                .contains("supported mastercomfig loader"));
         }
         assert_eq!(load_manifest(&profiles, &id).unwrap(), before);
         assert!(!root.join(BASE_VPK).exists());

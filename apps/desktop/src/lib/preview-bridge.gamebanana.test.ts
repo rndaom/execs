@@ -1,5 +1,30 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createPreviewApi } from "./preview-bridge";
+
+describe("HUD backups in the preview", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("keeps the HUD you leave unless it is an unchanged download", async () => {
+    vi.useFakeTimers();
+    const api = createPreviewApi("home");
+    const install = async (id: string) => {
+      const installed = api.installHud(id);
+      await vi.runAllTimersAsync();
+      return installed;
+    };
+    const names = async () => (await api.getHudBackups()).backups.map((backup) => backup.name);
+    await install("7hud");
+    expect(await names()).toEqual(["m0rehud", "rayshud"]);
+    await api.returnToStockHud();
+    expect(await names()).toEqual(["m0rehud", "rayshud"]);
+    const { id } = await install("7hud");
+    await api.applyHudOptions({ size: "2" }, id, "7hud");
+    await api.returnToStockHud();
+    expect(await names()).toContain("7hud");
+  });
+});
 
 describe("GameBanana preview bridge", () => {
   it("uses production-sized pages and truthful all-category metadata", async () => {

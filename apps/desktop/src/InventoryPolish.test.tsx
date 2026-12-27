@@ -146,7 +146,11 @@ it("loads saved search and restores a layout only through a draft callback", asy
       quality: 6,
       sort: "name",
     });
-    await act(async () => box.querySelector<HTMLInputElement>('input[value="layouts"]')?.click());
+    await act(async () =>
+      [...box.querySelectorAll("button")]
+        .find((button) => button.textContent === "Layouts 2")
+        ?.click(),
+    );
     await act(async () =>
       box.querySelector<HTMLButtonElement>('[aria-label="Restore Page two as draft"]')?.click(),
     );

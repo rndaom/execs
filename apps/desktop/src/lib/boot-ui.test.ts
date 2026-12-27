@@ -24,7 +24,7 @@ describe("bootStage", () => {
 
   it("names each real read in order for a saved install", () => {
     expect(bootStage({ ...READY, libraryLoaded: false }).status).toBe("Reading your profiles…");
-    expect(bootStage({ ...READY, surface: "loading" }).status).toBe("Checking this install…");
+    expect(bootStage({ ...READY, surface: "loading" }).status).toBe("Checking your setup…");
     expect(bootStage({ ...READY, settingsSettled: false }).status).toBe("Loading Comfig…");
     expect(bootStage(READY).settled).toBe(true);
   });

@@ -1,4 +1,3 @@
-import { Copy } from "@phosphor-icons/react";
 import { useState } from "react";
 import type { SettingsCopyScope, SettingsCopyTarget } from "../lib/bridge";
 import { Modal } from "./ui/Modal";
@@ -21,7 +20,7 @@ const COPY: Record<SettingsCopyScope, { title: string; description: string }> = 
   gameplay: {
     title: "Copy Gameplay settings to other profiles",
     description:
-      "Replaces FOV, tracers, mouse, weapon and combat-feedback settings in each profile you choose. Viewmodels, crosshair and sounds stay.",
+      "Replaces FOV, mouse, weapon and combat-feedback settings in each profile you choose. Viewmodels, crosshair and sounds stay.",
   },
   sounds: {
     title: "Copy sounds to other profiles",
@@ -30,7 +29,7 @@ const COPY: Record<SettingsCopyScope, { title: string; description: string }> = 
 };
 
 /**
- * "Copy to other profiles…" for a settings pane. It copies the active profile's
+ * "Copy to profiles…" for a settings pane. It copies the active profile's
  * saved settings, so it waits for unsaved changes, TF2 and other writes.
  */
 export function CopySettings({
@@ -80,14 +79,13 @@ export function CopySettings({
     <>
       <button
         type="button"
-        className="btn btn-ghost"
+        className="panel-link"
         data-testid={`copy-settings-${scope}`}
         disabled={blockedReason !== null}
         title={blockedReason ?? copy.title}
         onClick={start}
       >
-        <Copy size={15} aria-hidden="true" />
-        Copy to other profiles…
+        Copy to profiles…
       </button>
       <Modal
         open={open}

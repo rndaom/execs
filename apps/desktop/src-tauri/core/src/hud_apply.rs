@@ -17,6 +17,9 @@ mod expressions;
 mod fit;
 pub use fit::{referenced_hud_files, unavailable_controls};
 
+#[path = "hud_option_plan.rs"]
+mod plan;
+
 #[cfg(test)]
 #[path = "hud_moves_tests.rs"]
 mod move_tests;
@@ -125,6 +128,16 @@ pub struct HudSchemaControl {
     pub minimum: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub maximum: Option<String>,
+    /// The label a crosshair character shows in, whose font draws it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shown_in: Option<HudLabel>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HudLabel {
+    pub file: String,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -393,9 +406,9 @@ pub fn apply_hud_options_for_layer(
     apply_hud_options_except(tree, schema, hud_id, options, layer, &blocked)
 }
 
-/// Apply the options that fit this HUD's files and leave the rest alone: a
-/// control `unavailable_controls` turns off for `tree` is skipped, where
-/// `apply_hud_options_for_layer` would refuse the whole schema.
+/// Apply the saved options that fit the files of a HUD as its author ships it.
+/// An option without a saved value stays as shipped, and so does one that
+/// `unavailable_controls` turns off for `tree`.
 pub fn apply_fitting_hud_options(
     tree: &mut HudTree,
     schema: &HudSchema,
@@ -404,11 +417,33 @@ pub fn apply_fitting_hud_options(
     layer: CfgLayer,
 ) -> Result<HudApplyResult, ProfileError> {
     let blocked = unavailable_controls(schema, tree);
-    apply_hud_options_except(tree, schema, hud_id, options, layer, &blocked)
+    let applied = BTreeMap::new();
+    change_hud_options(tree, schema, hud_id, options, &applied, layer, &blocked)
 }
 
-/// Apply every control not named in `blocked`.
-pub(crate) fn apply_hud_options_except(
+/// Turn a HUD that holds the options `applied` into one that holds `options`.
+/// Nothing else in its files changes, and no control named in `blocked`.
+pub(crate) fn change_hud_options(
+    tree: &mut HudTree,
+    schema: &HudSchema,
+    hud_id: &str,
+    options: &BTreeMap<String, String>,
+    applied: &BTreeMap<String, String>,
+    layer: CfgLayer,
+    blocked: &BTreeMap<String, String>,
+) -> Result<HudApplyResult, ProfileError> {
+    let options = crate::hud_schema_compat::migrate_saved_options(hud_id, options);
+    let applied = crate::hud_schema_compat::migrate_saved_options(hud_id, applied);
+    let schema = plan::changes(schema, &options, &applied, blocked)?;
+    let mut staged = tree.clone();
+    let result = apply_resolved_hud_options(&mut staged, &schema, &options, layer, blocked)?;
+    *tree = staged;
+    Ok(result)
+}
+
+/// Apply every control not named in `blocked`, at the schema's default where
+/// `options` has no value.
+fn apply_hud_options_except(
     tree: &mut HudTree,
     schema: &HudSchema,
     hud_id: &str,
@@ -499,6 +534,21 @@ fn apply_resolved_hud_options(
     })
 }
 
+fn label_with_value(files: &serde_json::Value) -> Option<HudLabel> {
+    files.as_object()?.iter().find_map(|(file, labels)| {
+        let mut labels = labels.as_object()?.iter();
+        let (name, _) = labels.find(|(_, values)| {
+            values
+                .as_object()
+                .is_some_and(|values| values.values().any(|value| value == "$value"))
+        })?;
+        Some(HudLabel {
+            file: file.clone(),
+            name: name.clone(),
+        })
+    })
+}
+
 fn view_control(control: &HudControl, unavailable: Option<&String>) -> HudSchemaControl {
     let kind = normalize_type(&control.control_type);
     let choices = if kind == "crosshair" {
@@ -541,6 +591,11 @@ fn view_control(control: &HudControl, unavailable: Option<&String>) -> HudSchema
         unavailable_reason: unavailable.cloned(),
         minimum: control.minimum.as_ref().map(json_to_string),
         maximum: control.maximum.as_ref().map(json_to_string),
+        shown_in: control
+            .files
+            .as_ref()
+            .filter(|_| kind == "crosshair")
+            .and_then(label_with_value),
     }
 }
 

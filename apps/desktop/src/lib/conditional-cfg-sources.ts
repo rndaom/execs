@@ -1,6 +1,5 @@
 export const GAMEPLAY_CVARS = new Set([
   "fov_desired",
-  "r_drawtracers_firstperson",
   "cl_autoreload",
   "hud_fastswitch",
   "sensitivity",
@@ -16,6 +15,7 @@ export const VIEWMODEL_CVARS = new Set([
   "r_drawviewmodel",
   "tf_use_min_viewmodels",
   "cl_flipviewmodels",
+  "r_drawtracers_firstperson",
 ]);
 
 export const CROSSHAIR_CVARS = new Set([

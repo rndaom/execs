@@ -367,6 +367,7 @@ describe("managed cfg scopes", () => {
     expect(managedCfgScopeOf("R_DrawViewModel")).toBe("viewmodels");
     expect(managedCfgScopeOf("tf_use_min_viewmodels")).toBe("viewmodels");
     expect(managedCfgScopeOf("cl_flipviewmodels")).toBe("viewmodels");
+    expect(managedCfgScopeOf("r_drawtracers_firstperson")).toBe("viewmodels");
     expect(managedCfgScopeOf("fov_desired")).toBe("gameplay");
     expect(managedCfgScopeOf("hud_combattext")).toBe("gameplay");
     expect(managedCfgScopeOf("cl_crosshair_scale")).toBe("crosshair");

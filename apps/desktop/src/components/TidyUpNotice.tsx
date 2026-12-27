@@ -40,7 +40,7 @@ export function TidyUpNotice({
       <Modal
         open={open}
         title="Tidied up after the update"
-        description="Only files older versions of execs left behind. Packs, your own files and hand edits were not touched."
+        description="Only files that older versions of execs left. Your own files were not touched."
         onClose={() => setOpen(false)}
         className="max-h-[calc(100dvh-2rem)] overflow-y-auto"
       >
@@ -48,8 +48,8 @@ export function TidyUpNotice({
           <div className="mt-4 rounded border border-warn/50 bg-warn/10 p-3">
             <p className="t-meta text-ink">
               {report.valveCfgsMissing === 1
-                ? "One of Valve's own cfgs is"
-                : `${report.valveCfgsMissing} of Valve's own cfgs are`}{" "}
+                ? "One of TF2's own cfgs is"
+                : `${report.valveCfgsMissing} of TF2's own cfgs are`}{" "}
               missing from TF2's cfg folder. Verifying TF2 in Steam puts them back.
             </p>
             <button

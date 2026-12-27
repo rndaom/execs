@@ -78,12 +78,12 @@ export function useLifecycleStatus(api: Api): LifecycleState {
       timer = window.setTimeout(() => void request(), delay);
     }
 
-    function request(requireFresh = false): Promise<void> {
+    function request(requireFresh = false, lock = requireFresh): Promise<void> {
       if (stopped) return Promise.resolve();
       clearTimer();
-      if (requireFresh) {
-        // A return to the app or a completed operation cannot use an old clear
-        // sample while its authoritative read is still pending.
+      if (lock) {
+        // A completed operation cannot use an old clear sample while its
+        // authoritative read is still pending.
         publish({ ...current, available: false });
       }
       if (inFlight) {
@@ -126,7 +126,9 @@ export function useLifecycleStatus(api: Api): LifecycleState {
       const returned = next && !present;
       present = next;
       if (!next) clearTimer();
-      else if (returned) void request(true);
+      // Locking here would swallow the very click that brought the player back.
+      // Operations only start in this app, so the last sample is a good one.
+      else if (returned) void request(true, false);
     }
 
     refreshRef.current = () => request(true);

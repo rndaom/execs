@@ -51,7 +51,7 @@ describe("switch comparison", () => {
     expect(sections[0].rows).toEqual([{ label: "HUD", from: "flawhud", to: "None" }]);
     expect(sections[1].note).toBe("More settings differ than are listed.");
     expect(sections[2].rows).toEqual([
-      { label: "Viewmodels", from: "Not installed", to: "Added" },
+      { label: "Weapon", from: "Not installed", to: "Added" },
       { label: "pack", from: "Installed", to: "Removed" },
       { label: "Hit and kill sounds", from: "Installed", to: "Replaced" },
     ]);

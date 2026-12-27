@@ -615,3 +615,13 @@ it("cancelling a folder review and the game lock never run the repair", async ()
   expect(repair).not.toHaveBeenCalled();
   expect(state.folderRepair).not.toBeNull();
 });
+
+it("tries a failed absorb again on coming back, and repeats none that is done", async () => {
+  const absorb = vi.spyOn(api, "absorbOwned").mockRejectedValueOnce(new Error("In use."));
+  await render();
+  expect(setError).toHaveBeenCalledWith("In use.", "profiles:absorb");
+  await act(async () => void window.dispatchEvent(new Event("focus")));
+  expect(absorb).toHaveBeenCalledTimes(2);
+  await act(async () => void window.dispatchEvent(new Event("focus")));
+  expect(absorb).toHaveBeenCalledTimes(2);
+});

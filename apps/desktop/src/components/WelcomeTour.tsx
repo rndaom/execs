@@ -1,6 +1,6 @@
 import { ArrowLeft, ArrowRight, Check } from "@phosphor-icons/react";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
-import { SETTINGS_TAB_LABELS, type SettingsTab } from "../lib/settings-ui";
+import { ROW_PANELS } from "../lib/settings-ui";
 import {
   type WelcomeOrigin,
   type WelcomeStepId,
@@ -8,7 +8,6 @@ import {
   welcomeSteps,
 } from "../lib/welcome-tour";
 import { Modal } from "./ui/Modal";
-import { SETTINGS_TAB_ICONS } from "./ui/tabIcons";
 
 /**
  * The first-run welcome: four short steps over the ready app. Each step's
@@ -136,7 +135,7 @@ export function WelcomeTour({
                 className="btn btn-ghost"
                 onClick={onTryComfig}
               >
-                Try mastercomfig in a new profile
+                Try mastercomfig
               </button>
             ) : null}
             <button
@@ -155,11 +154,6 @@ export function WelcomeTour({
     </Modal>
   );
 }
-
-const SIDEBAR: { group: string; tabs: SettingsTab[] }[] = [
-  { group: "Setup", tabs: ["comfig", "binds"] },
-  { group: "Look", tabs: ["hud", "crosshair", "sounds"] },
-];
 
 function WelcomePicture({ id, profileName }: { id: WelcomeStepId; profileName: string | null }) {
   const name = profileName?.trim() || "My setup";
@@ -180,27 +174,20 @@ function WelcomePicture({ id, profileName }: { id: WelcomeStepId; profileName: s
           <span className="wp-dot wp-dot-pop" />
         </div>
       );
-    case "sidebar":
+    case "home":
       return (
-        <div className="wp-sidebar">
-          <div className="wp-rail">
-            <span className="wp-highlight" />
-            {SIDEBAR.map((section) => (
-              <div key={section.group} className="wp-group">
-                <span className="wp-group-label">{section.group}</span>
-                {section.tabs.map((tab) => {
-                  const Icon = SETTINGS_TAB_ICONS[tab];
-                  return (
-                    <span key={tab} className="wp-tab" data-tab={tab}>
-                      <Icon size={13} />
-                      {SETTINGS_TAB_LABELS[tab]}
-                      {tab === "sounds" ? <span className="wp-dot wp-dot-late" /> : null}
-                    </span>
-                  );
-                })}
-              </div>
+        <div className="wp-home">
+          <span className="wp-list">
+            <span />
+            <span />
+            <span />
+          </span>
+          <span className="wp-words">
+            <span>Your view</span>
+            {ROW_PANELS.slice(0, 3).map(({ id: panel, label }) => (
+              <span key={panel}>{label}</span>
             ))}
-          </div>
+          </span>
         </div>
       );
     case "profiles":

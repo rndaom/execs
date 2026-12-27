@@ -8,7 +8,6 @@ import type {
 } from "../lib/bridge";
 import type { GameId } from "../lib/game";
 import {
-  GAMEBANANA_DEFAULT_SORT,
   GAMEBANANA_SEARCH_DEBOUNCE_MS,
   type GameBananaPageCache,
   type GameBananaPageSnapshot,
@@ -20,6 +19,9 @@ import {
   writeGameBananaPageCache,
 } from "../lib/gamebanana-browser-ui";
 import { readMaturePreference, writeMaturePreference } from "../lib/mods-ui";
+import { useGameBananaSort } from "./useGameBananaSort";
+
+const DEADLOCK_SORT: GameBananaSort = "new";
 
 type RequestIdentity = GameBananaRequest & { key: string };
 
@@ -100,10 +102,18 @@ export function useGameBananaBrowser({
   const [section, setSectionValue] = useState<GameBananaSection>(lockedSection ?? initialSection);
   const [query, setQueryValue] = useState("");
   const [term, setTerm] = useState("");
-  const [sort, setSortValue] = useState<GameBananaSort>(GAMEBANANA_DEFAULT_SORT);
+  const [kept, keepSort] = useGameBananaSort();
+  const [own, setOwnSort] = useState(DEADLOCK_SORT);
+  const sort = game === "tf2" ? kept : own;
   const [category, setCategoryValue] = useState<number | null>(null);
   const [includeMature, setIncludeMatureValue] = useState(readMaturePreference);
   const [pageNumber, setPageNumber] = useState(1);
+  // Another list can change the order too; page 3 of that is somewhere else.
+  const [pagedSort, setPagedSort] = useState(sort);
+  if (pagedSort !== sort) {
+    setPagedSort(sort);
+    setPageNumber(1);
+  }
   const [resource, setResource] = useState<PageResource>({ status: "idle" });
   const [categories, setCategoriesValue] = useState<GameBananaCategoriesResource>({
     status: "idle",
@@ -375,10 +385,7 @@ export function useGameBananaBrowser({
   }, []);
   // The page returns to 1 together with the debounced term.
   const setQuery = useCallback((next: string) => setQueryValue(next), []);
-  const setSort = useCallback((next: GameBananaSort) => {
-    setSortValue(next);
-    setPageNumber(1);
-  }, []);
+  const setSort = game === "tf2" ? keepSort : setOwnSort;
   const setCategory = useCallback((next: number | null) => {
     setCategoryValue(next);
     setPageNumber(1);
@@ -406,7 +413,7 @@ export function useGameBananaBrowser({
   const reset = useCallback(() => {
     setQueryValue("");
     setTerm("");
-    setSortValue(GAMEBANANA_DEFAULT_SORT);
+    setOwnSort(DEADLOCK_SORT);
     setCategoryValue(null);
     setPageNumber(1);
   }, []);

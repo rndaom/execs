@@ -1,15 +1,19 @@
 import { createContext, useCallback, useContext, useEffect, useId, useRef } from "react";
 import { useToast } from "../components/ui/Toast";
 import type { PendingSave } from "../lib/settings-drafts";
+import type { SettingsTab } from "../lib/settings-ui";
 
 /** How long the user has to stop changing things before a save goes out. */
 export const AUTOSAVE_DELAY_MS = 700;
+
+/** How long a flush waits for what the save needs to be read. */
+const HELD_LIMIT_MS = 3000;
 
 /** Retained panes flush their debounce when hidden, and still observe unlocks. */
 export const AutosaveActivity = createContext(true);
 
 export const AutosavePending = createContext<
-  ((id: string, pending: boolean, save?: PendingSave) => void) | null
+  ((id: string, pending: boolean, save?: PendingSave, tab?: SettingsTab) => void) | null
 >(null);
 
 /** Set before explicitly discarding/remounting retained panes. */
@@ -156,6 +160,10 @@ export type AutosaveOptions = {
   dirty: boolean;
   /** TF2 is running: keep the draft, write nothing. */
   locked: boolean;
+  /** What to write is not known yet: keep the draft and save it once this ends. */
+  held?: boolean;
+  /** The player is still changing it; only a flush saves it now. */
+  moving?: boolean;
   /** Runs the pane's existing write path; a promise is awaited before settling. */
   save: () => unknown;
   /**
@@ -165,6 +173,8 @@ export type AutosaveOptions = {
    */
   token?: string;
   delay?: number;
+  /** Whose settings these are, where one surface holds those of several tabs. */
+  tab?: SettingsTab;
 };
 
 /**
@@ -179,9 +189,12 @@ export type AutosaveOptions = {
 export function useAutosave({
   dirty,
   locked,
+  held = false,
+  moving = false,
   save,
   token,
   delay = AUTOSAVE_DELAY_MS,
+  tab,
 }: AutosaveOptions): { flush: () => Promise<boolean> } {
   const active = useContext(AutosaveActivity);
   const reportPending = useContext(AutosavePending);
@@ -193,8 +206,14 @@ export function useAutosave({
   const state = useRef<AutosaveState>(autosaveInitial());
   const timer = useRef<number | null>(null);
   const lockedRef = useRef(locked);
+  const heldRef = useRef(held);
+  const movingRef = useRef(moving);
+  /** A save was due while it was held back. */
+  const owed = useRef(false);
+  const onReleased = useRef<(() => void)[]>([]);
   const saveRef = useRef(save);
   const tokenRef = useRef(token);
+  const dirtyRef = useRef(dirty);
   /** The draft we last handed to the write path, so its echo is not re-saved. */
   const attempted = useRef<string | undefined>(undefined);
   const failed = useRef(false);
@@ -204,12 +223,17 @@ export function useAutosave({
 
   const report = useCallback(() => {
     if (mounted.current) {
-      reportPending?.(pendingId, state.current.dirty || state.current.saving, {
-        flush: flushControl,
-        saving: state.current.saving,
-        failed: failed.current,
-        locked: lockedRef.current,
-      });
+      reportPending?.(
+        pendingId,
+        state.current.dirty || state.current.saving,
+        {
+          flush: flushControl,
+          saving: state.current.saving,
+          failed: failed.current,
+          locked: lockedRef.current,
+        },
+        tab,
+      );
     }
     if (!state.current.dirty && !state.current.saving) {
       // Reverting ends this draft's notice. Another edit during the same game
@@ -217,11 +241,14 @@ export function useAutosave({
       state.current = { ...state.current, announced: false };
       toast.resolveDraft(pendingId);
     }
-  }, [reportPending, pendingId, flushControl, toast]);
+  }, [reportPending, pendingId, flushControl, toast, tab]);
 
   saveRef.current = save;
   tokenRef.current = token;
+  dirtyRef.current = dirty;
   lockedRef.current = locked;
+  heldRef.current = held;
+  movingRef.current = moving;
 
   const cancel = useCallback(() => {
     if (timer.current !== null) {
@@ -238,6 +265,15 @@ export function useAutosave({
       const next = autosaveStep(state.current, event);
       state.current = next.state;
       if (event.type === "failed") failed.current = true;
+      if (
+        next.effect === "save" &&
+        (heldRef.current || (movingRef.current && event.type !== "flush"))
+      ) {
+        state.current = { ...next.state, dirty: true, saving: false };
+        owed.current = true;
+        report();
+        return;
+      }
       if (next.effect === "save") failed.current = false;
       report();
       if (next.effect === "arm") {
@@ -261,7 +297,8 @@ export function useAutosave({
         const work = Promise.resolve()
           .then(() => (discarded.current || discard?.current ? false : submit()))
           .then((result) => {
-            if (result === false) {
+            // A failure that left nothing to save again is not kept.
+            if (result === false && dirtyRef.current) {
               attempted.current = undefined;
               run({ type: "failed", locked: lockedRef.current });
             } else {
@@ -287,6 +324,7 @@ export function useAutosave({
       state.current = { ...state.current, dirty: false, due: false };
       failed.current = false;
       attempted.current = undefined;
+      owed.current = false;
       report();
       return;
     }
@@ -296,6 +334,15 @@ export function useAutosave({
     }
     dispatch({ type: "change", locked: lockedRef.current });
   }, [dirty, token, dispatch, cancel, report]);
+
+  useEffect(() => {
+    if (held) return;
+    for (const go of onReleased.current.splice(0)) go();
+    if (moving || !owed.current) return;
+    owed.current = false;
+    if (state.current.dirty && !state.current.saving)
+      dispatch({ type: "change", locked: lockedRef.current });
+  }, [held, moving, dispatch]);
 
   useEffect(() => {
     if (locked) {
@@ -313,6 +360,11 @@ export function useAutosave({
   }, [locked, dispatch, cancel, toast, pendingId]);
 
   const flush = useCallback(async () => {
+    if (heldRef.current && state.current.dirty)
+      await new Promise<void>((go) => {
+        onReleased.current.push(go);
+        window.setTimeout(go, HELD_LIMIT_MS);
+      });
     const requestedToken = tokenRef.current;
     cancel();
     dispatch({ type: "flush", locked: lockedRef.current });
@@ -321,8 +373,8 @@ export function useAutosave({
       await inFlight.current;
       if (tokenRef.current !== requestedToken) return false;
     }
+    // The pane may be gone by now: what it still owed was saved on its way out.
     return (
-      mounted.current &&
       !discarded.current &&
       !state.current.dirty &&
       !state.current.saving &&
@@ -345,6 +397,8 @@ export function useAutosave({
         discarded.current = true;
         state.current = autosaveInitial();
       } else {
+        // The last chance to save it.
+        heldRef.current = false;
         dispatch({ type: "flush", locked: lockedRef.current });
       }
       cancel();

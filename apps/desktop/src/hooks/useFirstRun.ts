@@ -91,7 +91,7 @@ export function useFirstRun(
       .catch((err) => {
         if (!cancelled) {
           setError(
-            err instanceof Error ? err.message : "Could not check this install.",
+            err instanceof Error ? err.message : "Could not check your TF2 folder.",
             "setup:read",
           );
         }

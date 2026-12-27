@@ -1,6 +1,6 @@
-# Launch
+# Launch options
 
-Launch options are saved with the profile. **Add option** offers a searchable list of TF2 options; you can also edit the full launch string directly.
+Launch options are saved with the profile. The ones execs knows are listed by what they do, with the option itself below. **Add option** is a searchable list of the ones you don't have yet; you can also edit the full launch string directly.
 
 ## Getting them into Steam
 
@@ -8,7 +8,7 @@ Steam keeps its own copy of TF2's launch options and only reads it while closed.
 
 When they differ, the **Steam** section shows both and lets you choose:
 
-- **Use this profile's options** writes this profile's options to Steam. Steam has to be closed; with Steam open, close it and press **Check again**, or use **Launch TF2**, which offers **Restart Steam and launch**: execs closes Steam, writes the options, then starts Steam and TF2.
+- **Use this profile's options** writes this profile's options to Steam. Steam has to be closed; with Steam open, close it and press **Refresh**, or use **Launch TF2**, which offers **Restart Steam and launch**: execs closes Steam, writes the options, then starts Steam and TF2.
 - **Use Steam's options** keeps Steam's options and saves them to this profile instead.
 - Copying the options to the clipboard never marks Steam as updated.
 

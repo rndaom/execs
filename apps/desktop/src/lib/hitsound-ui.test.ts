@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { HitsoundEntry } from "./bridge";
+import type { HitsoundEntry, PickedHitsound } from "./bridge";
 import { defaultGameplay } from "./gameplay-ui";
 import {
   boostOf,
@@ -7,7 +7,9 @@ import {
   type SlotDraft,
   sameChoice,
   seedSoundsDraft,
+  slotBefore,
   slotChange,
+  soundsChangeName,
   soundsToCvars,
 } from "./hitsound-ui";
 
@@ -88,7 +90,14 @@ describe("boost", () => {
     });
     expect(
       packChangeNeeded(
-        { hit: slot({ boost: 6 }), kill: slot({}), repeatDelay: 0, gameVolume: 1, musicVolume: 1 },
+        {
+          hit: slot({ boost: 6 }),
+          kill: slot({}),
+          repeatDelay: 0,
+          gameVolume: 1,
+          musicVolume: 1,
+          lines: {},
+        },
         {
           hit: installed,
           kill: installed,
@@ -158,5 +167,60 @@ describe("dormant custom files", () => {
       pick: { kind: "file", token: "new", name: "new.wav" },
       boost: 0,
     });
+  });
+});
+
+describe("the way back from a saved change", () => {
+  const comfig: HitsoundEntry = { name: "Bell", source: "comfig", hash: "b", boost: 6 };
+  const file: HitsoundEntry = { name: "pop.wav", source: "file", token: "t" };
+  const pop: PickedHitsound = {
+    token: "t",
+    name: "pop.wav",
+    converted: false,
+    info: {
+      formatTag: 1,
+      channels: 1,
+      sampleRate: 44100,
+      bitsPerSample: 16,
+      dataBytes: 2,
+      durationMs: 1,
+    },
+  };
+  const slotWith = (entry: HitsoundEntry) => seedSoundsDraft({ hit: entry }, defaultGameplay()).hit;
+  const replace = {
+    change: "install",
+    pick: { kind: "comfig", hash: "c", name: "Horn" },
+    boost: 0,
+  } as const;
+  const none = new Map<string, PickedHitsound>();
+
+  it("installs a replaced comfig.app sound again with its boost", () => {
+    const before = slotBefore(slotWith(comfig), replace, comfig, none);
+    expect(before?.choice).toEqual({ kind: "comfig", hash: "b", name: "Bell" });
+    expect(before?.boost).toBe(6);
+  });
+
+  it("brings back a file only while execs still has it", () => {
+    expect(slotBefore(slotWith(file), replace, file, new Map([["t", pop]]))?.choice).toEqual({
+      kind: "file",
+      picked: pop,
+    });
+    expect(slotBefore(slotWith(file), replace, file, none)).toBeNull();
+    expect(slotBefore(slotWith(installed), { change: "clear" }, installed, none)).toBeNull();
+  });
+
+  it("goes back freely while the installed file stays", () => {
+    const slot = slotWith(installed);
+    expect(slotBefore(slot, { change: "keep" }, installed, none)).toBe(slot);
+    expect(slotBefore(slot, replace, null, none)).toBe(slot);
+  });
+
+  it("names the one thing that changed", () => {
+    const before = seedSoundsDraft(null, defaultGameplay());
+    expect(soundsChangeName(before, { ...before, musicVolume: 0.2 })).toBe("Music volume");
+    expect(soundsChangeName(before, { ...before, repeatDelay: 0.2 })).toBe("Hit sound");
+    expect(
+      soundsChangeName(before, { ...before, gameVolume: 0.2, kill: { ...before.kill, volume: 1 } }),
+    ).toBe("sound changes");
   });
 });

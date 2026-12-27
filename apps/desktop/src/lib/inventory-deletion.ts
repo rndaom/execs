@@ -69,7 +69,7 @@ export function verifyInventoryDeleteResult(
     snapshot: null,
     deletedIds: [],
     message:
-      "Deletion could not be verified. Reconcile the backpack before another operation; do not repeat this deletion.",
+      "Deletion could not be verified. Refresh before another change; do not repeat this deletion.",
   });
   if (result?.status === "refused") return { ...result, snapshot: null, deletedIds: [] };
   try {

@@ -11,7 +11,7 @@ use std::path::Path;
 use crate::finder::normalize_tf2_root;
 use crate::hash::{read_small_text_bounded, sha256_hex};
 use crate::steam_inf::parse_steam_inf;
-use crate::vpk::{crc32, map_vpk_entries, read_vpk_entry};
+use crate::vpk::{crc32, mapped_vpk_entries, read_vpk_entry};
 
 const CLASSES: [&str; 9] = [
     "scout", "soldier", "pyro", "demo", "heavy", "engineer", "medic", "sniper", "spy",
@@ -376,7 +376,7 @@ pub fn read_stock_bone_index(tf2_root: &Path) -> Result<StockBoneIndex, StockSou
     let animation_index = read_stock_animation_index(tf2_root)?;
     let root = normalize_tf2_root(tf2_root).map_err(|error| invalid(error.message()))?;
     let vpk_path = root.join("tf/tf2_misc_dir.vpk");
-    let entries = map_vpk_entries(&vpk_path)
+    let entries = mapped_vpk_entries(&vpk_path)
         .map_err(|error| invalid(format!("Could not map tf2_misc VPK: {}", error.0)))?;
     let mut models = BTreeMap::new();
     for class_id in CLASSES {
@@ -426,7 +426,7 @@ pub fn read_stock_animation_index(
         .filter(|value| !value.is_empty())
         .ok_or_else(|| invalid("TF2 patch version is missing"))?;
     let vpk_path = root.join("tf/tf2_misc_dir.vpk");
-    let entries = map_vpk_entries(&vpk_path)
+    let entries = mapped_vpk_entries(&vpk_path)
         .map_err(|error| invalid(format!("Could not map tf2_misc VPK: {}", error.0)))?;
     let mut models = BTreeMap::new();
     for class_id in CLASSES {
@@ -461,7 +461,7 @@ pub fn read_stock_animation_index(
     if updated_inf != steam_inf {
         return Err(invalid("TF2 patch changed during stock model inspection"));
     }
-    let updated_entries = map_vpk_entries(&vpk_path)
+    let updated_entries = mapped_vpk_entries(&vpk_path)
         .map_err(|error| invalid(format!("Could not recheck tf2_misc VPK: {}", error.0)))?;
     for class_id in CLASSES {
         let rel = format!("models/weapons/c_models/c_{class_id}_animations.mdl");
@@ -668,7 +668,7 @@ mod tests {
             Some("ACT_VM_DRAW")
         );
 
-        let entry = map_vpk_entries(&vpk).unwrap()
+        let entry = mapped_vpk_entries(&vpk).unwrap()
             ["models/weapons/c_models/c_scout_animations.mdl"]
             .clone();
         let mut bytes = fs::read(&vpk).unwrap();

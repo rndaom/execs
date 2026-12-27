@@ -12,6 +12,7 @@ use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
@@ -64,6 +65,44 @@ pub const MIB: u64 = 1024 * 1024;
 pub struct DownloadProgress {
     pub downloaded: u64,
     pub total: Option<u64>,
+}
+
+pub const CANCELLED: &str = "The download was cancelled.";
+
+/// Stops a transfer from another thread. Cancelling and finishing are one
+/// decision: whichever comes first holds, so a finished download can never
+/// also count as cancelled.
+#[derive(Clone, Debug, Default)]
+pub struct CancelToken(Arc<AtomicU8>);
+
+impl CancelToken {
+    const OPEN: u8 = 0;
+    const CANCELLED: u8 = 1;
+    const FINISHED: u8 = 2;
+
+    fn settle(&self, outcome: u8) -> bool {
+        match self
+            .0
+            .compare_exchange(Self::OPEN, outcome, Ordering::AcqRel, Ordering::Acquire)
+        {
+            Ok(_) => true,
+            Err(current) => current == outcome,
+        }
+    }
+
+    /// False when the download had already finished.
+    pub fn cancel(&self) -> bool {
+        self.settle(Self::CANCELLED)
+    }
+
+    /// False when the download had already been cancelled.
+    pub fn finish(&self) -> bool {
+        self.settle(Self::FINISHED)
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::Acquire) == Self::CANCELLED
+    }
 }
 
 struct ProgressReporter<'a> {
@@ -591,6 +630,9 @@ fn validated_destination_addrs(url: &reqwest::Url) -> Result<Vec<SocketAddr>, St
     }
 }
 
+/// What curl reports as one timeout: the server went quiet after answering.
+const STOPPED_SENDING: &str = "The server stopped sending the file, so the download timed out.";
+
 /// The fetchers share one policy; each transfer owns its curl handle so a
 /// redirect can never inherit a prior hop's CONNECT destination.
 #[derive(Clone)]
@@ -599,6 +641,7 @@ pub struct Client {
     total_timeout: Duration,
     stall_timeout: Duration,
     idle: Arc<Mutex<Vec<(ConnectionKey, Easy)>>>,
+    cancel: Option<CancelToken>,
     #[cfg(test)]
     fixture: Option<FixtureTransport>,
 }
@@ -658,6 +701,15 @@ impl ConnectionKey {
 }
 
 impl Client {
+    fn cancelled_by(mut self, cancel: &CancelToken) -> Self {
+        self.cancel = Some(cancel.clone());
+        self
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.cancel.as_ref().is_some_and(CancelToken::is_cancelled)
+    }
+
     fn take_handle(&self, key: &ConnectionKey) -> Easy {
         self.idle
             .lock()
@@ -700,6 +752,7 @@ fn build(connect: Duration, total: Duration) -> Client {
         total_timeout: total,
         stall_timeout: STALL_TIMEOUT,
         idle: Arc::new(Mutex::new(Vec::new())),
+        cancel: None,
         #[cfg(test)]
         fixture: None,
     }
@@ -950,6 +1003,9 @@ fn transfer_one_to(
     sink: BodySink<'_>,
     mut progress: Option<&mut ProgressReporter<'_>>,
 ) -> Result<Response, TransferFailure> {
+    if client.is_cancelled() {
+        return Err(TransferFailure::fatal(CANCELLED));
+    }
     let remaining = deadline.saturating_duration_since(Instant::now());
     if remaining.is_zero() {
         return Err(TransferFailure::fatal("The download timed out."));
@@ -979,6 +1035,10 @@ fn transfer_one_to(
     easy.ssl_verify_host(true).map_err(curl_setup_error)?;
     easy.proxy_ssl_verify_peer(true).map_err(curl_setup_error)?;
     easy.proxy_ssl_verify_host(true).map_err(curl_setup_error)?;
+    // curl runs the progress callback at least once a second, also while a
+    // server sends nothing.
+    easy.progress(client.cancel.is_some())
+        .map_err(curl_setup_error)?;
     let mut destinations = List::new();
     destinations
         .append(&connect_to_entry(host, address, port))
@@ -1048,9 +1108,18 @@ fn transfer_one_to(
                 }
             })
             .map_err(curl_setup_error)?;
+        if let Some(cancel) = &client.cancel {
+            transfer
+                .progress_function(|_, _, _, _| !cancel.is_cancelled())
+                .map_err(curl_setup_error)?;
+        }
         transfer.perform()
     };
     let mut state = state.into_inner();
+    if client.is_cancelled() {
+        cleanup_transfer_file(&mut state);
+        return Err(TransferFailure::fatal(CANCELLED));
+    }
     if let Some(reason) = state.abort_reason.take() {
         cleanup_transfer_file(&mut state);
         return Err(TransferFailure::fatal(reason));
@@ -1071,6 +1140,9 @@ fn transfer_one_to(
     if let Err(err) = performed {
         if !state.redirect_abort {
             cleanup_transfer_file(&mut state);
+            if err.is_operation_timedout() && state.status.is_some() && Instant::now() < deadline {
+                return Err(TransferFailure::fatal(STOPPED_SENDING));
+            }
             let connecting =
                 state.status.is_none() && easy.appconnect_time().is_ok_and(|time| time.is_zero());
             return Err(TransferFailure::from_perform(err, connecting));
@@ -1133,10 +1205,15 @@ pub fn status_failure(url: &str, source: RemoteSource, status: reqwest::StatusCo
 
 /// A request that never completed, in plain words; the URL goes to the log.
 fn transport_failure(url: &str, source: RemoteSource, message: String) -> String {
+    if message == CANCELLED {
+        return message;
+    }
     crate::activity::record("network", &format!("{url}: {message}"));
     let site = source.site_name();
     let lower = message.to_ascii_lowercase();
-    if lower.contains("timed out") {
+    if message == STOPPED_SENDING {
+        format!("{site} stopped sending the file. Check your connection, then try again.")
+    } else if lower.contains("timed out") {
         format!("{site} timed out. Check your connection, then try again.")
     } else if lower.contains("could not resolve") || lower.contains("could not connect") {
         format!("Could not reach {site}. Check that you are online, then try again.")
@@ -1406,12 +1483,22 @@ pub fn read_file_capped(path: &Path, max_bytes: u64) -> Result<Vec<u8>, String> 
 
 /// Download a body, refusing anything past `max_bytes` — by `Content-Length`
 /// when the server sends one, and by a running total either way.
-pub fn download_bytes(url: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
+pub fn download_bytes(url: &str, max_bytes: u64, cancel: &CancelToken) -> Result<Vec<u8>, String> {
     let parsed = reqwest::Url::parse(url.trim())
         .map_err(|_| "The download URL is not valid.".to_string())?;
     let source = source_for_url(&parsed)
         .ok_or_else(|| "The download host is not on the app's allowlist.".to_string())?;
-    download_bytes_for(url, max_bytes, source)
+    let response = send_get(
+        &client()?.cancelled_by(cancel),
+        url,
+        source,
+        Some(DOWNLOAD_TIMEOUT),
+        max_bytes,
+    )?;
+    if !response.status.is_success() {
+        return Err(status_failure(url, source, response.status));
+    }
+    Ok(response.body)
 }
 
 /// Like `download_bytes`, but a completed non-success response comes back as
@@ -1419,23 +1506,6 @@ pub fn download_bytes(url: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
 pub fn download_bytes_or_status(
     url: &str,
     max_bytes: u64,
-) -> Result<Result<Vec<u8>, reqwest::StatusCode>, String> {
-    download_bytes_or_status_inner(url, max_bytes, None)
-}
-
-pub fn download_bytes_or_status_with_progress(
-    url: &str,
-    max_bytes: u64,
-    on_progress: &mut dyn FnMut(DownloadProgress),
-) -> Result<Result<Vec<u8>, reqwest::StatusCode>, String> {
-    let mut reporter = ProgressReporter::new(on_progress);
-    download_bytes_or_status_inner(url, max_bytes, Some(&mut reporter))
-}
-
-fn download_bytes_or_status_inner(
-    url: &str,
-    max_bytes: u64,
-    progress: Option<&mut ProgressReporter<'_>>,
 ) -> Result<Result<Vec<u8>, reqwest::StatusCode>, String> {
     let parsed = reqwest::Url::parse(url.trim())
         .map_err(|_| "The download URL is not valid.".to_string())?;
@@ -1448,7 +1518,7 @@ fn download_bytes_or_status_inner(
         Some(DOWNLOAD_TIMEOUT),
         max_bytes,
         BodySink::Memory,
-        progress,
+        None,
     )?;
     Ok(if response.status.is_success() {
         Ok(response.body)
@@ -1465,7 +1535,7 @@ pub fn download_to_file_or_status(
     dest_path: &Path,
     max_bytes: u64,
 ) -> Result<Result<(), reqwest::StatusCode>, String> {
-    download_to_file_or_status_inner(url, dest_path, max_bytes, None)
+    download_to_file_or_status_inner(client()?, url, dest_path, max_bytes, None)
 }
 
 pub fn download_to_file_or_status_with_progress(
@@ -1475,10 +1545,24 @@ pub fn download_to_file_or_status_with_progress(
     on_progress: &mut dyn FnMut(DownloadProgress),
 ) -> Result<Result<(), reqwest::StatusCode>, String> {
     let mut reporter = ProgressReporter::new(on_progress);
-    download_to_file_or_status_inner(url, dest_path, max_bytes, Some(&mut reporter))
+    download_to_file_or_status_inner(client()?, url, dest_path, max_bytes, Some(&mut reporter))
+}
+
+/// The same, and `cancel` can stop it. A stopped download leaves no file.
+pub fn download_to_file_or_status_cancellable(
+    url: &str,
+    dest_path: &Path,
+    max_bytes: u64,
+    cancel: &CancelToken,
+    on_progress: &mut dyn FnMut(DownloadProgress),
+) -> Result<Result<(), reqwest::StatusCode>, String> {
+    let mut reporter = ProgressReporter::new(on_progress);
+    let client = client()?.cancelled_by(cancel);
+    download_to_file_or_status_inner(client, url, dest_path, max_bytes, Some(&mut reporter))
 }
 
 fn download_to_file_or_status_inner(
+    client: Client,
     url: &str,
     dest_path: &Path,
     max_bytes: u64,
@@ -1489,7 +1573,7 @@ fn download_to_file_or_status_inner(
     let source = source_for_url(&parsed)
         .ok_or_else(|| "The download host is not on the app's allowlist.".to_string())?;
     let response = send_get_to(
-        &client()?,
+        &client,
         url,
         source,
         Some(DOWNLOAD_TIMEOUT),
@@ -1674,8 +1758,69 @@ fn cached_file_accepts_within(
     }
 }
 
+/// Fetch from a plain-HTTP server on this machine through the same transfer
+/// code, with a stall limit a test can wait for.
+#[cfg(test)]
+pub(crate) fn download_from_test_server(
+    address: SocketAddr,
+    dest_path: &Path,
+    max_bytes: u64,
+    stall_timeout: Duration,
+    cancel: &CancelToken,
+    on_progress: &mut dyn FnMut(DownloadProgress),
+) -> Result<(), String> {
+    let client = Client {
+        connect_timeout: Duration::from_secs(5),
+        total_timeout: Duration::from_secs(60),
+        stall_timeout,
+        idle: Arc::new(Mutex::new(Vec::new())),
+        cancel: Some(cancel.clone()),
+        fixture: Some(FixtureTransport {
+            addresses: vec![address],
+            addresses_by_host: HashMap::new(),
+            proxy: None,
+            no_proxy: Some("*".into()),
+            ca_path: None,
+        }),
+    };
+    let url = format!("http://files.test:{}/dl/1", address.port());
+    let response = transfer_one_to(
+        &client,
+        &reqwest::Url::parse(&url).unwrap(),
+        address,
+        Instant::now() + client.total_timeout,
+        max_bytes,
+        BodySink::File(dest_path),
+        Some(&mut ProgressReporter::new(on_progress)),
+    )
+    .map_err(|err| transport_failure(&url, RemoteSource::GameBananaDownload, err.message))?;
+    if !response.status.is_success() {
+        return Err(status_failure(
+            &url,
+            RemoteSource::GameBananaDownload,
+            response.status,
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_download_is_either_cancelled_or_finished_never_both() {
+        let token = CancelToken::default();
+        assert!(!token.is_cancelled());
+        assert!(token.cancel());
+        assert!(token.cancel());
+        assert!(!token.finish());
+        assert!(token.is_cancelled());
+
+        let token = CancelToken::default();
+        assert!(token.finish());
+        assert!(!token.cancel());
+        assert!(!token.is_cancelled());
+    }
+
     #[test]
     fn failed_requests_read_as_plain_sentences_with_a_next_step() {
         let status = |code| reqwest::StatusCode::from_u16(code).unwrap();
@@ -2051,6 +2196,7 @@ mod tests {
                 total_timeout: Duration::from_secs(3),
                 stall_timeout: STALL_TIMEOUT,
                 idle: Arc::new(Mutex::new(Vec::new())),
+                cancel: None,
                 fixture: Some(FixtureTransport {
                     addresses: vec![address.parse().unwrap()],
                     addresses_by_host: HashMap::new(),
@@ -2107,6 +2253,7 @@ mod tests {
             total_timeout: Duration::from_secs(8),
             stall_timeout: STALL_TIMEOUT,
             idle: Arc::new(Mutex::new(Vec::new())),
+            cancel: None,
             fixture: Some(FixtureTransport {
                 addresses: vec![
                     "[2606:4700:4700::1111]:443".parse().unwrap(),
@@ -2194,6 +2341,7 @@ mod tests {
             total_timeout: Duration::from_secs(60),
             stall_timeout: Duration::from_secs(1),
             idle: Arc::new(Mutex::new(Vec::new())),
+            cancel: None,
             fixture: Some(FixtureTransport {
                 addresses: vec![address],
                 addresses_by_host: HashMap::new(),
@@ -2213,7 +2361,15 @@ mod tests {
         .unwrap_err();
         drop(done);
         server.join().unwrap();
-        assert!(error.message.contains("timed out"), "{}", error.message);
+        assert_eq!(error.message, STOPPED_SENDING);
+        assert_eq!(
+            transport_failure(
+                "https://gamebanana.com/dl/1",
+                RemoteSource::GameBananaDownload,
+                error.message
+            ),
+            "GameBanana stopped sending the file. Check your connection, then try again."
+        );
         assert!(!error.retryable);
         assert!(started.elapsed() < Duration::from_secs(20));
     }
@@ -2240,6 +2396,7 @@ mod tests {
             },
             stall_timeout: STALL_TIMEOUT,
             idle: Arc::new(Mutex::new(Vec::new())),
+            cancel: None,
             fixture: Some(FixtureTransport {
                 addresses: if case == "no_proxy" {
                     vec![target.parse().unwrap()]
@@ -2396,6 +2553,7 @@ mod tests {
             total_timeout: Duration::from_secs(3),
             stall_timeout: STALL_TIMEOUT,
             idle: Arc::new(Mutex::new(Vec::new())),
+            cancel: None,
             fixture: Some(FixtureTransport {
                 addresses: vec!["127.0.0.1:443".parse().unwrap()],
                 addresses_by_host: HashMap::new(),
@@ -2812,6 +2970,7 @@ mod tests {
             total_timeout: Duration::from_secs(3),
             stall_timeout: STALL_TIMEOUT,
             idle: Arc::new(Mutex::new(Vec::new())),
+            cancel: None,
             fixture: Some(FixtureTransport {
                 addresses: vec!["1.1.1.1:443".parse().unwrap()],
                 addresses_by_host: HashMap::new(),

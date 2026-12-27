@@ -30,9 +30,16 @@ export function useModImportReview(
     review: ModImportReview;
     resolve: (choice: Choice | null) => void;
   } | null>(null);
-  const generation = useRef(0);
   const context = useRef({ profileId, active });
   context.current = { profileId, active };
+
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   function close(choice: Choice | null) {
     const current = pending.current;
@@ -46,7 +53,6 @@ export function useModImportReview(
   // biome-ignore lint/correctness/useExhaustiveDependencies: each pane/profile lifetime invalidates pending native reviews.
   useEffect(() => {
     return () => {
-      generation.current += 1;
       const current = pending.current;
       pending.current = null;
       if (current) {
@@ -57,30 +63,28 @@ export function useModImportReview(
     };
   }, [api, profileId, active]);
 
-  /** Snapshot the pane/profile a preparation starts in. */
+  /** Snapshot the profile a preparation starts in. */
   function begin() {
-    return { expected: context.current, epoch: generation.current };
+    return context.current;
   }
 
   /**
    * Ask the player which prepared packs to install. A review with a single
-   * installable choice installs it directly, as before the chooser existed.
-   * `null` means cancelled or superseded by a pane or profile change.
+   * installable choice installs it directly, wherever the player is by then.
+   * `null` means cancelled; `left` that the profile changed or its pages closed
+   * before there was anything to choose from.
    */
   async function choose(
     next: ModImportReview,
     started: ReturnType<typeof begin>,
-  ): Promise<ChosenModImport | null> {
-    if (
-      generation.current !== started.epoch ||
-      context.current.profileId !== started.expected.profileId ||
-      !context.current.active
-    ) {
-      await api.cancelModImport(next.token).catch(() => {});
-      return null;
-    }
+  ): Promise<ChosenModImport | "left" | null> {
     const only = onlyModImportChoice(next);
-    if (only !== null) return { token: next.token, ids: [only] };
+    const sameProfile = mounted.current && context.current.profileId === started.profileId;
+    if (only !== null && sameProfile) return { token: next.token, ids: [only] };
+    if (!sameProfile || !context.current.active) {
+      await api.cancelModImport(next.token).catch(() => {});
+      return "left";
+    }
     close(null);
     const choice = await new Promise<Choice | null>((resolve) => {
       pending.current = { review: next, resolve };

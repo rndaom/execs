@@ -57,7 +57,10 @@ fn pinned_catalog_huds_keep_the_options_that_fit_their_files() {
         // saving them twice must change nothing more.
         let mut applied = tree.clone();
         let layer = execs_core::surface::CfgLayer::Vanilla;
-        let options = std::collections::BTreeMap::new();
+        let options = controls
+            .iter()
+            .map(|control| (control.name.clone(), control.value.clone()))
+            .collect();
         let first = apply_fitting_hud_options(&mut applied, &schema, hud, &options, layer)
             .unwrap_or_else(|error| panic!("{hud}: {}", error.message()));
         let once = applied.clone();

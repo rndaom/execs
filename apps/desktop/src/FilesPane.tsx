@@ -1,12 +1,4 @@
-import {
-  BookOpenText,
-  DotsThree,
-  FileCode,
-  FilePlus,
-  MagnifyingGlass,
-  WarningCircle,
-  X,
-} from "@phosphor-icons/react";
+import { X } from "@phosphor-icons/react";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -25,12 +17,11 @@ import {
   type ContextMenuPosition,
   ContextMenuSeparator,
 } from "./components/ui/ContextMenu";
-import { Segmented } from "./components/ui/Segmented";
 import { Loading } from "./components/ui/Spinner";
 import { useAppStatus } from "./hooks/useAppStatus";
 import { AutosaveActivity } from "./hooks/useAutosave";
 import { useFilesAnalysis } from "./hooks/useFilesAnalysis";
-import type { FilesContext, FilesSource } from "./lib/bridge";
+import { type FilesContext, type FilesSource, invokeErrorMessage } from "./lib/bridge";
 import { copyToClipboard } from "./lib/copy-ui";
 import {
   type CfgDestination,
@@ -47,10 +38,19 @@ import {
   type CfgFinding,
   cfgFileMeta,
   cfgFiles,
-  findingTierClass,
   hitAnalysisLimit,
 } from "./lib/files-ui";
 import type { SettingsTab } from "./lib/settings-ui";
+import { Page } from "./scene/panel/Page";
+import { PanelFind, PanelGroup, PanelPick, PanelTabs } from "./scene/panel/Panel";
+import "./files.css";
+
+type NewCfgKind = "startup" | "class" | "helper";
+const NEW_CFG_KINDS: { id: NewCfgKind; label: string; name: string }[] = [
+  { id: "startup", label: "Startup", name: "autoexec" },
+  { id: "class", label: "Class", name: "scout" },
+  { id: "helper", label: "Helper", name: "my_config" },
+];
 
 type FilesPaneProps = {
   profileId: string | null;
@@ -93,7 +93,7 @@ function ProfileFilesPane({
   const [scope, setScope] = useState<"current" | "all">("current");
   const [findingType, setFindingType] = useState<"issues" | "catalog">("issues");
   const [query, setQuery] = useState("");
-  const [newKind, setNewKind] = useState<"startup" | "class" | "helper">("startup");
+  const [newKind, setNewKind] = useState<NewCfgKind>("startup");
   const [newName, setNewName] = useState("autoexec");
   const normalizedNewName = newName.replace(/\.cfg$/i, "");
   const [newFolder, setNewFolder] = useState("");
@@ -409,7 +409,7 @@ function ProfileFilesPane({
         draftStore.acknowledge(profileId, submission.path, submission.text);
       }
     } catch (error) {
-      setError(error instanceof Error ? error.message : String(error));
+      setError(invokeErrorMessage(error));
     } finally {
       savingRef.current = false;
       setSaving(false);
@@ -461,7 +461,7 @@ function ProfileFilesPane({
       setPanel(null);
     } catch (error) {
       draftStore.discard(profileId, destinationPath);
-      setError(error instanceof Error ? error.message : String(error));
+      setError(invokeErrorMessage(error));
     } finally {
       savingRef.current = false;
       setSaving(false);
@@ -522,132 +522,79 @@ function ProfileFilesPane({
             ? "Checking…"
             : blocking.length
               ? `${blocking.length} blocking ${blocking.length === 1 ? "issue" : "issues"}`
-              : limited
-                ? "Files incomplete"
-                : !analysis.result.safetyComplete
-                  ? "Safety check incomplete"
-                  : !analysis.result.executionComplete
-                    ? "Execution unresolved"
-                    : "No blocking issues";
+              : hitAnalysisLimit(analysis.result)
+                ? "Too much to check, so saving is off"
+                : limited
+                  ? "Files incomplete"
+                  : "No blocking issues";
+  const className = (name: string) =>
+    name === "heavyweapons" ? "Heavy" : name.charAt(0).toUpperCase() + name.slice(1);
+  const toggle = (tool: "problems" | "reference", label: string) => (
+    <button
+      type="button"
+      className="page-word"
+      aria-pressed={panel === tool}
+      onClick={() => setPanel(panel === tool ? null : tool)}
+    >
+      {label}
+    </button>
+  );
   return (
-    <section data-testid="settings-files" className="flex min-h-0 min-w-0 flex-col gap-3 text-left">
-      <header className="flex min-h-8 flex-wrap items-center justify-between gap-2">
-        <h1 className="t-pane" data-pane-heading tabIndex={-1}>
-          Files
-        </h1>
-        {dirtyDocuments.length > 1 && (
-          <button
-            type="button"
-            className="btn btn-ghost"
-            disabled={
-              running || busy || saving || !analysis.result || hitAnalysisLimit(analysis.result)
-            }
-            onClick={() => void save(true)}
-          >
-            Save all {dirtyDocuments.length}
-          </button>
-        )}
-      </header>
-
-      <div className="surface grid min-w-0 overflow-hidden min-[720px]:grid-cols-[200px_minmax(0,1fr)]">
-        <aside
-          aria-label="Profile files"
-          className="min-w-0 border-edge border-b min-[720px]:border-r min-[720px]:border-b-0"
-        >
-          <div className="flex items-center gap-1.5 border-edge border-b p-2">
-            <label className="sr-only" htmlFor="files-search">
-              Filter files by path
-            </label>
-            <div className="relative min-w-0 flex-1">
-              <MagnifyingGlass
-                size={14}
-                aria-hidden="true"
-                className="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-ink-muted"
-              />
-              <input
-                id="files-search"
-                type="search"
-                className="input w-full py-1.5 pr-2 pl-7"
-                placeholder="Filter files"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Escape") setQuery("");
-                }}
-              />
-            </div>
+    <Page
+      fill
+      title="Files"
+      testId="settings-files"
+      actions={
+        <>
+          {dirtyDocuments.length > 1 && (
             <button
               type="button"
-              data-testid="files-new"
-              className={`flex shrink-0 items-center gap-1 rounded px-2 py-1.5 text-xs transition-colors duration-150 hover:bg-panel-raised hover:text-ink focus-visible:outline ${
-                panel === "new" ? "bg-panel-raised text-ink" : "text-ink-muted"
-              }`}
-              aria-label="New cfg"
-              aria-expanded={panel === "new"}
-              title="New cfg (Ctrl+N)"
-              onClick={() => setPanel(panel === "new" ? null : "new")}
+              className="panel-link"
+              disabled={
+                running || busy || saving || !analysis.result || hitAnalysisLimit(analysis.result)
+              }
+              onClick={() => void save(true)}
             >
-              <FilePlus size={15} aria-hidden="true" />
-              <span>New cfg</span>
+              Save all {dirtyDocuments.length}
             </button>
-          </div>
-
+          )}
+          <button
+            type="button"
+            data-testid="files-new"
+            className="panel-link"
+            aria-expanded={panel === "new"}
+            title="New cfg (Ctrl+N)"
+            onClick={() => setPanel(panel === "new" ? null : "new")}
+          >
+            New cfg
+          </button>
+        </>
+      }
+    >
+      <div className="files">
+        <aside aria-label="Profile files" className="files-side">
           {panel === "new" ? (
-            <section className="p-3" aria-label="New cfg">
-              <div className="mb-3 flex items-center justify-between gap-2">
-                <h3 className="t-row">New cfg</h3>
-                <button
-                  type="button"
-                  className="rounded p-1.5 text-ink-muted hover:bg-panel-raised hover:text-ink focus-visible:outline"
-                  aria-label="Close new cfg"
-                  onClick={() => setPanel(null)}
-                >
-                  <X size={16} aria-hidden="true" />
-                </button>
-              </div>
-              <fieldset className="m-0 flex min-w-0 gap-1 border-0 p-0">
-                <legend className="sr-only">When this cfg runs</legend>
-                {[
-                  ["startup", "Startup"],
-                  ["class", "Class"],
-                  ["helper", "Helper"],
-                ].map(([kind, label]) => (
-                  <button
-                    key={kind}
-                    type="button"
-                    className="btn btn-ghost min-w-0 flex-1 px-1 py-1 text-xs"
-                    aria-pressed={newKind === kind}
-                    onClick={() => {
-                      setNewKind(kind as "startup" | "class" | "helper");
-                      setNewName(
-                        kind === "startup" ? "autoexec" : kind === "class" ? "scout" : "my_config",
-                      );
-                    }}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </fieldset>
+            <section className="files-form" aria-label="New cfg">
+              <FormTitle title="New cfg" close="Close new cfg" onClose={() => setPanel(null)} />
+              <PanelPick
+                label="When this cfg runs"
+                options={NEW_CFG_KINDS}
+                value={newKind}
+                onPick={(kind) => {
+                  setNewKind(kind);
+                  setNewName(NEW_CFG_KINDS.find(({ id }) => id === kind)?.name ?? "");
+                }}
+              />
               {newKind === "class" && (
-                <fieldset className="m-0 mt-3 flex min-w-0 flex-wrap gap-1 border-0 p-0">
-                  <legend className="sr-only">TF2 class</legend>
-                  {CLASS_CFG_NAMES.map((name) => (
-                    <button
-                      key={name}
-                      type="button"
-                      className="btn btn-ghost px-2 py-1 capitalize"
-                      aria-pressed={normalizedNewName === name}
-                      onClick={() => {
-                        setNewKind("class");
-                        setNewName(name);
-                      }}
-                    >
-                      {name === "heavyweapons" ? "Heavy" : name}
-                    </button>
-                  ))}
-                </fieldset>
+                <PanelPick
+                  label="TF2 class"
+                  wrap="words"
+                  options={CLASS_CFG_NAMES.map((name) => ({ id: name, label: className(name) }))}
+                  value={normalizedNewName}
+                  onPick={setNewName}
+                />
               )}
-              {newKind === "helper" ? (
+              {newKind === "helper" && (
                 <CfgTargetFields
                   id="new-cfg"
                   name={newName}
@@ -659,19 +606,9 @@ function ProfileFilesPane({
                   onCustomFolder={setNewCustomFolder}
                   destinations={destinationOptions}
                 />
-              ) : (
-                <div className="mt-3">
-                  <span className="t-meta">Location</span>
-                  <div
-                    className="mt-1 truncate rounded-md border border-edge px-2 py-1.5 text-xs"
-                    title={cfgLayerRoot(layer)}
-                  >
-                    {layer === "comfig" ? "Overrides root" : "CFG root"}
-                  </div>
-                </div>
               )}
               <p
-                className={`t-meta mt-3 break-all ${creation.error ? "text-danger" : ""}`}
+                className={`panel-note break-all ${creation.error ? "text-danger" : ""}`}
                 title={creation.path ?? undefined}
               >
                 {!context
@@ -682,19 +619,18 @@ function ProfileFilesPane({
                       ? `Already exists: ${creationCollision}`
                       : creation.path}
               </p>
-              {!creation.error && !creationCollision && newKind !== "helper" && (
-                <p className="t-meta mt-1">
+              {!creation.error && !creationCollision && (
+                <p className="panel-note">
                   {newKind === "startup"
                     ? "Runs when TF2 starts."
-                    : `Runs when you play ${normalizedNewName === "heavyweapons" ? "Heavy" : normalizedNewName}.`}
+                    : newKind === "class"
+                      ? `Runs when you play ${className(normalizedNewName)}.`
+                      : "Runs when another cfg calls it."}
                 </p>
-              )}
-              {!creation.error && !creationCollision && newKind === "helper" && (
-                <p className="t-meta mt-1">Runs when another cfg calls it.</p>
               )}
               <button
                 type="button"
-                className="btn btn-primary mt-3 w-full"
+                className="btn btn-ghost"
                 disabled={!context || !!creation.error || !closeReady}
                 onClick={create}
               >
@@ -702,18 +638,12 @@ function ProfileFilesPane({
               </button>
             </section>
           ) : panel === "saveAs" ? (
-            <section className="p-3" aria-label="Save as new cfg">
-              <div className="mb-3 flex items-center justify-between gap-2">
-                <h3 className="t-row">Save as new cfg</h3>
-                <button
-                  type="button"
-                  className="rounded p-1.5 text-ink-muted hover:bg-panel-raised hover:text-ink focus-visible:outline"
-                  aria-label="Close Save as"
-                  onClick={() => setPanel(null)}
-                >
-                  <X size={16} aria-hidden="true" />
-                </button>
-              </div>
+            <section className="files-form" aria-label="Save as new cfg">
+              <FormTitle
+                title="Save as new cfg"
+                close="Close Save as"
+                onClose={() => setPanel(null)}
+              />
               <CfgTargetFields
                 id="save-as"
                 name={saveAsName}
@@ -725,7 +655,7 @@ function ProfileFilesPane({
                 destinations={destinationOptions}
               />
               <p
-                className={`t-meta mt-3 break-all ${saveAsTarget.error || saveAsCollision ? "text-danger" : ""}`}
+                className={`panel-note break-all ${saveAsTarget.error || saveAsCollision ? "text-danger" : ""}`}
                 title={saveAsTarget.path ?? undefined}
               >
                 {!context
@@ -736,11 +666,11 @@ function ProfileFilesPane({
                       ? `Already exists: ${saveAsCollision}`
                       : saveAsTarget.path}
               </p>
-              {running && <p className="t-meta mt-1">Close TF2 to save this copy.</p>}
+              {running && <p className="panel-note">Close TF2 to save this copy.</p>}
               {saveAsCollision ? (
                 <button
                   type="button"
-                  className="btn btn-ghost mt-3 w-full"
+                  className="btn btn-ghost"
                   onClick={() => {
                     pick(saveAsCollision);
                     setPanel(null);
@@ -752,7 +682,7 @@ function ProfileFilesPane({
                 <button
                   type="button"
                   data-testid="files-save-as-confirm"
-                  className="btn btn-primary mt-3 w-full"
+                  className="btn btn-ghost"
                   disabled={!canSaveAs || !!saveAsTarget.error}
                   onClick={() => void saveAs()}
                 >
@@ -762,20 +692,21 @@ function ProfileFilesPane({
             </section>
           ) : (
             <>
-              {limited && (
-                <p className="t-meta border-edge border-b px-3 py-2">
-                  Some files could not be loaded.
-                </p>
-              )}
-              <div data-testid="files-list" className="py-2">
-                {groups.map(({ group, files: groupFiles }) => {
-                  if (groupFiles.length === 0) return null;
-                  return (
-                    <div key={group} className="mb-2 last:mb-0">
-                      <h3 className="px-3 py-1 text-[11px] font-medium text-ink-muted">{group}</h3>
+              <PanelFind term={query} placeholder="Search files" onTerm={setQuery} />
+              <div data-testid="files-list" className="files-list">
+                {limited && <p className="panel-note">Some files could not be loaded.</p>}
+                {groups.map(({ group, files: groupFiles }) =>
+                  groupFiles.length === 0 ? null : (
+                    <PanelGroup key={group} title={group}>
                       {groupFiles.map((file) => {
                         const dirty = draftStore.state(profileId, file.path)?.dirty;
                         const name = file.path.split("/").pop();
+                        const detail = [
+                          (basenameCounts.get(name?.toLowerCase() ?? "") ?? 0) > 1
+                            ? fileParentLabel(file.path)
+                            : null,
+                          dirty ? "Unsaved" : null,
+                        ].filter(Boolean);
                         return (
                           <button
                             type="button"
@@ -784,9 +715,7 @@ function ProfileFilesPane({
                             data-path={file.path}
                             data-origin={file.origin}
                             data-active={selected === file.path}
-                            className={`flex w-full min-w-0 items-center gap-2 px-3 py-1.5 text-left transition-colors duration-150 hover:bg-panel-raised ${
-                              selected === file.path ? "bg-panel-raised text-ink" : "text-ink-muted"
-                            }`}
+                            className="files-row"
                             aria-label={`${name}${dirty ? ", unsaved" : ""}${file.editable ? "" : ", read-only"}. ${file.path}`}
                             aria-current={selected === file.path ? "true" : undefined}
                             tabIndex={
@@ -801,72 +730,74 @@ function ProfileFilesPane({
                             onContextMenu={(event) => openFileMenu(event, file.path)}
                             onKeyDown={(event) => moveFileFocus(event, file.path)}
                           >
-                            <FileCode size={15} className="shrink-0" aria-hidden="true" />
-                            <span className="min-w-0 flex-1 truncate text-sm text-ink">
-                              {name}
-                              {dirty ? (
-                                <>
-                                  <span aria-hidden="true"> •</span>
-                                  <span className="sr-only"> Unsaved</span>
-                                </>
-                              ) : null}
-                            </span>
-                            {(basenameCounts.get(name?.toLowerCase() ?? "") ?? 0) > 1 && (
-                              <span className="max-w-16 truncate text-[11px] text-ink-faint">
-                                {fileParentLabel(file.path)}
-                              </span>
-                            )}
+                            <span>{name}</span>
+                            {detail.length > 0 && <small>{detail.join(" · ")}</small>}
                           </button>
                         );
                       })}
-                    </div>
-                  );
-                })}
+                    </PanelGroup>
+                  ),
+                )}
                 {filtered.length === 0 && (
-                  <p className="t-meta px-3 py-2">No matching cfg files.</p>
+                  <p className="panel-note">
+                    {query ? `Nothing found for "${query}".` : "No cfg files yet."}
+                  </p>
                 )}
               </div>
             </>
           )}
         </aside>
 
-        <div className="min-w-0">
-          <div className="flex min-h-11 min-w-0 items-center gap-2 border-edge border-b bg-bg px-3">
-            <div className="flex min-w-0 flex-1 items-center gap-2 text-sm">
-              <FileCode size={15} className="shrink-0 text-ink-muted" aria-hidden="true" />
-              <span className="truncate">{selected?.split("/").pop() ?? "No file open"}</span>
-              {state?.dirty ? (
-                <>
-                  <span className="text-ink-muted" aria-hidden="true">
-                    •
-                  </span>
-                  <span className="sr-only">Unsaved</span>
-                </>
-              ) : null}
-              {!editable && selected ? <span className="t-meta shrink-0">Read-only</span> : null}
-            </div>
-            {selected && (
-              <div className="flex shrink-0 gap-1">
+        {selected ? (
+          <FilesEditor
+            profileId={profileId}
+            path={selected}
+            value={draft}
+            readOnly={!editable || !closeReady}
+            active={active}
+            onChange={update}
+            onSave={() => void save()}
+            onSaveAs={() => openSaveAs()}
+            onNewCfg={openNewCfg}
+            canSave={canSave}
+            canSaveShortcut={canSaveShortcut}
+            canSaveAs={canOpenSaveAs}
+            onShowProblems={() => {
+              setScope("current");
+              setPanel("problems");
+            }}
+            onShowHelp={() => setPanel("reference")}
+            files={snapshot.files}
+            target={target}
+            onCommandChange={setCommand}
+            title={
+              <>
+                <h2 title={selected}>{selected.split("/").pop()}</h2>
+                {state?.dirty ? <small>Unsaved</small> : editable ? null : <small>Read-only</small>}
+              </>
+            }
+            actions={
+              <>
                 <button
                   type="button"
                   data-testid="files-actions"
-                  className="btn btn-ghost px-2"
-                  aria-label="File actions"
-                  title="File actions"
+                  className="page-word"
+                  aria-label="More file actions"
+                  aria-haspopup="menu"
                   onClick={(event) => openFileMenuFromButton(event, selected)}
                 >
-                  <DotsThree size={16} weight="bold" aria-hidden="true" />
+                  More
                 </button>
                 {editable && (
                   <>
                     {state?.dirty && (
                       <button
                         type="button"
-                        className="btn btn-ghost"
+                        className="page-word"
                         aria-label="Discard file"
                         disabled={saving}
                         onClick={() => {
-                          if (selected) draftStore.discard(profileId, selected);
+                          draftStore.discard(profileId, selected);
                           refresh((value) => value + 1);
                         }}
                       >
@@ -884,229 +815,146 @@ function ProfileFilesPane({
                     </button>
                   </>
                 )}
+              </>
+            }
+            statusStart={
+              <div className="files-tools">
+                {toggle(
+                  "problems",
+                  `Problems${currentFindingCount ? ` ${currentFindingCount}` : ""}`,
+                )}
+                {toggle("reference", "Help")}
+                <span
+                  role="status"
+                  data-testid="files-lint-badge"
+                  className={
+                    status === "No blocking issues"
+                      ? "sr-only"
+                      : `truncate ${blocking.length ? "text-warn" : ""}`
+                  }
+                >
+                  {status}
+                </span>
+              </div>
+            }
+          >
+            {analysis.error && (
+              <div role="alert" className="files-notice">
+                <p>{analysis.error}</p>
+                <button type="button" className="panel-link" onClick={analysis.retry}>
+                  Try again
+                </button>
               </div>
             )}
-          </div>
-
-          {selected ? (
-            <FilesEditor
-              profileId={profileId}
-              path={selected}
-              value={draft}
-              readOnly={!editable || !closeReady}
-              active={active}
-              compact={panel === "problems" || panel === "reference"}
-              onChange={update}
-              onSave={() => void save()}
-              onSaveAs={() => openSaveAs()}
-              onNewCfg={openNewCfg}
-              canSave={canSave}
-              canSaveShortcut={canSaveShortcut}
-              canSaveAs={canOpenSaveAs}
-              onShowProblems={() => {
-                setScope("current");
-                setPanel("problems");
-              }}
-              onShowHelp={() => setPanel("reference")}
-              files={snapshot.files}
-              target={target}
-              onCommandChange={setCommand}
-              statusStart={
-                <div className="flex min-w-0 items-center gap-1">
-                  <button
-                    type="button"
-                    className={`flex items-center gap-1.5 rounded px-1.5 py-0.5 transition-colors duration-150 hover:bg-panel-raised hover:text-ink focus-visible:outline ${
-                      panel === "problems" ? "bg-panel-raised text-ink" : "text-ink-muted"
-                    }`}
-                    aria-pressed={panel === "problems"}
-                    onClick={() => setPanel(panel === "problems" ? null : "problems")}
-                  >
-                    <WarningCircle size={14} aria-hidden="true" />
-                    <span>Problems{currentFindingCount ? ` ${currentFindingCount}` : ""}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`flex items-center gap-1.5 rounded px-1.5 py-0.5 transition-colors duration-150 hover:bg-panel-raised hover:text-ink focus-visible:outline ${
-                      panel === "reference" ? "bg-panel-raised text-ink" : "text-ink-muted"
-                    }`}
-                    aria-pressed={panel === "reference"}
-                    onClick={() => setPanel(panel === "reference" ? null : "reference")}
-                  >
-                    <BookOpenText size={14} aria-hidden="true" />
-                    <span>Help</span>
-                  </button>
-                  <span
-                    role="status"
-                    data-testid="files-lint-badge"
-                    className={
-                      status === "No blocking issues" ? "sr-only" : "truncate px-1 text-ink-muted"
-                    }
-                  >
-                    {status}
-                  </span>
-                </div>
-              }
-            />
-          ) : (
-            <p className="t-meta min-h-80 p-4">No cfg files in this profile.</p>
-          )}
-
-          {analysis.error && (
-            <div
-              role="alert"
-              className="flex items-center justify-between gap-3 border-edge border-t px-3 py-2"
-            >
-              <p className="t-meta">{analysis.error}</p>
-              <button type="button" className="btn btn-ghost shrink-0" onClick={analysis.retry}>
-                Retry analysis
-              </button>
-            </div>
-          )}
-
-          {state?.conflict && (
-            <div role="alert" className="border-edge border-t p-3">
-              <p className="t-row">
-                {state.missing ? "This source was removed." : "This source changed outside execs."}
-              </p>
-              <p className="t-meta mt-1">Your draft is still here. Compare before saving.</p>
-              <button
-                type="button"
-                className="btn btn-ghost mt-2"
-                onClick={() => setReviewConflict(!reviewConflict)}
-              >
-                Compare current source
-              </button>
-              {reviewConflict && (
-                <>
-                  <div className="mt-3 grid gap-3 md:grid-cols-2">
-                    <div>
-                      <h4 className="t-row">Current source</h4>
-                      <pre className="mt-1 whitespace-pre-wrap break-all text-sm">
-                        {state.missing ? "Source no longer exists" : state.source}
-                      </pre>
-                    </div>
-                    <div>
-                      <h4 className="t-row">Your draft</h4>
-                      <pre className="mt-1 whitespace-pre-wrap break-all text-sm">{draft}</pre>
-                    </div>
-                  </div>
-                  <div className="mt-3 flex flex-wrap gap-1">
+            {state?.conflict && (
+              <div role="alert" className="files-notice">
+                <p>
+                  {state.missing
+                    ? "This source was removed."
+                    : "This source changed outside execs."}{" "}
+                  <small>Your draft is still here. Compare before saving.</small>
+                </p>
+                <button
+                  type="button"
+                  className="panel-link"
+                  aria-expanded={reviewConflict}
+                  onClick={() => setReviewConflict(!reviewConflict)}
+                >
+                  Compare current source
+                </button>
+              </div>
+            )}
+            {state?.conflict && reviewConflict && (
+              <section className="files-compare" aria-label="Compare current source">
+                <div>
+                  <header className="files-heading">
+                    <h3>Current source</h3>
                     <button
                       type="button"
-                      disabled={state.missing && state.currentExpected?.sha256 !== null}
-                      className="btn btn-ghost"
+                      className="panel-link"
                       onClick={() => {
-                        if (selected) draftStore.reviewCurrent(profileId, selected);
+                        draftStore.discard(profileId, selected);
+                        refresh((value) => value + 1);
+                      }}
+                    >
+                      Use current source
+                    </button>
+                  </header>
+                  <pre>{state.missing ? "Source no longer exists" : state.source}</pre>
+                </div>
+                <div>
+                  <header className="files-heading">
+                    <h3>Your draft</h3>
+                    <button
+                      type="button"
+                      className="panel-link"
+                      disabled={state.missing && state.currentExpected?.sha256 !== null}
+                      onClick={() => {
+                        draftStore.reviewCurrent(profileId, selected);
                         setReviewConflict(false);
                         refresh((value) => value + 1);
                       }}
                     >
                       {state.missing ? "Review draft for restoration" : "Keep draft"}
                     </button>
-                    <button
-                      type="button"
-                      className="btn btn-ghost"
-                      onClick={() => {
-                        if (selected) draftStore.discard(profileId, selected);
-                        refresh((value) => value + 1);
-                      }}
-                    >
-                      Use current source
-                    </button>
-                  </div>
-                </>
-              )}
-            </div>
-          )}
-
-          {(panel === "problems" || panel === "reference") && (
-            <section
-              aria-label={panel === "problems" ? "Problems" : "Help"}
-              className="border-edge border-t bg-panel"
-            >
-              <header className="flex h-9 items-center justify-between border-edge border-b px-3">
-                <h3 className="flex items-center gap-2 t-row">
-                  {panel === "problems" ? (
-                    <WarningCircle size={15} aria-hidden="true" />
-                  ) : (
-                    <BookOpenText size={15} aria-hidden="true" />
-                  )}
-                  {panel === "problems" ? "Problems" : "Help"}
-                </h3>
+                  </header>
+                  <pre>{draft}</pre>
+                </div>
+              </section>
+            )}
+            {(panel === "problems" || panel === "reference") && (
+              <section
+                aria-label={panel === "problems" ? "Problems" : "Help"}
+                className="files-tool"
+              >
                 <button
                   type="button"
-                  className="rounded p-1 text-ink-muted hover:bg-panel-raised hover:text-ink focus-visible:outline"
+                  className="files-close"
                   aria-label={`Close ${panel === "problems" ? "Problems" : "Help"}`}
                   onClick={() => setPanel(null)}
                 >
                   <X size={15} aria-hidden="true" />
                 </button>
-              </header>
-              <div className="p-3">
-                {panel === "problems" && (
+                {panel === "problems" ? (
                   <>
-                    <Segmented
-                      label="Problem scope"
-                      size="sm"
-                      value={scope}
-                      onChange={setScope}
-                      options={[
-                        {
-                          id: "current",
-                          label: (
-                            <span className="flex items-center gap-1.5">
-                              This file
-                              <span className="tabular-nums text-ink-muted">
-                                {
-                                  typedFindings.filter((finding) => finding.file === selected)
-                                    .length
-                                }
-                              </span>
-                            </span>
-                          ),
-                        },
-                        {
-                          id: "all",
-                          label: (
-                            <span className="flex items-center gap-1.5">
-                              All files
-                              <span className="tabular-nums text-ink-muted">
-                                {typedFindings.length}
-                              </span>
-                            </span>
-                          ),
-                        },
-                      ]}
-                    />
-                    {import.meta.env.DEV && (
-                      <>
-                        <Segmented
+                    <div className="files-scope">
+                      <PanelTabs
+                        label="Problem scope"
+                        selected={scope}
+                        tabs={[
+                          {
+                            id: "current",
+                            label: `This file ${typedFindings.filter((finding) => finding.file === selected).length}`,
+                          },
+                          { id: "all", label: `All files ${typedFindings.length}` },
+                        ]}
+                        onSelect={(id) => setScope(id === "all" ? "all" : "current")}
+                      />
+                      {import.meta.env.DEV && (
+                        <PanelTabs
                           label="Finding type"
-                          size="sm"
-                          value={findingType}
-                          onChange={setFindingType}
-                          options={[
+                          selected={findingType}
+                          tabs={[
                             { id: "issues", label: "Issues" },
                             { id: "catalog", label: "Catalog gaps" },
                           ]}
+                          onSelect={(id) => setFindingType(id === "catalog" ? "catalog" : "issues")}
                         />
-                        {findingType === "catalog" && (
-                          <p className="t-meta mt-2">
-                            Not in the offline reference. That alone doesn&apos;t make them wrong.
-                          </p>
-                        )}
-                      </>
+                      )}
+                    </div>
+                    {import.meta.env.DEV && findingType === "catalog" && (
+                      <p className="panel-note">
+                        Not in the reference. That alone doesn&apos;t make them wrong.
+                      </p>
                     )}
                     {!analysis.result ? (
-                      <p className="t-meta mt-3">
-                        {analysis.error ?? <Loading>Checking…</Loading>}
-                      </p>
+                      <p className="panel-note">{analysis.error ?? <Loading>Checking…</Loading>}</p>
                     ) : shownFindings.length === 0 ? (
-                      <p className="mt-3 rounded-lg border border-edge bg-panel-raised p-3 text-sm">
+                      <p className="panel-note">
                         {findingType === "catalog" ? "No catalog gaps here." : "No issues here."}
                       </p>
                     ) : (
-                      <ul className="mt-3 grid gap-2">
+                      <ul className="panel-rows">
                         {shownFindings.map((finding) => (
                           <FindingRow
                             key={findingKey(finding)}
@@ -1120,13 +968,15 @@ function ProfileFilesPane({
                       </ul>
                     )}
                   </>
+                ) : (
+                  <FilesReference command={command} />
                 )}
-
-                {panel === "reference" && <FilesReference command={command} />}
-              </div>
-            </section>
-          )}
-        </div>
+              </section>
+            )}
+          </FilesEditor>
+        ) : (
+          <p className="panel-note">No cfg files in this profile.</p>
+        )}
       </div>
       {fileMenu && menuFile && (
         <ContextMenu
@@ -1250,7 +1100,26 @@ function ProfileFilesPane({
           </ContextMenuItem>
         </ContextMenu>
       )}
-    </section>
+    </Page>
+  );
+}
+
+function FormTitle({
+  title,
+  close,
+  onClose,
+}: {
+  title: string;
+  close: string;
+  onClose: () => void;
+}) {
+  return (
+    <header className="files-heading">
+      <h2>{title}</h2>
+      <button type="button" className="files-close" aria-label={close} onClick={onClose}>
+        <X size={15} aria-hidden="true" />
+      </button>
+    </header>
   );
 }
 
@@ -1275,65 +1144,46 @@ function CfgTargetFields({
   onCustomFolder: (value: string) => void;
   destinations: readonly CfgDestination[];
 }) {
-  const choices = destinations.slice(0, 6);
   return (
-    <div className="mt-3 grid gap-3">
-      <label className="block t-meta" htmlFor={`${id}-name`}>
+    <>
+      <label className="panel-titled" htmlFor={`${id}-name`}>
         File name
         <input
           ref={inputRef}
           id={`${id}-name`}
-          className="input mt-1 w-full"
+          className="panel-field"
           value={name}
           onChange={(event) => onName(event.target.value)}
         />
       </label>
-      <fieldset className="m-0 min-w-0 border-0 p-0">
-        <legend className="t-meta">Location</legend>
-        <div className="mt-1 flex flex-wrap gap-1">
-          {choices.map((destination) => (
-            <button
-              key={destination.id}
-              type="button"
-              className={`rounded-md border px-2 py-1 text-xs transition-colors duration-150 focus-visible:outline ${
-                folder === destination.id
-                  ? "border-brand bg-brand/6 text-ink"
-                  : "border-edge text-ink-muted hover:border-edge-strong hover:text-ink"
-              }`}
-              aria-pressed={folder === destination.id}
-              title={destination.path}
-              onClick={() => onFolder(destination.id)}
-            >
-              {destination.id ? destination.label : "Root"}
-            </button>
-          ))}
-          <button
-            type="button"
-            className={`rounded-md border px-2 py-1 text-xs transition-colors duration-150 focus-visible:outline ${
-              folder === "__custom__"
-                ? "border-brand bg-brand/6 text-ink"
-                : "border-edge text-ink-muted hover:border-edge-strong hover:text-ink"
-            }`}
-            aria-pressed={folder === "__custom__"}
-            onClick={() => onFolder("__custom__")}
-          >
-            Custom
-          </button>
-        </div>
-        {folder === "__custom__" && (
-          <label className="mt-2 block t-meta" htmlFor={`${id}-folder`}>
-            Folder
-            <input
-              id={`${id}-folder`}
-              className="input mt-1 w-full"
-              placeholder="practice/server"
-              value={customFolder}
-              onChange={(event) => onCustomFolder(event.target.value)}
-            />
-          </label>
-        )}
-      </fieldset>
-    </div>
+      <PanelPick
+        title
+        label="Location"
+        wrap="words"
+        options={[
+          ...destinations.slice(0, 6).map((destination) => ({
+            id: destination.id,
+            label: destination.id ? destination.label : "Root",
+            title: destination.path,
+          })),
+          { id: "__custom__", label: "Custom" },
+        ]}
+        value={folder}
+        onPick={onFolder}
+      />
+      {folder === "__custom__" && (
+        <label className="panel-titled" htmlFor={`${id}-folder`}>
+          Folder
+          <input
+            id={`${id}-folder`}
+            className="panel-field"
+            placeholder="practice/server"
+            value={customFolder}
+            onChange={(event) => onCustomFolder(event.target.value)}
+          />
+        </label>
+      )}
+    </>
   );
 }
 
@@ -1378,7 +1228,7 @@ function owningPane(path: string): { tab: SettingsTab; label: string } {
   if (path.includes("execs_binds")) return { tab: "binds", label: "Open Binds" };
   if (path.includes("execs_gameplay")) return { tab: "gameplay", label: "Open Gameplay" };
   if (path.includes("execs_preload")) return { tab: "mods", label: "Open Mods" };
-  return { tab: "comfig", label: "Open Comfig" };
+  return { tab: "comfig", label: "Open Graphics" };
 }
 
 function FindingRow({
@@ -1395,22 +1245,14 @@ function FindingRow({
       ? `Line ${finding.line}, column ${finding.col}`
       : `${finding.file.split("/").pop()}:${finding.line}:${finding.col}`;
   return (
-    <li
-      data-testid="files-finding"
-      data-tier={finding.tier}
-      data-advisory={finding.advisory}
-      className="rounded-lg border border-edge bg-panel-raised p-3"
-    >
-      <div className="flex flex-wrap items-center gap-2">
-        <WarningCircle size={16} className="shrink-0 text-ink-muted" aria-hidden="true" />
-        <button
-          type="button"
-          className="text-left text-sm font-medium hover:underline hover:underline-offset-4"
-          onClick={onOpen}
-        >
-          {location}
-        </button>
-        <span className={`badge ${findingTierClass(finding.tier)}`}>
+    <li data-testid="files-finding" data-tier={finding.tier} data-advisory={finding.advisory}>
+      <button type="button" className="files-finding" onClick={onOpen}>
+        <span>{location}</span>
+        <span>
+          {findingMessage(finding.message)}
+          {finding.via && <small>Via {finding.via}</small>}
+        </span>
+        <span>
           {finding.advisory
             ? "Advisory"
             : finding.tier === "block"
@@ -1419,9 +1261,7 @@ function FindingRow({
                 ? "Catalog gap"
                 : "Warning"}
         </span>
-      </div>
-      <p className="mt-2 text-sm leading-5">{findingMessage(finding.message)}</p>
-      {finding.via && <p className="t-meta mt-1">Via {finding.via}</p>}
+      </button>
     </li>
   );
 }

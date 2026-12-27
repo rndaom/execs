@@ -1,0 +1,139 @@
+/* A profile's custom packs: cells read row by row, so one that changes moves no other. */
+.packs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0 40px;
+}
+
+/* Three cells of 420px at most. */
+.packs-main {
+  flex: 1 1 324px;
+  min-width: 0;
+  max-width: 1340px;
+}
+
+.packs-check {
+  flex: 0 1 clamp(324px, 24vw, 420px);
+  min-width: 0;
+}
+
+.packs-notes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 20px;
+  margin-top: -8px;
+}
+
+.packs-main .panel-find {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 24px;
+}
+
+.packs-main .panel-find label {
+  flex: 0 1 420px;
+}
+
+.pack-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 324px), 1fr));
+  gap: 0 40px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pack {
+  min-width: 0;
+  border-top: 1px solid var(--color-edge);
+}
+
+.pack[data-focused] {
+  box-shadow: -14px 0 0 -12px var(--color-brand);
+}
+
+.pack-line {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.pack-line > .panel-row {
+  flex: 1;
+  min-width: 0;
+  color: var(--color-ink);
+}
+
+.pack-line small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pack-line small[data-tone="warn"] {
+  color: var(--color-warn);
+}
+
+.pack-line small[data-tone="new"] {
+  color: var(--color-ink-muted);
+}
+
+.pack[data-off] .panel-row {
+  color: var(--color-ink-faint);
+}
+
+.pack[data-off] .panel-row-picture {
+  opacity: 0.5;
+}
+
+/* Beside the switch, over the end of the name. */
+.pack-tools {
+  position: absolute;
+  top: 50%;
+  right: 50px;
+  display: flex;
+  margin-top: -16px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.pack-tools button {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  color: var(--color-ink-muted);
+}
+
+.pack-tools button:disabled {
+  opacity: 0.4;
+}
+
+.pack-tools button:not(:disabled):hover {
+  color: var(--color-ink);
+}
+
+.pack-line:is(:hover, :focus-within) .pack-tools {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.pack-line:is(:hover, :focus-within):has(.pack-tools) .panel-row-text {
+  margin-right: calc(var(--pack-tools) * 32px);
+}
+
+.pack-more {
+  padding: 0 0 12px;
+  color: var(--color-ink-faint);
+  font-size: 13px;
+}
+
+.pack-more .panel-actions {
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  margin-top: 6px;
+}

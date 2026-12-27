@@ -47,7 +47,7 @@ it("switches between TF2 and Deadlock via the logo dropdown and toggles the docu
   await act(async () => vi.dynamicImportSettled());
 
   expect(document.documentElement.dataset.game).toBeUndefined();
-  expect(box.querySelector('[data-testid="settings-pane-comfig"]')).not.toBeNull();
+  expect(box.querySelector('[data-testid="settings-pane-home"]')).not.toBeNull();
 
   const { menu } = await openGameMenu();
   const options = menu?.querySelectorAll('[role="menuitemradio"]');
@@ -74,7 +74,7 @@ it("switches between TF2 and Deadlock via the logo dropdown and toggles the docu
 
   expect(setActiveGame).toHaveBeenLastCalledWith("tf2");
   expect(document.documentElement.dataset.game).toBeUndefined();
-  expect(box.querySelector('[data-testid="settings-pane-comfig"]')).not.toBeNull();
+  expect(box.querySelector('[data-testid="settings-pane-home"]')).not.toBeNull();
 });
 
 it("closes the game switcher dropdown on Escape", async () => {
@@ -187,16 +187,23 @@ it("holds back Deadlock changes while Steam starts it, until the wait is release
   expect(launch()?.disabled).toBe(false);
 });
 
-it("guards dirty TF2 drafts before switching to Deadlock and stays on TF2 when cancelled", async () => {
+it.each([
+  ["saves a waiting change", true],
+  ["asks when a change can't be saved", false],
+])("%s before switching to Deadlock", async (_, works) => {
   vi.useFakeTimers();
-  const api = createPreviewApi("settings-hud-installed");
+  const api = createPreviewApi("settings-gameplay");
   const setActiveGame = vi.spyOn(api, "setActiveGame");
+  const write = vi.spyOn(api, "writeManagedCfg");
+  if (!works) write.mockRejectedValue(Error("disk full"));
 
-  await act(async () => root.render(<App api={api} preview="settings-hud-installed" />));
+  await act(async () => root.render(<App api={api} preview="settings-gameplay" />));
   await act(async () => vi.dynamicImportSettled());
 
-  const toggle = box.querySelector<HTMLButtonElement>('[data-testid="hud-opt-minmode"]');
-  expect(toggle).not.toBeNull();
+  const toggle = [...box.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find((item) =>
+    item.textContent?.includes("Auto reload"),
+  );
+  expect(toggle).toBeDefined();
   await act(async () => toggle?.click());
 
   await openGameMenu();
@@ -204,8 +211,18 @@ it("guards dirty TF2 drafts before switching to Deadlock and stays on TF2 when c
   expect(toDeadlock).not.toBeNull();
   await act(async () => toDeadlock?.click());
 
-  expect(setActiveGame).not.toHaveBeenCalled();
   const modal = box.querySelector('[data-testid="files-exit-guard"]');
+  expect(write).toHaveBeenCalledOnce();
+  if (works) {
+    expect(modal).toBeNull();
+    await act(async () => vi.advanceTimersByTimeAsync(700));
+    expect(setActiveGame).toHaveBeenCalledExactlyOnceWith("deadlock");
+    expect(write.mock.invocationCallOrder[0]).toBeLessThan(
+      setActiveGame.mock.invocationCallOrder[0],
+    );
+    return;
+  }
+  expect(setActiveGame).not.toHaveBeenCalled();
   expect(modal).not.toBeNull();
   const cancel = [...box.querySelectorAll("button")].find(
     (item) => item.textContent?.trim() === "Cancel",

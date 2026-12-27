@@ -1,0 +1,128 @@
+/* Picture of one crosshair on the ground of every other tile. */
+.crosshair-thumb {
+  display: block;
+  flex: none;
+  border-radius: var(--radius-sm);
+  background: var(--color-panel-raised);
+}
+
+:is(.panel-tile-picture, .panel-row-picture) .crosshair-thumb {
+  max-width: 100%;
+}
+
+/* A crosshair too dark for that ground shows on a light one, but not in the scene. */
+.panel .crosshair-thumb[data-dark],
+.panel-tile-picture:has(> .crosshair-thumb[data-dark]) {
+  background: var(--color-ink-muted);
+}
+
+/* Size and colour stay in reach below every list. */
+.crosshair-look {
+  flex: 1;
+  min-width: 0;
+}
+
+.crosshair-colors {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 34px;
+}
+
+.crosshair-colors button {
+  display: grid;
+  width: 22px;
+  height: 22px;
+  place-items: center;
+  border: 1px solid rgb(0 0 0 / 0.45);
+  border-radius: 50%;
+}
+
+.crosshair-colors button:is([aria-pressed="true"], [data-on]) {
+  box-shadow:
+    0 0 0 2px var(--color-panel),
+    0 0 0 3.5px var(--color-brand);
+}
+
+.crosshair-colors button:disabled {
+  opacity: 0.4;
+}
+
+/* Any colour: a hue ring, holding the colour in use when it is none of the others. */
+.crosshair-colors .crosshair-any {
+  border-color: transparent;
+  background: conic-gradient(red, yellow, lime, cyan, blue, magenta, red);
+}
+
+.crosshair-any span {
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--color-panel);
+  border-radius: 50%;
+}
+
+.crosshair-field {
+  position: relative;
+  height: 104px;
+  margin: 8px 0 12px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  touch-action: none;
+}
+
+.crosshair-field span {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  border: 2px solid white;
+  border-radius: 50%;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+}
+
+.crosshair-hue {
+  width: 100%;
+}
+
+.crosshair-hue::-webkit-slider-runnable-track {
+  height: 8px;
+  background: linear-gradient(to right, red, yellow, lime, cyan, blue, magenta, red);
+}
+
+.crosshair-hue::-webkit-slider-thumb {
+  margin-top: -4px;
+}
+
+.crosshair-look .crosshair-hex {
+  width: 88px;
+}
+
+/* The design being drawn, twice its size, with its name and code beside it. */
+.crosshair-drawn {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 14px;
+  align-items: center;
+  margin-top: 16px;
+}
+
+.crosshair-code {
+  margin-top: 12px;
+}
+
+.crosshair-drawn div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 10px;
+}
+
+.crosshair-import {
+  cursor: pointer;
+}
+
+.crosshair-import:has(:focus-visible) {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 3px;
+}

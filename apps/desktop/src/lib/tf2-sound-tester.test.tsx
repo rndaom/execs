@@ -94,15 +94,16 @@ describe("Tf2PitchTester & shared WaveformTrimEditor", () => {
         previewLevel={0.7}
         boostDb={0}
         repeatDelaySeconds={0.15}
-        onTest={() => {}}
+        player={{ playing: null, playTest: () => {}, stop: () => {} }}
       />,
     );
 
     expect(host.textContent).toContain("Chip 15");
     expect(host.textContent).toContain("Shot 65");
     expect(host.textContent).toContain("Crit 150");
-    expect(host.textContent).toContain("Rapid fire: 3/6 hits heard");
-    expect(host.querySelector('[data-testid="sounds-hit-test-burst"]')).not.toBeNull();
+    const burst = host.querySelector('[data-testid="sounds-hit-test-burst"]');
+    expect(burst?.textContent).toBe("Rapid burst 3/6");
+    expect(burst?.getAttribute("title")).toBe("3 of 6 hits heard");
   });
 
   it("supports custom testIdPrefix and auto-trim on shared WaveformTrimEditor", () => {
@@ -117,7 +118,7 @@ describe("Tf2PitchTester & shared WaveformTrimEditor", () => {
         }}
         trimStartMs={0}
         trimEndMs={undefined}
-        compact
+        plain
         testIdPrefix="sounds-hit-waveform"
         onChange={(next) => {
           latest = next;

@@ -1,0 +1,759 @@
+/* The backpack: a page of ten by five slots that fills the window, TF2's
+   quality colors around the items, and one line of actions below it. */
+.inventory {
+  display: flex;
+  flex-direction: column;
+}
+
+.page[data-fill] > .inventory:last-child {
+  min-height: auto;
+  margin-top: 14px;
+}
+
+.inventory-account {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 20px;
+}
+
+.inventory-account img {
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-sm);
+  object-fit: cover;
+}
+
+.inventory-about {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 30;
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  width: 300px;
+  padding: 14px;
+  color: var(--color-ink-muted);
+  font-size: 13px;
+}
+
+.inventory-bar {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 18px;
+  min-height: 36px;
+}
+
+.inventory-bar .page-word[data-active] {
+  color: var(--color-ink);
+}
+
+.inventory-bar .btn:disabled {
+  background: var(--color-panel-raised);
+  color: var(--color-ink-faint);
+  opacity: 1;
+}
+
+.inventory-quality-dot {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.inventory-notice {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 18px;
+  min-height: 32px;
+  font-size: 13.5px;
+}
+
+.inventory-notice > p {
+  flex: 1;
+  min-width: 0;
+}
+
+.inventory-notice > button {
+  flex: none;
+}
+
+.inventory-icon-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-sm);
+  color: var(--color-ink-muted);
+  transition:
+    color var(--motion) ease,
+    background-color var(--motion) ease;
+}
+
+.inventory-icon-button[aria-pressed="true"] {
+  color: var(--color-brand);
+}
+
+.inventory-icon-button:disabled {
+  opacity: 0.35;
+}
+
+.inventory-icon-button:not(:disabled):hover {
+  background: var(--color-panel-raised);
+  color: var(--color-ink);
+}
+
+/* ---- slots ---- */
+
+.inventory-stage {
+  position: relative;
+  flex: 1;
+  min-height: 216px;
+}
+
+.inventory-grid {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-rows: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 6px;
+  transition: opacity var(--motion) ease;
+}
+
+.inventory-stage[data-applying] .inventory-grid {
+  opacity: 0.5;
+}
+
+.inventory-item,
+.inventory-empty {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  transition:
+    background-color var(--motion) ease,
+    border-color var(--motion) ease,
+    box-shadow var(--motion) ease,
+    opacity var(--motion) ease;
+}
+
+.inventory-item > *,
+.inventory-empty > * {
+  pointer-events: none;
+}
+
+.inventory-item {
+  align-items: center;
+  justify-content: center;
+  padding: 6px;
+  overflow: hidden;
+  border-color: color-mix(in srgb, var(--quality) 60%, transparent);
+  background: color-mix(in srgb, var(--quality) 7%, var(--color-bg));
+}
+
+.inventory-item:hover {
+  border-color: var(--quality);
+  background: color-mix(in srgb, var(--quality) 14%, var(--color-bg));
+}
+
+.inventory-item[draggable="true"] {
+  cursor: grab;
+}
+
+.inventory-item[draggable="true"]:active {
+  cursor: grabbing;
+}
+
+/* The quality color stays in sight inside the ring. */
+.inventory-item-selected {
+  box-shadow:
+    0 0 0 1px var(--color-panel),
+    0 0 0 3px var(--color-brand);
+}
+
+.inventory-item-flag {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  color: var(--color-ink-muted);
+}
+
+.inventory-item[data-dragging] {
+  opacity: 0.3;
+}
+
+.inventory-item-art {
+  width: 100%;
+  max-width: 192px;
+  height: 100%;
+  max-height: 192px;
+  object-fit: contain;
+}
+
+.inventory-item-name {
+  display: -webkit-box;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--color-ink-muted);
+  font-size: clamp(11px, 0.8vw, 14px);
+  line-height: 1.3;
+  text-align: center;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.inventory-item-selected .inventory-item-name {
+  color: var(--color-ink);
+}
+
+.inventory-empty {
+  align-items: flex-start;
+  padding: 4px 6px;
+}
+
+.inventory-empty:hover {
+  border-color: var(--color-edge-strong);
+}
+
+.inventory-empty[data-filler],
+.inventory-grid-placeholder .inventory-empty {
+  opacity: 0.5;
+}
+
+:is(.inventory-item, .inventory-empty)[data-drop="ok"] {
+  border-color: var(--color-brand);
+  background: color-mix(in srgb, var(--color-brand) 18%, var(--color-bg));
+}
+
+:is(.inventory-item, .inventory-empty)[data-drop="refused"] {
+  border-color: var(--color-error);
+  background: color-mix(in srgb, var(--color-error) 10%, var(--color-bg));
+}
+
+.inventory-slot-number {
+  color: var(--color-ink-faint);
+  font-size: 11px;
+  line-height: 14px;
+  opacity: 0;
+  transition: opacity var(--motion) ease;
+}
+
+.inventory-grid[data-dragging] .inventory-slot-number {
+  opacity: 0.7;
+}
+
+.inventory-empty:is(:hover, :focus-visible, [data-drop]) .inventory-slot-number {
+  opacity: 1;
+}
+
+/* The native drag image of a group: the grabbed tile plus a count. */
+.inventory-drag-count {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--color-brand);
+  color: var(--color-on-brand);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.inventory-grid-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-ink-muted);
+  font-size: 14px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.inventory-grid-empty > * {
+  padding: 4px 14px;
+  background: var(--color-panel);
+  pointer-events: auto;
+}
+
+.inventory-hovercard {
+  position: absolute;
+  z-index: 20;
+  width: 240px;
+  padding: 10px 12px;
+  text-align: center;
+  transform: translateY(-100%);
+  pointer-events: none;
+  animation: enter-fade var(--motion) ease backwards;
+}
+
+.inventory-hovercard[data-below] {
+  transform: none;
+}
+
+/* ---- items TF2 has not placed yet ---- */
+
+.inventory-unplaced {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 18px;
+  margin-top: 6px;
+  color: var(--color-ink-faint);
+  font-size: 13px;
+}
+
+.inventory-unplaced-row {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: max(62px, 14vh);
+  padding: 4px;
+  overflow: hidden auto;
+}
+
+.inventory-unplaced .inventory-item {
+  width: 84px;
+  height: 54px;
+}
+
+/* ---- the line below: what is selected, what to do with it, pages ---- */
+
+.inventory-footer {
+  flex: none;
+  min-height: 46px;
+  padding-top: 6px;
+}
+
+.inventory-footer-row {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  height: 40px;
+}
+
+.inventory-selection {
+  flex: 1;
+  min-width: 0;
+  color: var(--color-ink-faint);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.inventory-selection :is(b, p) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inventory-selection b {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.inventory-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 18px;
+}
+
+.inventory-actions .inventory-icon-button + .inventory-icon-button {
+  margin-left: -14px;
+}
+
+.inventory-pager,
+.inventory-page-count {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-ink-faint);
+  font-size: 13px;
+}
+
+.inventory-page-arrow {
+  position: relative;
+  display: grid;
+  width: 34px;
+  height: 32px;
+  overflow: hidden;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--color-ink-muted);
+  transition:
+    color var(--motion) ease,
+    border-color var(--motion) ease,
+    background-color var(--motion) ease;
+}
+
+.inventory-page-arrow:disabled {
+  opacity: 0.35;
+}
+
+.inventory-page-arrow:not(:disabled):hover {
+  background: var(--color-panel-raised);
+  color: var(--color-ink);
+}
+
+/* While items are carried, the arrows show as places to hold. */
+.inventory-pager[data-dragging] .inventory-page-arrow:not(:disabled) {
+  border-color: color-mix(in srgb, var(--color-brand) 55%, transparent);
+  color: var(--color-ink);
+}
+
+.inventory-page-arrow[data-armed] {
+  background: color-mix(in srgb, var(--color-brand) 16%, var(--color-panel));
+}
+
+.inventory-page-arrow[data-armed]::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 2px;
+  background: var(--color-brand);
+  transform-origin: left;
+  animation: inventory-arm 650ms linear both;
+}
+
+.inventory-page-input {
+  min-height: 28px;
+  border-radius: var(--radius-sm);
+  background: rgb(242 235 228 / 0.05);
+  color: var(--color-ink);
+  text-align: center;
+}
+
+.inventory-page-input:focus {
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px var(--color-brand);
+}
+
+/* ---- pictures of war paints and kits ---- */
+
+.inventory-paint-art,
+.inventory-kit-art {
+  position: relative;
+  display: flex;
+  width: 100%;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+}
+
+.inventory-paint-icon,
+.inventory-kit-icon {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.inventory-paint-only-swatch {
+  width: 52px;
+  max-width: 90%;
+  height: 52px;
+  max-height: 90%;
+  border: 1px solid var(--color-edge-strong);
+  border-radius: var(--radius-sm);
+  object-fit: cover;
+}
+
+.inventory-paint-art-large,
+.inventory-kit-art-large {
+  height: 160px;
+}
+
+.inventory-paint-art-large .inventory-paint-only-swatch {
+  width: 112px;
+  height: 112px;
+}
+
+.inventory-paint-swatch {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--color-edge-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-panel);
+  object-fit: cover;
+}
+
+.inventory-paint-art-large .inventory-paint-swatch {
+  width: 42px;
+  height: 42px;
+}
+
+/* Without Valve's render, the target weapon still sits on the kit itself. */
+.inventory-kit-target {
+  position: absolute;
+  inset: 18% 4% 8%;
+  width: 92%;
+  height: 74%;
+  object-fit: contain;
+}
+
+/* ---- one item: art, name in its quality color, type, then TF2's lines ---- */
+
+.inventory-inspect {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.inventory-inspect-art {
+  display: flex;
+  width: 100%;
+  height: 232px;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--quality, transparent) 7%, var(--color-bg));
+}
+
+.inventory-detail-image {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  animation: enter-fade var(--motion) ease backwards;
+}
+
+.inventory-inspect-art :is(.inventory-paint-art-large, .inventory-kit-art-large) {
+  height: 100%;
+}
+
+.inventory-inspect-text {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+  margin-top: 14px;
+}
+
+.inventory-inspect-name {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 24px;
+  overflow-wrap: anywhere;
+}
+
+.inventory-inspect-original {
+  color: var(--color-ink-muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.inventory-inspect-type,
+.inventory-inspect-meta,
+.inventory-inspect-note {
+  color: var(--color-ink-faint);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.inventory-inspect-meta {
+  margin-top: 12px;
+}
+
+.inventory-inspect-note {
+  margin-top: 4px;
+}
+
+.inventory-inspect-lines {
+  margin-top: 10px;
+  color: var(--color-ink-muted);
+  font-size: 13px;
+  line-height: 18px;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.inventory-inspect-lines > li[data-gap] {
+  height: 8px;
+}
+
+.inventory-inspect-lines > li[data-user] {
+  color: var(--color-ink);
+  font-style: italic;
+}
+
+.inventory-hovercard .inventory-inspect-lines {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.inventory-hovercard .inventory-inspect-meta {
+  margin-top: 4px;
+}
+
+/* ---- crafted hats arrive one after another ---- */
+
+@keyframes inventory-reveal-in {
+  from {
+    transform: translateY(8px) scale(0.96);
+  }
+
+  to {
+    transform: none;
+  }
+}
+
+.inventory-reveal {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.inventory-reveal-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  text-align: center;
+  animation:
+    enter-fade var(--motion-move) ease backwards,
+    inventory-reveal-in var(--motion-move) var(--ease-out) backwards;
+}
+
+.inventory-reveal-art {
+  display: flex;
+  width: 100%;
+  height: 180px;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 8px;
+  border: 1px solid color-mix(in srgb, var(--quality) 60%, transparent);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--quality) 7%, var(--color-bg));
+}
+
+.inventory-reveal-art .inventory-detail-image {
+  padding: 8px;
+}
+
+/* ---- lists to review, saved searches and layouts, history ---- */
+
+.inventory-review-list {
+  max-height: 320px;
+  margin-top: 16px;
+  overflow: auto;
+}
+
+.inventory-review-list > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-block: 8px;
+  font-size: 13.5px;
+}
+
+.inventory-review-slots {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-ink-muted);
+  font-size: 12.5px;
+}
+
+.inventory-recipe {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--color-ink-muted);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.inventory-saved-list {
+  margin-top: 12px;
+}
+
+.inventory-saved-list > li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  font-size: 14px;
+}
+
+.inventory-saved-open {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  padding-block: 8px;
+  color: var(--color-ink);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: color var(--motion) ease;
+}
+
+.inventory-saved-open:not(:disabled):hover {
+  color: var(--color-brand-hover);
+}
+
+.inventory-history {
+  max-height: 360px;
+  overflow: auto;
+}
+
+.inventory-history > li {
+  padding-block: 10px;
+}
+
+:is(.inventory-review-list, .inventory-saved-list, .inventory-history) > li + li {
+  border-top: 1px solid var(--color-edge);
+}
+
+@media (max-height: 720px) {
+  .inventory-item {
+    padding: 3px 5px;
+  }
+
+  .inventory-item-name {
+    -webkit-line-clamp: 2;
+  }
+}
+
+@media (max-width: 1000px) {
+  .inventory-grid,
+  .inventory-unplaced-row {
+    gap: 4px;
+  }
+
+  .inventory-bar,
+  .inventory-actions {
+    gap: 14px;
+  }
+}

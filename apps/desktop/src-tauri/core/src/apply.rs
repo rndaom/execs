@@ -20,7 +20,7 @@ use crate::profile::{
 };
 use crate::surface::CfgLayer;
 
-const CONFIG_CFG: &str = "tf/cfg/config.cfg";
+pub(crate) const CONFIG_CFG: &str = "tf/cfg/config.cfg";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -245,6 +245,13 @@ where
     } else {
         false
     };
+    let before_comfig = if [crate::comfig::SETUP_HOOK, crate::comfig::MODULES_CFG].contains(&&*path)
+    {
+        let manifest = load_manifest(profiles_dir, profile_id)?;
+        crate::comfig_move::before_comfig_now(profiles_dir, tf2_root, &manifest, active)
+    } else {
+        None
+    };
     let puts = [(path, FileSource::Bytes(bytes))];
     let manifest = crate::profile::mutate_profile_files_checked_to(
         profiles_dir,
@@ -258,6 +265,9 @@ where
             if config_needs_cloud {
                 manifest.cloud_sync_pending = true;
             }
+            if before_comfig.is_some() {
+                manifest.before_comfig = before_comfig;
+            }
             if crosshair_cfg_edit {
                 if let Some(record) = manifest.crosshair.as_mut() {
                     record.source_changed = true;
@@ -269,25 +279,43 @@ where
     )?;
 
     if config_needs_cloud {
-        let roots = match options.steam_roots {
-            Some(roots) => roots.to_vec(),
-            None => discover_steam_roots(),
-        };
-        if write_config_cfg_dual_to(tf2_root, bytes, &roots).is_ok() {
-            // Both authoritative local copies are already committed. Failure
-            // to clear this retry bit must not turn a successful Save into a
-            // misleading rollback error; absorb will retry idempotently.
-            let _ = set_cloud_sync_pending(
-                profiles_dir,
-                tf2_root,
-                profile_id,
-                false,
-                &live_process_names(),
-            );
-        }
+        sync_config_cloud(
+            profiles_dir,
+            tf2_root,
+            profile_id,
+            bytes,
+            options.steam_roots,
+        );
         return profile_detail_from(profiles_dir, profile_id);
     }
     detail_from_manifest(profiles_dir, &manifest)
+}
+
+/// Write the Steam Cloud twin of a `config.cfg` that a profile transaction just
+/// committed with `cloud_sync_pending` set.
+pub(crate) fn sync_config_cloud(
+    profiles_dir: &Path,
+    tf2_root: &Path,
+    profile_id: &str,
+    bytes: &[u8],
+    steam_roots: Option<&[PathBuf]>,
+) {
+    let roots = match steam_roots {
+        Some(roots) => roots.to_vec(),
+        None => discover_steam_roots(),
+    };
+    if write_config_cfg_dual_to(tf2_root, bytes, &roots).is_ok() {
+        // Both authoritative local copies are already committed. Failure
+        // to clear this retry bit must not turn a successful Save into a
+        // misleading rollback error; absorb will retry idempotently.
+        let _ = set_cloud_sync_pending(
+            profiles_dir,
+            tf2_root,
+            profile_id,
+            false,
+            &live_process_names(),
+        );
+    }
 }
 
 pub(crate) fn gameplay_crosshair_values_changed(old: &[u8], new: &[u8]) -> bool {
@@ -472,9 +500,10 @@ pub(crate) fn prepare_managed_cfg_to(
                 "Switch to In-game before selecting an in-game crosshair.".into(),
             ));
         }
-        let scale = crate::managed_cfg::scalar(&cfg, "cl_crosshair_scale")
-            .and_then(|value| value.parse::<u32>().ok());
-        if scale.is_none_or(|value| !(16..=64).contains(&value)) {
+        // Without a line, TF2 keeps the size in config.cfg.
+        let scale = crate::managed_cfg::scalar(&cfg, "cl_crosshair_scale");
+        let fits = |value: String| value.parse().is_ok_and(|v: u32| (16..=64).contains(&v));
+        if scale.is_some_and(|value| !fits(value)) {
             return Err(ProfileError::Io("Crosshair size must be 16–64.".into()));
         }
     }

@@ -9,8 +9,7 @@ describe("WriteLockBanner", () => {
       createElement(WriteLockBanner, { running: true, degraded: null, maintenance: null }),
     );
 
-    expect(markup).toContain("settings keep drafts until it closes");
-    expect(markup).toContain("Files requires Save after closing TF2");
+    expect(markup).toContain("Changes wait until you close it");
     expect(markup).not.toContain("read-only");
   });
 });

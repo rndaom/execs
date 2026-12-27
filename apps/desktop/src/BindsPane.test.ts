@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BindsPane } from "./BindsPane";
+import { savesText } from "./lib/binds-test-helpers";
 import { BIND_ACTIONS, MANAGED_BINDS_HEADER } from "./lib/binds-ui";
 
 const status = vi.hoisted(() => ({ running: false, busy: false }));
@@ -47,10 +48,17 @@ function caps(actionId: string): string[] {
   );
 }
 
+function tab(name: string): HTMLButtonElement | undefined {
+  return [...document.querySelectorAll<HTMLButtonElement>(".panel-tabs button")].find(
+    (button) => button.textContent === name,
+  );
+}
+
 function capSource(actionId: string, key: string): string {
   return (
-    document.querySelector(`[data-testid="bind-cap-${actionId}-${key}"]`)?.getAttribute("title") ??
-    ""
+    document
+      .querySelector(`[data-testid="bind-change-${actionId}-${key}"]`)
+      ?.getAttribute("title") ?? ""
   );
 }
 
@@ -72,7 +80,7 @@ describe("BindsPane autosave", () => {
             layer: "vanilla",
             effectiveBinds: {},
             managedText: "",
-            onSave: save,
+            onSave: savesText(save),
           }),
         ),
       );
@@ -121,7 +129,7 @@ describe("BindsPane autosave", () => {
           layer: "vanilla",
           effectiveBinds: {},
           managedText: "",
-          onSave: save,
+          onSave: savesText(save),
         }),
       ),
     );
@@ -146,7 +154,7 @@ describe("BindsPane autosave", () => {
           layer: "vanilla",
           effectiveBinds: {},
           managedText: "",
-          onSave: save,
+          onSave: savesText(save),
         }),
       ),
     );
@@ -165,11 +173,9 @@ describe("BindsPane autosave", () => {
     expect(save).not.toHaveBeenCalled();
     await act(async () => vi.advanceTimersByTimeAsync(1));
     await act(async () =>
-      document
-        .getElementById("bind-category-combat")
-        ?.dispatchEvent(
-          new dom.window.MouseEvent("mousedown", { button: 3, bubbles: true, cancelable: true }),
-        ),
+      tab("Combat")?.dispatchEvent(
+        new dom.window.MouseEvent("mousedown", { button: 3, bubbles: true, cancelable: true }),
+      ),
     );
     expect(caps("jump")).toEqual(["Mouse 4"]);
   });
@@ -183,7 +189,7 @@ describe("BindsPane autosave", () => {
           layer: "vanilla",
           effectiveBinds: {},
           managedText: "",
-          onSave: save,
+          onSave: savesText(save),
         }),
       ),
     );
@@ -215,18 +221,18 @@ describe("BindsPane autosave", () => {
           effectiveBinds: { space: "+jump", x: "+jump" },
           startupFiles,
           managedText,
-          onSave: save,
+          onSave: savesText(save),
         }),
       ),
     );
     expect(caps("jump")).toEqual(["Space", "X"]);
     expect(capSource("jump", "space")).toBe(
-      "Set in tf/cfg/config.cfg, line 1. Removing it adds an unbind to the execs binds file.",
+      "Set in tf/cfg/config.cfg, line 1. Changing it adds an unbind to the execs binds file.",
     );
     expect(capSource("jump", "x")).toBe("Added in execs (tf/cfg/execs_binds.cfg, line 2)");
 
     await act(async () =>
-      document.querySelector<HTMLButtonElement>('[data-testid="bind-record-jump"]')?.click(),
+      document.querySelector<HTMLButtonElement>('[data-testid="bind-add-jump"]')?.click(),
     );
     await pressKey("y", "KeyY");
     expect(caps("jump")).toEqual(["Space", "X", "Y"]);
@@ -257,7 +263,7 @@ describe("BindsPane autosave", () => {
           effectiveBinds: { space: "+jump", shift: "+jump" },
           startupFiles,
           managedText,
-          onSave: save,
+          onSave: savesText(save),
         }),
       ),
     );
@@ -308,7 +314,7 @@ describe("BindsPane autosave", () => {
           effectiveBinds: { space: "+jump" },
           startupFiles,
           managedText: "",
-          onSave: save,
+          onSave: savesText(save),
         }),
       ),
     );
@@ -338,7 +344,7 @@ describe("BindsPane autosave", () => {
           effectiveBinds: { r: "+reload" },
           startupFiles,
           managedText: "",
-          onSave: save,
+          onSave: savesText(save),
         }),
       ),
     );
@@ -346,9 +352,9 @@ describe("BindsPane autosave", () => {
       document.querySelector<HTMLButtonElement>('[data-testid="bind-record-jump"]')?.click(),
     );
     await pressKey("r", "KeyR");
-    const conflict = document.querySelector('[data-testid="bind-conflict-jump"]');
-    expect(conflict?.textContent).toContain("R is bound to Reload.");
-    expect(conflict?.querySelector("p")?.getAttribute("title")).toBe("Set in tf/cfg/config.cfg:1");
+    const question = document.querySelector("#bind-hint-jump");
+    expect(question?.textContent).toBe("R is bound to Reload.");
+    expect(question?.getAttribute("title")).toContain("Set in tf/cfg/config.cfg:1");
     await act(async () => vi.advanceTimersByTimeAsync(700));
     expect(save).not.toHaveBeenCalled();
     await act(async () =>
@@ -375,7 +381,7 @@ describe("BindsPane autosave", () => {
             { path: "tf/cfg/execs_binds.cfg", text: "" },
           ],
           managedText: "",
-          onSave: save,
+          onSave: savesText(save),
         }),
       );
     await act(async () => render("profile-a"));
@@ -398,13 +404,13 @@ describe("BindsPane autosave", () => {
           layer: "vanilla",
           effectiveBinds: {},
           managedText: "",
-          onSave: save,
+          onSave: savesText(save),
         }),
       ),
     );
     const reachable = new Set<string>();
-    for (const tab of document.querySelectorAll<HTMLButtonElement>('[role="tab"]')) {
-      await act(async () => tab.click());
+    for (const category of document.querySelectorAll<HTMLButtonElement>(".panel-tabs button")) {
+      await act(async () => category.click());
       for (const row of document.querySelectorAll<HTMLElement>('[data-testid^="bind-row-"]')) {
         reachable.add(row.dataset.testid?.replace("bind-row-", "") ?? "");
       }
@@ -424,7 +430,7 @@ describe("BindsPane autosave", () => {
           layer: "vanilla",
           effectiveBinds: { space: "+jump" },
           managedText: "",
-          onSave: save,
+          onSave: savesText(save),
         }),
       ),
     );
@@ -432,14 +438,14 @@ describe("BindsPane autosave", () => {
       document.querySelector<HTMLButtonElement>('[data-testid="bind-record-jump"]')?.click(),
     );
     await act(async () => vi.advanceTimersByTimeAsync(1));
-    const combat = document.getElementById("bind-category-combat") as HTMLButtonElement;
+    const combat = tab("Combat") as HTMLButtonElement;
     await act(async () => {
       combat.dispatchEvent(
         new dom.window.MouseEvent("mousedown", { button: 0, bubbles: true, cancelable: true }),
       );
       combat.click();
     });
-    await act(async () => document.getElementById("bind-category-movement")?.click());
+    await act(async () => tab("Movement")?.click());
     expect(caps("jump")).toEqual(["Space"]);
     expect(
       document.querySelector('[data-testid="bind-row-jump"]')?.getAttribute("data-recording"),
@@ -484,7 +490,7 @@ describe("BindsPane autosave", () => {
           layer: "vanilla",
           effectiveBinds: { x: "+jump" },
           managedText,
-          onSave: save,
+          onSave: savesText(save),
         }),
       ),
     );
@@ -515,7 +521,7 @@ describe("BindsPane autosave", () => {
           layer: "vanilla",
           effectiveBinds: { space: "+jump" },
           managedText: "",
-          onSave: save,
+          onSave: savesText(save),
         }),
       ),
     );
@@ -540,7 +546,7 @@ describe("BindsPane autosave", () => {
           layer: "comfig",
           effectiveBinds: {},
           managedText: "",
-          onSave: save,
+          onSave: savesText(save),
         }),
       );
 
@@ -599,7 +605,7 @@ describe("BindsPane autosave", () => {
           effectiveBinds: {},
           managedText: "",
           blocked: false,
-          onSave: save,
+          onSave: savesText(save),
         }),
       );
 
@@ -614,7 +620,7 @@ describe("BindsPane autosave", () => {
     status.busy = true;
     await act(async () => render());
     expect(document.body.textContent).not.toContain("Finish the current task first");
-    await act(async () => document.getElementById("bind-category-combat")?.click());
+    await act(async () => tab("Combat")?.click());
     const reload = document.querySelector<HTMLButtonElement>('[data-testid="bind-record-reload"]');
     expect(reload?.disabled).toBe(false);
     await act(async () => reload?.click());
@@ -637,7 +643,7 @@ describe("BindsPane autosave", () => {
           layer: "vanilla",
           effectiveBinds: {},
           managedText,
-          onSave: save,
+          onSave: savesText(save),
         }),
       );
 

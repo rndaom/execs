@@ -64,7 +64,6 @@
   --pane-max: 900px;
   --content-pad: 24px;
   --section-gap: 28px;
-  --hero-preview: 360px;
   --sidebar-width: 180px;
 
   --motion: 150ms;
@@ -242,15 +241,6 @@ a:focus-visible,
 @keyframes menu-in {
   from {
     transform: translateY(4px);
-  }
-  to {
-    transform: none;
-  }
-}
-
-@keyframes inventory-reveal-in {
-  from {
-    transform: translateY(8px) scale(0.96);
   }
   to {
     transform: none;
@@ -492,9 +482,29 @@ a:focus-visible,
     padding: 32px var(--content-pad) 32px;
   }
 
-  /* The backpack grid keeps the wide column. */
-  .settings-content[data-pane="inventory"] {
-    max-width: var(--content-max);
+  /* Home fills the window. */
+  .settings-content[data-pane="home"] {
+    max-width: none;
+    height: 100%;
+    padding: 0;
+  }
+
+  .settings-content[data-pane="home"] > .settings-pane,
+  .settings-content[data-pane="home"] .settings-profile:not([hidden]) {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+  }
+
+  .settings-content[data-pane="home"] .settings-profile > [role="alert"] {
+    flex: none;
+    margin: 12px 16px;
+  }
+
+  .settings-content[data-pane="home"] [data-testid="settings-surface-home"]:not([hidden]) {
+    flex: 1;
+    min-height: 0;
   }
 
   /* Mods spans the workspace so its card grid scales across wide monitors. */
@@ -542,7 +552,6 @@ a:focus-visible,
     margin-bottom: 12px;
   }
 
-  .pane-toolbar,
   .pane-actions {
     display: flex;
     flex-wrap: wrap;
@@ -551,35 +560,15 @@ a:focus-visible,
     min-width: 0;
   }
 
-  .pane-toolbar {
-    gap: 12px;
-    justify-content: space-between;
-    padding-block: 12px;
-  }
-
-  .pane-split,
   .pane-workspace {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 1fr) minmax(240px, 300px);
     align-items: start;
     gap: 24px;
   }
 
-  .pane-workspace {
-    grid-template-columns: minmax(0, 1fr) minmax(240px, 300px);
-  }
-
-  .pane-split > *,
   .pane-workspace > * {
     min-width: 0;
-  }
-
-  .pane-note {
-    border-left: 1px solid var(--color-edge-strong);
-    padding-left: 16px;
-    color: var(--color-ink-muted);
-    font-size: 13px;
-    line-height: 1.5;
   }
 
   .action-panel {
@@ -639,30 +628,11 @@ a:focus-visible,
     padding-top: 20px;
   }
 
-  /* Lead with the decision: choice on the left, fixed-width preview on the
-     right. The preview never becomes a full-width banner. */
-  .hero-row {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) var(--hero-preview);
-    gap: 24px;
-    align-items: start;
-  }
-
-  .hero-preview {
-    width: 100%;
-  }
-
   /* Keep fixed dialogs viewport-relative: size containment on the scrolling
      workspace would establish a containing block for its fixed descendants. */
   @media (max-width: 900px) {
-    .hero-row,
-    .pane-split,
     .pane-workspace {
       grid-template-columns: minmax(0, 1fr);
-    }
-
-    .hero-preview {
-      max-width: 480px;
     }
   }
 
@@ -704,14 +674,8 @@ a:focus-visible,
       padding: 20px 16px 24px;
     }
 
-    .hero-row,
-    .pane-split,
     .pane-workspace {
       grid-template-columns: minmax(0, 1fr);
-    }
-
-    .hero-preview {
-      max-width: 480px;
     }
   }
 
@@ -1157,45 +1121,6 @@ a:focus-visible,
     opacity: 0.4;
   }
 
-  /* ---- Play button ------------------------------------------------------ */
-
-  .play-button {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex: none;
-    width: 34px;
-    height: 34px;
-    border-radius: var(--radius-pill);
-    border: 1px solid var(--color-edge-strong);
-    color: var(--color-ink);
-    background: var(--color-panel-raised);
-    transition:
-      background-color var(--motion) ease,
-      color var(--motion) ease,
-      border-color var(--motion) ease,
-      transform var(--motion-move) var(--ease-reversible);
-  }
-
-  .play-button:not(:disabled):hover {
-    border-color: var(--color-ink-faint);
-  }
-
-  .play-button:not(:disabled):active {
-    transform: translateY(1px);
-  }
-
-  .play-button:disabled {
-    cursor: not-allowed;
-    opacity: 0.35;
-  }
-
-  .play-button-active {
-    background: var(--color-brand);
-    border-color: var(--color-brand);
-    color: var(--color-on-brand);
-  }
-
   /* ---- Range ------------------------------------------------------------
      One slider look: a hairline track, a filled run in ink, and a round
      thumb. The accent is not spent here. */
@@ -1376,7 +1301,7 @@ a:focus-visible,
 
   /* ---- Pane views -------------------------------------------------------
      A pane with more than one job splits into named views under its title
-     (HUD, Mods, Comfig); each view shows everything it holds. The strip may
+     (Mods, Sounds); each view shows everything it holds. The strip may
      carry one quiet action or status on the right. */
   .pane-views {
     display: flex;
@@ -1400,954 +1325,12 @@ a:focus-visible,
     padding-bottom: 4px;
   }
 
-  /* ---- Choice matrix ----------------------------------------------------
-     Rows of one choice each, aligned under shared column headings, so a
-     slot and every weapon in it read as one table (Viewmodels). */
-  .choice-matrix {
-    --matrix-col: 84px;
-    display: grid;
-    min-width: 0;
-    max-width: 720px;
-  }
-
-  .choice-matrix-row:not(.choice-matrix-head):hover {
-    background: color-mix(in srgb, var(--color-panel) 70%, transparent);
-  }
-
-  .choice-matrix-row {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) repeat(var(--matrix-cols, 3), var(--matrix-col));
-    align-items: center;
-    min-height: 34px;
-    border-bottom: 1px solid var(--color-edge);
-  }
-
-  .choice-matrix-head {
-    min-height: 28px;
-    border-bottom-color: var(--color-edge-strong);
-    color: var(--color-ink-faint);
-    font-size: 11.5px;
-    font-weight: 600;
-    letter-spacing: 0.02em;
-  }
-
-  .choice-matrix-head > span:not(:first-child) {
-    text-align: center;
-  }
-
-  .choice-matrix-group {
-    min-height: 44px;
-    padding-top: 6px;
-  }
-
-  .choice-matrix-row[data-member="true"] {
-    border-bottom-style: dashed;
-  }
-
-  .choice-matrix-row[data-member="true"]:has(+ .choice-matrix-group),
-  .choice-matrix-row[data-member="true"]:last-child {
-    border-bottom-style: solid;
-  }
-
-  .choice-matrix-label,
-  .choice-matrix-head > span:first-child {
-    min-width: 0;
-    padding: 6px 12px 6px 8px;
-  }
-
-  .choice-matrix-row[data-member="true"] .choice-matrix-label {
-    padding-left: 26px;
-  }
-
-  .choice-matrix-cell {
-    position: relative;
-    display: grid;
-    place-items: center;
-    align-self: stretch;
-  }
-
-  .choice-matrix-cell > input {
-    position: absolute;
-    inset: 0;
-    margin: 0;
-    opacity: 0;
-    cursor: pointer;
-  }
-
-  .choice-matrix-cell > input:disabled {
-    cursor: not-allowed;
-  }
-
-  .choice-matrix-dot {
-    display: grid;
-    place-items: center;
-    width: 16px;
-    height: 16px;
-    border: 1.5px solid var(--color-edge-strong);
-    border-radius: var(--radius-pill);
-    transition:
-      border-color var(--motion) ease,
-      background-color var(--motion) ease;
-  }
-
-  .choice-matrix-dot::after {
-    content: "";
-    width: 6px;
-    height: 6px;
-    border-radius: var(--radius-pill);
-    background: transparent;
-    transition:
-      background-color var(--motion) ease,
-      transform var(--motion-move) var(--ease-out);
-    transform: scale(0.4);
-  }
-
-  .choice-matrix-cell:hover > input:not(:disabled) + .choice-matrix-dot {
-    border-color: var(--color-ink-muted);
-  }
-
-  .choice-matrix-cell > input:checked + .choice-matrix-dot {
-    border-color: var(--color-brand);
-    background: color-mix(in srgb, var(--color-brand) 14%, transparent);
-  }
-
-  .choice-matrix-cell > input:checked + .choice-matrix-dot::after {
-    background: var(--color-brand);
-    transform: scale(1);
-  }
-
-  .choice-matrix-cell[data-neutral="true"] > input:checked + .choice-matrix-dot {
-    border-color: var(--color-ink-muted);
-    background: transparent;
-  }
-
-  .choice-matrix-cell[data-neutral="true"] > input:checked + .choice-matrix-dot::after {
-    background: var(--color-ink-muted);
-  }
-
-  .choice-matrix-cell > input:focus-visible + .choice-matrix-dot {
-    outline: 2px solid var(--color-brand);
-    outline-offset: 2px;
-  }
-
-  .choice-matrix-cell > input:disabled + .choice-matrix-dot {
-    opacity: 0.4;
-  }
-
-  @media (max-width: 760px) {
-    .choice-matrix {
-      --matrix-col: 64px;
-    }
-  }
-
-  /* ---- Inventory ---------------------------------------------------------
-     A ten-by-five backpack page sized to the window, TF2 quality borders,
-     one toolbar row and a sticky footer holding selection and paging. */
-
-  .inventory-pane {
-    --tile-h: clamp(54px, calc((100dvh - 330px) / 5), 96px);
-    max-width: 1120px;
-    margin-inline: auto;
-  }
-  .inventory-heading {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    margin-bottom: 16px;
-  }
-  .inventory-heading .t-pane {
-    font-size: 24px;
-    line-height: 30px;
-  }
-  .inventory-avatar-empty {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    justify-content: center;
-    width: 36px;
-    height: 36px;
-    border: 1px solid var(--color-edge);
-    border-radius: var(--radius-sm);
-    background: var(--color-panel);
-    color: var(--color-ink-faint);
-  }
-  .inventory-about {
-    position: absolute;
-    top: calc(100% + 6px);
-    right: 0;
-    z-index: 30;
-    width: 300px;
-    padding: 12px;
-  }
-
-  /* Sounds keeps its preview level and Stop in reach at the bottom of the view:
-     one small grouped control, not a full-width strip. */
-  .sound-preview-dock {
-    position: sticky;
-    bottom: 12px;
-    z-index: 10;
-    display: flex;
-    width: fit-content;
-    max-width: 100%;
-    min-inline-size: 0;
-    align-items: center;
-    gap: 10px;
-    margin: 16px 0 12px;
-    padding: 4px 6px 4px 4px;
-    border: 1px solid var(--color-edge-strong);
-    border-radius: var(--radius-md);
-    background: var(--color-panel);
-  }
-
-  /* Sounds' small icon buttons (favorite star, preview mute): quiet until on. */
-  .sound-icon-button {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    justify-content: center;
-    width: 28px;
-    height: 28px;
-    border-radius: var(--radius-sm);
-    color: var(--color-ink-faint);
-    transition:
-      color var(--motion) ease,
-      background-color var(--motion) ease;
-  }
-  .sound-icon-button:hover {
-    background: var(--color-panel-raised);
-    color: var(--color-ink);
-  }
-  .sound-icon-button[aria-pressed="true"] {
-    color: var(--color-ink);
-  }
-
-  /* A library row keeps its actions quiet until it is pointed at or holds
-     focus. A favourite's star and the sound in use always show. */
-  .sound-row {
-    transition: background-color var(--motion) ease;
-  }
-  .sound-row:hover,
-  .sound-row:focus-within {
-    background: var(--color-panel);
-  }
-  .sound-row-action {
-    transition:
-      opacity var(--motion) ease,
-      color var(--motion) ease,
-      background-color var(--motion) ease;
-  }
-  @media (hover: hover) {
-    .sound-row:not(:hover):not(:focus-within) .sound-row-action:not([aria-pressed="true"]) {
-      opacity: 0;
-    }
-  }
-
-  .inventory-icon-button {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    justify-content: center;
-    width: 32px;
-    height: 32px;
-    border-radius: var(--radius-sm);
-    color: var(--color-ink-muted);
-    transition:
-      color var(--motion) ease,
-      background-color var(--motion) ease;
-  }
-  .inventory-icon-button:not(:disabled):hover,
-  .inventory-icon-button[aria-expanded="true"] {
-    background: var(--color-panel-raised);
-    color: var(--color-ink);
-  }
-  .inventory-icon-button[aria-pressed="true"] {
-    color: var(--color-brand);
-  }
-  .inventory-icon-button:disabled {
-    cursor: not-allowed;
-    opacity: 0.35;
-  }
-
-  .inventory-toolbar {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-bottom: 12px;
-  }
-  .inventory-search {
-    position: relative;
-    flex: 1 1 220px;
-    min-width: 150px;
-    max-width: 340px;
-  }
-  .inventory-search .input {
-    min-height: 34px;
-    padding-left: 32px;
-  }
-  .inventory-search-icon {
-    position: absolute;
-    top: 50%;
-    left: 10px;
-    color: var(--color-ink-faint);
-    transform: translateY(-50%);
-    pointer-events: none;
-  }
-  .inventory-menu-button {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    gap: 6px;
-    min-height: 34px;
-    padding: 0 10px;
-    border: 1px solid var(--color-edge-strong);
-    border-radius: var(--radius-sm);
-    color: var(--color-ink-muted);
-    font-size: 13px;
-    white-space: nowrap;
-    transition:
-      color var(--motion) ease,
-      border-color var(--motion) ease,
-      background-color var(--motion) ease;
-  }
-  .inventory-menu-button:not(:disabled):hover,
-  .inventory-menu-button[aria-expanded="true"] {
-    background: var(--color-panel-raised);
-    color: var(--color-ink);
-  }
-  .inventory-menu-button[data-active] {
-    border-color: color-mix(in srgb, var(--color-brand) 60%, transparent);
-    color: var(--color-ink);
-  }
-  .inventory-menu-button:disabled {
-    cursor: not-allowed;
-    opacity: 0.4;
-  }
-  .inventory-quality-dot {
-    display: inline-block;
-    flex: none;
-    width: 8px;
-    height: 8px;
-    border-radius: var(--radius-pill);
-  }
-  .inventory-review-button {
-    flex: none;
-    min-height: 34px;
-    padding-inline: 12px;
-  }
-
-  .inventory-strip {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    margin-bottom: 12px;
-    padding: 8px 8px 8px 12px;
-    border-left: 2px solid var(--color-edge-strong);
-    border-radius: var(--radius-sm);
-    background: var(--color-panel);
-    color: var(--color-ink-muted);
-    font-size: 13px;
-  }
-  .inventory-strip-warn {
-    border-left-color: var(--color-warn);
-    color: var(--color-ink);
-  }
-  .inventory-strip .btn {
-    flex: none;
-    min-height: 30px;
-    padding-block: 0;
-  }
-
-  .inventory-stage {
-    position: relative;
-  }
-  .inventory-grid {
-    display: grid;
-    grid-template-columns: repeat(10, minmax(0, 1fr));
-    gap: 6px;
-    scroll-margin-block: 64px 80px;
-    transition: opacity var(--motion) ease;
-  }
-  .inventory-stage[data-applying] .inventory-grid {
-    opacity: 0.5;
-  }
-  .inventory-item,
-  .inventory-empty {
-    position: relative;
-    display: flex;
-    min-width: 0;
-    height: var(--tile-h);
-    border-radius: var(--radius-sm);
-  }
-  .inventory-item > *,
-  .inventory-empty > * {
-    pointer-events: none;
-  }
-  .inventory-item {
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    padding: 6px;
-    overflow: hidden;
-    border: 1px solid color-mix(in srgb, var(--quality) 60%, transparent);
-    background: color-mix(in srgb, var(--quality) 5%, var(--color-panel));
-    transition:
-      background-color var(--motion) ease,
-      border-color var(--motion) ease,
-      box-shadow var(--motion) ease,
-      opacity var(--motion) ease;
-  }
-  .inventory-item:hover {
-    border-color: var(--quality);
-    background: color-mix(in srgb, var(--quality) 9%, var(--color-panel-raised));
-  }
-  .inventory-item[draggable="true"] {
-    cursor: grab;
-  }
-  .inventory-item[draggable="true"]:active {
-    cursor: grabbing;
-  }
-  /* Selection keeps the quality border visible inside an orange ring. */
-  .inventory-item-selected,
-  .inventory-item-selected:hover {
-    background: color-mix(in srgb, var(--color-brand) 14%, var(--color-panel));
-    box-shadow:
-      0 0 0 1px var(--color-bg),
-      0 0 0 3px var(--color-brand);
-  }
-  .inventory-item-dot {
-    position: absolute;
-    top: 5px;
-    right: 5px;
-    width: 6px;
-    height: 6px;
-    border-radius: var(--radius-pill);
-    background: var(--color-brand);
-  }
-  .inventory-item-flag {
-    position: absolute;
-    top: 5px;
-    left: 5px;
-    color: var(--color-ink-muted);
-  }
-  .inventory-item[data-dragging] {
-    opacity: 0.3;
-  }
-  .inventory-item[data-drop="ok"] {
-    border-color: var(--color-brand);
-    background: color-mix(in srgb, var(--color-brand) 18%, var(--color-panel));
-  }
-  .inventory-item[data-drop="refused"],
-  .inventory-empty[data-drop="refused"] {
-    border-color: var(--color-error);
-    background: color-mix(in srgb, var(--color-error) 10%, var(--color-panel));
-  }
-  .inventory-item-art {
-    width: 100%;
-    height: 100%;
-    padding: 2px;
-    object-fit: contain;
-  }
-  .inventory-item-name {
-    display: -webkit-box;
-    max-width: 100%;
-    overflow: hidden;
-    color: var(--color-ink-muted);
-    font-size: 11px;
-    line-height: 14px;
-    text-align: center;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
-  }
-  .inventory-item-selected .inventory-item-name {
-    color: var(--color-ink);
-  }
-  .inventory-empty {
-    align-items: flex-start;
-    padding: 4px 6px;
-    border: 1px solid var(--color-edge);
-    background: color-mix(in srgb, var(--color-panel) 55%, transparent);
-    transition:
-      background-color var(--motion) ease,
-      border-color var(--motion) ease;
-  }
-  .inventory-empty:hover {
-    border-color: var(--color-edge-strong);
-  }
-  .inventory-empty[data-drop="ok"] {
-    border-color: var(--color-brand);
-    background: color-mix(in srgb, var(--color-brand) 16%, var(--color-panel));
-  }
-  .inventory-empty[data-filler] {
-    border-color: transparent;
-    background: color-mix(in srgb, var(--color-panel) 30%, transparent);
-  }
-  .inventory-slot-number {
-    color: var(--color-ink-faint);
-    font-size: 10px;
-    line-height: 12px;
-    opacity: 0;
-    transition: opacity var(--motion) ease;
-  }
-  .inventory-empty:hover .inventory-slot-number,
-  .inventory-empty:focus-visible .inventory-slot-number,
-  .inventory-empty[data-drop] .inventory-slot-number {
-    opacity: 1;
-  }
-  .inventory-grid[data-dragging] .inventory-slot-number {
-    opacity: 0.7;
-  }
-  .inventory-grid-placeholder .inventory-empty {
-    opacity: 0.6;
-  }
-  /* The native drag image of a group: the grabbed tile plus a count. */
-  .inventory-drag-count {
-    position: absolute;
-    top: 4px;
-    right: 4px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 20px;
-    height: 20px;
-    padding: 0 6px;
-    border-radius: var(--radius-pill);
-    background: var(--color-brand);
-    color: var(--color-on-brand);
-    font-size: 11px;
-    font-weight: 600;
-  }
-  .inventory-grid-empty {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 10px;
-    text-align: center;
-    pointer-events: none;
-  }
-  .inventory-grid-empty > * {
-    pointer-events: auto;
-  }
-  .inventory-hovercard {
-    position: absolute;
-    z-index: 20;
-    width: 240px;
-    padding: 10px 12px;
-    text-align: center;
-    transform: translateY(-100%);
-    pointer-events: none;
-    animation: enter-fade var(--motion) ease backwards;
-  }
-  .inventory-hovercard[data-below] {
-    transform: none;
-  }
-
-  .inventory-footer {
-    position: sticky;
-    bottom: 0;
-    z-index: 10;
-    margin-top: 10px;
-    border-top: 1px solid var(--color-edge);
-    background: var(--color-bg);
-  }
-  .inventory-footer-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-height: 52px;
-    padding-block: 8px;
-  }
-  .inventory-selection {
-    flex: 1;
-    min-width: 0;
-  }
-  .inventory-actions {
-    display: flex;
-    flex: none;
-    align-items: center;
-    gap: 2px;
-  }
-  .inventory-actions .btn-quiet {
-    min-height: 32px;
-    padding: 0 10px;
-  }
-  .inventory-actions .btn-quiet:not(:disabled):hover {
-    background: var(--color-panel-raised);
-  }
-  .inventory-actions-rule {
-    width: 1px;
-    height: 18px;
-    margin-inline: 4px;
-    background: var(--color-edge);
-  }
-  .inventory-feedback {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding-top: 8px;
-    color: var(--color-ink-muted);
-    font-size: 13px;
-    animation: enter-fade var(--motion) ease backwards;
-  }
-  .inventory-feedback-warn {
-    color: var(--color-warn);
-  }
-  .inventory-pager {
-    display: flex;
-    flex: none;
-    align-items: center;
-    gap: 6px;
-    margin-left: 4px;
-    padding-left: 12px;
-    border-left: 1px solid var(--color-edge);
-  }
-  .inventory-page-arrow {
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 34px;
-    height: 32px;
-    overflow: hidden;
-    border: 1px solid var(--color-edge-strong);
-    border-radius: var(--radius-sm);
-    color: var(--color-ink-muted);
-    transition:
-      color var(--motion) ease,
-      border-color var(--motion) ease,
-      background-color var(--motion) ease;
-  }
-  .inventory-page-arrow:not(:disabled):hover {
-    background: var(--color-panel-raised);
-    color: var(--color-ink);
-  }
-  .inventory-page-arrow:disabled {
-    cursor: not-allowed;
-    opacity: 0.35;
-  }
-  /* While carrying items, the arrows read as places to hold. */
-  .inventory-pager[data-dragging] .inventory-page-arrow:not(:disabled) {
-    border-color: color-mix(in srgb, var(--color-brand) 55%, transparent);
-    color: var(--color-ink);
-  }
-  .inventory-page-arrow[data-armed] {
-    background: color-mix(in srgb, var(--color-brand) 16%, var(--color-panel));
-  }
-  .inventory-page-arrow[data-armed]::after {
-    content: "";
-    position: absolute;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    height: 2px;
-    background: var(--color-brand);
-    transform-origin: left;
-    animation: inventory-arm 650ms linear both;
-  }
-  .inventory-page-input {
-    min-height: 28px;
-    border: 1px solid transparent;
-    border-radius: var(--radius-sm);
-    background: transparent;
-    color: var(--color-ink);
-    text-align: center;
-    transition:
-      border-color var(--motion) ease,
-      background-color var(--motion) ease;
-  }
-  .inventory-page-input:hover {
-    border-color: var(--color-edge-strong);
-  }
-  .inventory-page-input:focus {
-    border-color: color-mix(in srgb, var(--color-brand) 70%, transparent);
-    background: var(--color-bg);
-  }
-
-  .inventory-unplaced {
-    margin-top: 16px;
-  }
-  .inventory-unplaced-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    margin-top: 8px;
-  }
-  .inventory-unplaced .inventory-item {
-    width: 88px;
-    height: 76px;
-  }
-
-  .inventory-paint-art,
-  .inventory-kit-art {
-    position: relative;
-    display: flex;
-    width: 100%;
-    height: 100%;
-    align-items: center;
-    justify-content: center;
-  }
-  .inventory-paint-icon {
-    width: 100%;
-    height: 100%;
-    object-fit: contain;
-  }
-  .inventory-paint-only-swatch {
-    width: 52px;
-    max-width: 90%;
-    height: 52px;
-    max-height: 90%;
-    border: 1px solid var(--color-edge-strong);
-    border-radius: var(--radius-sm);
-    object-fit: cover;
-  }
-  .inventory-paint-art-large,
-  .inventory-kit-art-large {
-    height: 160px;
-  }
-  .inventory-paint-art-large .inventory-paint-only-swatch {
-    width: 112px;
-    height: 112px;
-  }
-  .inventory-paint-swatch {
-    position: absolute;
-    right: 0;
-    bottom: 0;
-    width: 22px;
-    height: 22px;
-    border: 1px solid var(--color-edge-strong);
-    border-radius: var(--radius-sm);
-    object-fit: cover;
-    background: var(--color-panel);
-  }
-  .inventory-paint-art-large .inventory-paint-swatch {
-    width: 42px;
-    height: 42px;
-  }
-  .inventory-kit-icon {
-    width: 100%;
-    height: 100%;
-    object-fit: contain;
-  }
-  /* Without Valve's render, the target weapon still sits on the kit itself. */
-  .inventory-kit-target {
-    position: absolute;
-    inset: 18% 4% 8%;
-    width: 92%;
-    height: 74%;
-    object-fit: contain;
-  }
-
-  /* Inspect reads like TF2's item panel: centered art, name in its quality
-     colour, the type line, then the description lines in their own colours. */
-  .inventory-inspect {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    text-align: center;
-  }
-  .inventory-inspect-art {
-    display: flex;
-    width: 100%;
-    height: 232px;
-    align-items: center;
-    justify-content: center;
-    padding: 8px;
-    border-radius: var(--radius-lg);
-    background: color-mix(in srgb, var(--quality, transparent) 5%, var(--color-panel));
-  }
-  .inventory-detail-image {
-    width: 100%;
-    height: 100%;
-    object-fit: contain;
-    animation: enter-fade var(--motion) ease backwards;
-  }
-  .inventory-inspect-art .inventory-paint-art-large,
-  .inventory-inspect-art .inventory-kit-art-large {
-    height: 100%;
-  }
-  .inventory-inspect-text {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 2px;
-    margin-top: 14px;
-    max-width: 100%;
-  }
-  .inventory-inspect-name {
-    font-size: 18px;
-    font-weight: 600;
-    line-height: 24px;
-    overflow-wrap: anywhere;
-  }
-  .inventory-inspect-original {
-    color: var(--color-ink-muted);
-    font-size: 13px;
-    line-height: 18px;
-  }
-  .inventory-inspect-type {
-    color: var(--color-ink-faint);
-    font-size: 12px;
-    line-height: 16px;
-  }
-  .inventory-inspect-lines {
-    margin-top: 10px;
-    color: var(--color-ink-muted);
-    font-size: 13px;
-    line-height: 18px;
-    white-space: pre-line;
-    overflow-wrap: anywhere;
-  }
-  .inventory-inspect-lines > li[data-gap] {
-    height: 8px;
-  }
-  .inventory-inspect-lines > li[data-user] {
-    color: var(--color-ink);
-    font-style: italic;
-  }
-  .inventory-inspect-meta {
-    margin-top: 12px;
-    color: var(--color-ink-faint);
-    font-size: 12px;
-    line-height: 16px;
-  }
-  .inventory-inspect-note {
-    margin-top: 4px;
-    color: var(--color-ink-faint);
-    font-size: 12px;
-    line-height: 16px;
-  }
-  .inventory-hovercard .inventory-inspect-lines {
-    margin-top: 4px;
-    font-size: 12px;
-    line-height: 16px;
-  }
-  .inventory-hovercard .inventory-inspect-meta {
-    margin-top: 4px;
-  }
-
-  /* A random hat arrives: its art settles in, one after another for a batch. */
-  .inventory-reveal {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-    gap: 12px;
-    margin-top: 16px;
-  }
-  .inventory-reveal-item {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 2px;
-    text-align: center;
-    animation:
-      enter-fade var(--motion-move) ease backwards,
-      inventory-reveal-in var(--motion-move) var(--ease-out) backwards;
-  }
-  .inventory-reveal-art {
-    display: flex;
-    width: 100%;
-    height: 180px;
-    align-items: center;
-    justify-content: center;
-    margin-bottom: 8px;
-    border: 1px solid color-mix(in srgb, var(--quality) 45%, transparent);
-    border-radius: var(--radius-lg);
-    background: color-mix(in srgb, var(--quality) 6%, var(--color-panel));
-  }
-  .inventory-reveal-art .inventory-detail-image {
-    padding: 8px;
-  }
-  .inventory-review-list {
-    max-height: 320px;
-    margin-top: 16px;
-    overflow: auto;
-    border-top: 1px solid var(--color-edge);
-  }
-  .inventory-review-list > li {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding-block: 8px;
-    border-bottom: 1px solid var(--color-edge);
-    font-size: 13px;
-  }
-  .inventory-review-slots {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    gap: 6px;
-    color: var(--color-ink-muted);
-    font-size: 12px;
-  }
-  .inventory-recipe {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 6px;
-    color: var(--color-ink-muted);
-    font-size: 16px;
-    font-weight: 600;
-  }
-  .inventory-delete-target {
-    padding: 12px;
-    border: 1px solid var(--color-edge);
-    border-radius: var(--radius-lg);
-    background: var(--color-panel);
-  }
-  .inventory-saved-list {
-    margin-top: 12px;
-    border-top: 1px solid var(--color-edge);
-  }
-  .inventory-saved-list > li {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-height: 40px;
-    border-bottom: 1px solid var(--color-edge);
-    font-size: 13.5px;
-  }
-  .inventory-saved-open {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    padding-block: 8px;
-    color: var(--color-ink);
-    text-align: left;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    transition: color var(--motion) ease;
-  }
-  .inventory-saved-open:not(:disabled):hover {
-    color: var(--color-brand-hover);
-  }
-  .inventory-history {
-    max-height: 360px;
-    overflow: auto;
-  }
-  .inventory-history > li {
-    padding-block: 10px;
-    border-bottom: 1px solid var(--color-edge);
-  }
-
   .modal-actions {
     display: flex;
     flex-wrap: wrap;
     justify-content: flex-end;
     gap: 8px;
     margin-top: 20px;
-  }
-
-  @media (max-width: 1000px) {
-    .inventory-grid,
-    .inventory-unplaced-row {
-      gap: 4px;
-    }
-    .inventory-actions .btn-quiet {
-      padding-inline: 8px;
-    }
   }
 }
 
@@ -2404,21 +1387,6 @@ a:focus-visible,
 }
 
 @layer components {
-  /* Five name-only tiles: one row when there is room, never one left alone. */
-  .comfig-presets {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
-    gap: 8px;
-  }
-
-  @media (min-width: 900px) {
-    .comfig-addons {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      column-gap: 32px;
-    }
-  }
-
   /* Two launch strings side by side in rows, so a difference is easy to read
      before choosing which one to keep. */
   .launch-compare {
@@ -2459,126 +1427,6 @@ a:focus-visible,
     gap: 4px 12px;
     padding-bottom: 6px;
     border-bottom: 1px solid var(--color-edge-strong);
-  }
-
-  /* Every module on one list, grouped by category: name on the left, its
-     levels as chips on the right. */
-  .comfig-module-group {
-    padding-top: 20px;
-  }
-
-  .comfig-module-group > .eyebrow {
-    padding-bottom: 6px;
-    border-bottom: 1px solid var(--color-edge-strong);
-  }
-
-  .comfig-module {
-    display: grid;
-    grid-template-columns: minmax(9rem, 12rem) minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 8px 20px;
-    padding-block: 10px;
-    border-bottom: 1px solid var(--color-edge);
-  }
-
-  .comfig-module > .choice-chips {
-    justify-self: start;
-  }
-
-  .comfig-module-preview-btn {
-    justify-self: end;
-    white-space: nowrap;
-  }
-
-  .comfig-module-preview {
-    grid-column: 1 / -1;
-    max-width: 680px;
-    padding-top: 6px;
-  }
-
-  @media (max-width: 900px) {
-    .comfig-module {
-      grid-template-columns: minmax(0, 1fr);
-    }
-
-    .comfig-module-preview-btn {
-      justify-self: start;
-    }
-  }
-
-  /* An installed HUD's options: one group per schema section, flowing into
-     columns so a long schema reads as a sheet rather than one tall list. */
-  .hud-option-groups {
-    columns: 2 300px;
-    column-gap: 40px;
-    margin-top: 4px;
-  }
-
-  .hud-option-group {
-    display: grid;
-    min-width: 0;
-    margin: 0;
-    padding: 12px 0 8px;
-    break-inside: avoid;
-  }
-
-  .hud-option-group > legend {
-    float: left;
-    width: 100%;
-    padding-bottom: 6px;
-    border-bottom: 1px solid var(--color-edge-strong);
-  }
-
-  .hud-option {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    min-height: 40px;
-    padding-block: 6px;
-    border-bottom: 1px solid var(--color-edge);
-    font-size: 13.5px;
-    color: var(--color-ink);
-  }
-
-  .hud-unavailable {
-    display: grid;
-    margin: 0;
-    padding: 0 0 8px 22px;
-    list-style: none;
-  }
-
-  .hud-unavailable > li {
-    display: grid;
-    grid-template-columns: minmax(120px, 200px) minmax(0, 1fr);
-    gap: 16px;
-    padding-block: 5px;
-    border-bottom: 1px solid var(--color-edge);
-    font-size: 13px;
-    color: var(--color-ink-muted);
-  }
-
-  .hud-option-stacked {
-    display: grid;
-    justify-content: stretch;
-    gap: 8px;
-    padding-block: 10px;
-  }
-
-  .hud-option-stacked > .choice-chips {
-    justify-self: start;
-  }
-
-  .hud-option-stacked > .choice-chips-glyph {
-    justify-self: stretch;
-  }
-}
-
-/* Two columns: the left cell of the last row drops its hairline too. Unlayered
-   so it wins over the row's own border utility. */
-@media (min-width: 900px) {
-  .comfig-addons > :nth-last-child(2):nth-child(odd) {
-    border-bottom-width: 0;
   }
 }
 
@@ -2857,678 +1705,11 @@ a:focus-visible,
       enter-fade 280ms ease backwards,
       menu-in 320ms var(--ease-out) backwards;
   }
-
-  /* A confirmed install: the choice lands, then setup continues. */
-  .finder-confirmed {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 14px;
-    font-weight: 600;
-    color: var(--color-ink);
-    animation:
-      enter-fade var(--motion) ease backwards,
-      menu-in var(--motion-move) var(--ease-out) backwards;
-  }
 }
 
 /* The screen's own wordmark waits while the startup wordmark travels to it. */
 [data-wordmark-held] {
   opacity: 0;
-}
-
-/* ---- Crosshair ---------------------------------------------------------
-   Choose on the left; see, size and colour on the right. The preview column
-   stays in view while the choices scroll. */
-@layer components {
-  .crosshair-layout {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(300px, 380px);
-    align-items: start;
-    gap: 32px;
-    margin-top: 20px;
-  }
-
-  .crosshair-side {
-    min-width: 0;
-  }
-
-  @media (min-height: 700px) {
-    .crosshair-side {
-      position: sticky;
-      top: 16px;
-    }
-  }
-
-  @media (max-width: 900px) {
-    .crosshair-layout {
-      grid-template-columns: minmax(0, 1fr);
-    }
-
-    .crosshair-side {
-      position: static;
-      order: -1;
-      max-width: 480px;
-    }
-  }
-
-  /* Picture of one crosshair on the game-dark ground. */
-  .crosshair-thumb {
-    display: block;
-    flex: none;
-    border-radius: var(--radius-sm);
-    background: #121417;
-  }
-
-  .crosshair-thumb-empty {
-    display: grid;
-    width: 56px;
-    height: 56px;
-    place-items: center;
-    padding: 4px;
-    font-size: 10.5px;
-    line-height: 1.2;
-    text-align: center;
-    color: var(--color-ink-faint);
-  }
-
-  .crosshair-gallery {
-    display: grid;
-    gap: 20px;
-  }
-
-  .crosshair-gallery-group {
-    min-width: 0;
-    margin: 0;
-    padding: 0;
-    border: 0;
-  }
-
-  .crosshair-gallery-group > legend {
-    margin-bottom: 8px;
-  }
-
-  .crosshair-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
-    gap: 14px 8px;
-  }
-
-  .crosshair-grid-compact {
-    grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
-    gap: 10px 6px;
-  }
-
-  .crosshair-style-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
-    gap: 10px 6px;
-  }
-
-  .crosshair-item {
-    position: relative;
-    min-width: 0;
-  }
-
-  /* One choice: a picture on the game-dark ground with its name below. No
-     card around it; the picture itself takes the selection ring. */
-  .crosshair-choice {
-    display: flex;
-    width: 100%;
-    min-width: 0;
-    flex-direction: column;
-    align-items: center;
-    gap: 7px;
-    cursor: pointer;
-  }
-
-  .crosshair-choice-art {
-    position: relative;
-    display: grid;
-    width: 64px;
-    height: 64px;
-    flex: none;
-    place-items: center;
-    overflow: hidden;
-    border-radius: var(--radius-lg);
-    background: #121417;
-    box-shadow: inset 0 0 0 1px var(--color-edge);
-    color: var(--color-ink-muted);
-    transition: box-shadow var(--motion) ease;
-  }
-
-  .crosshair-choice-art .crosshair-thumb {
-    border-radius: 0;
-    background: transparent;
-  }
-
-  .crosshair-choice:hover .crosshair-choice-art {
-    box-shadow: inset 0 0 0 1px var(--color-edge-strong);
-  }
-
-  .crosshair-choice[data-selected="true"] .crosshair-choice-art,
-  .crosshair-choice[data-selected="true"]:hover .crosshair-choice-art {
-    box-shadow:
-      0 0 0 2px var(--color-bg),
-      0 0 0 3.5px var(--color-brand);
-  }
-
-  .peer:focus-visible + .crosshair-choice .crosshair-choice-art,
-  .crosshair-choice:focus-visible .crosshair-choice-art {
-    outline: 2px solid var(--color-brand);
-    outline-offset: 4px;
-  }
-
-  button.crosshair-choice:focus-visible {
-    outline: none;
-  }
-
-  .crosshair-choice-name {
-    display: -webkit-box;
-    max-width: 100%;
-    overflow: hidden;
-    font-size: 12px;
-    line-height: 1.3;
-    text-align: center;
-    color: var(--color-ink-muted);
-    overflow-wrap: anywhere;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    transition: color var(--motion) ease;
-  }
-
-  .crosshair-choice:hover .crosshair-choice-name {
-    color: var(--color-ink);
-  }
-
-  .crosshair-choice[data-selected="true"] .crosshair-choice-name {
-    color: var(--color-ink);
-    font-weight: 600;
-  }
-
-  .crosshair-choice-sm .crosshair-choice-art {
-    width: 48px;
-    height: 48px;
-  }
-
-  .crosshair-choice-sm .crosshair-choice-name {
-    font-size: 11.5px;
-  }
-
-  .crosshair-choice-action .crosshair-choice-art {
-    border: 1px dashed var(--color-edge-strong);
-    background: transparent;
-    box-shadow: none;
-  }
-
-  .crosshair-choice-action:hover .crosshair-choice-art {
-    border-color: var(--color-ink-faint);
-    box-shadow: none;
-    color: var(--color-ink);
-  }
-
-  .crosshair-choice-action:focus-within .crosshair-choice-art {
-    outline: 2px solid var(--color-brand);
-    outline-offset: 4px;
-  }
-
-  /* More actions on a choice that has them; shown on hover, focus and the
-     selected choice, always reachable by keyboard. */
-  .crosshair-choice-more {
-    position: absolute;
-    top: -6px;
-    right: calc(50% - 42px);
-    display: grid;
-    width: 22px;
-    height: 22px;
-    place-items: center;
-    border: 1px solid var(--color-edge-strong);
-    border-radius: var(--radius-pill);
-    background: var(--color-panel-raised);
-    color: var(--color-ink-muted);
-    opacity: 0;
-    transition:
-      opacity var(--motion) ease,
-      color var(--motion) ease;
-  }
-
-  .crosshair-item:hover .crosshair-choice-more,
-  .crosshair-choice-more:focus-visible,
-  .crosshair-item:has(input:checked) .crosshair-choice-more {
-    opacity: 1;
-  }
-
-  .crosshair-choice-more:hover {
-    color: var(--color-ink);
-  }
-
-  /* ---- Per weapon ---------------------------------------------------------- */
-
-  /* List and choices side by side when the column is wide enough. */
-  .crosshair-perweapon-section {
-    container-type: inline-size;
-  }
-
-  .crosshair-perweapon {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 16px;
-    margin-top: 8px;
-  }
-
-  .crosshair-perweapon[data-disabled] {
-    opacity: 0.5;
-  }
-
-  .crosshair-perweapon-choices {
-    border-top: 1px solid var(--color-edge);
-    padding-top: 16px;
-  }
-
-  @container (min-width: 520px) {
-    .crosshair-perweapon {
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-      gap: 20px;
-    }
-
-    .crosshair-perweapon-choices {
-      position: sticky;
-      top: 16px;
-      align-self: start;
-      border-top: 0;
-      border-left: 1px solid var(--color-edge);
-      padding-top: 6px;
-      padding-left: 20px;
-    }
-  }
-
-  .crosshair-editor-weapon {
-    display: flex;
-    width: 100%;
-    min-height: 46px;
-    align-items: center;
-    gap: 12px;
-    border-radius: var(--radius-md);
-    padding: 6px 10px 6px 6px;
-    font-size: 13.5px;
-    color: var(--color-ink);
-    transition: background-color var(--motion) ease;
-  }
-
-  .crosshair-editor-weapon:not(:disabled):hover {
-    background: var(--color-panel);
-  }
-
-  .crosshair-editor-weapon[aria-pressed="true"] {
-    background: color-mix(in srgb, var(--color-brand) 9%, var(--color-panel));
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-brand) 55%, transparent);
-  }
-
-  .crosshair-editor-current {
-    display: grid;
-    width: 64px;
-    height: 64px;
-    flex: none;
-    place-items: center;
-  }
-
-  /* ---- Preview stage ---------------------------------------------------- */
-
-  .crosshair-stage-frame {
-    position: relative;
-    display: grid;
-    width: 100%;
-    aspect-ratio: 16 / 10;
-    place-items: center;
-    overflow: hidden;
-    border: 1px solid var(--color-edge);
-    border-radius: var(--radius-lg);
-  }
-
-  /* Code-drawn backdrops for judging contrast; never game footage. */
-  .crosshair-scene-dark {
-    background:
-      linear-gradient(180deg, rgb(255 255 255 / 0.04) 0 48%, transparent 48% 100%),
-      linear-gradient(135deg, #3a332d 0%, #2a2724 48%, #1b1c1e 100%);
-  }
-
-  .crosshair-scene-light {
-    background:
-      linear-gradient(180deg, transparent 0 55%, rgb(0 0 0 / 0.08) 55% 100%),
-      linear-gradient(180deg, #b9d0de 0%, #d9d4c4 55%, #c6b9a0 100%);
-  }
-
-  .crosshair-scene-mixed {
-    background: linear-gradient(90deg, #1d1d1f 0 50%, #d6d2c6 50% 100%);
-  }
-
-  /* Centred on the frame whatever its size: an enlarged crosshair crops
-     evenly around its middle, as the engine centres it on the screen. */
-  .crosshair-stage-sprite {
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    display: block;
-    line-height: 0;
-    transform: translate(-50%, -50%);
-  }
-
-  .crosshair-stage-locator {
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    min-width: 20px;
-    min-height: 20px;
-    border: 1.5px solid var(--color-brand);
-    border-radius: var(--radius-pill);
-    box-shadow: 0 0 0 1px rgb(0 0 0 / 0.35);
-    transform: translate(-50%, -50%);
-    pointer-events: none;
-  }
-
-  /* The real-size magnifier in Whole screen. */
-  .crosshair-stage-loupe {
-    position: absolute;
-    top: 8px;
-    left: 8px;
-    width: 38%;
-    aspect-ratio: 1;
-    max-width: 128px;
-    overflow: hidden;
-    border: 1px solid var(--color-brand);
-    border-radius: var(--radius-md);
-    box-shadow: 0 6px 20px rgb(0 0 0 / 0.35);
-  }
-
-  .crosshair-stage-loupe-tag {
-    position: absolute;
-    right: 4px;
-    bottom: 4px;
-    border-radius: var(--radius-sm);
-    background: rgb(16 15 14 / 0.78);
-    padding: 0 5px;
-    font-size: 10px;
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    color: var(--color-ink-faint);
-  }
-
-  .crosshair-stage-hud {
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-  }
-
-  .crosshair-stage-hud > span {
-    position: absolute;
-    border-radius: 2px;
-    background: rgb(255 255 255 / 0.1);
-    box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.12);
-  }
-
-  .crosshair-scene-light .crosshair-stage-hud > span {
-    background: rgb(0 0 0 / 0.12);
-  }
-
-  .crosshair-stage-hud .hud-health {
-    bottom: 5%;
-    left: 4%;
-    width: 9%;
-    height: 12%;
-  }
-
-  .crosshair-stage-hud .hud-ammo {
-    right: 4%;
-    bottom: 5%;
-    width: 11%;
-    height: 8%;
-  }
-
-  .crosshair-stage-hud .hud-timer {
-    top: 3%;
-    left: 45%;
-    width: 10%;
-    height: 6%;
-  }
-
-  .crosshair-stage-hud .hud-feed {
-    top: 4%;
-    right: 3%;
-    width: 18%;
-    height: 3.5%;
-  }
-
-  .crosshair-stage-hud .hud-feed-2 {
-    top: 9%;
-    width: 14%;
-  }
-
-  .crosshair-stage-sprite > canvas {
-    display: block;
-  }
-
-  .crosshair-stage-grid {
-    position: absolute;
-    inset: 0;
-    background-image:
-      linear-gradient(to right, rgb(255 255 255 / 0.08) 1px, transparent 1px),
-      linear-gradient(to bottom, rgb(255 255 255 / 0.08) 1px, transparent 1px);
-    pointer-events: none;
-  }
-
-  .crosshair-stage-empty {
-    position: relative;
-    max-width: 16rem;
-    border-radius: var(--radius-md);
-    background: rgb(16 15 14 / 0.82);
-    padding: 6px 12px;
-    font-size: 13px;
-    text-align: center;
-    color: var(--color-ink-muted);
-  }
-
-  .crosshair-stage-tag {
-    position: absolute;
-    bottom: 8px;
-    left: 8px;
-    border-radius: var(--radius-sm);
-    background: rgb(16 15 14 / 0.78);
-    padding: 2px 8px;
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--color-ink-faint);
-  }
-
-  .crosshair-scenes {
-    display: flex;
-    gap: 6px;
-    margin: 0;
-    padding: 0;
-    border: 0;
-  }
-
-  .crosshair-scene-choice {
-    position: relative;
-    cursor: pointer;
-  }
-
-  .crosshair-scene-swatch {
-    display: block;
-    width: 22px;
-    height: 22px;
-    border: 1px solid var(--color-edge-strong);
-    border-radius: var(--radius-pill);
-    transition: box-shadow var(--motion) ease;
-  }
-
-  .crosshair-scene-choice input:checked + .crosshair-scene-swatch {
-    box-shadow:
-      0 0 0 2px var(--color-bg),
-      0 0 0 3.5px var(--color-brand);
-  }
-
-  .crosshair-scene-choice input:focus-visible + .crosshair-scene-swatch {
-    outline: 2px solid var(--color-brand);
-    outline-offset: 3px;
-  }
-
-  .crosshair-specs {
-    display: grid;
-    gap: 6px;
-    margin-top: 14px;
-    font-size: 13px;
-  }
-
-  .crosshair-specs > div {
-    display: grid;
-    grid-template-columns: 5.5rem minmax(0, 1fr);
-    align-items: baseline;
-    gap: 12px;
-  }
-
-  .crosshair-specs dt {
-    color: var(--color-ink-faint);
-  }
-
-  .crosshair-specs dd {
-    min-width: 0;
-    margin: 0;
-    color: var(--color-ink-muted);
-  }
-
-  .crosshair-link {
-    font-size: 13px;
-    font-weight: 500;
-    color: var(--color-ink-muted);
-    text-decoration: underline;
-    text-decoration-color: var(--color-edge-strong);
-    text-underline-offset: 3px;
-    transition: color var(--motion) ease;
-  }
-
-  .crosshair-link:hover {
-    color: var(--color-ink);
-  }
-
-  .crosshair-display-button {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    border-radius: var(--radius-sm);
-    padding: 2px 4px;
-    font-size: 13.5px;
-    font-weight: 600;
-    color: var(--color-ink);
-  }
-
-  .crosshair-display-button:hover {
-    background: var(--color-panel-raised);
-  }
-
-  .crosshair-resolution,
-  .crosshair-chip {
-    border: 1px solid var(--color-edge);
-    border-radius: var(--radius-sm);
-    padding: 3px 6px;
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
-    color: var(--color-ink-muted);
-    transition:
-      border-color var(--motion) ease,
-      color var(--motion) ease;
-  }
-
-  .crosshair-resolution:hover,
-  .crosshair-chip:hover {
-    border-color: var(--color-edge-strong);
-    color: var(--color-ink);
-  }
-
-  .crosshair-resolution-selected,
-  .crosshair-chip-selected {
-    border-color: var(--color-brand);
-    color: var(--color-ink);
-  }
-
-  .crosshair-swatches {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-
-  .crosshair-swatch {
-    width: 22px;
-    height: 22px;
-    border: 1px solid rgb(0 0 0 / 0.45);
-    border-radius: var(--radius-pill);
-    transition: box-shadow var(--motion) ease;
-  }
-
-  .crosshair-swatch[aria-pressed="true"],
-  .crosshair-swatch-custom[data-custom="true"] {
-    box-shadow:
-      0 0 0 2px var(--color-bg),
-      0 0 0 3.5px var(--color-brand);
-  }
-
-  /* Any colour: a hue ring, holding the current colour when it is not one
-     of the swatches. */
-  .crosshair-swatch-custom {
-    position: relative;
-    display: grid;
-    place-items: center;
-    border-color: transparent;
-    background: conic-gradient(red, yellow, lime, cyan, blue, magenta, red);
-  }
-
-  .crosshair-swatch-custom-dot {
-    width: 12px;
-    height: 12px;
-    border: 2px solid var(--color-bg);
-    border-radius: var(--radius-pill);
-  }
-
-  .crosshair-hex {
-    display: flex;
-    width: 8.5rem;
-    min-height: 34px;
-    align-items: center;
-    gap: 8px;
-    border: 1px solid var(--color-edge-strong);
-    border-radius: var(--radius-md);
-    background: var(--color-bg);
-    padding: 0 10px 0 6px;
-    font-size: 13.5px;
-    color: var(--color-ink);
-  }
-
-  .crosshair-hex:focus-within {
-    border-color: var(--color-brand);
-  }
-
-  .crosshair-hex:has(input[aria-invalid="true"]) {
-    border-color: var(--color-error);
-  }
-
-  .crosshair-hex-chip {
-    width: 20px;
-    height: 20px;
-    flex: none;
-    border: 1px solid rgb(0 0 0 / 0.45);
-    border-radius: var(--radius-sm);
-  }
-
-  .crosshair-hue::-webkit-slider-runnable-track {
-    height: 8px;
-    background: linear-gradient(to right, red, yellow, lime, cyan, blue, magenta, red);
-  }
-
-  .crosshair-hue::-webkit-slider-thumb {
-    margin-top: -4px;
-  }
 }
 
 /* First-run welcome tour. Every picture rests on its final frame and plays
@@ -3717,58 +1898,57 @@ a:focus-visible,
     animation: wp-pop 420ms var(--ease-out) 760ms both;
   }
 
-  /* 2. Sidebar: the selection glides from Binds to Crosshair to Sounds. */
-  .wp-rail {
+  /* 2. Home: the list opens and the dot goes from word to word. */
+  .wp-home {
     position: relative;
-    display: grid;
-    width: 176px;
-    padding: 6px;
+    width: 300px;
+    height: 132px;
+    overflow: hidden;
     border: 1px solid var(--color-edge);
     border-radius: var(--radius-lg);
-    background: var(--color-panel);
+    background: var(--color-panel-raised);
   }
 
-  .wp-group {
-    display: grid;
-  }
-
-  .wp-group-label {
-    height: 18px;
-    padding: 3px 8px 0;
-    color: var(--color-ink-faint);
-    font-size: 10px;
-    font-weight: 600;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-  }
-
-  .wp-tab {
-    position: relative;
-    z-index: 1;
-    display: flex;
-    height: 24px;
-    align-items: center;
-    gap: 8px;
-    padding: 0 8px;
-    color: var(--color-ink-muted);
-    font-size: 13px;
-  }
-
-  .wp-tab .wp-dot {
-    margin-left: auto;
-    animation: wp-pop 420ms var(--ease-out) 1900ms both;
-  }
-
-  /* Rows: label 18, two tabs of 24, label 18, then HUD, Crosshair, Sounds. */
-  .wp-highlight {
+  .wp-list {
     position: absolute;
-    top: calc(6px + 18px + 24px * 2 + 18px + 24px * 2);
-    right: 6px;
-    left: 6px;
-    height: 24px;
-    border-radius: var(--radius-md);
-    background: rgb(217 132 73 / 0.14);
-    box-shadow: inset 2px 0 0 var(--color-brand);
+    inset: 0 auto 32px 0;
+    display: grid;
+    align-content: center;
+    gap: 12px;
+    width: 104px;
+    padding: 0 16px;
+    background: var(--color-panel);
+    animation: wp-open 420ms var(--ease-out) 500ms both;
+  }
+
+  .wp-list span {
+    height: 6px;
+    border-radius: var(--radius-pill);
+    background: var(--color-edge-strong);
+  }
+
+  .wp-words {
+    position: absolute;
+    inset: auto 0 0;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    align-items: center;
+    height: 32px;
+    background: var(--color-panel);
+    color: var(--color-ink-muted);
+    font-size: 11px;
+    text-align: center;
+  }
+
+  .wp-words::after {
+    content: "";
+    position: absolute;
+    top: 3px;
+    left: calc(62.5% - 2px);
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: var(--color-brand);
     animation: wp-glide 1800ms var(--ease-out) 200ms both;
   }
 
@@ -3904,14 +2084,20 @@ a:focus-visible,
 @keyframes wp-glide {
   0%,
   22% {
-    transform: translateY(calc(-24px * 3 - 18px));
+    transform: translateX(-75px);
   }
   48%,
   66% {
-    transform: translateY(-24px);
+    transform: translateX(75px);
   }
   100% {
     transform: none;
+  }
+}
+
+@keyframes wp-open {
+  from {
+    transform: translateX(-100%);
   }
 }
 
@@ -3982,11 +2168,6 @@ a:focus-visible,
 }
 
 @layer components {
-  .comfig-empty {
-    max-width: 640px;
-    padding-block: 8px;
-  }
-
   .perf-row {
     border-bottom: 1px solid var(--color-edge);
     padding-block: 14px;
@@ -4160,35 +2341,6 @@ a:focus-visible,
     font-size: 10.5px;
     font-weight: 600;
     color: var(--color-ink);
-  }
-
-  .viewmodel-stage {
-    position: relative;
-    overflow: hidden;
-    aspect-ratio: 16 / 9;
-    width: 100%;
-    max-width: 680px;
-    background: var(--color-bg);
-  }
-
-  .viewmodel-stage-layer {
-    position: absolute;
-    inset: 0;
-    transition: opacity var(--motion) var(--ease-out);
-  }
-
-  .crosshair-scene-image {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    pointer-events: none;
-    user-select: none;
-  }
-
-  .crosshair-scene-thumb {
-    object-fit: cover;
   }
 
   /* Deadlock HP Bars — 3D lane studio workbench & bar visual renderer */

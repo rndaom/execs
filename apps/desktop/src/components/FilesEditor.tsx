@@ -55,6 +55,12 @@ export type FilesEditorProps = {
   active: boolean;
   compact?: boolean;
   statusStart?: ReactNode;
+  /** Stands before Find and Wrap on one line above the text; the editor then fills its place. */
+  title?: ReactNode;
+  /** After Find and Wrap on that line. */
+  actions?: ReactNode;
+  /** Between the text and the line below it. */
+  children?: ReactNode;
   onChange: (text: string) => void;
   onSave: () => void;
   onSaveAs?: () => void;
@@ -756,8 +762,16 @@ export function FilesEditor(props: FilesEditorProps) {
     if (selectionText) await copyToClipboard(selectionText);
   }
 
+  const page = props.title !== undefined;
+  const word = (on: boolean) =>
+    page
+      ? "page-word"
+      : `rounded px-2 py-1 transition-colors duration-150 hover:bg-panel-raised hover:text-ink focus-visible:outline ${
+          on ? "bg-panel-raised text-ink" : ""
+        }`;
+
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className={page ? "files-editor" : "flex min-h-0 flex-1 flex-col"}>
       <EditorSessionBoundary
         identity={id}
         active={props.active}
@@ -773,12 +787,17 @@ export function FilesEditor(props: FilesEditorProps) {
           });
         }}
       />
-      <div className="flex flex-wrap items-center gap-1 border-b border-edge px-2 py-1 text-xs text-ink-muted">
+      <div
+        className={
+          page
+            ? "files-bar"
+            : "flex flex-wrap items-center gap-1 border-b border-edge px-2 py-1 text-xs text-ink-muted"
+        }
+      >
+        {page ? <div className="files-open">{props.title}</div> : null}
         <button
           type="button"
-          className={`rounded px-2 py-1 transition-colors duration-150 hover:bg-panel-raised hover:text-ink focus-visible:outline ${
-            findOpen ? "bg-panel-raised text-ink" : ""
-          }`}
+          className={word(findOpen)}
           title="Find or replace (Ctrl+F)"
           aria-pressed={findOpen}
           onClick={toggleFind}
@@ -787,28 +806,36 @@ export function FilesEditor(props: FilesEditorProps) {
         </button>
         <button
           type="button"
-          className={`rounded px-2 py-1 transition-colors duration-150 hover:bg-panel-raised hover:text-ink focus-visible:outline ${
-            wrap ? "bg-panel-raised text-ink" : ""
-          }`}
+          className={word(wrap)}
           aria-label="Wrap lines"
           aria-pressed={wrap}
           onClick={() => setWrap(!wrap)}
         >
           Wrap
         </button>
+        {props.actions}
       </div>
       <div
         ref={host}
-        className="min-h-0 flex-none overflow-hidden"
-        style={{
-          height: props.compact
-            ? "clamp(180px, calc(100vh - 620px), 300px)"
-            : "clamp(360px, calc(100vh - 320px), 640px)",
-        }}
+        className={page ? "files-text" : "min-h-0 flex-none overflow-hidden"}
+        style={
+          page
+            ? undefined
+            : {
+                height: props.compact
+                  ? "clamp(180px, calc(100vh - 620px), 300px)"
+                  : "clamp(360px, calc(100vh - 320px), 640px)",
+              }
+        }
       />
+      {props.children}
       <div
         id="files-editor-keyboard-help"
-        className="flex min-h-7 items-center justify-between gap-3 border-t border-edge px-3 py-1 text-xs text-ink-muted"
+        className={
+          page
+            ? "files-status"
+            : "flex min-h-7 items-center justify-between gap-3 border-t border-edge px-3 py-1 text-xs text-ink-muted"
+        }
       >
         {props.statusStart ?? <span />}
         <span className="sr-only">

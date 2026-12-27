@@ -1204,8 +1204,12 @@ pub struct StockCrosshairSprite {
     pub rgba: Vec<u8>,
 }
 
-/// Decode Valve's stock crosshair sprites (crosshair1..7 + default) from the
-/// user's own tf2_textures_dir.vpk for pixel-perfect previews. Read-only.
+/// Each weapon's own crosshair is a part of this picture.
+const WEAPON_CROSSHAIRS: &str = "sprites/crosshairs";
+
+/// Decode Valve's stock crosshair sprites (crosshair1..7 + default, and the
+/// weapons' own as `sprites/crosshairs`) from the user's own
+/// tf2_textures_dir.vpk for pixel-perfect previews. Read-only.
 pub fn extract_stock_crosshair_sprites(
     tf2_root: &Path,
 ) -> Result<BTreeMap<String, StockCrosshairSprite>, ProfileError> {
@@ -1217,21 +1221,23 @@ pub fn extract_stock_crosshair_sprites(
     }
     let keep = |rel: &str| {
         let lower = rel.to_ascii_lowercase();
-        lower.starts_with("materials/vgui/crosshairs/") && lower.ends_with(".vtf")
+        (lower.starts_with("materials/vgui/crosshairs/") && lower.ends_with(".vtf"))
+            || lower == format!("materials/{WEAPON_CROSSHAIRS}.vtf")
     };
     let archive =
         read_vpk_dir_file_filtered(&vpk, &keep).map_err(|err| ProfileError::Io(err.message()))?;
     let mut out = BTreeMap::new();
     for (path, bytes) in &archive.files {
-        let stem = path
-            .rsplit('/')
-            .next()
-            .unwrap_or(path)
-            .trim_end_matches(".vtf")
-            .to_ascii_lowercase();
+        let path = path.to_ascii_lowercase();
+        let stem = path.trim_end_matches(".vtf");
+        let stem = if stem.ends_with(WEAPON_CROSSHAIRS) {
+            WEAPON_CROSSHAIRS
+        } else {
+            stem.rsplit('/').next().unwrap_or(stem)
+        };
         if let Ok(decoded) = crate::vtf_read::decode_vtf_frame0(bytes) {
             out.insert(
-                stem,
+                stem.to_string(),
                 StockCrosshairSprite {
                     width: decoded.width,
                     height: decoded.height,
@@ -2120,6 +2126,7 @@ mod tests {
         for index in 1..=7 {
             assert!(sprites.contains_key(&format!("crosshair{index}")));
         }
+        assert!(sprites.contains_key(WEAPON_CROSSHAIRS));
         let (root, tf2, id) = setup();
         let profiles = root.join("profiles");
         for scale in [16, 32, 64] {

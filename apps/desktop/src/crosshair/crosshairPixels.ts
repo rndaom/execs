@@ -1,5 +1,6 @@
 import type { StockCrosshairSprite } from "../lib/bridge";
 import { isCrosshairPreset, presetPixels } from "../lib/crosshair-presets";
+import { fileCrosshairSize } from "../lib/crosshair-size";
 import {
   CROSSHAIR_CANVAS_SIZE,
   CUSTOM_CROSSHAIR_SHAPE,
@@ -8,7 +9,30 @@ import {
   tf2CrosshairFile,
 } from "../lib/crosshair-ui";
 import { stockCrosshairRgba } from "../lib/stock-crosshair-shapes";
-import type { PreviewPixels } from "./useCrosshairDraft";
+
+export type PreviewPixels = { width: number; height: number; rgba: number[] | Uint8ClampedArray };
+
+/** A colour as dark as this reads better on a light ground than on the app's own. */
+const DARK = 0.16;
+
+/** How light a colour looks, from 0 to 1. */
+function luminance(red: number, green: number, blue: number): number {
+  const [r, g, b] = [red, green, blue].map((value) =>
+    value <= 10 ? value / 3294 : ((value / 255 + 0.055) / 1.055) ** 2.4,
+  );
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** Even the lightest solid pixel of this picture is dark. */
+export function isDark(rgba: number[] | Uint8ClampedArray): boolean {
+  let solid = 0;
+  for (let at = 3; at < rgba.length; at += 4) solid = Math.max(solid, rgba[at]);
+  if (solid === 0) return false;
+  for (let at = 0; at < rgba.length; at += 4)
+    if (rgba[at + 3] >= solid / 2 && luminance(rgba[at], rgba[at + 1], rgba[at + 2]) > DARK)
+      return false;
+  return true;
+}
 
 const builtinCache = new Map<string, PreviewPixels>();
 const stockFallbackCache = new Map<string, PreviewPixels | null>();
@@ -72,7 +96,18 @@ export function crosshairPixelsFor(
   return previewFor(name);
 }
 
-/** Whether TF2 draws this choice with `cl_crosshair_file` sizing (2 × scale). */
-export function drawsAsCrosshairFile(name: string, packLive: boolean): boolean {
-  return !packLive && tf2CrosshairFile(name) !== null;
+/**
+ * How many game pixels `CrosshairThumb` stands for, so that the crosshair in it
+ * comes out as large as TF2 draws it. A weapon script scales the sprite;
+ * `cl_crosshair_file` always covers the same square.
+ */
+export function crosshairThumbSize(
+  pixels: PreviewPixels | null,
+  scale: number,
+  file: boolean,
+): number {
+  const sprite = Math.max(1, pixels?.width ?? 0, pixels?.height ?? 0);
+  // The thumb shrinks a larger sprite to fit.
+  const canvas = Math.max(CROSSHAIR_CANVAS_SIZE, sprite);
+  return file ? (fileCrosshairSize(scale) * canvas) / sprite : (canvas * scale) / 32;
 }

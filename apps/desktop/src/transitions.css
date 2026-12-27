@@ -58,30 +58,6 @@
   }
 }
 
-@keyframes pane-switch-odd {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes pane-switch-even {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
 details[open] > .profile-menu-panel,
 .game-menu-panel {
   transform-origin: top left;
@@ -111,14 +87,4 @@ details[open] > .profile-menu-panel,
   .game-switch-label {
     animation: none;
   }
-}
-
-/* Settings panes arrive section by section from lib/entrance.ts; the Binds
-   category list keeps this single entrance. */
-#bind-category-panel[data-switch="odd"] {
-  animation: pane-switch-odd var(--motion-move) var(--ease-out) backwards;
-}
-
-#bind-category-panel[data-switch="even"] {
-  animation: pane-switch-even var(--motion-move) var(--ease-out) backwards;
 }

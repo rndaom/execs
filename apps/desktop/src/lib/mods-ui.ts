@@ -15,19 +15,13 @@ import type {
 /**
  * Handled native review and obsolete profile results do not offer a card retry.
  * A failure carries its reason so the card can keep saying why after the
- * header notice fades.
+ * header notice fades. `kept`: the download is complete, so installing again
+ * does not repeat it.
  */
-export type ModInstallResult = boolean | "review-required" | "superseded" | { failed: string };
-
-/** Credit shown on the pane; the mechanism and default library come from
- * cueki's casual-pre-loader, rebuilt natively for execs. */
-export const PRELOADER_CREDIT =
-  "Preloader mechanism and default mod library from cueki's casual-pre-loader (GPL-3.0), reimplemented natively. Mod credits belong to their original authors.";
+export type ModInstallFailure = { failed: string; kept?: boolean };
+export type ModInstallResult = boolean | "review-required" | "superseded" | ModInstallFailure;
 
 export const PRELOADER_REPO_URL = "https://github.com/cueki/casual-pre-loader";
-
-/** One-line explanation used at the top of the pane. */
-export const PRELOADER_EXPLAINER = "Custom content that survives Valve Casual's sv_pure.";
 
 /** Fast polling while Steam normally verifies, then a low-cost indefinite
  * poll so a slow repair can never strand the process-wide maintenance gate. */
@@ -168,21 +162,26 @@ export function preferParticleProvider<T extends ModSelection>(selection: T, key
     : { ...selection, profileParticleMods: moveLast(selection.profileParticleMods) };
 }
 
-/** What the player can do about a file Apply left stock. */
+/** Why Apply left a file as it was, and what the player can do about it. */
 export function particleSkipAdvice(reason: string): string {
-  if (/over the stock budget|larger than any stock particle file/.test(reason)) {
-    return "It is too large for TF2's file slot, so the stock file stays. A lighter version of the mod may fit.";
+  // The last choices are saved with their reasons, so older wording can still turn up.
+  if (/too big for TF2|over the stock budget|larger than any stock particle file/.test(reason)) {
+    return "Too big for TF2. A lighter version of the mod may fit.";
   }
   if (reason.startsWith("overridden by ")) {
     return `${reason.slice("overridden by ".length)} supplies this file instead.`;
   }
   if (reason.includes("spy disguise")) {
-    return "The stock file stays so disguises keep working.";
+    return "TF2's own file stays so disguises keep working.";
   }
   if (/could not (parse|shrink|re-encode)/.test(reason)) {
-    return "The stock file stays. The mod's file may be damaged or made for another game version.";
+    return "TF2's own file stays. The mod's file may be damaged or made for an older TF2.";
   }
-  return "The stock file stays.";
+  if (/^was already (changed|modified) before/.test(reason)) {
+    return "It was changed before execs first touched it, and restoring only goes back to that. For TF2's own file, verify the game files in Steam.";
+  }
+  const text = `${reason[0]?.toUpperCase() ?? ""}${reason.slice(1).replace(/\.$/, "")}.`;
+  return text.includes("TF2's own") ? text : `${text} TF2's own file stays.`;
 }
 
 export function toggleName(list: string[], name: string): string[] {
@@ -256,6 +255,14 @@ export const DIRECT_DEVELOPER_TEXTURES_ID = "Developer Textures Overhaul v2";
 export const DIRECT_BURNING_OVERLAY_ID = "No Burning Overlay";
 export const DIRECT_SENTRY_OVERLAY_ID = "No Sentry Shield Overlay";
 
+/** What each add-on changes in the game, in a few words. */
+export const ADDON_BENEFITS: Readonly<Record<string, string>> = {
+  [DIRECT_FLAT_TEXTURES_ID]: "Plain walls and floors, so players stand out.",
+  [DIRECT_DEVELOPER_TEXTURES_ID]: "Walls and floors become a grey grid.",
+  [DIRECT_BURNING_OVERLAY_ID]: "No flames over your screen while you burn.",
+  [DIRECT_SENTRY_OVERLAY_ID]: "See through the shield of a wrangled sentry.",
+};
+
 function needsCuekiLibrary(selection: ModSelection): boolean {
   return (
     selection.particleMods.length > 0 ||
@@ -300,10 +307,10 @@ export function modsStatusLine(
   preloadOff = false,
 ): string {
   if (status?.recoveryRequired) {
-    return "Finish the interrupted recovery before applying.";
+    return "Finish the interrupted change before applying.";
   }
   if (status && !status.modsCached && needsCuekiLibrary(selection)) {
-    return "A saved cueki choice needs its original download. Remove it, or restore that download.";
+    return "The download of an older add-on is gone. Turn that add-on off to apply.";
   }
   if (selectionDirty(status, selection)) {
     return `Your Casual setup changes aren't in TF2 yet.${preloadOff ? " Applying turns Preload on." : ""}`;
@@ -319,31 +326,24 @@ export function summarizeReport(report: PreloaderReport): string {
   const parts: string[] = [];
   if (report.particleModsInstalled.length > 0) {
     parts.push(
-      `${report.patchedFiles.length} particle ${report.patchedFiles.length === 1 ? "file" : "files"} patched`,
+      `${report.patchedFiles.length} particle ${report.patchedFiles.length === 1 ? "file" : "files"} changed`,
     );
   }
   if (report.addonsInstalled.length > 0) {
     parts.push(
-      `${report.addonsInstalled.length} ${report.addonsInstalled.length === 1 ? "addon" : "addons"} packed`,
+      `${report.addonsInstalled.length} ${report.addonsInstalled.length === 1 ? "add-on" : "add-ons"} added`,
     );
   }
   if (parts.length === 0) {
-    parts.push("nothing selected — stock files restored");
-  }
-  if (report.relocatedModelMaterials > 0) {
-    // Model materials cannot serve from their stock paths on Casual.
-    parts.push(`${report.relocatedModelMaterials} model materials relocated`);
-  }
-  if (report.synthesizedVmts > 0) {
-    parts.push(
-      `${report.synthesizedVmts} missing ${report.synthesizedVmts === 1 ? "material" : "materials"} generated`,
-    );
+    parts.push("TF2's own files are back");
   }
   if (report.skipped.length > 0) {
-    parts.push(`${report.skipped.length} skipped`);
+    parts.push(
+      `${report.skipped.length} ${report.skipped.length === 1 ? "file" : "files"} skipped`,
+    );
   }
   if (report.baselineReset) {
-    parts.push("game update detected, snapshots refreshed");
+    parts.push("TF2 had been updated");
   }
   return parts.join(", ");
 }
@@ -355,6 +355,18 @@ export function summarizeReport(report: PreloaderReport): string {
 export function modSourceLabel(source: ModSource): string {
   if (source.kind === "gamebanana") return "GameBanana";
   return source.kind === "external" ? "External" : "Local";
+}
+
+/** How to get a pack back after removing it. A pack execs did not install has no other source. */
+export function modRemovalNote(source: ModSource | undefined): string {
+  switch (source?.kind) {
+    case "gamebanana":
+      return "You can download it again from GameBanana.";
+    case "external":
+      return "This may be your only copy.";
+    default:
+      return "Keep the original file if you want to import it again.";
+  }
 }
 
 /** The page a pack came from, when it has one. */
@@ -826,7 +838,7 @@ export const PREVIEW_MODS_STATUS: PreloaderStatusPayload = {
       {
         file: "soldierbuff.pcf",
         modName: "Square_Series",
-        reason: "is 223 bytes over the stock budget even after shrinking",
+        reason: "particles/water.pcf is too big for TF2 (223 bytes over)",
       },
     ],
     stale: false,

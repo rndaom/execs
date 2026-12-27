@@ -58,6 +58,7 @@ impl Fixture {
             hash: None,
             source: HudSource::Local,
             options: BTreeMap::new(),
+            files_sha256: None,
         };
         install_hud_pack_to(&profiles, &root, &id, &tree, record, Vec::<String>::new()).unwrap();
         Self {

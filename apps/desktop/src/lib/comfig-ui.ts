@@ -1,11 +1,10 @@
 import type { ComfigPreset, ComfigRelease, OfficialAddon, ProfileDetail } from "./bridge";
-import { toggleAddon } from "./first-run-ui";
 
 const ADDON_FILE = /^mastercomfig-addon-(.+)\.vpk$/i;
 const BASE_VPK = "mastercomfig-base.vpk";
 const CUSTOM_PREFIX = "tf/custom/comfig-custom/";
 
-/** The preset / module-override / addon triple the Comfig pane renders. */
+/** The preset / module-override / addon triple the Graphics panel shows. */
 export type ComfigUiState = {
   preset: ComfigPreset;
   modules: Record<string, string>;
@@ -22,7 +21,7 @@ export const PREVIEW_COMFIG_STATE: ComfigUiState = {
 
 /**
  * Addon names speak for themselves; only a real side effect gets a line,
- * shared by the Comfig pane, the wizard and Viewmodels.
+ * shared by the Graphics panel, the wizard and the Weapon panel.
  */
 export const OFFICIAL_ADDON_DETAILS: Partial<Record<OfficialAddon, string>> = {
   lowmem: "For PCs with little memory.",
@@ -60,63 +59,35 @@ export function comfigUpdateAvailable(installed: string, latest: string): boolea
 export type ComfigReleaseView = {
   /** One short line on where this profile's packages stand. */
   status: string;
-  checking: boolean;
-  /** The one action that helps right now; orange only when there is something to get. */
-  action: { label: string; primary: boolean } | null;
+  /** The one thing that helps right now, when there is something to get. */
+  action: { label: string } | null;
 };
 
-/**
- * The packages row: the profile's mastercomfig release against the latest one,
- * with an update button only when it would change something.
- */
+/** The profile's mastercomfig release against the latest one, which is null until it is known. */
 export function comfigReleaseView({
   installed,
   packagesInstalled,
   latest,
   error,
-  checking,
-  checkable,
 }: {
   installed: string | null;
   packagesInstalled: boolean;
   latest: string | null;
   error: string | null;
-  checking: boolean;
-  checkable: boolean;
 }): ComfigReleaseView {
-  if (!packagesInstalled) {
+  if (!packagesInstalled)
+    return { status: error ?? "Its packages are missing.", action: { label: "Install packages" } };
+  if (error) return { status: error, action: null };
+  if (!latest) return { status: "Checking for updates…", action: null };
+  if (!installed)
     return {
-      status: error ?? (checking ? "Checking for the latest release…" : "Packages are missing."),
-      checking,
-      action: { label: "Install packages", primary: true },
+      status: "Update before using add-ons.",
+      action: { label: `Update to ${latest}` },
     };
-  }
-  if (error)
-    return { status: error, checking: false, action: { label: "Update packages", primary: false } };
-  if (checking) return { status: "Checking for updates…", checking: true, action: null };
-  if (!latest) {
-    return {
-      status: checkable ? "Updates not checked yet." : "Updates have not been checked.",
-      checking: false,
-      action: { label: "Update packages", primary: false },
-    };
-  }
-  if (!installed) {
-    return {
-      status: `Latest is ${latest}. Update before adding addons.`,
-      checking: false,
-      action: { label: `Update to ${latest}`, primary: true },
-    };
-  }
-  if (installed === latest) return { status: "Up to date.", checking: false, action: null };
-  if (comfigUpdateAvailable(installed, latest)) {
-    return {
-      status: `Update available: ${latest}.`,
-      checking: false,
-      action: { label: `Update to ${latest}`, primary: true },
-    };
-  }
-  return { status: `Latest release: ${latest}.`, checking: false, action: null };
+  if (installed === latest) return { status: "Up to date.", action: null };
+  if (comfigUpdateAvailable(installed, latest))
+    return { status: "", action: { label: `Update to ${latest}` } };
+  return { status: `The latest release is ${latest}.`, action: null };
 }
 
 export function setModuleLevel(
@@ -131,10 +102,6 @@ export function setModuleLevel(
     next[id] = level;
   }
   return next;
-}
-
-export function toggleComfigAddon(selected: OfficialAddon[], id: OfficialAddon): OfficialAddon[] {
-  return toggleAddon(selected, id);
 }
 
 export function addonsFromFilePaths(paths: string[]): OfficialAddon[] {

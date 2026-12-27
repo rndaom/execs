@@ -8,20 +8,32 @@ use std::time::UNIX_EPOCH;
 
 use serde::Serialize;
 
+use crate::apply::{cfg_layer_from_manifest, ProfileDetail};
+use crate::archive::read_regular_file_bounded_within;
 use crate::hash::{
     copy_and_sha256_within, create_dir_all_within, metadata_is_link, move_dir_no_replace_within,
     random_token, remove_dir_within, remove_file_force_within, remove_tree_within,
     sha256_file_exact, sha256_hex, validate_dir_within, validate_file_within,
 };
+use crate::hud::{
+    hud_file_rel, hud_id_from_name, hud_tree_from_dir, install_hud_pack_with_cfgs_checked_to,
+    is_hud_dir, is_managed_hud_cfg, HudTree,
+};
+use crate::hud_apply::hud_cfg_path;
+use crate::hud_replaced::HudCopyOrigin;
 use crate::process_lock::{live_process_names, refuse_if_running_among};
 use crate::profile::{
-    normalize_rel_path, profile_mutation_status_to, ProfileError, ProfileManifest,
-    ProfileMutationRecoveryState,
+    load_manifest, normalize_rel_path, profile_mutation_status_to, HudRecord, HudSource,
+    ProfileError, ProfileFile, ProfileLiveRename, ProfileManifest, ProfileMutationRecoveryState,
 };
-use crate::surface::HUD_BACKUP_CONTAINER;
+use crate::surface::{CfgLayer, HUD_BACKUP_CONTAINER};
 
 const MAX_ENTRIES: usize = 100_000;
 const MAX_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+/// What a profile said of its HUD when a library copy was made.
+pub(crate) const RECEIPT: &str = "original-huds.json";
+const MAX_RECEIPT_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_CFG_BYTES: u64 = 1024 * 1024;
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -333,6 +345,10 @@ fn ready(profiles: &Path, root: &Path, running: &[String]) -> Result<(), Profile
     Ok(())
 }
 
+fn copy_changed() -> ProfileError {
+    io("This copy changed. Refresh and try again.")
+}
+
 fn reviewed(
     profiles: &Path,
     root: &Path,
@@ -342,11 +358,36 @@ fn reviewed(
     let (base, folder) = resolve(profiles, root, id)?;
     let data = snapshot(&base, &folder)?;
     if backup_revision(&folder, &data) != revision {
-        return Err(io(
-            "This HUD backup changed. Refresh Storage and review it again.",
-        ));
+        return Err(copy_changed());
     }
     Ok((base, folder, data))
+}
+
+/// A copy that is as it was reviewed, also after Tidy up moved it out of TF2's
+/// folder: that keeps its files and the rest of its id.
+fn find_reviewed(
+    profiles: &Path,
+    root: &Path,
+    id: &str,
+    revision: &str,
+) -> Result<(PathBuf, PathBuf, Snapshot), ProfileError> {
+    let is_there = |folder: &Path| match fs::symlink_metadata(folder) {
+        Err(err) => err.kind() != std::io::ErrorKind::NotFound,
+        Ok(_) => true,
+    };
+    let (_, folder) = resolve(profiles, root, id)?;
+    let here = is_there(&folder).then(|| reviewed(profiles, root, id, revision));
+    if let (None | Some(Err(_)), Some(rest)) = (&here, id.strip_prefix("live/")) {
+        let (base, moved) = resolve(profiles, root, &format!("data/{rest}"))?;
+        if is_there(&moved) {
+            let data = snapshot(&base, &moved)?;
+            if backup_revision(&folder, &data) != revision {
+                return Err(copy_changed());
+            }
+            return Ok((base, moved, data));
+        }
+    }
+    here.unwrap_or(Err(ProfileError::HudCopyGone))
 }
 
 pub fn delete_hud_backup_to(
@@ -541,7 +582,344 @@ pub fn restore_hud_backup_to(
     result
 }
 
-/// Only an exact, fully owned live tree can skip the extra game-side copy.
+fn receipt_hud(base: &Path, folder: &Path) -> Option<HudRecord> {
+    let path = folder.join(RECEIPT);
+    let bytes = read_regular_file_bounded_within(base, &path, MAX_RECEIPT_BYTES).ok()??;
+    let receipt: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    serde_json::from_value(receipt.get("hud")?.clone()).ok()
+}
+
+fn hud_in(base: &Path, folder: &Path, id: &str) -> Result<PathBuf, ProfileError> {
+    if !id.starts_with("library/") {
+        validate_dir_within(base, folder).map_err(io)?;
+        return Ok(folder.to_path_buf());
+    }
+    let custom = folder.join("files/tf/custom");
+    let mut huds = directories(base, &custom)?;
+    huds.retain(|name| is_hud_dir(&custom.join(name)));
+    if huds.len() > 1 {
+        let used = receipt_hud(base, folder).map(|hud| hud.id);
+        huds.retain(|name| {
+            used.as_ref()
+                .is_some_and(|id| id.eq_ignore_ascii_case(name))
+        });
+    }
+    match huds.as_slice() {
+        [only] => Ok(custom.join(only)),
+        _ => Err(io(
+            "This copy doesn't hold one HUD. Restore it to a folder, then import the HUD you want.",
+        )),
+    }
+}
+
+/// The folder of the HUD a copy holds, for drawing it.
+pub(crate) fn backup_hud_folder(
+    profiles: &Path,
+    root: &Path,
+    id: &str,
+) -> Result<PathBuf, ProfileError> {
+    let (base, folder) = resolve(profiles, root, id)?;
+    hud_in(&base, &folder, id)
+}
+
+/// The revision to use a copy with.
+pub(crate) fn reviewed_copy(
+    profiles: &Path,
+    root: &Path,
+    id: &str,
+) -> Result<String, ProfileError> {
+    let (base, folder) = resolve(profiles, root, id)?;
+    Ok(backup_revision(&folder, &snapshot(&base, &folder)?))
+}
+
+/// Whether a copy can become a profile's HUD again.
+pub(crate) fn usable_copy(profiles: &Path, root: &Path, id: &str) -> bool {
+    backup_hud_folder(profiles, root, id).is_ok_and(|hud| hud_tree_from_dir(&hud).is_ok())
+}
+
+/// The option cfgs in a library copy, for a profile that has them at `layer`.
+fn copied_cfgs(
+    base: &Path,
+    folder: &Path,
+    data: &Snapshot,
+    layer: CfgLayer,
+) -> Result<Vec<(String, Vec<u8>)>, ProfileError> {
+    let mut cfgs = Vec::new();
+    for file in &data.files {
+        let owned = file.path.strip_prefix("files/");
+        let Some(owned) = owned.filter(|path| is_managed_hud_cfg(path)) else {
+            continue;
+        };
+        let source = folder.join(&file.path);
+        let bytes = read_regular_file_bounded_within(base, &source, MAX_CFG_BYTES)?
+            .ok_or_else(|| io("A saved HUD option file is too large."))?;
+        let stem = Path::new(owned).file_stem().and_then(|stem| stem.to_str());
+        let stem = stem.ok_or(ProfileError::InvalidPath)?;
+        cfgs.push((hud_cfg_path(layer, stem), bytes));
+    }
+    Ok(cfgs)
+}
+
+/// Make a kept copy the profile's HUD: an install of its files, so the current
+/// HUD is kept as any other install keeps it. A library copy also brings back
+/// the options its profile had; for a folder from TF2 only `was` can tell them.
+/// The copies are only read.
+pub fn install_hud_backup_to(
+    profiles: &Path,
+    root: &Path,
+    profile_id: &str,
+    id: &str,
+    revision: &str,
+    was: Option<&HudCopyOrigin>,
+    running: &[String],
+) -> Result<ProfileDetail, ProfileError> {
+    ready(profiles, root, running)?;
+    let (base, folder, data) = find_reviewed(profiles, root, id, revision)?;
+    let hud = hud_in(&base, &folder, id)?;
+    let tree = hud_tree_from_dir(&hud)?.tree;
+    let name = hud
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or(ProfileError::InvalidPath)?;
+    let mut record = HudRecord {
+        id: hud_id_from_name(name),
+        hash: None,
+        source: HudSource::Local,
+        options: BTreeMap::new(),
+        files_sha256: None,
+    };
+    let layer = cfg_layer_from_manifest(profiles, &load_manifest(profiles, profile_id)?)?;
+    let saved = receipt_hud(&base, &folder).filter(|saved| saved.id.eq_ignore_ascii_case(name));
+    let was = was.filter(|was| saved.is_none() && was.hud.id.eq_ignore_ascii_case(&record.id));
+    let mut cfgs = Vec::new();
+    if let Some(hud) = saved.as_ref().or(was.map(|was| &was.hud)) {
+        record.hash.clone_from(&hud.hash);
+        record.source = hud.source;
+        record.options.clone_from(&hud.options);
+    }
+    let option_files = was.and_then(|was| was.option_files.as_ref());
+    if saved.is_some() {
+        cfgs = copied_cfgs(&base, &folder, &data, layer)?;
+    } else if let Some(copy) = option_files {
+        let (base, folder, data) = find_reviewed(profiles, root, &copy.id, &copy.revision)?;
+        cfgs = copied_cfgs(&base, &folder, &data, layer)?;
+    }
+    // Everything above was read after the review; it still has to be the same.
+    let recheck = || {
+        if let Some(copy) = option_files {
+            find_reviewed(profiles, root, &copy.id, &copy.revision)?;
+        }
+        find_reviewed(profiles, root, id, revision).map(drop)
+    };
+    install_hud_pack_with_cfgs_checked_to(
+        profiles,
+        root,
+        profile_id,
+        &tree,
+        record,
+        &cfgs,
+        running,
+        Some(&recheck),
+    )
+}
+
+fn path_key(path: &str) -> String {
+    if cfg!(windows) {
+        path.to_ascii_lowercase()
+    } else {
+        path.to_owned()
+    }
+}
+
+/// The HUD's saved files with their paths inside its folder.
+fn saved_files<'a>(manifest: &'a ProfileManifest, hud: &str) -> Vec<(&'a str, &'a ProfileFile)> {
+    let files = manifest.files.iter();
+    files
+        .filter_map(|file| Some((hud_file_rel(&file.path, hud)?, file)))
+        .collect()
+}
+
+pub(crate) fn saved_cfgs(manifest: &ProfileManifest) -> BTreeMap<&str, &str> {
+    let files = manifest.files.iter();
+    files
+        .filter(|file| is_managed_hud_cfg(&file.path))
+        .map(|file| (file.path.as_str(), file.sha256.as_str()))
+        .collect()
+}
+
+/// A folder that has to stay as it is until the change relying on it is made.
+pub(crate) struct Settled {
+    pub base: PathBuf,
+    pub folder: PathBuf,
+    pub revision: String,
+}
+
+/// Where a HUD's saved files are kept when it leaves its profile.
+#[derive(Default)]
+pub(crate) struct SavedHud {
+    /// The copy made for it, or an earlier one that is the same.
+    pub id: Option<String>,
+    /// The folder that made a new copy needless.
+    pub settled: Option<Settled>,
+}
+
+/// The live folder that makes a copy of the saved HUD needless when it moves to
+/// the backups: it has every saved file unchanged, and more. A file that
+/// differs can be an edit but also damage, and only the saved one is whole.
+pub(crate) fn leaving_folder_holds(
+    root: &Path,
+    manifest: &ProfileManifest,
+    hud: &str,
+    leaving: &[ProfileLiveRename],
+) -> Result<Option<Settled>, ProfileError> {
+    let has_options = |record: &HudRecord| !record.options.is_empty();
+    // Only a library copy says which options were set.
+    if manifest.hud.as_ref().is_some_and(has_options) || !saved_cfgs(manifest).is_empty() {
+        return Ok(None);
+    }
+    let is_hud = |plan: &&ProfileLiveRename| {
+        let folder = plan.from.rsplit('/').next();
+        folder.is_some_and(|folder| folder.eq_ignore_ascii_case(hud))
+    };
+    let Some(plan) = leaving.iter().find(is_hud) else {
+        return Ok(None);
+    };
+    let folder = root.join(&plan.from);
+    let live = snapshot(root, &folder)?;
+    let files = live.files.iter();
+    let hashes: BTreeMap<String, &str> = files
+        .map(|file| (path_key(&file.path), file.sha256.as_str()))
+        .collect();
+    let holds = saved_files(manifest, hud).iter().all(|(rel, file)| {
+        let hash = hashes.get(&path_key(rel));
+        hash.is_some_and(|hash| hash.eq_ignore_ascii_case(&file.sha256))
+    });
+    Ok(holds.then(|| Settled {
+        base: root.to_path_buf(),
+        folder,
+        revision: live.revision(),
+    }))
+}
+
+/// The kept copy that is this very HUD, as when one was put back and is now
+/// left as it was. Copies of other profiles go away with them and don't count.
+pub(crate) fn kept_copy_holds(
+    profiles: &Path,
+    root: &Path,
+    manifest: &ProfileManifest,
+    hud: &str,
+) -> Option<(String, Settled)> {
+    let data = data_root(profiles);
+    let live = root.join("tf/custom").join(HUD_BACKUP_CONTAINER);
+    let mut ids = Vec::new();
+    for (kind, base, container) in [
+        ("live", root, live),
+        ("data", data, data.join(DATA_BACKUP_DIR)),
+    ] {
+        for generation in directories(base, &container).unwrap_or_default() {
+            let names = directories(base, &container.join(&generation)).unwrap_or_default();
+            let names = names.iter().filter(|name| !name.starts_with('.'));
+            ids.extend(names.map(|name| format!("{kind}/{generation}/{name}")));
+        }
+    }
+    let library = profiles.join(&manifest.id).join("hud-backups");
+    let library = directories(profiles, &library).unwrap_or_default();
+    ids.extend(
+        library
+            .iter()
+            .map(|generation| format!("library/{}/{generation}", manifest.id)),
+    );
+    ids.into_iter().find_map(|id| {
+        let copy = copy_of(profiles, root, &id, manifest, hud).ok()??;
+        Some((id, copy))
+    })
+}
+
+fn copy_of(
+    profiles: &Path,
+    root: &Path,
+    id: &str,
+    manifest: &ProfileManifest,
+    hud: &str,
+) -> Result<Option<Settled>, ProfileError> {
+    let (base, folder) = resolve(profiles, root, id)?;
+    let copy = hud_in(&base, &folder, id)?;
+    let name = copy.file_name().and_then(|name| name.to_str());
+    if name.map(hud_id_from_name) != Some(hud_id_from_name(hud)) {
+        return Ok(None);
+    }
+    let cfgs = saved_cfgs(manifest);
+    let options = |record: Option<&HudRecord>| {
+        record.map(|r| (r.id.clone(), r.hash.clone(), r.source, r.options.clone()))
+    };
+    if id.starts_with("library/") {
+        if options(receipt_hud(&base, &folder).as_ref()) != options(manifest.hud.as_ref()) {
+            return Ok(None);
+        }
+    } else if manifest
+        .hud
+        .as_ref()
+        .is_some_and(|hud| !hud.options.is_empty())
+        || !cfgs.is_empty()
+    {
+        return Ok(None);
+    }
+    let saved = saved_files(manifest, hud);
+    // Sizes tell most copies apart without reading them.
+    let size = |path: &Path| fs::symlink_metadata(path).map(|meta| meta.len()).ok();
+    let same_size = saved.iter().all(|(rel, file)| {
+        let own = crate::profile::exclusive_file_path(profiles, &manifest.id, &file.path);
+        size(&own).is_some_and(|own| size(&copy.join(rel)) == Some(own))
+    });
+    if saved.is_empty() || !same_size {
+        return Ok(None);
+    }
+    // Whole and readable, or it could not be listed and used again.
+    let data = snapshot(&base, &folder)?;
+    let kept: BTreeMap<&str, &str> = data
+        .files
+        .iter()
+        .map(|file| (file.path.as_str(), file.sha256.as_str()))
+        .collect();
+    let kept_cfgs = kept.iter().filter_map(|(path, hash)| {
+        let path = path.strip_prefix("files/")?;
+        is_managed_hud_cfg(path).then_some((path, *hash))
+    });
+    if id.starts_with("library/") && kept_cfgs.collect::<BTreeMap<_, _>>() != cfgs {
+        return Ok(None);
+    }
+    let inside = copy.strip_prefix(&folder).map_err(io)?;
+    let same = saved.iter().all(|(rel, file)| {
+        let path = inside.join(rel).to_string_lossy().replace('\\', "/");
+        let hash = kept.get(path.as_str());
+        hash.is_some_and(|hash| hash.eq_ignore_ascii_case(&file.sha256))
+    });
+    // Putting it back must not bring files along that the profile no longer has.
+    let only_same = same && hud_tree_from_dir(&copy)?.tree.files.len() == saved.len();
+    Ok(only_same.then(|| Settled {
+        revision: data.revision(),
+        base,
+        folder,
+    }))
+}
+
+/// TF2 writes a sound cache into every custom folder it opens.
+fn is_cache(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or_default();
+    name.eq_ignore_ascii_case("sound.cache")
+}
+
+/// Whether a folder has anything in it besides what TF2 wrote.
+pub(crate) fn has_own_files(root: &Path, folder: &Path) -> Result<bool, ProfileError> {
+    if !fs::symlink_metadata(folder).map_err(io)?.is_dir() {
+        return Ok(false);
+    }
+    let data = snapshot(root, folder)?;
+    Ok(data.files.iter().any(|file| !is_cache(&file.path)))
+}
+
+/// Only an exact, fully owned live tree can skip the extra game-side copy. A
+/// file the player deleted is a change as well.
 pub(crate) fn owned_live_tree_revision(
     profiles: &Path,
     root: &Path,
@@ -549,22 +927,23 @@ pub(crate) fn owned_live_tree_revision(
     relative: &str,
 ) -> Result<Option<String>, ProfileError> {
     let data = snapshot(root, &root.join(relative))?;
-    if data.files.is_empty() {
+    let files = data.files.iter().filter(|file| !is_cache(&file.path));
+    let files: Vec<_> = files.collect();
+    if files.is_empty() {
         return Ok(None);
     }
-    let path_key = |path: &str| {
-        if cfg!(windows) {
-            path.to_ascii_lowercase()
-        } else {
-            path.to_owned()
-        }
-    };
     let owned_files: BTreeMap<_, _> = manifest
         .files
         .iter()
         .map(|file| (path_key(&file.path), file))
         .collect();
-    for file in &data.files {
+    let inside = path_key(&format!("{relative}/"));
+    let saved = owned_files.keys();
+    let saved = saved.filter(|path| path.starts_with(&inside) && !is_cache(path));
+    if saved.count() != files.len() {
+        return Ok(None);
+    }
+    for file in files {
         let path = format!("{relative}/{}", file.path);
         let Some(owned) = owned_files.get(&path_key(&path)) else {
             return Ok(None);
@@ -579,6 +958,22 @@ pub(crate) fn owned_live_tree_revision(
         }
     }
     Ok(Some(data.revision()))
+}
+
+/// The revision of a folder in TF2 that has exactly the files of `tree`, so
+/// installing `tree` there replaces nothing.
+pub(crate) fn same_tree_revision(
+    root: &Path,
+    relative: &str,
+    tree: &HudTree,
+) -> Result<Option<String>, ProfileError> {
+    let live = snapshot(root, &root.join(relative))?;
+    let is_same = live.files.len() == tree.files.len()
+        && live.files.iter().all(|file| {
+            let bytes = tree.files.get(&file.path);
+            bytes.is_some_and(|bytes| sha256_hex(bytes) == file.sha256)
+        });
+    Ok(is_same.then(|| live.revision()))
 }
 
 #[cfg(test)]
@@ -672,6 +1067,91 @@ mod tests {
             1
         );
         assert!(restored.join("info.vdf").is_file());
+        fs::remove_dir_all(area).unwrap();
+    }
+
+    #[test]
+    fn a_kept_copy_becomes_the_hud_again_and_the_one_before_it_is_kept() {
+        let (area, profiles, root, _output, live) = fixture();
+        fs::write(root.join("tf/steam.inf"), b"appID=440\n").unwrap();
+        let library = crate::profile::load_library_from(&profiles, Some(&root)).unwrap();
+        let profile = library.profiles[0].id.clone();
+        crate::profile::set_active_profile_to(&profiles, &root, &profile, Vec::<String>::new())
+            .unwrap();
+        let mut tree = crate::HudTree::default();
+        tree.insert("info.vdf", b"\"HUD\" { \"ui_version\" \"3\" }".to_vec());
+        tree.insert("resource/own.res", b"with options".to_vec());
+        let record = HudRecord {
+            id: "rayshud".into(),
+            hash: Some("1".into()),
+            source: HudSource::HudDb,
+            options: BTreeMap::from([("color".into(), "red".into())]),
+            files_sha256: None,
+        };
+        let cfg = "tf/cfg/execs_hud_color.cfg";
+        crate::hud::install_hud_pack_with_cfgs_to(
+            &profiles,
+            &root,
+            &profile,
+            &tree,
+            record.clone(),
+            &[(cfg.into(), b"cl_hud_color 1\n".to_vec())],
+            Vec::<String>::new(),
+        )
+        .unwrap();
+        let revision = |id: &str| {
+            let backups = list_hud_backups_to(&profiles, &root).unwrap().backups;
+            backups.into_iter().find(|b| b.id == id).unwrap().revision
+        };
+        let use_copy = |id: &str, revision: &str, running: &[String]| {
+            install_hud_backup_to(&profiles, &root, &profile, id, revision, None, running)
+        };
+
+        // One that was moved out of the way has only its files.
+        let live_revision = revision(&live);
+        assert!(use_copy(&live, &live_revision, &["tf_linux64".into()]).is_err());
+        assert!(use_copy(&live, "0", &[]).is_err());
+        assert!(root.join("tf/custom/rayshud").is_dir());
+        let detail = use_copy(&live, &live_revision, &[]).unwrap();
+        let hud = detail.hud.unwrap();
+        assert_eq!((hud.id.as_str(), hud.source), ("my-hud", HudSource::Local));
+        // An edited copy is never taken for one the catalog can bring back.
+        assert_eq!(hud.files_sha256, None);
+        assert!(root.join("tf/custom/my-hud/resource/layout.res").is_file());
+        assert!(!root.join("tf/custom/rayshud").exists());
+        assert!(!root.join(cfg).exists());
+        assert_eq!(revision(&live), live_revision);
+
+        // The HUD it replaced comes back with what its profile had set.
+        let backups = list_hud_backups_to(&profiles, &root).unwrap().backups;
+        let library = backups.iter().find(|b| b.name == "rayshud").unwrap();
+        assert!(library.id.starts_with("library/"));
+        let detail = use_copy(&library.id, &library.revision, &[]).unwrap();
+        assert_eq!(detail.hud, Some(record));
+        assert_eq!(
+            fs::read(root.join("tf/custom/rayshud/resource/own.res")).unwrap(),
+            b"with options"
+        );
+        assert_eq!(fs::read(root.join(cfg)).unwrap(), b"cl_hud_color 1\n");
+        let autoexec = fs::read_to_string(root.join("tf/cfg/autoexec.cfg")).unwrap();
+        assert!(autoexec.contains("execs_hud_color"));
+        assert!(!root.join("tf/custom/my-hud").exists());
+
+        // Going from one to the other never copies again what is already kept.
+        let ids = || {
+            let backups = list_hud_backups_to(&profiles, &root).unwrap().backups;
+            backups.into_iter().map(|b| b.id).collect::<BTreeSet<_>>()
+        };
+        let both = BTreeSet::from([live.clone(), library.id.clone()]);
+        assert_eq!(ids(), both);
+        for id in [&live, &library.id, &live] {
+            use_copy(id, &revision(id), &[]).unwrap();
+            assert_eq!(ids(), both);
+        }
+        // An edit makes it another HUD.
+        fs::write(root.join("tf/custom/my-hud/resource/layout.res"), b"new").unwrap();
+        use_copy(&library.id, &library.revision, &[]).unwrap();
+        assert!(ids().len() > 2 && ids().is_superset(&both));
         fs::remove_dir_all(area).unwrap();
     }
 

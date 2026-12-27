@@ -50,6 +50,11 @@ function updateStack(stack: ModalEntry[]) {
   });
 }
 
+/** Whether a dialog has the keyboard, so nothing behind it may take it. */
+export function dialogOpen(): boolean {
+  return document.querySelector('[aria-modal="true"]') !== null;
+}
+
 function focusFirst(node: HTMLElement, preferred?: HTMLElement | null) {
   if (
     preferred &&

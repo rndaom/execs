@@ -220,7 +220,7 @@ describe("Files draft navigation", () => {
     expect(
       container.querySelector('[data-testid="files-finding"]')?.getAttribute("data-tier"),
     ).toBe("warn");
-    await click('input[type="radio"][value="catalog"]');
+    await button("Catalog gaps");
     expect(container.querySelectorAll('[data-testid="files-finding"]')).toHaveLength(1);
     expect(
       container.querySelector('[data-testid="files-finding"]')?.getAttribute("data-tier"),
@@ -466,7 +466,7 @@ describe("Files draft navigation", () => {
   });
   it("refuses Save after worker failure and permits an explicit retry", async () => {
     vi.mocked(analyzeFilesSnapshot).mockRejectedValueOnce(
-      Error("Background analysis failed. Retry before saving."),
+      Error("Background analysis failed. Try again before saving."),
     );
     await render();
     await edit(changed);
@@ -475,7 +475,7 @@ describe("Files draft navigation", () => {
     expect(container.querySelector<HTMLButtonElement>('[data-testid="files-save"]')?.disabled).toBe(
       true,
     );
-    await button("Retry analysis");
+    await button("Try again");
     await checked();
     expect(container.querySelector<HTMLButtonElement>('[data-testid="files-save"]')?.disabled).toBe(
       false,

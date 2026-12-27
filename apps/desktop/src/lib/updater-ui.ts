@@ -2,7 +2,7 @@ export const PREVIEW_APP_VERSION = __APP_VERSION__;
 export const PREVIEW_UPDATE_VERSION = "0.2.0";
 
 export const INSTALL_LABEL = "Install";
-export const LATER_LABEL = "Later";
+export const LATER_LABEL = "Dismiss";
 export const CHECK_LABEL = "Check for updates";
 
 export type AppUpdateInfo = {

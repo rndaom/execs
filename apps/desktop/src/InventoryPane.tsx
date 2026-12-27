@@ -1,18 +1,4 @@
-import {
-  ArrowClockwise,
-  ArrowCounterClockwise,
-  CaretLeft,
-  CaretRight,
-  Cube,
-  DotsThree,
-  Info,
-  Lock,
-  MagnifyingGlass,
-  SortAscending,
-  Star,
-  User,
-  X,
-} from "@phosphor-icons/react";
+import { CaretLeft, CaretRight, Cube, Lock, Star, X } from "@phosphor-icons/react";
 import {
   type CSSProperties,
   type DragEvent,
@@ -46,7 +32,12 @@ import {
   useInventoryPreferences,
 } from "./InventoryPolish";
 import type { Api } from "./lib/api";
-import type { InventoryCapabilities, InventoryItem, InventorySnapshot } from "./lib/bridge";
+import {
+  type InventoryCapabilities,
+  type InventoryItem,
+  type InventorySnapshot,
+  invokeErrorMessage,
+} from "./lib/bridge";
 import { executeReviewedInventoryOperation } from "./lib/inventory-operations";
 import {
   inventoryLayout,
@@ -70,6 +61,9 @@ import {
   qualityColor,
 } from "./lib/inventory-ui";
 import { animate } from "./lib/motion";
+import { Page } from "./scene/panel/Page";
+import { PanelFind } from "./scene/panel/Panel";
+import "./inventory.css";
 
 const ICON_BATCH_SIZE = 8;
 const HOLD_PAGE_MS = 650;
@@ -77,9 +71,9 @@ const EASE_OUT = "cubic-bezier(0.2, 0, 0, 1)";
 const SHEET =
   "fixed top-1/2 left-1/2 z-50 max-h-[calc(100dvh-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto sm:p-6";
 const SORTS: { id: Exclude<InventorySort, "position">; label: string }[] = [
-  { id: "name", label: "By name" },
-  { id: "quality", label: "By quality" },
-  { id: "type", label: "By type" },
+  { id: "name", label: "A to Z" },
+  { id: "quality", label: "Quality" },
+  { id: "type", label: "Type" },
 ];
 
 function isPattern(path: string | null | undefined): boolean {
@@ -336,7 +330,7 @@ export function InventoryPane({
       setOrganizerError(null);
       setOperationMessage(null);
     } catch (reason) {
-      setOrganizerError(errorText(reason));
+      setOrganizerError(invokeErrorMessage(reason));
     }
   }
   function changeHistory(history: OrganizerHistory) {
@@ -347,7 +341,7 @@ export function InventoryPane({
       setDraft({ ...draft, history });
       setOrganizerError(null);
     } catch (reason) {
-      setOrganizerError(errorText(reason));
+      setOrganizerError(invokeErrorMessage(reason));
     }
   }
   async function applyDraft() {
@@ -442,7 +436,7 @@ export function InventoryPane({
       )
         return;
       setUncertainAccounts((accounts) => new Set([...accounts, draft.baseline.steamId]));
-      setOrganizerError(errorText(reason));
+      setOrganizerError(invokeErrorMessage(reason));
     } finally {
       submitting.current = false;
       setApplying(false);
@@ -501,7 +495,7 @@ export function InventoryPane({
         "Read a fresh backpack. The previous operation was not replayed; make and review a new draft if needed.",
       );
     } catch (reason) {
-      setOrganizerError(errorText(reason));
+      setOrganizerError(invokeErrorMessage(reason));
     } finally {
       submitting.current = false;
       setApplying(false);
@@ -607,10 +601,12 @@ export function InventoryPane({
     const close = (event: Event) => {
       if (
         "key" in event
-          ? event.key === "Escape"
-          : !about.current?.contains(event.target as Node | null)
+          ? event.key !== "Escape"
+          : about.current?.contains(event.target as Node | null)
       )
-        setAboutOpen(false);
+        return;
+      if ("key" in event) event.preventDefault();
+      setAboutOpen(false);
     };
     window.addEventListener("pointerdown", close, true);
     window.addEventListener("keydown", close, true);
@@ -882,7 +878,7 @@ export function InventoryPane({
         slot: position,
         valid: false,
         landing: new Set([position]),
-        reason: errorText(reason),
+        reason: invokeErrorMessage(reason),
       };
     }
     dropCache.current = { key, slot: position, result };
@@ -1086,7 +1082,6 @@ export function InventoryPane({
           } as CSSProperties
         }
       >
-        {isSelected ? <span aria-hidden="true" className="inventory-item-dot" /> : null}
         {favoriteIds.has(entry.id) ? (
           <Star weight="fill" size={10} aria-hidden="true" className="inventory-item-flag" />
         ) : locked ? (
@@ -1114,7 +1109,8 @@ export function InventoryPane({
       event.preventDefault();
       pendingPageFocus.current = index;
       turnPage(event.key === "PageDown" ? 1 : -1);
-    } else if (event.key === "Escape") {
+    } else if (event.key === "Escape" && (selected || selectedIds.length > 0)) {
+      event.preventDefault();
       setSelectedIds([]);
       setSelected(null);
     }
@@ -1151,10 +1147,10 @@ export function InventoryPane({
       setPage(1);
       setOrganizerError(null);
       setOperationMessage(
-        `Sorted ${SORTS.find((entry) => entry.id === sort)?.label.toLowerCase()}${protectedIds.size ? ". Protected items stayed in place" : ""}.`,
+        `Sorted ${sort === "name" ? "A to Z" : `by ${sort}`}${protectedIds.size ? ". Protected items stayed in place" : ""}.`,
       );
     } catch (reason) {
-      setOrganizerError(errorText(reason));
+      setOrganizerError(invokeErrorMessage(reason));
     }
   }
   function turnPage(direction: number) {
@@ -1170,7 +1166,7 @@ export function InventoryPane({
       else preferences.setProtected(ids, value);
       setOrganizerError(null);
     } catch (reason) {
-      setOrganizerError(errorText(reason));
+      setOrganizerError(invokeErrorMessage(reason));
     }
   }
   function openMenu(kind: MenuState["kind"], target: HTMLElement, width = 256) {
@@ -1247,9 +1243,9 @@ export function InventoryPane({
         onDrop={dropOnArrow}
       >
         {direction < 0 ? (
-          <CaretLeft size={16} weight="bold" className="pointer-events-none" />
+          <CaretLeft size={16} className="pointer-events-none" />
         ) : (
-          <CaretRight size={16} weight="bold" className="pointer-events-none" />
+          <CaretRight size={16} className="pointer-events-none" />
         )}
       </button>
     );
@@ -1260,7 +1256,7 @@ export function InventoryPane({
         data-dragging={draggingIds.length > 0 || undefined}
       >
         {arrow(-1)}
-        <span className="t-meta tnum flex items-center gap-1.5">
+        <span className="inventory-page-count tnum">
           <PageField
             current={view.current}
             pages={view.pages}
@@ -1325,7 +1321,7 @@ export function InventoryPane({
     if (!snapshot || !view) return null;
     if (applying)
       return (
-        <p role="status" className="t-meta">
+        <p role="status">
           <Loading>
             {moves.length
               ? `Applying ${moves.length} ${moves.length === 1 ? "move" : "moves"}…`
@@ -1335,10 +1331,7 @@ export function InventoryPane({
       );
     if (draggingIds.length)
       return (
-        <p
-          role="status"
-          className={`t-meta ${dropPreview && !dropPreview.valid ? "text-warn" : ""}`}
-        >
+        <p role="status" className={dropPreview && !dropPreview.valid ? "text-warn" : undefined}>
           {dropPreview && !dropPreview.valid
             ? dropPreview.reason
             : `Moving ${draggingIds.length === 1 ? "1 item" : `${draggingIds.length} items`}`}
@@ -1347,14 +1340,11 @@ export function InventoryPane({
     if (selectedItems.length === 1) {
       const only = selectedItems[0];
       return (
-        <div className="min-w-0">
-          <p
-            className="truncate text-sm font-medium"
-            style={{ color: qualityColor(snapshot, only.quality) }}
-          >
+        <div>
+          <b style={{ color: qualityColor(snapshot, only.quality) }}>
             {itemTitle(snapshot, only, steamItems[only.id])}
-          </p>
-          <p role="status" className="t-meta truncate">
+          </b>
+          <p role="status">
             1 selected · {QUALITY_NAMES[only.quality] ?? "Unknown quality"} ·{" "}
             {only.position ? `Slot ${only.position}` : "Unplaced"}
             {hiddenCount ? " · not on this page" : ""}
@@ -1364,17 +1354,17 @@ export function InventoryPane({
     }
     if (selectedItems.length)
       return (
-        <p role="status" className="t-meta text-ink">
+        <p role="status">
           {selectedItems.length} selected
-          {hiddenCount ? <span className="text-ink-muted"> · {hiddenCount} not shown</span> : null}
+          {hiddenCount ? ` · ${hiddenCount} not shown` : null}
         </p>
       );
     return (
-      <p role="status" className="t-meta tnum">
+      <p role="status" className="tnum">
         {view.filtered ? (
           <>
-            {view.matchCount} {view.matchCount === 1 ? "match" : "matches"}
-            <span className="text-ink-faint"> · clear filters to move items</span>
+            {view.matchCount} {view.matchCount === 1 ? "match" : "matches"} · clear filters to move
+            items
           </>
         ) : (
           <>
@@ -1395,1069 +1385,1053 @@ export function InventoryPane({
     } else setOrganizerError(message);
   }
 
-  const header = (
-    <header className="inventory-heading">
-      <div className="flex min-w-0 items-center gap-3">
-        {snapshot?.avatar ? (
-          <img src={snapshot.avatar} alt="Steam avatar" className="size-9 rounded object-cover" />
-        ) : (
-          <span className="inventory-avatar-empty" aria-hidden="true">
-            <User size={18} />
-          </span>
-        )}
-        <div className="min-w-0">
-          <h1 className="t-pane" data-pane-heading tabIndex={-1}>
-            Inventory
-          </h1>
-          {snapshot ? (
-            <p className="t-meta tnum truncate">
-              {snapshot.personaName || "Your backpack"} · {snapshot.items.length.toLocaleString()} /{" "}
-              {snapshot.capacity.toLocaleString()} slots
-            </p>
-          ) : null}
-        </div>
-      </div>
-      <div className="flex items-center gap-2">
-        {loading && snapshot ? (
-          <span className="t-meta flex items-center gap-2" role="status">
-            <Spinner size={14} />
-            <span className="sr-only">Updating backpack</span>
-          </span>
-        ) : null}
+  const actions = (
+    <>
+      {loading && snapshot ? (
+        <span role="status">
+          <Spinner size={14} />
+          <span className="sr-only">Updating backpack</span>
+        </span>
+      ) : null}
+      <button
+        type="button"
+        className="panel-link"
+        aria-label="Refresh backpack"
+        title={
+          running
+            ? "Close TF2 to refresh the backpack."
+            : "Refresh backpack. Steam briefly shows you playing TF2 while it reads."
+        }
+        data-testid="inventory-refresh"
+        disabled={disabledOperation}
+        onClick={() => void refresh()}
+      >
+        Refresh
+      </button>
+      <div ref={about} className="relative flex">
         <button
           type="button"
-          className="inventory-icon-button"
-          aria-label="Refresh backpack"
-          title={
-            running
-              ? "Close TF2 to refresh the backpack."
-              : "Refresh backpack. Steam briefly shows you playing TF2 while it reads."
-          }
-          data-testid="inventory-refresh"
-          disabled={disabledOperation}
-          onClick={() => void refresh()}
+          className="panel-link"
+          aria-label="About this backpack"
+          aria-expanded={aboutOpen}
+          onClick={() => setAboutOpen((open) => !open)}
         >
-          <ArrowClockwise size={16} aria-hidden="true" />
+          About
         </button>
-        <div ref={about} className="relative">
-          <button
-            type="button"
-            className="inventory-icon-button"
-            aria-label="About this backpack"
-            aria-expanded={aboutOpen}
-            title="About this backpack"
-            onClick={() => setAboutOpen((open) => !open)}
-          >
-            <Info size={16} aria-hidden="true" />
-          </button>
-          {aboutOpen ? (
-            <div className="overlay menu-enter inventory-about t-meta">
-              <p className="text-ink">
-                {capability?.organizer === "simulation"
-                  ? "Test backpack. Steam is never contacted."
-                  : capability?.organizer === "live"
-                    ? "Your Steam backpack. Changes apply to this Steam account, not a profile."
-                    : "Your Steam backpack. Arrange it here as a draft."}
+        {aboutOpen ? (
+          <div className="overlay menu-enter inventory-about">
+            <p className="text-ink">
+              {capability?.organizer === "simulation"
+                ? "Test backpack. Steam is never contacted."
+                : capability?.organizer === "live"
+                  ? "Your Steam backpack. Changes apply to this Steam account, not a profile."
+                  : "Your Steam backpack. Arrange it here as a draft."}
+            </p>
+            {snapshot ? <p className="break-all">Steam account {snapshot.steamId}</p> : null}
+            <p>
+              {loading
+                ? "Updating…"
+                : updatedAt === null
+                  ? "Not read yet."
+                  : `Updated ${new Date(updatedAt).toLocaleTimeString()}. Reads again after TF2 closes, or when you refresh.`}
+            </p>
+            {capability?.organizer === "simulation" ? null : (
+              <p>
+                Reading your backpack briefly runs TF2's Steam connection, so Steam may show you
+                playing TF2 for a few seconds.
               </p>
-              {snapshot ? <p className="mt-2 break-all">Steam account {snapshot.steamId}</p> : null}
-              <p className="mt-2">
-                {loading
-                  ? "Updating…"
-                  : updatedAt === null
-                    ? "Not read yet."
-                    : `Updated ${new Date(updatedAt).toLocaleTimeString()}. Reads again after TF2 closes, or when you refresh.`}
-              </p>
-              {capability?.organizer === "simulation" ? null : (
-                <p className="mt-2">
-                  Reading your backpack briefly runs TF2's Steam connection, so Steam may show you
-                  playing TF2 for a few seconds.
-                </p>
-              )}
-              <button
-                type="button"
-                className="mt-2 underline hover:text-ink"
-                onClick={() => void openLink("https://www.jengerer.com/item_manager/")}
-              >
-                Inspired by Jengerer’s Item Manager
-              </button>
-            </div>
-          ) : null}
-        </div>
+            )}
+            <button
+              type="button"
+              className="panel-link"
+              onClick={() => void openLink("https://www.jengerer.com/item_manager/")}
+            >
+              Inspired by Jengerer’s Item Manager
+            </button>
+          </div>
+        ) : null}
       </div>
-    </header>
+    </>
   );
+  const controls =
+    snapshot && view ? (
+      <>
+        <PanelFind
+          term={query}
+          placeholder="Search backpack"
+          onTerm={(term) => {
+            setQuery(term);
+            setPage(1);
+          }}
+        />
+        <button
+          type="button"
+          className="page-word"
+          aria-label="Filter quality"
+          aria-haspopup="menu"
+          aria-expanded={menu?.kind === "quality"}
+          data-active={quality !== null || undefined}
+          onClick={(event) => openMenu("quality", event.currentTarget)}
+        >
+          {quality !== null ? (
+            <span
+              aria-hidden="true"
+              className="inventory-quality-dot"
+              style={{ background: qualityColor(snapshot, quality) }}
+            />
+          ) : null}
+          {quality === null ? "All qualities" : (QUALITY_NAMES[quality] ?? `Quality ${quality}`)}
+          <Caret />
+        </button>
+        <button
+          type="button"
+          className="page-word"
+          aria-label="Sort backpack"
+          aria-haspopup="menu"
+          aria-expanded={menu?.kind === "sort"}
+          disabled={!canArrange}
+          title="Pack the whole backpack in order. Protected items stay in place."
+          onClick={(event) => openMenu("sort", event.currentTarget)}
+        >
+          Sort
+          <Caret />
+        </button>
+        <span className="flex-1" />
+        <button
+          type="button"
+          className="page-word"
+          disabled={!draft || !canArrange || !draft.history.past.length}
+          aria-label="Undo draft"
+          title="Undo (Ctrl+Z)"
+          onClick={() => draft && changeHistory(undoInventoryLayout(draft.history))}
+        >
+          Undo
+        </button>
+        <button
+          type="button"
+          className="page-word"
+          disabled={!draft || !canArrange || !draft.history.future.length}
+          aria-label="Redo draft"
+          title="Redo (Ctrl+Y)"
+          onClick={() => draft && changeHistory(redoInventoryLayout(draft.history))}
+        >
+          Redo
+        </button>
+        <button
+          type="button"
+          className="page-word"
+          aria-label="More inventory actions"
+          aria-haspopup="menu"
+          aria-expanded={menu?.kind === "more"}
+          onClick={(event) => openMenu("more", event.currentTarget)}
+        >
+          More
+        </button>
+        <button
+          type="button"
+          className="btn btn-primary"
+          disabled={
+            busy ||
+            running ||
+            loading ||
+            applying ||
+            craftBusy ||
+            uncertain ||
+            !moves.length ||
+            stale
+          }
+          onClick={() => setReviewOpen(true)}
+        >
+          Review {moves.length || ""} changes
+        </button>
+      </>
+    ) : null;
 
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: pane-wide Undo/Redo shortcuts; every control stays keyboard reachable.
-    <div
-      data-testid="settings-inventory"
-      className="inventory-pane enter-fade"
-      onKeyDown={handlePaneKey}
-    >
-      {header}
-      {error ? (
-        <div role="alert" className="inventory-strip inventory-strip-warn">
-          <p className="min-w-0 flex-1">
-            {error}
+    <div onKeyDown={handlePaneKey}>
+      <Page
+        fill
+        title="Inventory"
+        testId="settings-inventory"
+        note={
+          <span className="inventory-account tnum">
+            {snapshot?.avatar ? <img src={snapshot.avatar} alt="Steam avatar" /> : null}
             {snapshot
-              ? " Showing the last confirmed snapshot."
-              : " Retrying while Inventory is open."}
-          </p>
-          <button
-            type="button"
-            className="btn btn-ghost"
-            disabled={disabledOperation}
-            onClick={() => void refresh()}
-          >
-            Retry connection
-          </button>
-        </div>
-      ) : null}
-      {snapshot && view ? (
-        <>
-          {snapshot.warning ? (
-            <p role="status" className="inventory-strip">
-              {snapshot.warning}
-            </p>
-          ) : null}
-          {uncertain ? (
-            <div className="inventory-strip inventory-strip-warn">
-              <p role="alert" className="min-w-0 flex-1">
-                An operation has an unconfirmed outcome. Refresh before planning another change.
+              ? `${snapshot.personaName || "Your backpack"} · ${snapshot.items.length.toLocaleString()} / ${snapshot.capacity.toLocaleString()} slots`
+              : "Your backpack"}
+          </span>
+        }
+        actions={actions}
+        find={<div className="inventory-bar">{controls}</div>}
+      >
+        <div className="inventory">
+          {error ? (
+            <div role="alert" className="inventory-notice text-warn">
+              <p>
+                {/[.!?]$/.test(error) ? error : `${error}.`}
+                {snapshot
+                  ? " Showing the backpack as it was last read."
+                  : " execs keeps trying while Inventory is open."}
               </p>
               <button
                 type="button"
-                className="btn btn-ghost"
-                disabled={busy || running || loading || applying || craftBusy}
-                onClick={() => void reconcileBackpack()}
+                className="panel-link"
+                disabled={disabledOperation}
+                onClick={() => void refresh()}
               >
-                Refresh and discard old plan
+                Try again
               </button>
             </div>
           ) : null}
-          <div className="inventory-toolbar">
-            <label className="inventory-search">
-              <span className="sr-only">Search items</span>
-              <MagnifyingGlass size={15} aria-hidden="true" className="inventory-search-icon" />
-              <input
-                type="search"
-                value={query}
-                onChange={(event) => {
-                  setQuery(event.target.value);
-                  setPage(1);
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === "Escape" && query) {
-                    event.preventDefault();
-                    setQuery("");
-                  }
-                }}
-                placeholder="Search backpack"
-                className="input w-full"
-              />
-            </label>
-            <button
-              type="button"
-              className="inventory-menu-button"
-              aria-label="Filter quality"
-              aria-haspopup="menu"
-              aria-expanded={menu?.kind === "quality"}
-              data-active={quality !== null || undefined}
-              onClick={(event) => openMenu("quality", event.currentTarget)}
-            >
-              {quality !== null ? (
-                <span
-                  aria-hidden="true"
-                  className="inventory-quality-dot"
-                  style={{ background: qualityColor(snapshot, quality) }}
-                />
+          {snapshot && view ? (
+            <>
+              {snapshot.warning ? (
+                <p role="status" className="inventory-notice">
+                  {snapshot.warning}
+                </p>
               ) : null}
-              <span>
-                {quality === null
-                  ? "All qualities"
-                  : (QUALITY_NAMES[quality] ?? `Quality ${quality}`)}
-              </span>
-              <Caret />
-            </button>
-            <button
-              type="button"
-              className="inventory-menu-button"
-              aria-label="Sort backpack"
-              aria-haspopup="menu"
-              aria-expanded={menu?.kind === "sort"}
-              disabled={!canArrange}
-              title="Pack the whole backpack in order. Protected items stay in place."
-              onClick={(event) => openMenu("sort", event.currentTarget)}
-            >
-              <SortAscending size={15} aria-hidden="true" />
-              <span>Sort</span>
-              <Caret />
-            </button>
-            <span className="flex-1" />
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                className="inventory-icon-button"
-                disabled={!draft || !canArrange || !draft.history.past.length}
-                aria-label="Undo draft"
-                title="Undo (Ctrl+Z)"
-                onClick={() => draft && changeHistory(undoInventoryLayout(draft.history))}
-              >
-                <ArrowCounterClockwise size={16} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                className="inventory-icon-button"
-                disabled={!draft || !canArrange || !draft.history.future.length}
-                aria-label="Redo draft"
-                title="Redo (Ctrl+Y)"
-                onClick={() => draft && changeHistory(redoInventoryLayout(draft.history))}
-              >
-                <ArrowClockwise size={16} aria-hidden="true" />
-              </button>
-            </div>
-            <button
-              type="button"
-              className={`btn ${moves.length ? "btn-primary" : "btn-ghost"} inventory-review-button`}
-              disabled={
-                busy ||
-                running ||
-                loading ||
-                applying ||
-                craftBusy ||
-                uncertain ||
-                !moves.length ||
-                stale
-              }
-              onClick={() => setReviewOpen(true)}
-            >
-              Review {moves.length || ""} changes
-            </button>
-            <button
-              type="button"
-              className="inventory-icon-button"
-              aria-label="More inventory actions"
-              aria-haspopup="menu"
-              aria-expanded={menu?.kind === "more"}
-              title="More"
-              onClick={(event) => openMenu("more", event.currentTarget)}
-            >
-              <DotsThree size={16} weight="bold" aria-hidden="true" />
-            </button>
-          </div>
-          {stale ? (
-            <div className="inventory-strip inventory-strip-warn">
-              <p role="alert" className="min-w-0 flex-1">
-                This backpack changed after the draft began.
-              </p>
-              <button type="button" className="btn btn-ghost" onClick={resetDraft}>
-                Reset draft
-              </button>
-            </div>
-          ) : null}
-          <div ref={stage} className="inventory-stage" data-applying={applying || undefined}>
-            <section
-              ref={grid}
-              className="inventory-grid"
-              aria-label="Backpack items"
-              aria-busy={applying || undefined}
-              data-dragging={draggingIds.length > 0 || undefined}
-              onKeyDown={handleGridKey}
-            >
-              {[
-                ...view.slots.map((slot) => ({ ...slot, retained: false })),
-                // Keep the actual browser drag source mounted across page turns.
-                // Its stable key preserves the native drag until the final drop.
-                ...snapshot.items
-                  .filter(
-                    (entry) =>
-                      entry.id === dragSourceId &&
-                      !view.slots.some((slot) => slot.item?.id === entry.id),
-                  )
-                  .map((item) => ({ position: item.position, item, retained: true })),
-              ].map(({ position, item, retained }) =>
-                item ? (
-                  card(item, position, retained)
-                ) : (
+              {uncertain ? (
+                <div className="inventory-notice text-warn">
+                  <p role="alert">
+                    Steam didn't confirm the last change. Refresh before you make another one.
+                  </p>
                   <button
                     type="button"
-                    key={`empty-${position}`}
-                    data-inventory-slot={position}
-                    data-drop={
-                      dropPreview?.landing.has(position)
-                        ? dropPreview.valid
-                          ? "ok"
-                          : "refused"
-                        : undefined
-                    }
-                    aria-label={`Empty slot ${position}`}
-                    className="inventory-empty"
-                    onClick={() => {
-                      setSelectedIds([]);
-                      setSelected(null);
-                    }}
-                    onDragOver={(event) => allowDrop(event, position)}
-                    onDragLeave={(event) => leaveDrop(event, position)}
-                    onDrop={(event) => dropItems(event, position)}
+                    className="panel-link"
+                    disabled={busy || running || loading || applying || craftBusy}
+                    onClick={() => void reconcileBackpack()}
                   >
-                    <span className="inventory-slot-number tnum">{position}</span>
+                    Refresh and drop the old plan
                   </button>
-                ),
-              )}
-              {view.filtered
-                ? // Filtered pages keep the full grid height so results never jump.
-                  Array.from(
-                    { length: Math.max(0, INVENTORY_PAGE_SIZE - view.slots.length) },
-                    (_, index) => (
-                      <span
-                        // biome-ignore lint/suspicious/noArrayIndexKey: fixed filler slots.
-                        key={`filler-${index}`}
+                </div>
+              ) : null}
+              {stale ? (
+                <div className="inventory-notice text-warn">
+                  <p role="alert">This backpack changed after the draft began.</p>
+                  <button type="button" className="panel-link" onClick={resetDraft}>
+                    Reset draft
+                  </button>
+                </div>
+              ) : null}
+              <div ref={stage} className="inventory-stage" data-applying={applying || undefined}>
+                <section
+                  ref={grid}
+                  className="inventory-grid"
+                  aria-label="Backpack items"
+                  aria-busy={applying || undefined}
+                  data-dragging={draggingIds.length > 0 || undefined}
+                  onKeyDown={handleGridKey}
+                >
+                  {[
+                    ...view.slots.map((slot) => ({ ...slot, retained: false })),
+                    // Keep the actual browser drag source mounted across page turns.
+                    // Its stable key preserves the native drag until the final drop.
+                    ...snapshot.items
+                      .filter(
+                        (entry) =>
+                          entry.id === dragSourceId &&
+                          !view.slots.some((slot) => slot.item?.id === entry.id),
+                      )
+                      .map((item) => ({ position: item.position, item, retained: true })),
+                  ].map(({ position, item, retained }) =>
+                    item ? (
+                      card(item, position, retained)
+                    ) : (
+                      <button
+                        type="button"
+                        key={`empty-${position}`}
+                        data-inventory-slot={position}
+                        data-drop={
+                          dropPreview?.landing.has(position)
+                            ? dropPreview.valid
+                              ? "ok"
+                              : "refused"
+                            : undefined
+                        }
+                        aria-label={`Empty slot ${position}`}
                         className="inventory-empty"
-                        data-filler
+                        onClick={() => {
+                          setSelectedIds([]);
+                          setSelected(null);
+                        }}
+                        onDragOver={(event) => allowDrop(event, position)}
+                        onDragLeave={(event) => leaveDrop(event, position)}
+                        onDrop={(event) => dropItems(event, position)}
+                      >
+                        <span className="inventory-slot-number tnum">{position}</span>
+                      </button>
+                    ),
+                  )}
+                  {view.filtered
+                    ? // Filtered pages keep the full grid height so results never jump.
+                      Array.from(
+                        { length: Math.max(0, INVENTORY_PAGE_SIZE - view.slots.length) },
+                        (_, index) => (
+                          <span
+                            // biome-ignore lint/suspicious/noArrayIndexKey: fixed filler slots.
+                            key={`filler-${index}`}
+                            className="inventory-empty"
+                            data-filler
+                            aria-hidden="true"
+                          />
+                        ),
+                      )
+                    : null}
+                </section>
+                {snapshot.items.length > 0 && view.filtered && view.matchCount === 0 ? (
+                  <div className="inventory-grid-empty">
+                    <p>
+                      {query.trim() ? `Nothing found for "${query.trim()}".` : "Nothing found."}
+                    </p>
+                    <button
+                      type="button"
+                      className="panel-link"
+                      onClick={() => {
+                        setQuery("");
+                        setQuality(null);
+                        setPage(1);
+                      }}
+                    >
+                      Clear filters
+                    </button>
+                  </div>
+                ) : null}
+                {snapshot.items.length === 0 ? (
+                  <div className="inventory-grid-empty">
+                    <p>Your backpack is empty.</p>
+                  </div>
+                ) : null}
+                {hover && hovered && !draggingIds.length ? (
+                  <div
+                    aria-hidden="true"
+                    className="inventory-hovercard overlay"
+                    data-below={hover.below || undefined}
+                    style={{ left: hover.left, top: hover.top }}
+                  >
+                    <InventoryItemHeading
+                      snapshot={snapshot}
+                      item={hovered}
+                      steam={steamItems[hovered.id]}
+                    />
+                    <InventoryItemLines
+                      snapshot={snapshot}
+                      item={hovered}
+                      steam={steamItems[hovered.id]}
+                      limit={3}
+                    />
+                    {favoriteIds.has(hovered.id) || protectedIds.has(hovered.id) ? (
+                      <p className="inventory-inspect-meta">
+                        {favoriteIds.has(hovered.id) ? "Favorite" : "Protected"}
+                      </p>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+              {view.unplaced.length ? (
+                <section className="inventory-unplaced" aria-label="Unplaced items">
+                  <p>Unplaced {view.unplaced.length} · drag into an empty slot</p>
+                  <div className="inventory-unplaced-row">
+                    {view.unplaced.map((entry) => card(entry, 0))}
+                  </div>
+                </section>
+              ) : null}
+              <section aria-label="Backpack organizer" className="inventory-footer">
+                {feedback ? (
+                  <div className="inventory-notice text-warn">
+                    <p role="alert">{feedback}</p>
+                    {organizerError ? (
+                      <button
+                        type="button"
+                        className="inventory-icon-button"
+                        aria-label="Dismiss"
+                        onClick={() => setOrganizerError(null)}
+                      >
+                        <X size={14} aria-hidden="true" />
+                      </button>
+                    ) : null}
+                  </div>
+                ) : operationMessage ? (
+                  <div className="inventory-notice">
+                    <p role="status">{operationMessage}</p>
+                  </div>
+                ) : null}
+                <div className="inventory-footer-row">
+                  <div className="inventory-selection">{selectionSummary()}</div>
+                  <div className="inventory-actions">
+                    <button
+                      type="button"
+                      className="inventory-icon-button"
+                      aria-label="Favorite selected"
+                      aria-pressed={allFavorite}
+                      title={
+                        allFavorite ? "Remove favorite" : "Favorite (also keeps items in place)"
+                      }
+                      disabled={!selectedItems.length || !!preferences.storageError}
+                      onClick={() =>
+                        setFlag(
+                          "favorite",
+                          selectedItems.map((entry) => entry.id),
+                          !allFavorite,
+                        )
+                      }
+                    >
+                      <Star
+                        size={16}
+                        weight={allFavorite ? "fill" : "regular"}
                         aria-hidden="true"
                       />
-                    ),
-                  )
-                : null}
-            </section>
-            {view.filtered && view.matchCount === 0 ? (
-              <div className="inventory-grid-empty">
-                <p className="t-meta">No items match.</p>
-                <button
-                  type="button"
-                  className="btn btn-ghost"
-                  onClick={() => {
-                    setQuery("");
-                    setQuality(null);
-                    setPage(1);
-                  }}
-                >
-                  Clear filters
-                </button>
-              </div>
-            ) : null}
-            {hover && hovered && !draggingIds.length ? (
-              <div
-                aria-hidden="true"
-                className="inventory-hovercard overlay"
-                data-below={hover.below || undefined}
-                style={{ left: hover.left, top: hover.top }}
-              >
-                <InventoryItemHeading
-                  snapshot={snapshot}
-                  item={hovered}
-                  steam={steamItems[hovered.id]}
-                />
-                <InventoryItemLines
-                  snapshot={snapshot}
-                  item={hovered}
-                  steam={steamItems[hovered.id]}
-                  limit={3}
-                />
-                {favoriteIds.has(hovered.id) || protectedIds.has(hovered.id) ? (
-                  <p className="inventory-inspect-meta">
-                    {favoriteIds.has(hovered.id) ? "Favorite" : "Protected"}
-                  </p>
-                ) : null}
-              </div>
-            ) : null}
-          </div>
-          <section
-            aria-label="Backpack organizer"
-            className="inventory-footer"
-            data-feedback={feedback || operationMessage ? true : undefined}
-          >
-            {feedback ? (
-              <div className="inventory-feedback inventory-feedback-warn">
-                <p role="alert" className="min-w-0 flex-1">
-                  {feedback}
-                </p>
-                {organizerError ? (
-                  <button
-                    type="button"
-                    className="inventory-icon-button"
-                    aria-label="Dismiss"
-                    onClick={() => setOrganizerError(null)}
-                  >
-                    <X size={14} aria-hidden="true" />
-                  </button>
-                ) : null}
-              </div>
-            ) : operationMessage ? (
-              <div className="inventory-feedback">
-                <p role="status" className="min-w-0 flex-1">
-                  {operationMessage}
-                </p>
-              </div>
-            ) : null}
-            <div className="inventory-footer-row">
-              <div className="inventory-selection">{selectionSummary()}</div>
-              <div className="inventory-actions">
-                <button
-                  type="button"
-                  className="inventory-icon-button"
-                  aria-label="Favorite selected"
-                  aria-pressed={allFavorite}
-                  title={allFavorite ? "Remove favorite" : "Favorite (also keeps items in place)"}
-                  disabled={!selectedItems.length || !!preferences.storageError}
-                  onClick={() =>
-                    setFlag(
-                      "favorite",
-                      selectedItems.map((entry) => entry.id),
-                      !allFavorite,
-                    )
+                    </button>
+                    <button
+                      type="button"
+                      className="inventory-icon-button"
+                      aria-label="Protect selected"
+                      aria-pressed={allProtected}
+                      title={
+                        allProtected
+                          ? "Remove protection"
+                          : "Protect: keep out of moves, crafting and deletion"
+                      }
+                      disabled={!selectedItems.length || !!preferences.storageError}
+                      onClick={() =>
+                        setFlag(
+                          "protect",
+                          selectedItems.map((entry) => entry.id),
+                          !allProtected,
+                        )
+                      }
+                    >
+                      <Lock
+                        size={16}
+                        weight={allProtected ? "fill" : "regular"}
+                        aria-hidden="true"
+                      />
+                    </button>
+                    <button
+                      type="button"
+                      className="page-word"
+                      disabled={!item || !selectedIds.includes(item.id)}
+                      onClick={() => setDetailsOpen(true)}
+                    >
+                      Inspect
+                    </button>
+                    <button
+                      type="button"
+                      className="page-word"
+                      aria-label="Craft selected"
+                      title="Craft the selected metal"
+                      disabled={!selectedItems.length || disabledOperation}
+                      onClick={() => {
+                        cancelHover();
+                        setMode("craft");
+                      }}
+                    >
+                      Craft
+                    </button>
+                    <button
+                      type="button"
+                      className="page-word"
+                      aria-label="Delete selected"
+                      title={
+                        selectedIds.length > 1 ? "Delete one item at a time" : "Delete this item"
+                      }
+                      disabled={selectedIds.length !== 1 || disabledOperation}
+                      onClick={() => {
+                        cancelHover();
+                        setMode("delete");
+                      }}
+                    >
+                      Delete
+                    </button>
+                  </div>
+                  {navigation()}
+                </div>
+              </section>
+              {menu ? (
+                <ContextMenu
+                  label={
+                    menu.kind === "quality"
+                      ? "Filter quality"
+                      : menu.kind === "sort"
+                        ? "Sort backpack"
+                        : menu.kind === "item"
+                          ? "Item actions"
+                          : "More inventory actions"
                   }
+                  position={menu}
+                  onClose={() => setMenu(null)}
                 >
-                  <Star size={16} weight={allFavorite ? "fill" : "regular"} aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  className="inventory-icon-button"
-                  aria-label="Protect selected"
-                  aria-pressed={allProtected}
-                  title={
-                    allProtected
-                      ? "Remove protection"
-                      : "Protect: keep out of moves, crafting and deletion"
-                  }
-                  disabled={!selectedItems.length || !!preferences.storageError}
-                  onClick={() =>
-                    setFlag(
-                      "protect",
-                      selectedItems.map((entry) => entry.id),
-                      !allProtected,
-                    )
-                  }
-                >
-                  <Lock size={16} weight={allProtected ? "fill" : "regular"} aria-hidden="true" />
-                </button>
-                <span className="inventory-actions-rule" aria-hidden="true" />
-                <button
-                  type="button"
-                  className="btn btn-quiet"
-                  disabled={!item || !selectedIds.includes(item.id)}
-                  onClick={() => setDetailsOpen(true)}
-                >
-                  Inspect
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-quiet"
-                  aria-label="Craft selected"
-                  title="Craft the selected metal"
-                  disabled={!selectedItems.length || disabledOperation}
-                  onClick={() => {
-                    cancelHover();
-                    setMode("craft");
-                  }}
-                >
-                  Craft
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-quiet"
-                  aria-label="Delete selected"
-                  title={selectedIds.length > 1 ? "Delete one item at a time" : "Delete this item"}
-                  disabled={selectedIds.length !== 1 || disabledOperation}
-                  onClick={() => {
-                    cancelHover();
-                    setMode("delete");
-                  }}
-                >
-                  Delete
-                </button>
-              </div>
-              {navigation()}
-            </div>
-          </section>
-          {view.unplaced.length ? (
-            <section className="inventory-unplaced" aria-label="Unplaced items">
-              <p className="t-meta">
-                <span className="text-ink">Unplaced · {view.unplaced.length}</span>
-                <span className="text-ink-faint"> — drag into an empty slot</span>
-              </p>
-              <div className="inventory-unplaced-row">
-                {view.unplaced.map((entry) => card(entry, 0))}
-              </div>
-            </section>
-          ) : null}
-          {menu ? (
-            <ContextMenu
-              label={
-                menu.kind === "quality"
-                  ? "Filter quality"
-                  : menu.kind === "sort"
-                    ? "Sort backpack"
-                    : menu.kind === "item"
-                      ? "Item actions"
-                      : "More inventory actions"
-              }
-              position={menu}
-              onClose={() => setMenu(null)}
-            >
-              {menu.kind === "quality" ? (
-                <>
-                  <ContextMenuItem
-                    checked={quality === null}
-                    onSelect={() => {
-                      setMenu(null);
-                      setQuality(null);
-                      setPage(1);
-                    }}
-                  >
-                    All qualities
-                  </ContextMenuItem>
-                  {[...new Set(snapshot.items.map((entry) => entry.quality))]
-                    .sort((a, b) => a - b)
-                    .map((value) => (
+                  {menu.kind === "quality" ? (
+                    <>
                       <ContextMenuItem
-                        key={value}
-                        checked={quality === value}
-                        detail={String(
-                          snapshot.items.filter((entry) => entry.quality === value).length,
-                        )}
+                        checked={quality === null}
                         onSelect={() => {
                           setMenu(null);
-                          setQuality(value);
+                          setQuality(null);
                           setPage(1);
                         }}
                       >
-                        <span className="inline-flex items-center gap-2">
-                          <span
-                            aria-hidden="true"
-                            className="inventory-quality-dot"
-                            style={{ background: qualityColor(snapshot, value) }}
-                          />
-                          {QUALITY_NAMES[value] ?? `Quality ${value}`}
-                        </span>
+                        All qualities
                       </ContextMenuItem>
-                    ))}
-                </>
-              ) : menu.kind === "item" ? (
+                      {[...new Set(snapshot.items.map((entry) => entry.quality))]
+                        .sort((a, b) => a - b)
+                        .map((value) => (
+                          <ContextMenuItem
+                            key={value}
+                            checked={quality === value}
+                            detail={String(
+                              snapshot.items.filter((entry) => entry.quality === value).length,
+                            )}
+                            onSelect={() => {
+                              setMenu(null);
+                              setQuality(value);
+                              setPage(1);
+                            }}
+                          >
+                            <span className="inline-flex items-center gap-2">
+                              <span
+                                aria-hidden="true"
+                                className="inventory-quality-dot"
+                                style={{ background: qualityColor(snapshot, value) }}
+                              />
+                              {QUALITY_NAMES[value] ?? `Quality ${value}`}
+                            </span>
+                          </ContextMenuItem>
+                        ))}
+                    </>
+                  ) : menu.kind === "item" ? (
+                    <>
+                      <ContextMenuItem
+                        disabled={!item || selectedIds.length !== 1}
+                        onSelect={() => {
+                          setMenu(null);
+                          setDetailsOpen(true);
+                        }}
+                      >
+                        Inspect
+                      </ContextMenuItem>
+                      <ContextMenuItem
+                        disabled={!selectedItems.length || !!preferences.storageError}
+                        onSelect={() => {
+                          setMenu(null);
+                          setFlag(
+                            "favorite",
+                            selectedItems.map((entry) => entry.id),
+                            !allFavorite,
+                          );
+                        }}
+                      >
+                        {allFavorite ? "Remove favorite" : "Favorite"}
+                      </ContextMenuItem>
+                      <ContextMenuItem
+                        disabled={!selectedItems.length || !!preferences.storageError}
+                        onSelect={() => {
+                          setMenu(null);
+                          setFlag(
+                            "protect",
+                            selectedItems.map((entry) => entry.id),
+                            !allProtected,
+                          );
+                        }}
+                      >
+                        {allProtected ? "Remove protection" : "Protect"}
+                      </ContextMenuItem>
+                      <ContextMenuSeparator />
+                      <ContextMenuItem
+                        disabled={!selectedItems.length || disabledOperation}
+                        onSelect={() => {
+                          setMenu(null);
+                          setMode("craft");
+                        }}
+                      >
+                        Craft…
+                      </ContextMenuItem>
+                      <ContextMenuItem
+                        disabled={selectedIds.length !== 1 || disabledOperation}
+                        onSelect={() => {
+                          setMenu(null);
+                          setMode("delete");
+                        }}
+                      >
+                        Delete…
+                      </ContextMenuItem>
+                      <ContextMenuSeparator />
+                      <ContextMenuItem
+                        disabled={!selectedIds.length || !canArrange}
+                        onSelect={() => {
+                          setMenu(null);
+                          setMoveOpen(true);
+                        }}
+                      >
+                        Move to…
+                      </ContextMenuItem>
+                    </>
+                  ) : menu.kind === "sort" ? (
+                    SORTS.map((sort) => (
+                      <ContextMenuItem
+                        key={sort.id}
+                        disabled={!canArrange}
+                        onSelect={() => {
+                          setMenu(null);
+                          sortBackpack(sort.id);
+                        }}
+                      >
+                        {sort.label}
+                      </ContextMenuItem>
+                    ))
+                  ) : (
+                    <>
+                      <ContextMenuItem
+                        onSelect={() => {
+                          setMenu(null);
+                          setSelectedIds(
+                            view.slots.flatMap((slot) => (slot.item ? [slot.item.id] : [])),
+                          );
+                        }}
+                      >
+                        Select this page
+                      </ContextMenuItem>
+                      {(
+                        [
+                          ["Select unplaced", view.unplaced],
+                          [
+                            "Select favorites",
+                            snapshot.items.filter((entry) => favoriteIds.has(entry.id)),
+                          ],
+                          [
+                            "Select protected",
+                            snapshot.items.filter((entry) => protectedIds.has(entry.id)),
+                          ],
+                        ] as const
+                      ).map(([label, entries]) => (
+                        <ContextMenuItem
+                          key={label}
+                          disabled={!entries.length}
+                          detail={String(entries.length)}
+                          onSelect={() => {
+                            setMenu(null);
+                            setSelectedIds(entries.map((entry) => entry.id));
+                          }}
+                        >
+                          {label}
+                        </ContextMenuItem>
+                      ))}
+                      <ContextMenuItem
+                        disabled={!selectedIds.length}
+                        onSelect={() => {
+                          setMenu(null);
+                          setSelectedIds([]);
+                          setSelected(null);
+                        }}
+                      >
+                        Clear selection
+                      </ContextMenuItem>
+                      <ContextMenuSeparator />
+                      <ContextMenuItem
+                        disabled={!selectedIds.length || !canArrange}
+                        onSelect={() => {
+                          setMenu(null);
+                          setMoveOpen(true);
+                        }}
+                      >
+                        Move selected to…
+                      </ContextMenuItem>
+                      <ContextMenuItem
+                        disabled={!moves.length || applying}
+                        onSelect={() => {
+                          setMenu(null);
+                          resetDraft();
+                        }}
+                      >
+                        Reset draft
+                      </ContextMenuItem>
+                      <ContextMenuSeparator />
+                      <ContextMenuItem
+                        onSelect={() => {
+                          setMenu(null);
+                          setToolsTab("searches");
+                        }}
+                      >
+                        Saved searches and layouts…
+                      </ContextMenuItem>
+                      <ContextMenuItem
+                        detail={
+                          preferences.preferences.history.length
+                            ? String(preferences.preferences.history.length)
+                            : undefined
+                        }
+                        onSelect={() => {
+                          setMenu(null);
+                          setToolsTab("history");
+                        }}
+                      >
+                        Operation history…
+                      </ContextMenuItem>
+                    </>
+                  )}
+                </ContextMenu>
+              ) : null}
+              {draft ? (
                 <>
-                  <ContextMenuItem
-                    disabled={!item || selectedIds.length !== 1}
-                    onSelect={() => {
-                      setMenu(null);
-                      setDetailsOpen(true);
-                    }}
-                  >
-                    Inspect
-                  </ContextMenuItem>
-                  <ContextMenuItem
-                    disabled={!selectedItems.length || !!preferences.storageError}
-                    onSelect={() => {
-                      setMenu(null);
-                      setFlag(
-                        "favorite",
-                        selectedItems.map((entry) => entry.id),
-                        !allFavorite,
-                      );
-                    }}
-                  >
-                    {allFavorite ? "Remove favorite" : "Favorite"}
-                  </ContextMenuItem>
-                  <ContextMenuItem
-                    disabled={!selectedItems.length || !!preferences.storageError}
-                    onSelect={() => {
-                      setMenu(null);
-                      setFlag(
-                        "protect",
-                        selectedItems.map((entry) => entry.id),
-                        !allProtected,
-                      );
-                    }}
-                  >
-                    {allProtected ? "Remove protection" : "Protect"}
-                  </ContextMenuItem>
-                  <ContextMenuSeparator />
-                  <ContextMenuItem
-                    disabled={!selectedItems.length || disabledOperation}
-                    onSelect={() => {
-                      setMenu(null);
-                      setMode("craft");
-                    }}
-                  >
-                    Craft…
-                  </ContextMenuItem>
-                  <ContextMenuItem
-                    disabled={selectedIds.length !== 1 || disabledOperation}
-                    onSelect={() => {
-                      setMenu(null);
-                      setMode("delete");
-                    }}
-                  >
-                    Delete…
-                  </ContextMenuItem>
-                  <ContextMenuSeparator />
-                  <ContextMenuItem
-                    disabled={!selectedIds.length || !canArrange}
-                    onSelect={() => {
-                      setMenu(null);
-                      setMoveOpen(true);
-                    }}
-                  >
-                    Move to…
-                  </ContextMenuItem>
-                </>
-              ) : menu.kind === "sort" ? (
-                SORTS.map((sort) => (
-                  <ContextMenuItem
-                    key={sort.id}
+                  <InventoryReviewDialog
+                    open={reviewOpen}
+                    snapshot={draft.baseline}
+                    moves={moves}
+                    capability={capability}
+                    disabled={busy || running || loading || applying || craftBusy || uncertain}
+                    stale={stale}
+                    error={organizerError}
+                    applying={applying}
+                    onClose={() => setReviewOpen(false)}
+                    onApply={applyDraft}
+                  />
+                  <InventoryMoveDialog
+                    open={moveOpen}
+                    snapshot={draft.baseline}
+                    selectedCount={selectedIds.length}
+                    initialPage={view.filtered ? 1 : view.current}
                     disabled={!canArrange}
-                    onSelect={() => {
-                      setMenu(null);
-                      sortBackpack(sort.id);
-                    }}
+                    onClose={() => setMoveOpen(false)}
+                    onMove={(destination) => moveTo(destination)}
+                  />
+                  <Modal
+                    open={toolsTab !== null}
+                    title="Saved searches, layouts and history"
+                    initialFocusRef={toolsDoneButton}
+                    className={`${SHEET} w-[min(560px,calc(100vw-2rem))]`}
+                    onClose={() => setToolsTab(null)}
                   >
-                    {sort.label}
-                  </ContextMenuItem>
-                ))
-              ) : (
-                <>
-                  <ContextMenuItem
-                    onSelect={() => {
-                      setMenu(null);
-                      setSelectedIds(
-                        view.slots.flatMap((slot) => (slot.item ? [slot.item.id] : [])),
-                      );
-                    }}
-                  >
-                    Select this page
-                  </ContextMenuItem>
-                  {(
-                    [
-                      ["Select unplaced", view.unplaced],
-                      [
-                        "Select favorites",
-                        snapshot.items.filter((entry) => favoriteIds.has(entry.id)),
-                      ],
-                      [
-                        "Select protected",
-                        snapshot.items.filter((entry) => protectedIds.has(entry.id)),
-                      ],
-                    ] as const
-                  ).map(([label, entries]) => (
-                    <ContextMenuItem
-                      key={label}
-                      disabled={!entries.length}
-                      detail={String(entries.length)}
-                      onSelect={() => {
-                        setMenu(null);
-                        setSelectedIds(entries.map((entry) => entry.id));
+                    <InventoryPolish
+                      snapshot={snapshot}
+                      query={query}
+                      quality={quality}
+                      sort="position"
+                      positions={draft.history.present}
+                      preferences={preferences}
+                      initialTab={toolsTab ?? "searches"}
+                      disabled={busy || running || loading || applying || craftBusy || uncertain}
+                      onSearch={(search) => {
+                        setQuery(search.query);
+                        setQuality(search.quality);
+                        // Old saved view orders never silently rearrange the backpack.
+                        setPage(1);
+                        setToolsTab(null);
                       }}
-                    >
-                      {label}
-                    </ContextMenuItem>
-                  ))}
-                  <ContextMenuItem
-                    disabled={!selectedIds.length}
-                    onSelect={() => {
-                      setMenu(null);
+                      onRestoreLayout={(positions) => {
+                        try {
+                          if (stale)
+                            throw Error("Reset the stale draft before restoring a layout.");
+                          const next = restoreInventoryLayout(
+                            draft.baseline,
+                            draft.history.present,
+                            positions,
+                            protectedIds,
+                          );
+                          layoutMotion.current = { kind: "shift", ids: new Set() };
+                          setDraft({ ...draft, history: pushInventoryLayout(draft.history, next) });
+                          setOrganizerError(null);
+                        } catch (reason) {
+                          setOrganizerError(invokeErrorMessage(reason));
+                          throw reason;
+                        }
+                      }}
+                    />
+                    <div className="modal-actions">
+                      <button
+                        ref={toolsDoneButton}
+                        type="button"
+                        className="btn btn-ghost"
+                        onClick={() => setToolsTab(null)}
+                      >
+                        Done
+                      </button>
+                    </div>
+                  </Modal>
+                </>
+              ) : null}
+              <Modal
+                open={mode === "craft"}
+                title="Craft"
+                initialFocusRef={craftBackButton}
+                className={`${SHEET} w-[min(520px,calc(100vw-2rem))]`}
+                onClose={() => {
+                  if (!craftBusy) setMode("browse");
+                }}
+              >
+                <InventoryCrafting
+                  key={snapshot.steamId}
+                  snapshot={snapshot}
+                  selectedIds={selectedIds}
+                  protectedIds={protectedIds}
+                  disabled={
+                    busy ||
+                    running ||
+                    loading ||
+                    applying ||
+                    dirty ||
+                    stale ||
+                    uncertain ||
+                    !!error ||
+                    !!preferences.storageError
+                  }
+                  disabledReason={
+                    dirty
+                      ? "Apply or reset your arrangement draft before crafting."
+                      : running
+                        ? "Close TF2 before crafting."
+                        : error
+                          ? "Refresh a complete backpack before crafting."
+                          : preferences.storageError || undefined
+                  }
+                  capability={capability?.crafting ?? "unavailable"}
+                  api={api}
+                  cancelRef={craftBackButton}
+                  onCancel={() => setMode("browse")}
+                  onBusyChange={setCraftBusy}
+                  onResult={(result, recipe) => {
+                    if (
+                      !mounted.current ||
+                      operationContext.current.api !== api ||
+                      operationContext.current.account !== snapshot.steamId
+                    )
+                      return;
+                    if (result.status === "partial" || result.status === "unknown")
+                      setUncertainAccounts((accounts) => new Set([...accounts, snapshot.steamId]));
+                    preferences.recordOperation({
+                      kind: "craft",
+                      outcome: result.status,
+                      summary: result.message,
+                      itemIds: [...result.consumedIds, ...result.acquiredIds],
+                    });
+                    if (result.snapshot) {
+                      layoutMotion.current = { kind: "shift", ids: new Set() };
+                      replaceSnapshot(result.snapshot);
+                      setDraft({
+                        baseline: result.snapshot,
+                        history: {
+                          past: [],
+                          present: inventoryLayout(result.snapshot),
+                          future: [],
+                        },
+                      });
                       setSelectedIds([]);
                       setSelected(null);
-                    }}
-                  >
-                    Clear selection
-                  </ContextMenuItem>
-                  <ContextMenuSeparator />
-                  <ContextMenuItem
-                    disabled={!selectedIds.length || !canArrange}
-                    onSelect={() => {
-                      setMenu(null);
-                      setMoveOpen(true);
-                    }}
-                  >
-                    Move selected to…
-                  </ContextMenuItem>
-                  <ContextMenuItem
-                    disabled={!moves.length || applying}
-                    onSelect={() => {
-                      setMenu(null);
-                      resetDraft();
-                    }}
-                  >
-                    Reset draft
-                  </ContextMenuItem>
-                  <ContextMenuSeparator />
-                  <ContextMenuItem
-                    onSelect={() => {
-                      setMenu(null);
-                      setToolsTab("searches");
-                    }}
-                  >
-                    Saved searches and layouts…
-                  </ContextMenuItem>
-                  <ContextMenuItem
-                    detail={
-                      preferences.preferences.history.length
-                        ? String(preferences.preferences.history.length)
-                        : undefined
                     }
-                    onSelect={() => {
-                      setMenu(null);
-                      setToolsTab("history");
-                    }}
-                  >
-                    Operation history…
-                  </ContextMenuItem>
-                </>
-              )}
-            </ContextMenu>
-          ) : null}
-          {draft ? (
-            <>
-              <InventoryReviewDialog
-                open={reviewOpen}
-                snapshot={draft.baseline}
-                moves={moves}
-                capability={capability}
-                disabled={busy || running || loading || applying || craftBusy || uncertain}
-                stale={stale}
-                error={organizerError}
-                applying={applying}
-                onClose={() => setReviewOpen(false)}
-                onApply={applyDraft}
-              />
-              <InventoryMoveDialog
-                open={moveOpen}
-                snapshot={draft.baseline}
-                selectedCount={selectedIds.length}
-                initialPage={view.filtered ? 1 : view.current}
-                disabled={!canArrange}
-                onClose={() => setMoveOpen(false)}
-                onMove={(destination) => moveTo(destination)}
-              />
-              <Modal
-                open={toolsTab !== null}
-                title="Saved searches, layouts and history"
-                initialFocusRef={toolsDoneButton}
-                className={`${SHEET} w-[min(560px,calc(100vw-2rem))]`}
-                onClose={() => setToolsTab(null)}
-              >
-                <InventoryPolish
-                  snapshot={snapshot}
-                  query={query}
-                  quality={quality}
-                  sort="position"
-                  positions={draft.history.present}
-                  preferences={preferences}
-                  initialTab={toolsTab ?? "searches"}
-                  disabled={busy || running || loading || applying || craftBusy || uncertain}
-                  onSearch={(search) => {
-                    setQuery(search.query);
-                    setQuality(search.quality);
-                    // Old saved view orders never silently rearrange the backpack.
-                    setPage(1);
-                    setToolsTab(null);
-                  }}
-                  onRestoreLayout={(positions) => {
-                    try {
-                      if (stale) throw Error("Reset the stale draft before restoring a layout.");
-                      const next = restoreInventoryLayout(
-                        draft.baseline,
-                        draft.history.present,
-                        positions,
-                        protectedIds,
-                      );
-                      layoutMotion.current = { kind: "shift", ids: new Set() };
-                      setDraft({ ...draft, history: pushInventoryLayout(draft.history, next) });
-                      setOrganizerError(null);
-                    } catch (reason) {
-                      setOrganizerError(errorText(reason));
-                      throw reason;
+                    reportResult(result.status, result.message);
+                    // A random hat is a surprise; show what Steam picked.
+                    if (recipe === "craft_hat" && result.snapshot && result.acquiredIds.length) {
+                      setReveal({ ids: result.acquiredIds });
+                      setMode("reveal");
                     }
                   }}
                 />
+              </Modal>
+              <Modal
+                open={mode === "reveal" && revealItems.length > 0}
+                title={revealItems.length === 1 ? "You crafted a hat" : "You crafted hats"}
+                className={`${SHEET} ${revealItems.length > 1 ? "w-[min(560px,calc(100vw-2rem))]" : "w-[min(380px,calc(100vw-2rem))]"}`}
+                initialFocusRef={revealDoneButton}
+                onClose={() => {
+                  setMode("browse");
+                  setReveal(null);
+                }}
+              >
+                <ul className="inventory-reveal" aria-label="Crafted hats">
+                  {revealItems.map((hat, index) => (
+                    <li
+                      key={hat.id}
+                      className="inventory-reveal-item"
+                      style={
+                        {
+                          "--quality": qualityColor(snapshot, hat.quality),
+                          animationDelay: `${index * 120}ms`,
+                        } as CSSProperties
+                      }
+                    >
+                      <div className="inventory-reveal-art">
+                        {inventoryItemArt({
+                          snapshot,
+                          item: hat,
+                          icons,
+                          steamImage: steamItems[hat.id]
+                            ? steam.image(steamItems[hat.id].image, 360)
+                            : undefined,
+                          large: true,
+                        }) ??
+                          (artLoading(hat) ? (
+                            <Spinner />
+                          ) : (
+                            <Cube size={40} aria-hidden="true" className="text-ink-faint" />
+                          ))}
+                      </div>
+                      <InventoryItemHeading
+                        snapshot={snapshot}
+                        item={hat}
+                        steam={steamItems[hat.id]}
+                      />
+                      <p className="inventory-inspect-meta">
+                        {hat.position ? `Slot ${hat.position}` : "Not placed"}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
                 <div className="modal-actions">
                   <button
-                    ref={toolsDoneButton}
+                    ref={revealDoneButton}
                     type="button"
-                    className="btn btn-ghost"
-                    onClick={() => setToolsTab(null)}
+                    className="btn btn-primary"
+                    onClick={() => {
+                      setMode("browse");
+                      setReveal(null);
+                    }}
                   >
                     Done
                   </button>
                 </div>
               </Modal>
-            </>
-          ) : null}
-          <Modal
-            open={mode === "craft"}
-            title="Craft"
-            initialFocusRef={craftBackButton}
-            className={`${SHEET} w-[min(520px,calc(100vw-2rem))]`}
-            onClose={() => {
-              if (!craftBusy) setMode("browse");
-            }}
-          >
-            <InventoryCrafting
-              key={snapshot.steamId}
-              snapshot={snapshot}
-              selectedIds={selectedIds}
-              protectedIds={protectedIds}
-              disabled={
-                busy ||
-                running ||
-                loading ||
-                applying ||
-                dirty ||
-                stale ||
-                uncertain ||
-                !!error ||
-                !!preferences.storageError
-              }
-              disabledReason={
-                dirty
-                  ? "Apply or reset your arrangement draft before crafting."
-                  : running
-                    ? "Close TF2 before crafting."
-                    : error
-                      ? "Refresh a complete backpack before crafting."
-                      : preferences.storageError || undefined
-              }
-              capability={capability?.crafting ?? "unavailable"}
-              api={api}
-              cancelRef={craftBackButton}
-              onCancel={() => setMode("browse")}
-              onBusyChange={setCraftBusy}
-              onResult={(result, recipe) => {
-                if (
-                  !mounted.current ||
-                  operationContext.current.api !== api ||
-                  operationContext.current.account !== snapshot.steamId
-                )
-                  return;
-                if (result.status === "partial" || result.status === "unknown")
-                  setUncertainAccounts((accounts) => new Set([...accounts, snapshot.steamId]));
-                preferences.recordOperation({
-                  kind: "craft",
-                  outcome: result.status,
-                  summary: result.message,
-                  itemIds: [...result.consumedIds, ...result.acquiredIds],
-                });
-                if (result.snapshot) {
-                  layoutMotion.current = { kind: "shift", ids: new Set() };
-                  replaceSnapshot(result.snapshot);
-                  setDraft({
-                    baseline: result.snapshot,
-                    history: {
-                      past: [],
-                      present: inventoryLayout(result.snapshot),
-                      future: [],
-                    },
-                  });
-                  setSelectedIds([]);
-                  setSelected(null);
-                }
-                reportResult(result.status, result.message);
-                // A random hat is a surprise; show what Steam picked.
-                if (recipe === "craft_hat" && result.snapshot && result.acquiredIds.length) {
-                  setReveal({ ids: result.acquiredIds });
-                  setMode("reveal");
-                }
-              }}
-            />
-          </Modal>
-          <Modal
-            open={mode === "reveal" && revealItems.length > 0}
-            title={revealItems.length === 1 ? "You crafted a hat" : "You crafted hats"}
-            className={`${SHEET} ${revealItems.length > 1 ? "w-[min(560px,calc(100vw-2rem))]" : "w-[min(380px,calc(100vw-2rem))]"}`}
-            initialFocusRef={revealDoneButton}
-            onClose={() => {
-              setMode("browse");
-              setReveal(null);
-            }}
-          >
-            <ul className="inventory-reveal" aria-label="Crafted hats">
-              {revealItems.map((hat, index) => (
-                <li
-                  key={hat.id}
-                  className="inventory-reveal-item"
-                  style={
-                    {
-                      "--quality": qualityColor(snapshot, hat.quality),
-                      animationDelay: `${index * 120}ms`,
-                    } as CSSProperties
-                  }
-                >
-                  <div className="inventory-reveal-art">
-                    {inventoryItemArt({
-                      snapshot,
-                      item: hat,
-                      icons,
-                      steamImage: steamItems[hat.id]
-                        ? steam.image(steamItems[hat.id].image, 360)
-                        : undefined,
-                      large: true,
-                    }) ??
-                      (artLoading(hat) ? (
-                        <Spinner />
-                      ) : (
-                        <Cube size={40} aria-hidden="true" className="text-ink-faint" />
-                      ))}
-                  </div>
-                  <InventoryItemHeading snapshot={snapshot} item={hat} steam={steamItems[hat.id]} />
-                  <p className="inventory-inspect-meta">
-                    {hat.position ? `Slot ${hat.position}` : "Not placed"}
-                  </p>
-                </li>
-              ))}
-            </ul>
-            <div className="modal-actions">
-              <button
-                ref={revealDoneButton}
-                type="button"
-                className="btn btn-primary"
-                onClick={() => {
-                  setMode("browse");
-                  setReveal(null);
+              <Modal
+                open={mode === "delete"}
+                title="Delete item"
+                initialFocusRef={deleteBackButton}
+                className={`${SHEET} w-[min(460px,calc(100vw-2rem))]`}
+                onClose={() => {
+                  if (!craftBusy) setMode("browse");
                 }}
               >
-                Done
-              </button>
-            </div>
-          </Modal>
-          <Modal
-            open={mode === "delete"}
-            title="Delete item"
-            initialFocusRef={deleteBackButton}
-            className={`${SHEET} w-[min(460px,calc(100vw-2rem))]`}
-            onClose={() => {
-              if (!craftBusy) setMode("browse");
-            }}
-          >
-            <InventoryDeletion
-              key={snapshot.steamId}
-              snapshot={snapshot}
-              selectedIds={selectedIds}
-              protectedIds={protectedIds}
-              capability={capability?.deletion ?? "unavailable"}
-              api={api}
-              disabled={
-                busy ||
-                running ||
-                loading ||
-                applying ||
-                dirty ||
-                stale ||
-                uncertain ||
-                !!error ||
-                !!preferences.storageError
-              }
-              disabledReason={
-                dirty
-                  ? "Apply or reset the arrangement draft before deleting an item."
-                  : running
-                    ? "Close TF2 before deleting an item."
-                    : uncertain
-                      ? "Reconcile the unresolved operation before deleting an item."
-                      : error
-                        ? "Refresh a complete backpack before deleting an item."
-                        : preferences.storageError || undefined
-              }
-              cancelRef={deleteBackButton}
-              onCancel={() => setMode("browse")}
-              onBusyChange={setCraftBusy}
-              onResult={(result) => {
-                if (
-                  !mounted.current ||
-                  operationContext.current.api !== api ||
-                  operationContext.current.account !== snapshot.steamId
-                )
-                  return;
-                if (result.status === "partial" || result.status === "unknown")
-                  setUncertainAccounts((accounts) => new Set([...accounts, snapshot.steamId]));
-                preferences.recordOperation({
-                  kind: "delete",
-                  outcome: result.status,
-                  summary: result.message,
-                  itemIds: result.deletedIds.length ? result.deletedIds : selectedIds,
-                });
-                if (result.snapshot) {
-                  layoutMotion.current = { kind: "shift", ids: new Set() };
-                  replaceSnapshot(result.snapshot);
-                  setDraft({
-                    baseline: result.snapshot,
-                    history: { past: [], present: inventoryLayout(result.snapshot), future: [] },
-                  });
-                  setSelectedIds([]);
-                  setSelected(null);
-                }
-                reportResult(result.status, result.message);
-              }}
-            />
-          </Modal>
-          <Modal
-            open={detailsOpen && !!item}
-            hideTitle
-            title={item ? itemTitle(snapshot, item, steamItems[item.id]) : "Inspect item"}
-            className={`${SHEET} w-[min(420px,calc(100vw-2rem))]`}
-            initialFocusRef={detailsCloseButton}
-            onClose={() => setDetailsOpen(false)}
-          >
-            {item ? (
-              <InventoryInspect
-                snapshot={snapshot}
-                item={item}
-                steam={steamItems[item.id]}
-                art={inventoryItemArt({
-                  snapshot,
-                  item,
-                  icons,
-                  steamImage: detailSteamImage,
-                  large: true,
-                  alt: itemTitle(snapshot, item, steamItems[item.id]),
-                })}
-                artLoading={artLoading(item)}
-                steamNote={detailNote}
-                flags={[
-                  ...(favoriteIds.has(item.id)
-                    ? ["Favorite"]
-                    : protectedIds.has(item.id)
-                      ? ["Protected"]
-                      : []),
-                ]}
-              />
-            ) : null}
-            <div className="modal-actions">
-              <button
-                ref={detailsCloseButton}
-                type="button"
-                className="btn btn-ghost"
-                aria-label="Close details"
-                onClick={() => setDetailsOpen(false)}
+                <InventoryDeletion
+                  key={snapshot.steamId}
+                  snapshot={snapshot}
+                  selectedIds={selectedIds}
+                  protectedIds={protectedIds}
+                  capability={capability?.deletion ?? "unavailable"}
+                  api={api}
+                  disabled={
+                    busy ||
+                    running ||
+                    loading ||
+                    applying ||
+                    dirty ||
+                    stale ||
+                    uncertain ||
+                    !!error ||
+                    !!preferences.storageError
+                  }
+                  disabledReason={
+                    dirty
+                      ? "Apply or reset the arrangement draft before deleting an item."
+                      : running
+                        ? "Close TF2 before deleting an item."
+                        : uncertain
+                          ? "Refresh to settle the last change before deleting an item."
+                          : error
+                            ? "Refresh a complete backpack before deleting an item."
+                            : preferences.storageError || undefined
+                  }
+                  cancelRef={deleteBackButton}
+                  onCancel={() => setMode("browse")}
+                  onBusyChange={setCraftBusy}
+                  onResult={(result) => {
+                    if (
+                      !mounted.current ||
+                      operationContext.current.api !== api ||
+                      operationContext.current.account !== snapshot.steamId
+                    )
+                      return;
+                    if (result.status === "partial" || result.status === "unknown")
+                      setUncertainAccounts((accounts) => new Set([...accounts, snapshot.steamId]));
+                    preferences.recordOperation({
+                      kind: "delete",
+                      outcome: result.status,
+                      summary: result.message,
+                      itemIds: result.deletedIds.length ? result.deletedIds : selectedIds,
+                    });
+                    if (result.snapshot) {
+                      layoutMotion.current = { kind: "shift", ids: new Set() };
+                      replaceSnapshot(result.snapshot);
+                      setDraft({
+                        baseline: result.snapshot,
+                        history: {
+                          past: [],
+                          present: inventoryLayout(result.snapshot),
+                          future: [],
+                        },
+                      });
+                      setSelectedIds([]);
+                      setSelected(null);
+                    }
+                    reportResult(result.status, result.message);
+                  }}
+                />
+              </Modal>
+              <Modal
+                open={detailsOpen && !!item}
+                hideTitle
+                title={item ? itemTitle(snapshot, item, steamItems[item.id]) : "Inspect item"}
+                className={`${SHEET} w-[min(420px,calc(100vw-2rem))]`}
+                initialFocusRef={detailsCloseButton}
+                onClose={() => setDetailsOpen(false)}
               >
-                Close
-              </button>
-            </div>
-          </Modal>
-        </>
-      ) : (
-        <div className="inventory-stage">
-          <div className="inventory-grid inventory-grid-placeholder" aria-hidden="true">
-            {Array.from({ length: INVENTORY_PAGE_SIZE }, (_, index) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: fixed placeholder slots.
-              <span key={index} className="inventory-empty" />
-            ))}
-          </div>
-          <div className="inventory-grid-empty">
-            {loading ? (
-              <LoadingState>Reading your backpack from Steam…</LoadingState>
-            ) : (
-              <p className="t-meta">
-                {running
-                  ? "Close TF2 to read your backpack."
-                  : "Your backpack loads automatically with Steam signed in and TF2 closed."}
-              </p>
-            )}
-          </div>
+                {item ? (
+                  <InventoryInspect
+                    snapshot={snapshot}
+                    item={item}
+                    steam={steamItems[item.id]}
+                    art={inventoryItemArt({
+                      snapshot,
+                      item,
+                      icons,
+                      steamImage: detailSteamImage,
+                      large: true,
+                      alt: itemTitle(snapshot, item, steamItems[item.id]),
+                    })}
+                    artLoading={artLoading(item)}
+                    steamNote={detailNote}
+                    flags={[
+                      ...(favoriteIds.has(item.id)
+                        ? ["Favorite"]
+                        : protectedIds.has(item.id)
+                          ? ["Protected"]
+                          : []),
+                    ]}
+                  />
+                ) : null}
+                <div className="modal-actions">
+                  <button
+                    ref={detailsCloseButton}
+                    type="button"
+                    className="btn btn-ghost"
+                    aria-label="Close details"
+                    onClick={() => setDetailsOpen(false)}
+                  >
+                    Close
+                  </button>
+                </div>
+              </Modal>
+            </>
+          ) : (
+            <>
+              <div className="inventory-stage">
+                <div className="inventory-grid inventory-grid-placeholder" aria-hidden="true">
+                  {Array.from({ length: INVENTORY_PAGE_SIZE }, (_, index) => (
+                    // biome-ignore lint/suspicious/noArrayIndexKey: fixed placeholder slots.
+                    <span key={index} className="inventory-empty" />
+                  ))}
+                </div>
+                <div className="inventory-grid-empty">
+                  {loading ? (
+                    <LoadingState>Reading your backpack from Steam…</LoadingState>
+                  ) : running ? (
+                    <p>Close TF2 to read your backpack.</p>
+                  ) : error ? null : (
+                    <p>Your backpack loads automatically with Steam signed in and TF2 closed.</p>
+                  )}
+                </div>
+              </div>
+              <div className="inventory-footer" />
+            </>
+          )}
         </div>
-      )}
+      </Page>
     </div>
   );
-}
-
-function errorText(reason: unknown): string {
-  return reason instanceof Error ? reason.message : String(reason);
 }

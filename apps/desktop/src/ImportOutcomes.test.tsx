@@ -8,15 +8,9 @@ import { AppStatusProvider } from "./hooks/useAppStatus";
 import { SettingsHost } from "./SettingsHost";
 
 const capture = vi.hoisted(() => ({ panes: {} as Record<string, any> }));
-vi.mock("./ComfigPane", () => ({
-  ComfigPane: (p: any) => {
-    capture.panes.comfig = p;
-    return null;
-  },
-}));
-vi.mock("./HudPane", () => ({
-  HudPane: (p: any) => {
-    capture.panes.hud = p;
+vi.mock("./scene/ScenePane", () => ({
+  default: (p: any) => {
+    Object.assign(capture.panes, p.panes);
     return null;
   },
 }));
@@ -26,13 +20,6 @@ vi.mock("./ModsPane", () => ({
     return null;
   },
 }));
-vi.mock("./ViewmodelPane", () => ({
-  ViewmodelPane: (p: any) => {
-    capture.panes.viewmodels = p;
-    return null;
-  },
-}));
-
 let root: Root;
 let box: HTMLElement;
 let api: any;
@@ -43,8 +30,8 @@ const cases = [
   ["hud", "onImportFolder", "importHudFolder", "HUD imported"],
   ["mods", "onImportArchive", "prepareImportModArchive", "Mod imported"],
   ["mods", "onImportFolder", "prepareImportModFolder", "Mod imported"],
-  ["viewmodels", "onImport", "importViewmodels", "Pack imported"],
-  ["comfig", "onImportCustom", "importComfigCustom", "comfig-custom folder added"],
+  ["viewmodels", "onImport", "importViewmodels", "VPK imported"],
+  ["comfig", "onImportCustom", "importComfigCustom", "comfig-custom folder imported"],
 ] as const;
 
 beforeEach(() => {
@@ -66,7 +53,12 @@ beforeEach(() => {
     getHudStats: vi.fn(async () => ({ stats: {}, warning: null })),
     getHudState: vi.fn(async () => ({ profileId: "A", installed: null, schemaSupported: false })),
     getHudSchema: vi.fn(async () => null),
+    getReplacedHud: vi.fn(async () => ({ kind: "stock" })),
     getPreloaderStatus: vi.fn(async () => ({})),
+    getStockCrosshairSprites: vi.fn(async () => ({})),
+    getCrosshairContentSources: vi.fn(async () => ({ hits: {}, incomplete: [] })),
+    getCrosshairSourceStatus: vi.fn(async () => ({ state: "none" })),
+    getGameResolution: vi.fn(async () => null),
     ...Object.fromEntries(cases.map(([, , command]) => [command, vi.fn(async () => detail)])),
     cancelModImport: vi.fn(async () => {}),
     confirmModImport: vi.fn(async () => detail),
@@ -181,11 +173,58 @@ describe("picker cancellation through SettingsHost and ToastProvider", () => {
         await expect(result).resolves.toBe(true);
         expect(api.confirmModImport).toHaveBeenCalledExactlyOnceWith("review", ["0:0"]);
       } else {
-        await act(async () => expect(capture.panes[tab][callback](false)).resolves.toBe(true));
+        await act(async () => expect(capture.panes[tab][callback](false)).resolves.toBeTruthy());
       }
       expect(props.onBusyChange).toHaveBeenLastCalledWith(false);
       expect(box.querySelector('[data-testid="toast"]')?.textContent).toBe(message);
       expect(api[command]).toHaveBeenCalledTimes(4);
     },
   );
+});
+
+it("installs a single choice after the picker's closing re-read the profile", async () => {
+  const app = (externalBusy: boolean) => (
+    <ToastProvider>
+      <AppStatusProvider
+        value={{ running: false, busy: false, error: null, setError: props.onError }}
+      >
+        <SettingsHost {...props} externalBusy={externalBusy} tab="mods" />
+      </AppStatusProvider>
+    </ToastProvider>
+  );
+  await act(async () => root.render(app(false)));
+  let pick!: (review: unknown) => void;
+  api.prepareImportModArchive.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        pick = resolve;
+      }),
+  );
+  let result!: Promise<boolean>;
+  await act(async () => {
+    result = capture.panes.mods.onImportArchive();
+  });
+  await act(async () => root.render(app(true)));
+  await act(async () =>
+    pick({
+      token: "review",
+      readmes: [],
+      choices: [
+        {
+          id: "0:0",
+          name: "Pack",
+          path: "pack.vpk",
+          files: 1,
+          bytes: 20,
+          contentRoots: [],
+          disabledReason: null,
+        },
+      ],
+    }),
+  );
+  expect(api.confirmModImport).not.toHaveBeenCalled();
+  await act(async () => root.render(app(false)));
+  await act(async () => vi.advanceTimersByTimeAsync(200));
+  await expect(result).resolves.toBe(true);
+  expect(api.confirmModImport).toHaveBeenCalledWith("review", ["0:0"]);
 });

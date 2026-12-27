@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Api } from "../lib/api";
-import type { InventorySnapshot, SteamItems } from "../lib/bridge";
+import { type InventorySnapshot, invokeErrorMessage, type SteamItems } from "../lib/bridge";
 
 export type SteamImageSize = 192 | 360;
 export type SteamImageRequest = { image: string; size: SteamImageSize };
@@ -56,7 +56,7 @@ export function useSteamItemArt(
             account: steamId,
             result: {
               status: "unavailable",
-              message: error instanceof Error ? error.message : String(error),
+              message: invokeErrorMessage(error),
               items: current.account === steamId ? (current.result?.items ?? {}) : {},
             },
           }));

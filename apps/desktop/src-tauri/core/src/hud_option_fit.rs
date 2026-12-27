@@ -383,7 +383,7 @@ mod tests {
             &mut hud,
             &schema,
             "anyhud",
-            &BTreeMap::new(),
+            &BTreeMap::from([("rows".to_string(), "6".to_string())]),
             CfgLayer::Vanilla,
         )
         .unwrap();
@@ -427,7 +427,7 @@ mod tests {
             &mut fitting,
             &schema,
             "anyhud",
-            &BTreeMap::new(),
+            &BTreeMap::from([("rows".to_string(), "6".to_string())]),
             CfgLayer::Vanilla,
         )
         .unwrap();

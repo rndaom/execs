@@ -190,7 +190,7 @@ function MoveFields({
         <label className="t-meta flex flex-col gap-1">
           Page
           <input
-            className="input tnum"
+            className="panel-field tnum"
             aria-label="Destination page"
             type="number"
             min={1}
@@ -202,7 +202,7 @@ function MoveFields({
         <label className="t-meta flex flex-col gap-1">
           Slot
           <input
-            className="input tnum"
+            className="panel-field tnum"
             aria-label="Destination slot on page"
             type="number"
             min={1}

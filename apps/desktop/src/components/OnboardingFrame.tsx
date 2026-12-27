@@ -7,71 +7,32 @@ export type OnboardingStep = {
   state: "complete" | "current" | "upcoming";
 };
 
-/**
- * The one frame the three onboarding screens share (finder, first-run existing,
- * setup wizard) so they read as the same family: wordmark, title, and content.
- */
+/** The frame around Deadlock's finder: wordmark, title, progress and content. */
 export function OnboardingFrame({
   title,
-  lede,
-  width = "narrow",
-  testId,
   steps,
-  compact = false,
   headerRight,
   children,
-  footer,
 }: {
   title: string;
-  lede?: string;
-  /** A bounded setup workspace, independent of the customization sidebar. */
-  width?: "narrow" | "wide";
-  testId?: string;
   /** Reports confirmed setup state; these are not navigation controls. */
   steps?: readonly OnboardingStep[];
-  /** Keep the longer preset/addon workspace close to its heading. */
-  compact?: boolean;
   headerRight?: ReactNode;
   children?: ReactNode;
-  footer?: ReactNode;
 }) {
   return (
-    <section
-      data-testid={testId}
-      data-reveal="group"
-      className={`flex w-full flex-col items-center ${
-        width === "wide" ? "max-w-[880px]" : "max-w-[640px]"
-      }`}
-    >
+    <section data-reveal="group" className="flex w-full max-w-[880px] flex-col items-center">
       <div className="flex w-full items-center justify-between gap-3 border-b border-edge pb-4">
         <Wordmark target />
         {headerRight}
       </div>
-      <div
-        className={
-          compact
-            ? `mt-5 grid w-full items-center gap-4 ${steps ? "min-[900px]:grid-cols-[minmax(0,1fr)_380px]" : ""}`
-            : "flex w-full flex-col items-center"
-        }
-      >
-        <div className={compact ? "min-w-0" : "flex flex-col items-center"}>
-          <h1 className={`t-pane max-w-[28ch] text-balance ${compact ? "" : "mt-6 text-center"}`}>
-            {title}
-          </h1>
-          {lede ? (
-            <p
-              className={`t-body mt-2 max-w-[62ch] text-ink-muted ${compact ? "" : "text-center"}`}
-            >
-              {lede}
-            </p>
-          ) : null}
+      <div className="flex w-full flex-col items-center">
+        <div className="flex flex-col items-center">
+          <h1 className="t-pane mt-6 max-w-[28ch] text-balance text-center">{title}</h1>
         </div>
 
         {steps ? (
-          <ol
-            aria-label="Setup progress"
-            className={`flex w-full max-w-[640px] ${compact ? "" : "mt-5"}`}
-          >
+          <ol aria-label="Setup progress" className="mt-5 flex w-full max-w-[640px]">
             {steps.map((step, index) => (
               <li
                 key={step.label}
@@ -119,8 +80,6 @@ export function OnboardingFrame({
       </div>
 
       <div className="mt-5 w-full text-left">{children}</div>
-
-      {footer ? <div className="mt-6 w-full">{footer}</div> : null}
     </section>
   );
 }

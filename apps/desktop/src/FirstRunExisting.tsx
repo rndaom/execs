@@ -1,14 +1,10 @@
-import { FolderOpen } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
-import { OnboardingFrame } from "./components/OnboardingFrame";
-import { OperationError } from "./components/ui/OperationError";
+import { SetupFrame } from "./components/SetupFrame";
 import { useAppStatus } from "./hooks/useAppStatus";
+import { Page, PageColumn, PageColumns } from "./scene/panel/Page";
+import { PanelGroup, PanelRow, PanelRows } from "./scene/panel/Panel";
 
-/**
- * First launch on an install that already has customization: Save current as…
- * only — no Import, no comfig install. Shares the onboarding frame
- * with the finder and the wizard.
- */
+/** First launch with a setup already in TF2: it becomes the first profile. */
 export function FirstRunExisting({
   path,
   draftName,
@@ -26,86 +22,74 @@ export function FirstRunExisting({
   onSave: () => void;
   onChange: () => void;
 }) {
-  const { running, busy, error, dismissError } = useAppStatus();
+  const { running, busy } = useAppStatus();
   const canSave = !running && !busy && draftName.trim().length > 0;
 
   return (
-    <OnboardingFrame
-      title="Keep your current setup"
-      width="wide"
+    <SetupFrame
       testId="first-run-existing"
-      headerRight={gameSwitcher}
-      steps={[
-        { label: "Find TF2", state: "complete" },
-        { label: "Confirm folder", state: "complete" },
-        { label: "Save current", state: "current" },
-      ]}
+      gameSwitcher={gameSwitcher}
+      actions={
+        <>
+          {running ? <p className="t-meta mr-2">Close TF2 to save your setup.</p> : null}
+          <button
+            type="submit"
+            form="first-run-save-form"
+            disabled={!canSave}
+            className="btn btn-primary"
+          >
+            Save profile
+          </button>
+        </>
+      }
     >
-      <form
-        id="first-run-save-form"
-        className="surface px-5"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (canSave) onSave();
-        }}
+      <Page
+        title="Keep your setup"
+        note={path}
+        actions={
+          <button type="button" className="panel-link" onClick={onChange} disabled={busy}>
+            Change TF2 folder
+          </button>
+        }
       >
-        <div className="grid items-center gap-3 border-b border-edge py-4 sm:grid-cols-[160px_minmax(0,1fr)]">
-          <p className="t-row">Team Fortress 2 location</p>
-          <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
-            <p className="t-meta min-w-0 flex-1 break-all">{path}</p>
-            <button
-              type="button"
-              onClick={onChange}
-              disabled={busy}
-              className="btn btn-ghost shrink-0"
-            >
-              <FolderOpen aria-hidden="true" size={15} />
-              Change install
-            </button>
-          </div>
-        </div>
-
-        <div className="grid gap-3 border-b border-edge py-4 sm:grid-cols-[160px_minmax(0,1fr)]">
-          <p className="t-row">Existing customization</p>
-          <div className="min-w-0">
-            {reasons.length > 0 ? (
-              <ul
-                data-testid="first-run-reasons"
-                className="t-meta grid gap-x-6 gap-y-1 sm:grid-cols-2"
+        <form
+          id="first-run-save-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (canSave) onSave();
+          }}
+        >
+          <PageColumns>
+            <PageColumn>
+              <PanelGroup
+                title="Profile name"
+                action={draftName.trim() ? undefined : <span className="t-meta">Needed</span>}
               >
-                {reasons.map((reason) => (
-                  <li key={reason}>{reason}</li>
-                ))}
-              </ul>
-            ) : null}
-            <p className={`t-meta ${reasons.length > 0 ? "mt-2" : ""}`}>Copied, not moved.</p>
-          </div>
-        </div>
-
-        <div className="grid items-start gap-3 py-4 sm:grid-cols-[160px_minmax(0,1fr)]">
-          <label htmlFor="first-run-profile-name" className="t-row sm:pt-2.5">
-            Profile name
-          </label>
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-3">
-              <input
-                id="first-run-profile-name"
-                value={draftName}
-                onChange={(event) => onDraftName(event.target.value)}
-                placeholder="My current setup"
-                disabled={busy || running}
-                autoComplete="off"
-                className="input min-w-[160px] flex-1"
-              />
-              <button type="submit" disabled={!canSave} className="btn btn-primary">
-                Save current setup
-              </button>
-            </div>
-            {running ? <p className="t-meta mt-2">Close TF2 to save your current setup.</p> : null}
-          </div>
-        </div>
-      </form>
-      <OperationError message={error} onDismiss={dismissError} className="mt-4" />
-    </OnboardingFrame>
+                <input
+                  id="first-run-profile-name"
+                  aria-label="Profile name"
+                  value={draftName}
+                  onChange={(event) => onDraftName(event.target.value)}
+                  placeholder="My setup"
+                  disabled={busy || running}
+                  autoComplete="off"
+                  className="panel-field"
+                />
+              </PanelGroup>
+              <PanelGroup title="Your setup">
+                {reasons.length > 0 ? (
+                  <PanelRows testId="first-run-reasons">
+                    {reasons.map((reason) => (
+                      <PanelRow key={reason} name={reason} on={false} blocked={null} />
+                    ))}
+                  </PanelRows>
+                ) : null}
+                <p className="panel-note">Copied, not moved.</p>
+              </PanelGroup>
+            </PageColumn>
+          </PageColumns>
+        </form>
+      </Page>
+    </SetupFrame>
   );
 }

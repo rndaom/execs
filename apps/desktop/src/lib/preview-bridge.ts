@@ -7,10 +7,11 @@
  * bundle. Nothing here may import `@tauri-apps/*`.
  */
 import type { Api } from "./api";
-import { ensureAutoexecExecLine } from "./binds-ui";
+import { ensureAutoexecExecLine, MANAGED_EXEC_COMMENT } from "./binds-ui";
 import {
   type AbsorbDelta,
   BridgeError,
+  type ComfigMove,
   type ComfigState,
   type DeadlockArchiveVpkEntry,
   type DeadlockBindsConfig,
@@ -43,12 +44,16 @@ import {
   type FilesSource,
   type GameBananaDownloadVariant,
   type GameBananaFileUse,
+  type GameBananaInstallProgress,
   type GameBananaMod,
   type GameBananaSection,
   type GameBananaSort,
   type HitsoundRecord,
   type HitsoundSlotChange,
+  type HudBackup,
   type HudInstallProgress,
+  type HudPreview,
+  type HudRecord,
   type HudUiState,
   type ModRecord,
   type OfficialAddon,
@@ -57,6 +62,8 @@ import {
   type PreloaderStatusPayload,
   type ProfileDetail,
   type ProfileLibrary,
+  type ReplacedHud,
+  type SceneState,
   type SettingsCopyScope,
   type SwitchProgress,
   type Tf2Install,
@@ -91,7 +98,7 @@ import { validateDeadlockCfgPath } from "./deadlock-ui";
 import { isNewCfgPath } from "./files-create";
 import { editorPathFits, editorTextBytes } from "./files-limits";
 import type { GameId } from "./game";
-import { defaultGameplay, managedCfgScopeOf, parseCvarMap } from "./gameplay-ui";
+import { CROSSHAIR_FILES, defaultGameplay, managedCfgScopeOf, parseCvarMap } from "./gameplay-ui";
 import { PREVIEW_HUD_BROWSER_CATALOG, PREVIEW_HUD_BROWSER_STATS } from "./hud-browser-preview";
 import {
   emptyHudState,
@@ -140,7 +147,19 @@ import {
   previewUpdate,
   previewVanillaLayer,
 } from "./preview";
+import {
+  exportedListing,
+  previewSceneFor,
+  previewSceneState,
+  readExportedFont,
+  readExportedListing,
+  readExportedPack,
+  readExportedPictures,
+  readExportedScene,
+  sceneModRecord,
+} from "./preview-scene";
 import type { RestorePoint } from "./restore-points-ui";
+import { CROSSHAIR_SHEET, SCENE_CLASSES } from "./scene-ui";
 import { previewViewmodelRecord } from "./viewmodel-ui";
 
 /** A tidy-up like the one on a machine that used 0.1.x and 0.2.0. */
@@ -180,7 +199,7 @@ function previewGameBananaOrder(records: GameBananaMod[], sort: GameBananaSort):
     }
   };
   return records
-    .map((record, index) => ({ record, index, value: value(record) }))
+    .map((record, index) => ({ record, index, value: value(record) ?? null }))
     .sort((a, b) => {
       if (a.value === null && b.value === null) return a.index - b.index;
       if (a.value === null) return 1;
@@ -485,6 +504,7 @@ function previewGameBananaListing(id: number, section: GameBananaSection) {
     );
   }
   return (
+    exportedListing(id) ??
     PREVIEW_GAMEBANANA_RECORDS.find((record) => record.id === id) ??
     PREVIEW_DEADLOCK_RECORDS.find((record) => record.id === id)
   );
@@ -962,7 +982,8 @@ export function createPreviewApi(state: PreviewState): Api {
     return { install, profile };
   }
   let previewDownloadBytes = 1_088_218;
-  let previewHudBackups = [
+  const previewPackPictures = new Map<string, string>();
+  let previewHudBackups: HudBackup[] = [
     {
       id: "live/preview/rayshud",
       name: "rayshud",
@@ -973,10 +994,58 @@ export function createPreviewApi(state: PreviewState): Api {
       revision: "preview-hud-backup",
     },
   ];
+  /** The HUD with changes in TF2's folder that the profile has not saved yet. */
+  let hudEditedInTf2 = state === "home" ? "m0rehud" : null;
+  /** The HUD as it was put back from a copy, which is still there. */
+  let hudPutBack: { id: string; hud: string } | null = null;
+  let hudReplaced: { profile: string; hud: ReplacedHud } | null = null;
+  const hudKey = (hud: HudRecord) => JSON.stringify([hud.id, hud.options]);
+  // What a download of the exact version brings back is not copied, nor is a copy that was put
+  // back and left alone. Anything else keeps the saved files, and an edited folder always stays.
+  const keepPreviewHud = () => {
+    const left = hudState.installed;
+    const profile = requireDetail().id;
+    hudReplaced = { profile, hud: { kind: "stock" } };
+    if (!left) return;
+    const name = left.id;
+    const edited = hudEditedInTf2 === name;
+    const putBack = hudPutBack;
+    hudEditedInTf2 = null;
+    hudPutBack = null;
+    const hasOptions = Object.keys(left.options).length > 0;
+    const offered = hudCatalog.find((entry) => entry.id === name);
+    const sameVersion = offered?.install === "github" && offered.hash === left.hash;
+    const downloadable = !!left.filesSha256 && sameVersion && !hasOptions;
+    const same = !edited && putBack?.hud === hudKey(left) ? putBack.id : null;
+    const kept: Pick<HudBackup, "id" | "location" | "bytes">[] = [];
+    if (edited) kept.push({ id: `live/edited/${name}`, location: "TF2 folder", bytes: 31_457_280 });
+    if (!downloadable && !same)
+      kept.push({ id: `library/preview/${name}`, location: "Profile library", bytes: 31_100_000 });
+    for (const copy of kept)
+      if (!previewHudBackups.some((backup) => backup.id === copy.id))
+        previewHudBackups.unshift({
+          ...copy,
+          name,
+          modifiedAt: 1790553600,
+          files: 214,
+          revision: `preview-${copy.id}`,
+        });
+    const refTo = (id: string) => ({
+      id,
+      revision: previewHudBackups.find((backup) => backup.id === id)?.revision ?? "",
+    });
+    const saved = same ?? kept[kept.length - 1]?.id;
+    if (saved) {
+      const was = { hud: left, optionFiles: hasOptions ? refTo(saved) : null };
+      hudReplaced = { profile, hud: { kind: "copy", ...refTo(kept[0]?.id ?? saved), was } };
+    } else hudReplaced = { profile, hud: { kind: "download", id: name } };
+  };
   let previewRetiredBytes = 20_159_439;
   let failNextAppPreferenceSave = state === "settings-app-failure";
   const hudCatalog =
-    state === "settings-hud-browser" ? PREVIEW_HUD_BROWSER_CATALOG : PREVIEW_HUD_CATALOG;
+    state === "settings-hud-browser" || state === "home"
+      ? PREVIEW_HUD_BROWSER_CATALOG
+      : PREVIEW_HUD_CATALOG;
   let installs = previewInstalls(state);
   let library: ProfileLibrary | null = previewLibrary(state);
   let restorePoints: RestorePoint[] = [];
@@ -986,10 +1055,15 @@ export function createPreviewApi(state: PreviewState): Api {
     ...PREVIEW_COMFIG_STATE,
     hasBaseVpk: true,
     hasComfigCustom: false,
-    supportedLoader: true,
+    supportedLoader: !previewVanillaLayer(state),
     release: { version: "9.100.1", packages: {} },
     packageHashes: {},
   };
+  /** Each move to or from mastercomfig by its restore point, to take it back. */
+  const comfigBefore = new Map<
+    string,
+    { files: typeof files; comfig: ComfigState; launchOptions: string }
+  >();
   let launchOptions = recommendedLaunchOptions();
   let steamLaunchOptions = "-novid";
   let hudState: HudUiState =
@@ -998,7 +1072,21 @@ export function createPreviewApi(state: PreviewState): Api {
     state === "settings-hud-few-fit" ||
     state === "hud-ownership"
       ? previewInstalledState()
-      : emptyHudState();
+      : state === "home"
+        ? {
+            installed: {
+              id: "m0rehud",
+              hash: "4f00092352c34d3317e195db5a5c414b0143a898",
+              source: "hudDb",
+              options: {},
+              filesSha256: "preview-m0rehud",
+            },
+            inferred: false,
+            schemaSupported: false,
+            catalogHash: null,
+            updateAvailable: false,
+          }
+        : emptyHudState();
   const hudSchema =
     state === "settings-hud-no-fit"
       ? previewUnfitHudSchema(0)
@@ -1024,10 +1112,75 @@ export function createPreviewApi(state: PreviewState): Api {
   let importReadingHandler: (() => void) | null = null;
   let progressHandler: ((progress: SwitchProgress) => void) | null = null;
   let hudProgressHandler: ((progress: HudInstallProgress) => void) | null = null;
+  const installProgressHandlers = new Set<(progress: GameBananaInstallProgress) => void>();
+  let previewDownload: { key: string; stage: "running" | "cancelled" | "finished" } | null = null;
+  let previewDownloaded: string | null = null;
+  function cancelPreviewDownload(key: string) {
+    if (previewDownload?.key !== key || previewDownload.stage !== "running")
+      throw new BridgeError("Too late to cancel: the download has finished.", "DownloadFinished");
+    previewDownload.stage = "cancelled";
+  }
+  /** A pretend transfer, so its progress and Cancel can be seen. */
+  async function runPreviewDownload(key: string, onStep: (part: number) => void) {
+    if (previewDownload?.stage === "running")
+      throw new BridgeError(
+        "Another download is running. Wait for it or cancel it first.",
+        "DownloadBusy",
+      );
+    const own = { key, stage: "running" as "running" | "cancelled" | "finished" };
+    previewDownload = own;
+    for (let step = 0; step <= 10; step += 1) {
+      onStep(step / 10);
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      if (own.stage === "cancelled")
+        throw new BridgeError("The download was cancelled.", "DownloadCancelled");
+    }
+    own.stage = "finished";
+  }
+  async function previewGameBananaDownload(
+    section: GameBananaSection,
+    id: number,
+    file: GameBananaDownloadVariant,
+  ) {
+    const key = `${section}/${id}/${file.id}`;
+    const totalBytes = file.sizeBytes ?? 4_200_000;
+    const report = (stage: GameBananaInstallProgress["stage"], downloadedBytes: number) => {
+      for (const handler of installProgressHandlers)
+        handler({ section, id, fileId: file.id, stage, downloadedBytes, totalBytes });
+    };
+    if (previewDownloaded !== key)
+      await runPreviewDownload(key, (part) => report("downloading", Math.round(totalBytes * part)));
+    previewDownloaded = key;
+    report("extracting", totalBytes);
+  }
   // The browser fixture walks the same real stages with short pauses so the
   // install panel can be seen; it never skips or invents a step.
+  let hudPreviews: HudPreview[] = [];
+  let hudLook: { id: string; done: Promise<HudPreview> } | null = null;
+  /** The last click wins: a preview of another HUD gives way at once. */
+  function dropHudLook(id: string) {
+    if (hudLook === null || hudLook.id === id) return;
+    if (previewDownload?.key === `hud/${hudLook.id}` && previewDownload.stage === "running")
+      previewDownload.stage = "cancelled";
+    hudLook = null;
+  }
+  async function loadHudLook(id: string): Promise<HudPreview> {
+    hudProgressHandler?.({ id, step: "downloading" });
+    await runPreviewDownload(`hud/${id}`, () => {});
+    hudProgressHandler?.({ id, step: "checking" });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const preview = { id, bytes: 4_000_000 + (id.length % 7) * 6_300_000 };
+    hudPreviews = [preview, ...hudPreviews.filter((known) => known.id !== id)];
+    return preview;
+  }
   async function previewHudStages(id: string) {
-    for (const step of ["downloading", "checking", "installing"] as const) {
+    dropHudLook(id);
+    if (hudLook) await hudLook.done;
+    if (!hudPreviews.some((known) => known.id === id)) {
+      hudProgressHandler?.({ id, step: "downloading" });
+      await runPreviewDownload(`hud/${id}`, () => {});
+    }
+    for (const step of ["checking", "installing"] as const) {
       hudProgressHandler?.({ id, step });
       await new Promise((resolve) => setTimeout(resolve, 900));
     }
@@ -1055,8 +1208,11 @@ export function createPreviewApi(state: PreviewState): Api {
       id: active.id,
       name: active.name,
       launchOptions,
-      layer: previewVanillaLayer(state) ? "vanilla" : "comfig",
-      files: [...files.map((file) => file.path), ...PREVIEW_PACKAGES].map((path) => ({
+      layer: comfig.supportedLoader ? "comfig" : "vanilla",
+      files: [
+        ...files.map((file) => file.path),
+        ...(comfig.supportedLoader ? PREVIEW_PACKAGES : []),
+      ].map((path) => ({
         path,
         sha256: sourceHash(files.find((file) => file.path === path)?.text ?? ""),
         storage: "exclusive" as const,
@@ -1097,6 +1253,74 @@ export function createPreviewApi(state: PreviewState): Api {
     files = files.some((file) => file.path === path)
       ? files.map((file) => (file.path === path ? { path, text } : file))
       : [...files, { path, text }];
+  }
+
+  /** What the cfgs do: the managed ones by their settings, in any order. */
+  function comfigRevision(): string {
+    const cfgs = files.flatMap(({ path, text }) => {
+      const managed = /\/execs_(binds|gameplay)\.cfg$/.test(path);
+      const auto = path.endsWith("/autoexec.cfg");
+      if (!managed && !auto) return [[path, text]];
+      const lines = text
+        .split("\n")
+        .map((line) => (managed ? line.replaceAll('"', "") : line).trim())
+        .filter(
+          (line) =>
+            line !== "" && !(managed ? line.startsWith("//") : line.endsWith(MANAGED_EXEC_COMMENT)),
+        );
+      if (lines.length === 0) return [];
+      return [[path, managed ? lines.sort() : lines]];
+    });
+    return JSON.stringify([cfgs.sort(), comfig.supportedLoader, launchOptions]);
+  }
+
+  /** The profile's own cfgs change folder and every exec of them follows. */
+  async function previewComfigMove(preset: ComfigState["preset"] | null): Promise<ComfigMove> {
+    if (previewLocked(state))
+      throw new BridgeError("Close TF2 before changing files.", "GameRunning");
+    const current = requireDetail();
+    const toComfig = preset !== null;
+    if (toComfig === comfig.supportedLoader)
+      throw new BridgeError(
+        toComfig
+          ? "This profile already uses mastercomfig."
+          : "This profile doesn't use mastercomfig.",
+        "Unknown",
+      );
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    const label = toComfig ? "Before mastercomfig" : "Before leaving mastercomfig";
+    const restorePoint = { ...(await api.createRestorePoint(current.id, label)), automatic: true };
+    restorePoints = [
+      restorePoint,
+      ...restorePoints.slice(1).filter((point) => !(point.automatic && point.label === label)),
+    ];
+    comfigBefore.set(restorePoint.id, { files, comfig, launchOptions });
+    const [from, to] = toComfig ? ["", "overrides/"] : ["overrides/", ""];
+    const moved = files
+      .map((file) => file.path.slice("tf/cfg/".length))
+      .filter(
+        (name) =>
+          name.startsWith(from) && /^(autoexec|execs_\w+)\.cfg$/.test(name.slice(from.length)),
+      )
+      .map((name) => name.slice(from.length, -".cfg".length));
+    const follow = (text: string) =>
+      moved.reduce(
+        (next, stem) =>
+          next.replace(new RegExp(`(\\bexec )${from}${stem}(?![\\w/])`, "g"), `$1${to}${stem}`),
+        text,
+      );
+    files = files.map((file) => {
+      const stem = moved.find((name) => file.path === `tf/cfg/${from}${name}.cfg`);
+      return {
+        path: stem ? `tf/cfg/${to}${stem}.cfg` : file.path,
+        text: follow(file.text),
+      };
+    });
+    launchOptions = follow(launchOptions);
+    comfig = toComfig
+      ? { ...comfig, preset, modules: {}, addons: [], supportedLoader: true, hasBaseVpk: true }
+      : { ...comfig, modules: {}, addons: [], supportedLoader: false, hasBaseVpk: false };
+    return { detail: requireDetail(), restorePoint, revision: comfigRevision() };
   }
 
   /** Replay the real switch stages through whatever listener is registered. */
@@ -1156,11 +1380,33 @@ export function createPreviewApi(state: PreviewState): Api {
     return requireDetail();
   }
 
+  let scene: Promise<SceneState> | null = null;
+  function loadScene(): Promise<SceneState> {
+    scene ??= readExportedScene().then((exported) => {
+      if (state === "home" && exported)
+        mods = [
+          ...mods,
+          ...exported.mods.filter((mod) => mod.manage !== null).map((mod) => sceneModRecord(mod)),
+        ];
+      return exported ?? previewSceneState();
+    });
+    return scene;
+  }
+  async function sceneModsFor(cls: string, item: number | null): Promise<string[]> {
+    const entry = previewSceneFor(await loadScene(), mods).classes.find(
+      (candidate) => candidate.id === cls,
+    );
+    const weapon = entry?.weapons.find((candidate) => candidate.item === item);
+    return [...(weapon?.mods ?? []), ...(entry?.mods ?? [])].filter((id) =>
+      mods.some((mod) => mod.id === id && !mod.inactivePack),
+    );
+  }
+
   const api: Api = {
     async setBindMouseCapture() {},
     ...createInventorySimulation(),
-    async getInventoryIcons() {
-      return {};
+    async getInventoryIcons(paths) {
+      return readExportedPictures("icon", paths);
     },
     // --- finder -------------------------------------------------------------
     async scanTf2Installs() {
@@ -2412,7 +2658,10 @@ export function createPreviewApi(state: PreviewState): Api {
       const profile = library?.profiles.find((entry) => entry.id === profileId);
       if (!profile) throw new BridgeError("That profile is not in the library.", "Unknown");
       const point = {
-        id: `${restorePoints.length + 1}`.padStart(32, "0"),
+        id: `${Math.max(0, ...restorePoints.map((point) => Number(point.id))) + 1}`.padStart(
+          32,
+          "0",
+        ),
         profileId,
         profileName: profile.name,
         ...(label ? { label } : {}),
@@ -2559,20 +2808,53 @@ export function createPreviewApi(state: PreviewState): Api {
       const freedBytes = previewDownloadBytes + previewRetiredBytes;
       previewDownloadBytes = 0;
       previewRetiredBytes = 0;
+      hudPreviews = [];
       return { freedBytes, failed: [] };
+    },
+    async packPictures(keys) {
+      return keys.map((key) => previewPackPictures.get(key) ?? null);
+    },
+    async savePackPicture(key, picture) {
+      previewPackPictures.set(key, picture);
     },
     async getHudBackups() {
       return { backups: previewHudBackups.map((backup) => ({ ...backup })), unreadable: [] };
     },
     async restoreHudBackup(id, revision) {
       if (!previewHudBackups.some((backup) => backup.id === id && backup.revision === revision))
-        throw new BridgeError("This HUD backup changed. Refresh Storage.", "BackupChanged");
+        throw new BridgeError("This copy changed. Refresh and try again.", "BackupChanged");
       return "/home/user/Documents/hud-recovery-preview";
     },
     async deleteHudBackup(id, revision) {
       if (!previewHudBackups.some((backup) => backup.id === id && backup.revision === revision))
-        throw new BridgeError("This HUD backup changed. Refresh Storage.", "BackupChanged");
+        throw new BridgeError("This copy changed. Refresh and try again.", "BackupChanged");
       previewHudBackups = previewHudBackups.filter((backup) => backup.id !== id);
+    },
+    async getReplacedHud() {
+      if (hudReplaced?.profile !== requireDetail().id)
+        throw new BridgeError("Undo can't bring back the HUD you had.", "ReplacedHudUnknown");
+      return hudReplaced.hud;
+    },
+    async installHudBackup(id, revision, was) {
+      if (!previewHudBackups.some((backup) => backup.id === id))
+        throw new BridgeError("This kept copy was deleted.", "HudCopyGone");
+      const copy = previewHudBackups.find(
+        (backup) => backup.id === id && backup.revision === revision,
+      );
+      if (!copy)
+        throw new BridgeError("This copy changed. Refresh and try again.", "BackupChanged");
+      if (previewLocked(state))
+        throw new BridgeError("Close TF2 before changing the HUD.", "GameRunning");
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      keepPreviewHud();
+      await api.matchHudCatalog(copy.name);
+      const { installed } = hudState;
+      if (installed) {
+        const options = was?.hud.id === installed.id ? was.hud.options : installed.options;
+        hudState = { ...hudState, installed: { ...installed, options } };
+        hudPutBack = { id, hud: hudKey({ ...installed, options }) };
+      }
+      return requireDetail();
     },
     async getHudOwnership(profileId) {
       const folder = hudState.installed?.id ?? null;
@@ -2711,8 +2993,17 @@ export function createPreviewApi(state: PreviewState): Api {
         importReadingHandler = null;
       };
     },
-    async onGameBananaInstallProgress() {
-      return () => {};
+    async onGameBananaInstallProgress(handler: (progress: GameBananaInstallProgress) => void) {
+      installProgressHandlers.add(handler);
+      return () => {
+        installProgressHandlers.delete(handler);
+      };
+    },
+    async cancelGameBananaDownload(id, fileId, section: GameBananaSection = "mod") {
+      cancelPreviewDownload(`${section}/${id}/${fileId}`);
+    },
+    async cancelHudDownload(id) {
+      cancelPreviewDownload(`hud/${id}`);
     },
     async importProfile() {
       importReadingHandler?.();
@@ -2773,6 +3064,7 @@ export function createPreviewApi(state: PreviewState): Api {
 
     // --- profile files ------------------------------------------------------
     async getActiveProfileDetail() {
+      if (state === "home") await loadScene();
       return detail();
     },
     async getFilesContext() {
@@ -2873,7 +3165,12 @@ export function createPreviewApi(state: PreviewState): Api {
         const values = Object.entries(parseCvarMap(text)).filter(
           ([name]) => name in defaultGameplay() && managedCfgScopeOf(name) === scope,
         );
-        text = `${latest}\n${values.map(([name, value]) => `${name} ${JSON.stringify(value)}`).join("\n")}\n`;
+        const others = latest
+          .split("\n")
+          .filter((line) => managedCfgScopeOf(line.trim().split(/\s/, 1)[0]) !== scope)
+          .join("\n")
+          .trimEnd();
+        text = `${others}\n${values.map(([name, value]) => `${name} ${JSON.stringify(value)}`).join("\n")}\n`;
       }
       upsert(path, text);
       upsert(autoPath, auto);
@@ -2897,6 +3194,24 @@ export function createPreviewApi(state: PreviewState): Api {
     },
     async setComfigAddons(addons: OfficialAddon[]) {
       comfig = { ...comfig, addons };
+      return requireDetail();
+    },
+    async moveToComfig(preset) {
+      return previewComfigMove(preset);
+    },
+    async leaveComfig() {
+      return previewComfigMove(null);
+    },
+    async undoComfigMove(move) {
+      const before = comfigBefore.get(move.restorePoint.id);
+      if (!restorePoints.some((point) => point.id === move.restorePoint.id))
+        throw new BridgeError("That restore point no longer exists.", "Io");
+      if (!before || move.revision !== comfigRevision())
+        throw new BridgeError(
+          `This profile changed since. The restore point “${move.restorePoint.label}” still has it.`,
+          "ProfileChanged",
+        );
+      ({ files, comfig, launchOptions } = before);
       return requireDetail();
     },
     async updateComfigVpks() {
@@ -2946,7 +3261,9 @@ export function createPreviewApi(state: PreviewState): Api {
       return { entries: hudCatalog, warning: null };
     },
     async getHudState() {
-      return { ...hudState, profileId: requireDetail().id };
+      const installed = hudState.installed?.id;
+      const entry = hudCatalog.find(({ id }) => id === installed);
+      return { ...hudState, installedName: entry?.name, profileId: requireDetail().id };
     },
     async getHudAlbum(_id, _refresh = false) {
       return [];
@@ -2968,9 +3285,42 @@ export function createPreviewApi(state: PreviewState): Api {
         hudProgressHandler = null;
       };
     },
+    async previewHud(id) {
+      dropHudLook(id);
+      const known = hudPreviews.find((preview) => preview.id === id);
+      if (known) {
+        hudPreviews = [known, ...hudPreviews.filter((preview) => preview.id !== id)];
+        return { ...known };
+      }
+      const entry = hudCatalog.find((candidate) => candidate.id === id);
+      if (!entry) throw new BridgeError(`hud-db has no HUD named ${id}.`);
+      if (entry.install === "none")
+        throw new BridgeError(
+          "This HUD can't be downloaded here. Get it from its page, then import it.",
+          "HudNoDownload",
+        );
+      if (hudLook) return hudLook.done;
+      const look = { id, done: loadHudLook(id) };
+      hudLook = look;
+      try {
+        return await look.done;
+      } finally {
+        if (hudLook === look) hudLook = null;
+      }
+    },
+    async listHudPreviews() {
+      return hudPreviews.map((preview) => ({ ...preview }));
+    },
     async installHud(id: string) {
       await previewHudStages(id);
-      return api.matchHudCatalog(id);
+      keepPreviewHud();
+      await api.matchHudCatalog(id);
+      if (hudState.installed)
+        hudState = {
+          ...hudState,
+          installed: { ...hudState.installed, filesSha256: `preview-${id}` },
+        };
+      return requireDetail();
     },
     async matchHudCatalog(id: string) {
       const entry = hudCatalog.find((item) => item.id === id);
@@ -2984,16 +3334,23 @@ export function createPreviewApi(state: PreviewState): Api {
       };
       return requireDetail();
     },
-    async installGameBananaHud(id: number, fileId: number) {
+    async downloadGameBananaHud(id: number, fileId: number) {
       const listing = previewGameBananaListing(id, "mod");
       const variants = await this.gameBananaDownloadVariants(id, "mod", "hud");
-      if (listing?.route !== "hud" || !variants.some((file) => file.id === fileId)) {
-        throw notInPreview(`Installing HUD ${id}`);
-      }
+      const file = variants.find((variant) => variant.id === fileId);
+      if (listing?.route !== "hud" || !file) throw notInPreview(`Downloading HUD ${id}`);
       if (previewLocked(state))
         throw new BridgeError("Close TF2 before changing the HUD.", "GameRunning");
+      await previewGameBananaDownload("mod", id, file);
+    },
+    async installGameBananaHud(id: number, fileId: number) {
+      const listing = previewGameBananaListing(id, "mod");
+      if (!listing) throw notInPreview(`Installing HUD ${id}`);
+      await this.downloadGameBananaHud(id, fileId);
+      previewDownloaded = null;
       // A short pause so the fixture shows the card's install overlay.
-      await new Promise((resolve) => setTimeout(resolve, 1500));
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      keepPreviewHud();
       hudState = {
         installed: { id: hudIdFromName(listing.name), hash: null, source: "local", options: {} },
         inferred: false,
@@ -3012,11 +3369,13 @@ export function createPreviewApi(state: PreviewState): Api {
     async returnToStockHud() {
       if (previewLocked(state))
         throw new BridgeError("Close TF2 before changing the HUD.", "GameRunning");
+      keepPreviewHud();
       hudState = { ...hudState, installed: null, updateAvailable: false, inferred: false };
       return requireDetail();
     },
     async updateHud() {
       if (hudState.installed) await previewHudStages(hudState.installed.id);
+      keepPreviewHud();
       if (hudState.installed) {
         hudState = {
           ...hudState,
@@ -3090,18 +3449,30 @@ export function createPreviewApi(state: PreviewState): Api {
       return crosshairPixels;
     },
     async getStockCrosshairSprites() {
+      if (state === "home") {
+        const sprites = await readExportedPictures("crosshair", [
+          ...CROSSHAIR_FILES.map((file) => file || "default"),
+          CROSSHAIR_SHEET,
+        ]);
+        if (Object.keys(sprites).length > 0) return sprites;
+      }
       throw notInPreview("Stock crosshair sprites");
     },
-    // Class emblems come from the user's own TF2 files; the browser preview
-    // has none, so every class falls back to its name.
+    // Class emblems come from the user's own TF2 files. Only Home's exported
+    // files can have them; everywhere else a class falls back to its name.
     async getClassIcons() {
-      return {};
+      return state === "home"
+        ? readExportedPictures(
+            "class",
+            SCENE_CLASSES.map(({ id }) => id),
+          )
+        : {};
     },
     async getCrosshairContentSources() {
       return { hits: {}, incomplete: [] };
     },
     async getCrosshairSourceStatus() {
-      return { state: crosshair ? ("unverified" as const) : ("none" as const) };
+      return { state: crosshair ? ("current" as const) : ("none" as const) };
     },
     async removeCrosshairs() {
       crosshair = null;
@@ -3135,8 +3506,10 @@ export function createPreviewApi(state: PreviewState): Api {
       const { PREVIEW_VIEWMODEL_CATALOG } = await import("./preview-viewmodels");
       return PREVIEW_VIEWMODEL_CATALOG;
     },
-    async buildSelectedViewmodelPack() {
-      throw notInPreview("Building a Viewmodels pack from installed TF2 sources");
+    async buildSelectedViewmodelPack({ preload, ...recipe }) {
+      const buildRecipe = { schema: 1, ...recipe };
+      viewmodel = { id: "preview", source: "stockBuilt", preload, options: {}, buildRecipe };
+      return requireDetail();
     },
     async importViewmodels(preload: boolean): Promise<ProfileDetail | null> {
       viewmodel = { id: "preview", source: "imported", preload, options: {} };
@@ -3216,13 +3589,13 @@ export function createPreviewApi(state: PreviewState): Api {
     async applyHitsounds(hit: HitsoundSlotChange, kill: HitsoundSlotChange) {
       const next: HitsoundRecord = { ...(hitsound ?? {}) };
       const apply = (slot: "hit" | "kill", change: HitsoundSlotChange) => {
-        if (change.change === "install" && ["community", "comfig"].includes(change.pick.kind)) {
+        if (change.change === "install" && change.pick.kind === "community") {
           throw new BridgeError("This sound catalog is no longer offered.", "SourceUnavailable");
         }
         if (
           change.change === "install" &&
           change.pick.kind === "installed" &&
-          next[change.pick.slot]?.source !== "file"
+          next[change.pick.slot]?.source === "community"
         ) {
           throw new BridgeError(
             "This saved catalog sound cannot be re-encoded from its original source.",
@@ -3234,12 +3607,15 @@ export function createPreviewApi(state: PreviewState): Api {
         } else if (change.change === "install") {
           const pick = change.pick;
           const boost = change.boost;
+          const trim = { trimStartMs: change.trimStartMs, trimEndMs: change.trimEndMs };
           next[slot] =
             pick.kind === "file"
-              ? { name: pick.name, source: "file", boost }
-              : next[slot]
-                ? { ...next[slot], boost }
-                : null;
+              ? { name: pick.name, source: "file", token: pick.token, boost, ...trim }
+              : pick.kind === "comfig"
+                ? { name: pick.name, source: "comfig", hash: pick.hash, boost, ...trim }
+                : next[slot]
+                  ? { ...next[slot], boost, ...trim }
+                  : null;
         }
       };
       apply("hit", hit);
@@ -3271,8 +3647,9 @@ export function createPreviewApi(state: PreviewState): Api {
       pendingModImport = null;
       const listing = previewGameBananaListing(id, section);
       const variants = await this.gameBananaDownloadVariants(id, section);
-      if (listing?.route !== "mod" || !variants.some((file) => file.id === fileId))
-        throw notInPreview(`Installing mod ${id}`);
+      const file = variants.find((variant) => variant.id === fileId);
+      if (listing?.route !== "mod" || !file) throw notInPreview(`Installing mod ${id}`);
+      await previewGameBananaDownload(section, id, file);
       const token = `preview-mod-${id}-${fileId}-${Date.now()}`;
       pendingModImport = { token, id, fileId, section };
       return {
@@ -3307,6 +3684,7 @@ export function createPreviewApi(state: PreviewState): Api {
         throw new Error("Choose the mod again to review it.");
       pendingModImport = null;
       if (choices.length !== 1 || choices[0] !== "0:0") throw new Error("Choose an available mod.");
+      previewDownloaded = null;
       return previewInstallGameBanana(pending.id, pending.fileId, pending.section);
     },
     async prepareGameBananaHitsounds(id: number, fileId: number) {
@@ -3402,14 +3780,16 @@ export function createPreviewApi(state: PreviewState): Api {
       game: GameId = "tf2",
     ) {
       const needle = query.trim().toLowerCase();
+      const exported = await readExportedListing(category, page);
       const records =
-        game === "deadlock"
+        exported ??
+        (game === "deadlock"
           ? section === "sound"
             ? PREVIEW_DEADLOCK_SOUND_RECORDS
             : PREVIEW_DEADLOCK_RECORDS
           : section === "sound"
             ? PREVIEW_GAMEBANANA_SOUND_RECORDS
-            : PREVIEW_GAMEBANANA_RECORDS;
+            : PREVIEW_GAMEBANANA_RECORDS);
       const matching = records.filter((record) => {
         const hitsQuery = needle === "" || record.name.toLowerCase().includes(needle);
         return (
@@ -3742,6 +4122,37 @@ export function createPreviewApi(state: PreviewState): Api {
     },
     async checkAppUpdate() {
       return previewUpdate(state);
+    },
+    async sceneState() {
+      return previewSceneFor(await loadScene(), mods);
+    },
+    async sceneCharacter(cls, item, look) {
+      return readExportedPack(
+        "character",
+        `${cls}-${item ?? "own"}`,
+        look,
+        await sceneModsFor(cls, item),
+      );
+    },
+    async sceneHands(cls, item, look) {
+      return readExportedPack(
+        "hands",
+        `${cls}-${item ?? "own"}`,
+        look,
+        await sceneModsFor(cls, item),
+      );
+    },
+    async sceneProp(model, look) {
+      return readExportedPack("prop", model.replaceAll("/", "_"), look);
+    },
+    async scenePlace(id) {
+      return readExportedPack("place", id, null);
+    },
+    async sceneHud(look) {
+      return readExportedPack("hud", "", look, hudState.installed ? [hudState.installed.id] : []);
+    },
+    async sceneHudFont() {
+      return readExportedFont(hudState.installed?.id ?? "");
     },
     async installAppUpdate(onProgress) {
       lifecycle = { ...lifecycle, installingUpdate: true };

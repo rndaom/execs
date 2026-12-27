@@ -2,6 +2,7 @@
 
 use crate::profile::ProfileError;
 use serde::Deserialize;
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -19,7 +20,6 @@ impl ManagedCfgScope {
             Self::Gameplay => matches!(
                 name.as_slice(),
                 b"fov_desired"
-                    | b"r_drawtracers_firstperson"
                     | b"r_drawtracers"
                     | b"cl_autoreload"
                     | b"hud_fastswitch"
@@ -30,13 +30,14 @@ impl ManagedCfgScope {
                     | b"hud_combattext_batching"
                     | b"hud_combattext_healing"
             ),
-            // Same file as Gameplay; the Viewmodels pane writes these lines.
+            // Same file as Gameplay; the weapon panel writes these lines.
             Self::Viewmodels => matches!(
                 name.as_slice(),
                 b"viewmodel_fov"
                     | b"tf_use_min_viewmodels"
                     | b"r_drawviewmodel"
                     | b"cl_flipviewmodels"
+                    | b"r_drawtracers_firstperson"
             ),
             Self::Crosshair => matches!(
                 name.as_slice(),
@@ -66,6 +67,23 @@ impl ManagedCfgScope {
             ),
         }
     }
+}
+
+/// A cvar one of the settings panels writes, whatever its scope.
+pub(crate) fn is_managed_cvar(name: &str) -> bool {
+    [
+        ManagedCfgScope::Gameplay,
+        ManagedCfgScope::Crosshair,
+        ManagedCfgScope::Sounds,
+        ManagedCfgScope::Viewmodels,
+    ]
+    .into_iter()
+    .any(|scope| scope.owns(name.as_bytes()))
+}
+
+/// Each command of a cfg as written, without separators and comments.
+pub(crate) fn commands(text: &[u8]) -> impl Iterator<Item = &[u8]> {
+    (Commands { remaining: text }).map(|command| command.body)
 }
 
 struct Command<'a> {
@@ -165,6 +183,8 @@ pub(crate) fn scalar(text: &[u8], name: &str) -> Option<String> {
     value
 }
 
+/// `existing` with the lines of `scope` as `submitted` has them. A line it
+/// doesn't have goes; one that stays keeps its place and its comment.
 pub(crate) fn merge_scope(
     existing: &[u8],
     submitted: &[u8],
@@ -172,51 +192,64 @@ pub(crate) fn merge_scope(
 ) -> Result<Vec<u8>, ProfileError> {
     validate_quotes(existing)?;
     validate_quotes(submitted)?;
-    let mut result = Vec::new();
-    for command in (Commands {
-        remaining: existing,
-    }) {
-        let owned = (Tokens {
-            remaining: command.body,
-        })
-        .next()
-        .is_some_and(|name| scope.owns(&name));
-        if owned {
-            if matches!(command.trailer, b"\n" | b"\r" | b"\r\n" | b"") {
-                continue;
+    let name_of = |body| {
+        let name = Tokens { remaining: body }.next()?;
+        Some(name.to_ascii_lowercase())
+    };
+    let mut wanted: Vec<(Vec<u8>, &[u8])> = Vec::new();
+    for body in commands(submitted) {
+        if let Some(name) = name_of(body).filter(|name| scope.owns(name)) {
+            wanted.retain(|(other, _)| *other != name);
+            wanted.push((name, body.trim_ascii()));
+        }
+    }
+    // The last line for a cvar decides, unless a cfg run after it may set it again.
+    let mut places: BTreeMap<Vec<u8>, usize> = BTreeMap::new();
+    for (index, body) in commands(existing).enumerate() {
+        match name_of(body) {
+            Some(name) if name == b"exec" => places.clear(),
+            Some(name) if scope.owns(&name) => {
+                places.insert(name, index);
             }
-            // Leave the author's comment, separator and leading whitespace.
-            let leading = command
-                .body
-                .iter()
-                .take_while(|b| b.is_ascii_whitespace())
-                .count();
-            result.extend_from_slice(&command.body[..leading]);
+            _ => {}
+        }
+    }
+    let mut result = Vec::new();
+    for (index, command) in (Commands {
+        remaining: existing,
+    })
+    .enumerate()
+    {
+        let body = command.body;
+        let leading = &body[..body.len() - body.trim_ascii_start().len()];
+        if let Some(name) = name_of(body).filter(|name| scope.owns(name)) {
+            let stays = places.get(&name) == Some(&index);
+            if let Some(at) = wanted.iter().position(|(other, _)| stays && *other == name) {
+                let (_, line) = wanted.remove(at);
+                if (Tokens { remaining: line }).eq(Tokens { remaining: body }) {
+                    result.extend_from_slice(body);
+                } else {
+                    result.extend_from_slice(leading);
+                    result.extend_from_slice(line);
+                    result.extend_from_slice(&body[body.trim_ascii_end().len()..]);
+                }
+            } else if matches!(command.trailer, b"\n" | b"\r" | b"\r\n" | b"") {
+                continue;
+            } else {
+                // Leave the author's comment, separator and leading whitespace.
+                result.extend_from_slice(leading);
+            }
         } else {
-            result.extend_from_slice(command.body);
+            result.extend_from_slice(body);
         }
         result.extend_from_slice(command.trailer);
     }
-    let mut changed = false;
-    for command in (Commands {
-        remaining: submitted,
-    }) {
-        let owned = (Tokens {
-            remaining: command.body,
-        })
-        .next()
-        .is_some_and(|name| scope.owns(&name));
-        if owned {
-            if !result.is_empty() && !result.ends_with(b"\n") {
-                result.push(b'\n');
-            }
-            result.extend_from_slice(command.body.trim_ascii());
+    for (_, line) in wanted {
+        if !result.is_empty() && !result.ends_with(b"\n") {
             result.push(b'\n');
-            changed = true;
         }
-    }
-    if !changed {
-        return Err(ProfileError::InvalidPath);
+        result.extend_from_slice(line);
+        result.push(b'\n');
     }
     Ok(result)
 }
@@ -322,7 +355,7 @@ mod tests {
             ManagedCfgScope::Gameplay,
         )
         .unwrap();
-        assert_eq!(changed, b"// personal\ncl_crosshair_scale 43\ntf_dingaling_volume 0.4\nbind r +reload\ncl_autoreload 1\nhud_fastswitch 2\n");
+        assert_eq!(changed, b"// personal\ncl_autoreload 1\nhud_fastswitch 2\ncl_crosshair_scale 43\ntf_dingaling_volume 0.4\nbind r +reload\n");
 
         for scope in [ManagedCfgScope::Crosshair, ManagedCfgScope::Sounds] {
             let changed = merge_scope(
@@ -467,7 +500,7 @@ tf_dingaling_volume 0.8
             ManagedCfgScope::Gameplay,
         )
         .unwrap();
-        assert_eq!(changed, b"// custom \xff\r\n; cl_crosshair_scale 40 // keep scale\r\necho \"a; // b\"; tf_dingaling_volume 0.2\r\nfov_desired 90\n");
+        assert_eq!(changed, b"// custom \xff\r\nfov_desired 90; cl_crosshair_scale 40 // keep scale\r\necho \"a; // b\"; tf_dingaling_volume 0.2\r\n");
         let changed = merge_scope(
             &changed,
             b"fov_desired 10; cl_crosshair_scale 50",
@@ -477,7 +510,46 @@ tf_dingaling_volume 0.8
         assert!(changed
             .windows(b"fov_desired 90".len())
             .any(|w| w == b"fov_desired 90"));
-        assert!(changed.ends_with(b"cl_crosshair_scale 50\n"));
+        assert_eq!(
+            scalar(&changed, "cl_crosshair_scale").as_deref(),
+            Some("50")
+        );
+    }
+
+    #[test]
+    fn taking_a_change_back_leaves_the_file_as_it_was() {
+        let merge = |old: &[u8], new: &[u8]| merge_scope(old, new, ManagedCfgScope::Viewmodels);
+        let changed = b"viewmodel_fov 90\nr_drawviewmodel 0\ncl_flipviewmodels 1\n";
+        for (original, lines) in [
+            (&b"// mine\nfov_desired 90\n"[..], &b"// header\n"[..]),
+            (b"", b""),
+            (
+                b"\tviewmodel_fov 70 // wide\r\nbind r +reload\ncl_flipviewmodels \"0\"\n",
+                b"viewmodel_fov 70\ncl_flipviewmodels 0\n",
+            ),
+        ] {
+            let there = merge(original, changed).unwrap();
+            assert_eq!(scalar(&there, "viewmodel_fov").as_deref(), Some("90"));
+            assert_eq!(scalar(&there, "r_drawviewmodel").as_deref(), Some("0"));
+            let back = merge(&there, lines).unwrap();
+            assert_eq!(
+                String::from_utf8(back).unwrap().replace('"', ""),
+                String::from_utf8(original.to_vec())
+                    .unwrap()
+                    .replace('"', "")
+            );
+            assert_eq!(merge(original, lines).unwrap(), original);
+        }
+    }
+
+    #[test]
+    fn a_line_before_an_exec_moves_behind_it_and_doubles_go() {
+        let old = b"viewmodel_fov 60\nviewmodel_fov 70\nexec mine\n";
+        let changed = merge_scope(old, b"viewmodel_fov 90", ManagedCfgScope::Viewmodels).unwrap();
+        assert_eq!(changed, b"exec mine\nviewmodel_fov 90\n");
+        let old = b"viewmodel_fov 60\nfov_desired 90\nviewmodel_fov 70\n";
+        let changed = merge_scope(old, b"viewmodel_fov 80", ManagedCfgScope::Viewmodels).unwrap();
+        assert_eq!(changed, b"fov_desired 90\nviewmodel_fov 80\n");
     }
 
     #[test]

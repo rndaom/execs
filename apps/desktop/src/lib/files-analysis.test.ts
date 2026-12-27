@@ -30,7 +30,7 @@ describe("revision-bound Files workers", () => {
   it("returns exact source identity and real findings from bounded worker execution", () => {
     const result = runFilesAnalysis(snapshot);
     expect(result.identity).toBe("a:1");
-    expect(result.result.safetyComplete).toBe(true);
+    expect(result.result.ok).toBe(true);
   });
   it("fails closed on unavailable workers, crashes and stale replies", async () => {
     vi.stubGlobal("Worker", undefined);

@@ -57,7 +57,7 @@ export function analyzeFilesSnapshot(
         type: "module",
       });
     } catch {
-      reject(Error("Background analysis could not start. Retry before saving."));
+      reject(Error("Background analysis could not start. Try again before saving."));
       return;
     }
     const finish = (error?: Error, result?: FilesAnalysis) => {
@@ -73,7 +73,7 @@ export function analyzeFilesSnapshot(
       10000,
     );
     signal?.addEventListener("abort", abort, { once: true });
-    worker.onerror = () => finish(Error("Background analysis failed. Retry before saving."));
+    worker.onerror = () => finish(Error("Background analysis failed. Try again before saving."));
     worker.onmessage = (event: MessageEvent<Partial<FilesAnalysis> & { error?: string }>) => {
       if (event.data.identity !== snapshot.identity) {
         finish(Error("Analysis returned an obsolete snapshot."));

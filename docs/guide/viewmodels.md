@@ -1,31 +1,36 @@
-# Viewmodels
+# Weapon
 
-Viewmodels has two tabs: **In game** and **Per weapon**.
+Click the weapon in your view, or **Weapon** in Home's bottom row. Pick a class, a slot and a weapon at the top; **View** sets how weapons are shown, **Mods** lists the mods for the one in your hands. Every choice saves on its own and can be undone.
 
-## In game
+## This weapon
 
-The live preview updates as you change any of these settings:
+- **Shown**, **Hands only** or **Hidden**.
+- **Shown while inspecting** keeps a hidden weapon visible for its inspect animation.
+- **Same for** copies the choice to that slot, the whole class, the slot in every class, or every weapon.
 
-- **Viewmodel FOV**: your weapon's perspective, separate from world FOV.
-- **Draw viewmodel**, **Min viewmodels** (compact weapon placement) and **Left-handed viewmodels**. TF2 won't change left-handed while you are connected to a server.
-- **Transparent viewmodels** is mastercomfig's addon; it needs DirectX 9 and a HUD that supports it, and turns off anti-aliasing.
+Some weapons share animations, and the panel says what that means for the one in your hands:
 
-These save on their own, like Gameplay.
+- **Hiding it also hides** names the weapons that would go along with it because they move the same way.
+- **Always the same for** names the weapons that went along with it.
+- **Partly visible** means it still shares some animations with a weapon you left shown, which always stays fully visible. For example, Soldier's Concheror reuses the Shovel's swings, so hiding it while keeping the Shovel leaves those swings on screen. **Same for that** beside it sets the other weapon the same.
 
-## Per weapon
+Weapons that share animations can't be Hidden and Hands only at the same time, and a few can't be hidden on their own at all.
 
-Each class is one table: a row per weapon slot, then inspect animations. Choose **Shown**, **Hidden** or **Hands only** for a whole slot. To set one weapon differently from its slot, open **Customize weapons** under the table; it opens by itself when a weapon is already set on its own. Changing a slot moves the weapons that follow it; a weapon you set on its own keeps its choice. Your choices wait in a bar at the bottom of the page until you press **Apply changes**, or **Discard changes** to go back. Applying builds `tf/custom/execs-viewmodels.vpk` from your own TF2 files; only your first-person view changes, and nothing is written until you apply.
+Hiding weapons builds `tf/custom/execs-viewmodels.vpk` from your own TF2 files; only your first-person view changes. Showing every weapon again removes it. After a TF2 update changes those files, or when the pack was changed outside execs, **Repair** builds it again.
 
-**Set every class…** applies one choice to the whole profile (show all, hide all, or keep melee visible) and shows exactly what changes first.
+## All weapons
 
-Some weapons share animations. A weapon you leave shown always stays fully visible, so a hidden weapon that shares animations with it stays partly visible; execs names these under the class. For example, Soldier's Concheror reuses the Shovel's swings, so hiding Secondary while keeping melee leaves those swings on screen. Weapons that share animations can't be set to Hidden and Hands only at the same time.
+- **Distance** is the viewmodel FOV, separate from the world FOV in [Gameplay](gameplay.md).
+- **Weapons on screen** hides every weapon at once, whatever each one is set to. While they are hidden, the choice for a single weapon is off; **Turn weapons on** brings them back.
+- **Size**: **Minimized** is TF2's compact placement.
+- **Side**: right- or left-handed. TF2 won't change it while you are connected to a server.
+- **Transparent** is mastercomfig's add-on. It needs mastercomfig, DirectX 9 and a HUD that supports it, and turns off anti-aliasing. This is the only place to switch it.
+- **Bullet tracers** from your own weapon. TF2 refuses the all-tracers setting from cfgs, so execs doesn't offer it.
 
-If your built pack is out of date, its choices come back as unbuilt choices; apply again to update it.
+## Your own VPK
 
-If TF2 updates its files while you have choices waiting, execs keeps them but can't apply them to the new files. Discard them to load the new weapons.
+**Import…** installs a viewmodel VPK instead of the one execs builds. It must hold only viewmodel files; a VPK with anything else belongs in Mods. From then on that VPK decides what shows, for every weapon, so execs asks first when it would replace weapons you have hidden. execs keeps no copy of it: replacing or deleting it asks first too, and can't be undone.
 
-## Packs you already have
-
-**Use your own VPK…** installs a viewmodel VPK instead of the one execs builds. It must hold only viewmodel files; a VPK with anything else is refused with **Open Mods**, where such packs are imported. Showing every weapon again and applying removes the pack; **Remove pack** does that directly. Profile exports carry the build recipe, not the built model files, so whoever imports the profile builds it from their own TF2.
+Profile exports carry your choices, not the built model files, so whoever imports the profile builds them from their own TF2.
 
 Custom viewmodels on Valve Casual need the profile's preload launch option; see [Mods → Casual setup](mods.md#casual-setup).

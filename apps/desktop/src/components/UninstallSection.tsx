@@ -12,9 +12,9 @@ import {
   type UninstallInfo,
   uninstallActionLabel,
 } from "../lib/uninstall-ui";
+import { SettingsAction, SettingsNote, SettingsSwitch, SettingsText } from "./AppSettingsParts";
 import { Modal } from "./ui/Modal";
 import { Loading } from "./ui/Spinner";
-import { Switch } from "./ui/Switch";
 
 /**
  * Leaving TF2 as it is stays the default. Restoring Casual changes and
@@ -62,9 +62,9 @@ export function UninstallSection({
         {error}
       </p>
     ) : (
-      <p className="t-meta">
+      <SettingsNote className="">
         <Loading>Checking how execs was installed…</Loading>
-      </p>
+      </SettingsNote>
     );
 
   const casualInstalled = casualChangesInstalled(info);
@@ -81,7 +81,7 @@ export function UninstallSection({
       setNotice(
         report.failures.length > 0
           ? `Some files could not be restored: ${report.failures.join(", ")}.`
-          : "TF2's stock files are back.",
+          : "TF2's own files are back.",
       );
       await load();
     } catch (err) {
@@ -106,25 +106,24 @@ export function UninstallSection({
 
   return (
     <div data-testid="uninstall">
-      <p className="t-body text-ink-muted">Your {gameLabel} setup stays as it is.</p>
+      <SettingsText>Your {gameLabel} setup stays as it is.</SettingsText>
 
       {casualCopy ? (
         <div className="mt-3" data-testid="uninstall-casual">
-          <p className="t-meta">{casualCopy} Restore stock files puts those back.</p>
-          <button
-            type="button"
-            className="btn btn-ghost mt-2"
-            disabled={working !== null || blockedReason !== null || info.casual === null}
-            onClick={() => void restoreStock()}
-          >
-            {working === "restore" ? <Loading>Restoring…</Loading> : "Restore stock files"}
-          </button>
+          <SettingsNote className="">{casualCopy}</SettingsNote>
+          <div className="mt-2">
+            <SettingsAction
+              disabled={working !== null || blockedReason !== null || info.casual === null}
+              onClick={() => void restoreStock()}
+            >
+              {working === "restore" ? <Loading>Restoring…</Loading> : "Restore TF2's own files"}
+            </SettingsAction>
+          </div>
         </div>
       ) : null}
 
-      <div className="mt-4 flex min-h-8 items-center justify-between gap-4">
-        <span className="t-row">Also delete execs data</span>
-        <Switch
+      <div className="mt-4">
+        <SettingsSwitch
           label="Also delete execs data"
           checked={effectiveDelete}
           disabled={casualInstalled || working !== null}
@@ -132,53 +131,47 @@ export function UninstallSection({
           onChange={setDeleteData}
         />
       </div>
-      <p className="t-meta mt-1">
+      <SettingsNote className="mt-1">
         {casualInstalled
-          ? "Restore stock files first; execs keeps the original game files in its data."
+          ? "Restore TF2's own files first: execs keeps them in its data."
           : `Profiles, restore points and settings in ${info.dataDirectory}. Export any you want to keep.`}
-      </p>
+      </SettingsNote>
 
       {debCommand ? (
         <div className="mt-4">
-          <p className="t-meta">
+          <SettingsNote className="">
             execs was installed as a system package. Remove it with your package manager:
-          </p>
+          </SettingsNote>
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <code className="t-meta rounded bg-panel-raised px-2 py-1 text-ink">{debCommand}</code>
-            <button
-              type="button"
-              className="btn btn-ghost"
+            <SettingsAction
+              icon={<Copy size={15} aria-hidden="true" />}
               onClick={() => void command.copy(debCommand)}
             >
-              <Copy size={15} aria-hidden="true" />
               <span aria-live="polite">{copyButtonLabel(command.feedback, "Copy command")}</span>
-            </button>
+            </SettingsAction>
           </div>
         </div>
       ) : null}
 
       {info.install.kind === "unmanaged" ? (
-        <p className="t-meta mt-4" data-testid="uninstall-unmanaged">
+        <SettingsNote className="mt-4" data-testid="uninstall-unmanaged">
           This copy of execs was not installed by an execs installer, so there is nothing to
           uninstall here.
-        </p>
+        </SettingsNote>
       ) : action ? (
-        <button
-          type="button"
-          className="btn btn-ghost mt-4"
-          data-testid="uninstall-start"
-          disabled={working !== null || blockedReason !== null}
-          onClick={() => setConfirming(true)}
-        >
-          {working === "uninstall" ? <Loading>Uninstalling…</Loading> : action}
-        </button>
+        <div className="mt-4">
+          <SettingsAction
+            data-testid="uninstall-start"
+            disabled={working !== null || blockedReason !== null}
+            onClick={() => setConfirming(true)}
+          >
+            {working === "uninstall" ? <Loading>Uninstalling…</Loading> : action}
+          </SettingsAction>
+        </div>
       ) : null}
-      {blockedReason ? <p className="t-meta mt-2">{blockedReason}</p> : null}
-      {notice ? (
-        <p className="t-meta mt-2" aria-live="polite">
-          {notice}
-        </p>
-      ) : null}
+      {blockedReason ? <SettingsNote>{blockedReason}</SettingsNote> : null}
+      {notice ? <SettingsNote aria-live="polite">{notice}</SettingsNote> : null}
       {error ? (
         <p role="alert" className="t-meta mt-2 text-error">
           {error}

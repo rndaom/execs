@@ -236,7 +236,7 @@ describe("useGameBananaBrowser", () => {
     await act(async () => latest.setQuery("rocket"));
     await act(async () => vi.advanceTimersByTimeAsync(400));
     expect(search).toHaveBeenCalledTimes(3);
-    expect(search).toHaveBeenLastCalledWith("rocket", "new", null, 1, false, false, "mod");
+    expect(search).toHaveBeenLastCalledWith("rocket", "downloads", null, 1, false, false, "mod");
     expect(latest.pageNumber).toBe(1);
   });
 

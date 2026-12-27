@@ -2,11 +2,14 @@
 
 use std::collections::BTreeMap;
 
+use execs_core::comfig_move::{ComfigMove, MoveContext, SteamPlaces};
 use execs_core::{ComfigPreset, ComfigState, OfficialAddon, ProfileDetail, WizardAsset};
 use tauri::AppHandle;
 use tauri_plugin_dialog::DialogExt;
 
-use super::shared::{active_profile_id, blocking, confirmed_root, with_profile, ActiveContext};
+use super::shared::{
+    active_profile_id, blocking, confirmed_root, data_dir, logged, with_profile, ActiveContext,
+};
 use crate::error::CommandError;
 use crate::WriteGate;
 
@@ -76,6 +79,81 @@ fn validate_modules(modules: &BTreeMap<String, String>) -> Result<(), CommandErr
         ));
     }
     Ok(())
+}
+
+/// Run one move with the profile library, app data and Steam of this machine.
+fn with_move_context<T>(
+    root: &std::path::Path,
+    work: impl FnOnce(&MoveContext<'_>) -> Result<T, execs_core::ProfileError>,
+) -> Result<T, CommandError> {
+    let steam = SteamPlaces::discover();
+    Ok(work(&MoveContext {
+        profiles_dir: &execs_core::profiles_dir(),
+        data_dir: &data_dir()?,
+        tf2_root: root,
+        running: &execs_core::process_lock::live_process_names(),
+        absorb: steam.options(),
+    })?)
+}
+
+/// Like addons, the packages are downloaded before the write gate is taken.
+#[tauri::command]
+pub async fn move_to_comfig(
+    gate: tauri::State<'_, WriteGate>,
+    preset: ComfigPreset,
+) -> Result<ComfigMove, CommandError> {
+    let (context, download) = with_profile(|root, profile_id| {
+        execs_core::refuse_if_running()?;
+        let needed = execs_core::comfig_move::packages_to_move(
+            &execs_core::profiles_dir(),
+            &root,
+            &profile_id,
+        )?;
+        Ok((
+            ActiveContext::capture(&root, &profile_id),
+            crate::comfig_fetch::fetch_release_packages(&needed, None)?,
+        ))
+    })
+    .await?;
+    let _guard = gate.lock_for_write().await?;
+    let result = with_profile(move |root, profile_id| {
+        context.ensure_current(&root, &profile_id)?;
+        with_move_context(&root, |context| {
+            execs_core::comfig_move::move_to_comfig_to(
+                context,
+                preset,
+                &download.files,
+                &download.identity,
+            )
+        })
+    })
+    .await;
+    logged("moved the profile to mastercomfig", result)
+}
+
+#[tauri::command]
+pub async fn leave_comfig(gate: tauri::State<'_, WriteGate>) -> Result<ComfigMove, CommandError> {
+    let _guard = gate.lock_for_write().await?;
+    let result =
+        with_profile(|root, _| with_move_context(&root, execs_core::comfig_move::leave_comfig_to))
+            .await;
+    logged("took mastercomfig out of the profile", result)
+}
+
+#[tauri::command]
+pub async fn undo_comfig_move(
+    gate: tauri::State<'_, WriteGate>,
+    restore_point_id: String,
+    revision: String,
+) -> Result<ProfileDetail, CommandError> {
+    let _guard = gate.lock_for_write().await?;
+    let result = with_profile(move |root, _| {
+        with_move_context(&root, |context| {
+            execs_core::comfig_move::undo_comfig_move_to(context, &restore_point_id, &revision)
+        })
+    })
+    .await;
+    logged("undid the mastercomfig move", result)
 }
 
 /// The VPKs an addon set needs that the profile does not carry yet.

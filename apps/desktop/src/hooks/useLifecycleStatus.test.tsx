@@ -121,7 +121,8 @@ it.each(["launchingTf2", "launchingDeadlock", "steamVerification", "installingUp
     getStatus.mockReturnValueOnce(returnRead.promise);
     await presence(true);
     expect(getStatus).toHaveBeenCalledTimes(4);
-    expect(result.available).toBe(false);
+    // The click that brings the player back must still land.
+    expect(result.available).toBe(true);
     expect(result[lease]).toBe(true);
     await act(async () => returnRead.resolve({ ...IDLE, [lease]: true }));
     expect(result.available).toBe(true);

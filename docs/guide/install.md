@@ -31,7 +31,7 @@ On Hyprland, execs prefers XWayland and disables WebKit compositing to keep tabs
 
 ## First launch
 
-execs finds TF2 through Steam and asks you to confirm the folder before writing anything. If TF2 already has your own files, execs saves them as your first profile. Otherwise it helps you set one up. To use a different TF2 folder later, open App settings and choose **Change install**; **Keep current install** goes back without changing anything.
+execs finds TF2 through Steam and asks you to confirm the folder before writing anything. If TF2 already has your own files, execs saves them as your first profile. Otherwise it helps you set one up. To use a different TF2 folder later, open App settings and choose **Change TF2 folder**; **Keep current folder** goes back without changing anything.
 
 ## Where execs keeps things
 
@@ -43,7 +43,7 @@ execs finds TF2 through Steam and asks you to confirm the folder before writing 
 
 ## Removing execs
 
-Open **App settings → Uninstall**. Your current TF2 setup stays installed: cfgs, HUD and custom files stay in TF2. If Casual setup changed TF2's own files, use **Restore stock files** there first. Deleting your profiles and other execs data is a separate choice.
+Open **App settings → Uninstall**. Your current TF2 setup stays installed: cfgs, HUD and custom files stay in TF2. If Casual setup changed TF2's own files, use **Restore TF2's own files** there first. Deleting your profiles and other execs data is a separate choice.
 
 On Windows the uninstaller opens. An AppImage deletes itself. A `.deb` install shows the `apt remove` command to run. If the game looks wrong afterwards, verify TF2's files in Steam.
 

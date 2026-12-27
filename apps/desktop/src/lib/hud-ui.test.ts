@@ -5,25 +5,22 @@ import {
   compactCount,
   filterHudCatalog,
   formatHudRgba,
-  HUD_CATALOG_PAGE_SIZE,
   type HudSort,
   hudAuthorCopy,
-  hudCatalogControls,
   hudCatalogMatch,
+  hudCopyName,
   hudDisplayName,
   hudIdFromName,
   hudOptionsDirty,
   hudOverlayCrosshairState,
-  hudPageLinks,
+  hudPictures,
+  hudRankCopy,
+  hudShownName,
   hudStatCopy,
-  installedHudLabel,
   isHudCheckboxOn,
   normalizeHudSearch,
-  optionValue,
   PREVIEW_HUD_CATALOG,
   PREVIEW_HUD_SCHEMA,
-  paginateHudCatalog,
-  parseHudPageJump,
   parseHudRgba,
   previewInstalledState,
   seedHudOptions,
@@ -63,9 +60,7 @@ describe("hud catalog helpers", () => {
         options: { ...record.options, kbn_low_ammo_blink_2: "4 5 6 255" },
       }).kbn_low_ammo_blink_2,
     ).toBe("4 5 6 255");
-    expect(seedHudOptions(schema, { ...record, options: {} }).kbn_low_ammo_blink_2).toBe(
-      "255 100 100 255",
-    );
+    expect(seedHudOptions(schema, { ...record, options: {} })).toEqual({});
   });
   it("seeds rayshud's team select toggle from the toggle it used to share a name with", () => {
     const toggle = (name: string, label: string) => ({
@@ -103,9 +98,9 @@ describe("hud catalog helpers", () => {
         options: { ...record.options, rh_toggle_center_team: "false" },
       }).rh_toggle_center_team,
     ).toBe("false");
-    expect(seedHudOptions(schema, { ...record, options: {} }).rh_toggle_center_team).toBe("false");
-    // Another HUD's control of the same name keeps its own default.
-    expect(seedHudOptions(schema, { ...record, id: "budhud" }).rh_toggle_center_team).toBe("false");
+    expect(seedHudOptions(schema, { ...record, options: {} })).toEqual({});
+    // Another HUD's control of the same name has nothing to do with it.
+    expect(seedHudOptions(schema, { ...record, id: "budhud" })).toEqual(record.options);
   });
   it("filters by name and author", () => {
     expect(filterHudCatalog(PREVIEW_HUD_CATALOG, "toon")).toEqual([PREVIEW_HUD_CATALOG[1]]);
@@ -116,9 +111,6 @@ describe("hud catalog helpers", () => {
 
   it("marks an update when the installed hash is behind hud-db", () => {
     expect(previewInstalledState().updateAvailable).toBe(true);
-    expect(optionValue(previewInstalledState().installed, "HealthBuff", "255 255 255 255")).toBe(
-      "0 153 255 255",
-    );
   });
 
   it("disables install for non-GitHub catalog rows", () => {
@@ -126,22 +118,9 @@ describe("hud catalog helpers", () => {
     expect(canInstallHud(PREVIEW_HUD_CATALOG[1])).toBe(false);
   });
 
-  it("labels a local HUD as installed from this profile", () => {
-    const installed = previewInstalledState();
-    expect(installedHudLabel(installed)).toBe("Installed");
-    expect(
-      installedHudLabel({
-        ...installed,
-        installed: { id: "rayshud", hash: null, source: "local", options: {} },
-        inferred: true,
-      }),
-    ).toBe("Found in this profile");
-  });
-
-  it("seeds schema options from the profile and marks dirty edits", () => {
+  it("seeds only the options the player chose and marks dirty edits", () => {
     const seeded = seedHudOptions(PREVIEW_HUD_SCHEMA, previewInstalledState().installed);
-    expect(seeded.HealthBuff).toBe("0 153 255 255");
-    expect(seeded.minmode).toBe("false");
+    expect(seeded).toEqual({ HealthBuff: "0 153 255 255", minmode: "false" });
     expect(hudOptionsDirty(seeded, seeded)).toBe(false);
     expect(hudOptionsDirty({ ...seeded, minmode: "true" }, seeded)).toBe(true);
   });
@@ -200,52 +179,36 @@ describe("hud catalog helpers", () => {
   });
 });
 
-describe("hud catalog pagination", () => {
-  const many = Array.from({ length: 45 }, (_, index) => ({
-    ...PREVIEW_HUD_CATALOG[0],
-    id: `hud-${index}`,
-    name: `HUD ${index}`,
-  }));
-
-  it("slices pages and reports counts", () => {
-    const first = paginateHudCatalog(many, 0);
-    expect(first.items).toHaveLength(HUD_CATALOG_PAGE_SIZE);
-    expect(first.pageCount).toBe(8);
-    expect(first.total).toBe(45);
-    const last = paginateHudCatalog(many, 7);
-    expect(last.items).toHaveLength(3);
-    expect(last.items[0].id).toBe("hud-42");
-  });
-
-  it("clamps out-of-range pages instead of going blank", () => {
-    expect(paginateHudCatalog(many, 99).page).toBe(7);
-    expect(paginateHudCatalog(many, -3).page).toBe(0);
-    const empty = paginateHudCatalog([], 5);
-    expect(empty.page).toBe(0);
-    expect(empty.pageCount).toBe(1);
-    expect(empty.items).toEqual([]);
-  });
-
-  it("keeps first, current, adjacent and last pages reachable in a long catalog", () => {
-    expect(hudPageLinks(0, 4)).toEqual([0, 1, 2, 3]);
-    expect(hudPageLinks(0, 20)).toEqual([0, 1, 2, 3, "gap-after", 19]);
-    expect(hudPageLinks(8, 20)).toEqual([0, "gap-before", 7, 8, 9, "gap-after", 19]);
-    expect(hudPageLinks(19, 20)).toEqual([0, "gap-before", 16, 17, 18, 19]);
-  });
-
-  it("accepts only whole page numbers in range for a direct jump", () => {
-    expect(parseHudPageJump(" 8 ", 8)).toBe(7);
-    expect(parseHudPageJump("1", 8)).toBe(0);
-    for (const invalid of ["", "0", "9", "-1", "1.5", "1e0", "NaN", "Infinity"]) {
-      expect(parseHudPageJump(invalid, 8), invalid).toBeNull();
-    }
-  });
-
-  it("steps screenshots with wrap-around", () => {
+describe("hud pictures", () => {
+  it("steps through with wrap-around", () => {
     expect(stepHudScreenshot(0, 1, 3)).toBe(1);
     expect(stepHudScreenshot(2, 1, 3)).toBe(0);
     expect(stepHudScreenshot(0, -1, 3)).toBe(2);
     expect(stepHudScreenshot(0, 1, 0)).toBe(0);
+  });
+
+  it("puts hud-db's own first and leaves out what the album repeats", () => {
+    const image = (url: string) => ({ url, thumb: null, width: 1, height: 1 });
+    expect(
+      hudPictures({ screenshots: ["a", "b"], banner: "banner" }, [image("b"), image("c")]),
+    ).toEqual([{ url: "a" }, { url: "b" }, { url: "c" }]);
+    expect(hudPictures({ screenshots: [], banner: "banner" }, null)).toEqual([{ url: "banner" }]);
+  });
+});
+
+describe("the name a HUD or a kept copy is shown under", () => {
+  const catalog = [
+    { id: "7HUD", name: "7HUD" },
+    { id: "512561891", name: "512561891" },
+  ];
+  it("come from the catalog whatever the case of the folder, or are the folder's", () => {
+    expect(hudShownName(catalog, "7hud")).toBe("7HUD");
+    expect(hudShownName(catalog, "512561891")).toBe("Untitled HUD");
+    expect(hudShownName(catalog, "my-hud")).toBe("my-hud");
+  });
+  it("say whether a copy was edited", () => {
+    expect(hudCopyName({ id: "live/c/7hud", name: "7hud" }, catalog)).toBe("Your edited 7HUD");
+    expect(hudCopyName({ id: "library/p/7hud", name: "7hud" }, catalog)).toBe("Copy of 7HUD");
   });
 });
 
@@ -284,7 +247,7 @@ describe("hud sorting", () => {
     expect(names("views")).toEqual(["rayshud", "budhud"]);
   });
 
-  it("preserves each selected ranking across every page without an alphabetical unknown tail", () => {
+  it("keeps each selected ranking without an alphabetical unknown tail", () => {
     const known = Array.from({ length: 20 }, (_, index) => ({
       ...PREVIEW_HUD_CATALOG[0],
       id: `hud-${index}`,
@@ -317,16 +280,10 @@ describe("hud sorting", () => {
     };
     for (const sort of ["name", "downloads", "views", "updated"] as const) {
       const ranked = sortHudCatalog(catalog, metrics, sort);
-      const first = paginateHudCatalog(ranked, 0);
-      expect(first.pageCount).toBe(4);
-      const pages = Array.from({ length: first.pageCount }, (_, index) =>
-        paginateHudCatalog(ranked, index),
-      );
       expect(
-        pages.flatMap((page) => page.items.map((entry) => entry.id)),
+        ranked.map((entry) => entry.id),
         sort,
       ).toEqual(expected[sort]);
-      expect(pages.every((page) => page.total === expected[sort].length)).toBe(true);
     }
     expect(catalog).toEqual([...known, ...unknown]);
   });
@@ -365,7 +322,7 @@ describe("hud sorting", () => {
       "hud-0",
     ]);
     expect(sortHudCatalog(catalog, metrics, "updated").map((entry) => entry.id)).toEqual(["hud-0"]);
-    expect(hudStatCopy(values[0])).toBe("0 downloads · 0 views · listing activity Feb 2024");
+    expect(hudStatCopy(values[0])).toBe("0 downloads · 0 views · updated Feb 2024");
     expect(hudStatCopy(values[2])).toBeNull();
     expect(hudStatCopy(values[3])).toBeNull();
   });
@@ -378,28 +335,18 @@ describe("hud sorting", () => {
     ]);
   });
 
-  it("resets the page when changing sort, searching, or returning to all HUDs", () => {
-    const current = { query: "hud", sort: "downloads" as const, page: 3 };
-    for (const sort of ["updated", "views", "downloads", "name"] as const) {
-      expect(hudCatalogControls(current, { type: "sort", sort })).toEqual({
-        query: "hud",
-        sort,
-        page: 0,
-      });
-    }
-    expect(hudCatalogControls(current, { type: "search", query: "toon" })).toEqual({
-      query: "toon",
-      sort: "downloads",
-      page: 0,
-    });
-    expect(hudCatalogControls(current, { type: "page", page: 2 })).toEqual({ ...current, page: 2 });
+  it("names the number a HUD is ranked by, and nothing where there is none", () => {
+    expect(hudRankCopy(stats.rayshud, "downloads")).toBe("398k downloads");
+    expect(hudRankCopy(stats.rayshud, "views")).toBe("1.2M views");
+    expect(hudRankCopy(stats.rayshud, "updated")).toBe("Jan 2026");
+    expect(hudRankCopy(stats.rayshud, "name")).toBeNull();
+    expect(hudRankCopy({ downloads: null }, "downloads")).toBeNull();
+    expect(hudRankCopy(undefined, "views")).toBeNull();
   });
 
   it("describes what is known in one line", () => {
-    expect(hudStatCopy(stats.rayshud)).toBe(
-      "398k downloads · 1.2M views · listing activity Jan 2026",
-    );
-    expect(hudStatCopy({ updated: "2024-03-02" })).toBe("listing activity Mar 2024");
+    expect(hudStatCopy(stats.rayshud)).toBe("398k downloads · 1.2M views · updated Jan 2026");
+    expect(hudStatCopy({ updated: "2024-03-02" })).toBe("updated Mar 2024");
     expect(hudStatCopy(undefined)).toBeNull();
     expect(hudStatCopy({})).toBeNull();
     expect(compactCount(999)).toBe("999");

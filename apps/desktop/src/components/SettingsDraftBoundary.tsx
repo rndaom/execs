@@ -1,5 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 import { AutosaveActivity, AutosaveDiscard, AutosavePending } from "../hooks/useAutosave";
+import { useHeldClick } from "../hooks/useHeldClick";
 import type { PendingSave, SettingsDraftStore } from "../lib/settings-drafts";
 import type { SettingsTab } from "../lib/settings-ui";
 import { useToast } from "./ui/Toast";
@@ -29,8 +30,8 @@ export function SettingsDraftBoundary({
   const reset = useRef(onDiscard);
   reset.current = onDiscard;
   const report = useCallback(
-    (pendingId: string, pending: boolean, save?: PendingSave) => {
-      store.report({ id: pendingId, owner, profile, tab, save }, pending);
+    (pendingId: string, pending: boolean, save?: PendingSave, from: SettingsTab = tab) => {
+      store.report({ id: pendingId, owner, profile, tab: from, save }, pending);
     },
     [store, owner, profile, tab],
   );
@@ -38,15 +39,24 @@ export function SettingsDraftBoundary({
     () =>
       store.register(owner, () => {
         generation.discard.current = true;
-        toast.clearSource(`${profile}:${tab}:save`);
+        const drafts = store.getSnapshot().filter((entry) => entry.owner === owner);
+        for (const from of new Set([tab, ...drafts.map((entry) => entry.tab)]))
+          toast.clearSource(`${profile}:${from}:save`);
         reset.current?.();
         store.removeOwner(owner);
         setGeneration({ id: generation.id + 1, discard: { current: false } });
       }),
     [store, owner, generation, toast, profile, tab],
   );
+  const surface = useRef<HTMLDivElement>(null);
+  useHeldClick(surface, {
+    active,
+    blocked,
+    onLate: () =>
+      toast.failSave("Try again in a moment.", "execs was busy", `${profile}:${tab}:click`, false),
+  });
   return (
-    <div hidden={!active} inert={blocked} data-testid={`settings-surface-${tab}`}>
+    <div ref={surface} hidden={!active} inert={blocked} data-testid={`settings-surface-${tab}`}>
       <AutosaveDiscard.Provider value={generation.discard}>
         <AutosavePending.Provider value={report}>
           <AutosaveActivity.Provider key={generation.id} value={active && !blocked}>

@@ -75,7 +75,7 @@ export function SwitchCompareDialog({
       title={
         comparison
           ? `${comparison.fromName} → ${comparison.toName}`
-          : "Compare with current profile"
+          : "Compare with the active profile"
       }
       testId="switch-compare"
       className="fixed top-1/2 left-1/2 z-50 max-h-[calc(100dvh-2rem)] w-[min(640px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto sm:p-6"

@@ -1,0 +1,197 @@
+/* A panel across the whole window. Its parts keep their look from panel.css. */
+.frame .settings-scroll:has(.page:not([hidden] *)) {
+  background: var(--color-panel);
+}
+
+.frame .settings-content:has(.page:not([hidden] *)) {
+  max-width: none;
+}
+
+.page-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 24px;
+}
+
+.page-top .panel-note {
+  margin-top: 4px;
+}
+
+.page-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 18px;
+}
+
+.page-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 8px 32px;
+  margin-top: 14px;
+}
+
+/* A name of two words must not read as two tabs. */
+.page .panel-tabs {
+  column-gap: 20px;
+}
+
+.page-bar .panel-tabs {
+  margin: 0;
+  font-size: 13.5px;
+}
+
+.page-bar .panel-find {
+  flex: 0 1 260px;
+  margin: 0;
+}
+
+.page h2 {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+/* ---- columns ---- */
+
+.page-columns {
+  --page-column: 324px;
+  --page-gap: 40px;
+
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--page-column)), 1fr));
+  gap: 0 var(--page-gap);
+
+  /* Columns grow to 420px; what is left of the window stays empty. */
+  max-width: min(
+    var(--page-count) *
+    460px -
+    var(--page-gap),
+    max(420px, round(down, 100% + var(--page-gap), 364px) * 460 / 364 - var(--page-gap))
+  );
+}
+
+.page-column {
+  min-width: 0;
+}
+
+/* Of three columns where two fit, the third goes below the second. */
+@media (min-width: 794px) and (max-width: 1157px) {
+  .page-columns:has(> .page-column:first-child:nth-last-child(3)) {
+    grid-template-rows: auto 1fr;
+  }
+
+  .page-column:first-child:nth-last-child(3) {
+    grid-row: span 2;
+  }
+}
+
+.page-columns[data-flow] {
+  display: block;
+  columns: var(--page-column);
+  column-gap: var(--page-gap);
+  max-width: max(420px, round(down, 100% + var(--page-gap), 364px) * 460 / 364 - var(--page-gap));
+}
+
+/* Space above a group is kept at the top of a column; a margin would not be. */
+.page-columns[data-flow] > .panel-group {
+  margin-top: 0;
+  padding-top: 24px;
+}
+
+/* One long group runs over every column, so all of them start the same way. */
+.page-columns[data-flow]:has(> .panel-group:only-child) {
+  margin-top: 24px;
+}
+
+.page-columns[data-flow] > .panel-group:only-child {
+  padding-top: 0;
+}
+
+.page-columns[data-flow] > .panel-group:only-child .panel-rows > li:first-child {
+  border-top: 1px solid var(--color-edge);
+}
+
+.page-columns[data-flow] > .panel-group:not(:only-child),
+.page-columns[data-flow] :is(li, .panel-switch, .panel-slide, .panel-titled) {
+  break-inside: avoid;
+}
+
+.page-columns[data-flow] .panel-group > header {
+  break-after: avoid;
+}
+
+/* ---- a page whose content scrolls by itself ---- */
+
+.frame .settings-content:has(.page[data-fill]:not([hidden] *)) {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 12px;
+  height: 100%;
+}
+
+.frame .settings-content div:has(.page[data-fill]:not([hidden] *)) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.page[data-fill] {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 380px;
+}
+
+.page[data-fill] > :last-child {
+  flex: 1;
+  min-height: 0;
+  margin-top: 18px;
+}
+
+/* A quiet word that does something beside the page's content, such as Find or Sort. */
+.page-word {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 0;
+  color: var(--color-ink-faint);
+  font-size: 13.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: color var(--motion) ease;
+}
+
+.page-word[aria-pressed="true"]::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 5px;
+  height: 5px;
+  margin-left: -2.5px;
+  border-radius: 50%;
+  background: var(--color-brand);
+}
+
+.page-word:disabled {
+  opacity: 0.4;
+}
+
+.page-word:not(:disabled):is(:hover, [aria-pressed="true"], [aria-expanded="true"]) {
+  color: var(--color-ink);
+}
+
+.page .apply-bar {
+  background: var(--color-panel);
+}
+
+.page button:disabled {
+  cursor: not-allowed;
+}

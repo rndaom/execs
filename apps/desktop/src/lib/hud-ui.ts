@@ -1,12 +1,20 @@
-import type { HudCatalogEntry, HudRecord, HudSchemaView, HudStat, HudUiState } from "./bridge";
+import type {
+  HudAlbumImage,
+  HudBackup,
+  HudCatalogEntry,
+  HudRecord,
+  HudSchemaView,
+  HudStat,
+  HudUiState,
+} from "./bridge";
 
 export type HudSort = "name" | "updated" | "downloads" | "views";
 
 export const HUD_SORTS: { id: HudSort; label: string }[] = [
+  { id: "downloads", label: "Downloads" },
+  { id: "views", label: "Views" },
+  { id: "updated", label: "Updated" },
   { id: "name", label: "A to Z" },
-  { id: "updated", label: "TF2 HUDs activity" },
-  { id: "downloads", label: "Most downloads" },
-  { id: "views", label: "Most views" },
 ];
 
 /** hud-db's `Unknown` means the active author is not credited. */
@@ -20,24 +28,14 @@ export function hudDisplayName(entry: Pick<HudCatalogEntry, "name">): string {
   return /^\d+$/.test(entry.name.trim()) ? "Untitled HUD" : entry.name;
 }
 
-export type HudCatalogControls = { query: string; sort: HudSort; page: number };
-export type HudCatalogAction =
-  | { type: "search"; query: string }
-  | { type: "sort"; sort: HudSort }
-  | { type: "page"; page: number };
-
-export function hudCatalogControls(
-  current: HudCatalogControls,
-  action: HudCatalogAction,
-): HudCatalogControls {
-  switch (action.type) {
-    case "search":
-      return { ...current, query: action.query, page: 0 };
-    case "sort":
-      return { ...current, sort: action.sort, page: 0 };
-    case "page":
-      return { ...current, page: action.page };
-  }
+/** The catalog's name for a HUD folder, or the folder's own name when it isn't in the catalog. */
+export function hudShownName(
+  catalog: Pick<HudCatalogEntry, "id" | "name">[],
+  folder: string,
+): string {
+  const wanted = folder.toLowerCase();
+  const entry = catalog.find(({ id }) => id.toLowerCase() === wanted);
+  return entry ? hudDisplayName(entry) : folder;
 }
 
 function validHudCount(value: number | null | undefined): value is number {
@@ -78,7 +76,7 @@ export function sortHudCatalog(
   return ranked.map(({ entry }) => entry);
 }
 
-/** "398k downloads · listing activity Jan 2026", or null when nothing is known. */
+/** "398k downloads · updated Jan 2026", or null when nothing is known. */
 export function hudStatCopy(stat: HudStat | undefined): string | null {
   if (!stat) {
     return null;
@@ -91,9 +89,18 @@ export function hudStatCopy(stat: HudStat | undefined): string | null {
     parts.push(`${compactCount(stat.views)} views`);
   }
   if (stat.updated && hudUpdatedTime(stat.updated) !== null) {
-    parts.push(`listing activity ${monthYear(stat.updated)}`);
+    parts.push(`updated ${monthYear(stat.updated)}`);
   }
   return parts.length > 0 ? parts.join(" · ") : null;
+}
+
+/** What a HUD is ranked by, for its place in a sorted list. */
+export function hudRankCopy(stat: HudStat | undefined, sort: HudSort): string | null {
+  if (!stat || sort === "name") return null;
+  if (sort === "updated")
+    return stat.updated && hudUpdatedTime(stat.updated) !== null ? monthYear(stat.updated) : null;
+  const count = stat[sort];
+  return validHudCount(count) ? `${compactCount(count)} ${sort}` : null;
 }
 
 export function compactCount(value: number): string {
@@ -149,9 +156,25 @@ export const PREVIEW_HUD_CATALOG: HudCatalogEntry[] = [
   },
 ];
 
+const PREVIEW_CHARACTERS =
+  "!#$%'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijkmnopqrstuvwxyz{|}~";
+
 export const PREVIEW_HUD_SCHEMA: HudSchemaView = {
   author: "raysfire",
   sections: [
+    {
+      name: "Crosshair",
+      controls: [
+        {
+          name: "crosshair_style",
+          label: "Style",
+          controlType: "crosshair",
+          value: "<",
+          choices: [...PREVIEW_CHARACTERS].map((value) => ({ label: `Glyph ${value}`, value })),
+          shownIn: { file: "resource/ui/hudplayerclass.res", name: "CustomCrosshair" },
+        },
+      ],
+    },
     {
       name: "Colors",
       controls: [
@@ -338,54 +361,22 @@ export function normalizeHudSearch(value: string): string {
   return value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 }
 
-export const HUD_CATALOG_PAGE_SIZE = 6;
-
-export type HudCatalogPage = {
-  items: HudCatalogEntry[];
-  page: number;
-  pageCount: number;
-  total: number;
-};
-
-/** Keep the ends reachable without filling the toolbar with every page. */
-export function hudPageLinks(
-  page: number,
-  pageCount: number,
-): (number | "gap-before" | "gap-after")[] {
-  if (pageCount <= 7) {
-    return Array.from({ length: pageCount }, (_, index) => index);
-  }
-  const start = Math.max(1, Math.min(page - 1, pageCount - 4));
-  const end = Math.min(pageCount - 2, Math.max(page + 1, 3));
-  const links: (number | "gap-before" | "gap-after")[] = [0];
-  if (start > 1) links.push("gap-before");
-  for (let index = start; index <= end; index += 1) links.push(index);
-  if (end < pageCount - 2) links.push("gap-after");
-  links.push(pageCount - 1);
-  return links;
+/** Copies of a HUD folder exist only where its files differed from the profile's. */
+export function hudCopyName(
+  copy: Pick<HudBackup, "id" | "name">,
+  catalog: Pick<HudCatalogEntry, "id" | "name">[],
+): string {
+  const name = hudShownName(catalog, copy.name);
+  return copy.id.startsWith("library/") ? `Copy of ${name}` : `Your edited ${name}`;
 }
 
-export function parseHudPageJump(value: string, pageCount: number): number | null {
-  if (!/^\d+$/.test(value.trim())) return null;
-  const page = Number(value);
-  return Number.isSafeInteger(page) && page >= 1 && page <= pageCount ? page - 1 : null;
-}
-
-/** Slice one page out of the (already filtered) catalog, clamping the page index. */
-export function paginateHudCatalog(
-  entries: HudCatalogEntry[],
-  page: number,
-  pageSize = HUD_CATALOG_PAGE_SIZE,
-): HudCatalogPage {
-  const total = entries.length;
-  const pageCount = Math.max(1, Math.ceil(total / pageSize));
-  const clamped = Math.min(Math.max(0, page), pageCount - 1);
-  return {
-    items: entries.slice(clamped * pageSize, clamped * pageSize + pageSize),
-    page: clamped,
-    pageCount,
-    total,
-  };
+/** The author's pictures: hud-db's own first, then the album's, each once. */
+export function hudPictures(
+  entry: Pick<HudCatalogEntry, "screenshots" | "banner">,
+  album: readonly HudAlbumImage[] | null,
+): { url: string }[] {
+  const own = entry.screenshots.length > 0 ? entry.screenshots : entry.banner ? [entry.banner] : [];
+  return [...new Set([...own, ...(album ?? []).map((image) => image.url)])].map((url) => ({ url }));
 }
 
 /** Step through a HUD's screenshots with wrap-around. */
@@ -396,10 +387,6 @@ export function stepHudScreenshot(index: number, delta: number, count: number): 
   return (((index + delta) % count) + count) % count;
 }
 
-export function optionValue(record: HudRecord | null, name: string, fallback: string): string {
-  return record?.options[name] ?? fallback;
-}
-
 export function schemaSupportedIds(): string[] {
   return ["rayshud", "budhud", "flawhud", "m0rehud", "kbnhud", "hypnotize-hud"];
 }
@@ -408,47 +395,19 @@ export function canInstallHud(entry: HudCatalogEntry): boolean {
   return entry.install !== "none";
 }
 
-/** One line on where a non-GitHub install comes from, or null for GitHub. */
-export function hudInstallSourceCopy(entry: HudCatalogEntry): string | null {
-  switch (entry.install) {
-    case "direct":
-      return "From Dropbox";
-    case "gamebanana":
-      return "From GameBanana";
-    case "thread":
-      return "From the author's thread";
-    case "none":
-      return "No direct download";
-    default:
-      return null;
-  }
-}
-
-export function installedHudLabel(state: HudUiState): string | null {
-  if (!state.installed) {
-    return null;
-  }
-  return state.inferred ? "Found in this profile" : "Installed";
-}
-
+/** The options the player has chosen; the HUD is as its author ships it in all others. */
 export function seedHudOptions(
   schema: HudSchemaView | null,
   record: HudRecord | null,
 ): Record<string, string> {
-  const next: Record<string, string> = {};
-  if (!schema) {
-    return next;
+  if (!schema || !record) return {};
+  const chosen = { ...record.options };
+  const sharedNames = SHARED_OPTION_NAMES[record.id.toLowerCase()] ?? {};
+  for (const { name } of schema.sections.flatMap((section) => section.controls)) {
+    const shared = chosen[sharedNames[name]];
+    if (shared !== undefined) chosen[name] ??= shared;
   }
-  const sharedNames = SHARED_OPTION_NAMES[record?.id.toLowerCase() ?? ""] ?? {};
-  for (const section of schema.sections) {
-    for (const control of section.controls) {
-      const sharedName = sharedNames[control.name];
-      const legacyValue =
-        (sharedName === undefined ? undefined : record?.options[sharedName]) ?? control.value;
-      next[control.name] = optionValue(record, control.name, legacyValue);
-    }
-  }
-  return next;
+  return chosen;
 }
 
 /**
@@ -505,9 +464,14 @@ export function hudOverlayCrosshairState(
     : "disabled";
 }
 
-/** Shown when TF2HUD.Editor has no schema for the installed HUD. */
-export const HUD_NO_OPTIONS_NOTE =
-  "No in-app options for this HUD. Use the HUD author's customization instructions.";
+/** An option that fits none of the HUD's files can't be changed, so it doesn't count. */
+export function hudHasOptions(schema: HudSchemaView | null): boolean {
+  return (
+    schema?.sections.some((section) =>
+      section.controls.some((control) => !control.unavailableReason),
+    ) ?? false
+  );
+}
 
 /** The one line unavailable options fold under. */
 export function hudUnavailableSummary(count: number): string {

@@ -24,7 +24,7 @@ export function WaveformTrimEditor({
   trimEndMs,
   disabled,
   testIdPrefix = "waveform",
-  compact = false,
+  plain = false,
   onChange,
 }: {
   waveform: WaveformSummary | null;
@@ -32,7 +32,8 @@ export function WaveformTrimEditor({
   trimEndMs?: number | null;
   disabled?: boolean;
   testIdPrefix?: string;
-  compact?: boolean;
+  /** Words for buttons and no frame, as on the TF2 pages. */
+  plain?: boolean;
   onChange: (next: { trimStartMs: number; trimEndMs: number | undefined }) => void;
 }) {
   const trackRef = useRef<HTMLDivElement | null>(null);
@@ -143,10 +144,10 @@ export function WaveformTrimEditor({
       waveform.suggestedTrimEndMs !== effectiveEndMs);
 
   return (
-    <div className="space-y-2">
+    <div className={plain ? "space-y-2 pt-2" : "space-y-2"}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="t-row">Trim</span>
+          <span className={plain ? "text-[14px]" : "t-row"}>Trim</span>
           <span
             className="tnum font-mono text-[12px] text-ink-muted"
             data-testid={`${testIdPrefix}-range`}
@@ -154,7 +155,7 @@ export function WaveformTrimEditor({
             {formatMs(trimStartMs)} – {formatMs(effectiveEndMs)} ({formatMs(trimmedDurationMs)})
           </span>
         </div>
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className={`flex flex-wrap items-center ${plain ? "gap-3.5" : "gap-1.5"}`}>
           <button
             type="button"
             data-testid={`${testIdPrefix}-auto-trim`}
@@ -169,9 +170,9 @@ export function WaveformTrimEditor({
                 ),
               );
             }}
-            className="btn btn-ghost px-2 py-1 text-[12px]"
+            className={plain ? "panel-link" : "btn btn-ghost px-2 py-1 text-[12px]"}
           >
-            <Scissors size={13} aria-hidden="true" />
+            {plain ? null : <Scissors size={13} aria-hidden="true" />}
             Auto-trim silence
           </button>
           {isTrimmed ? (
@@ -180,9 +181,9 @@ export function WaveformTrimEditor({
               data-testid={`${testIdPrefix}-reset-trim`}
               disabled={disabled}
               onClick={() => onChange({ trimStartMs: 0, trimEndMs: undefined })}
-              className="btn btn-quiet px-2 py-1 text-[12px]"
+              className={plain ? "panel-link" : "btn btn-quiet px-2 py-1 text-[12px]"}
             >
-              <ArrowCounterClockwise size={13} aria-hidden="true" />
+              {plain ? null : <ArrowCounterClockwise size={13} aria-hidden="true" />}
               Reset trim
             </button>
           ) : null}
@@ -191,7 +192,7 @@ export function WaveformTrimEditor({
 
       <div
         ref={trackRef}
-        className={`waveform-track relative ${compact ? "h-14" : "h-20"} w-full select-none overflow-hidden rounded-[6px] border border-edge bg-bg`}
+        className={`waveform-track relative w-full select-none overflow-hidden rounded-[6px] bg-bg ${plain ? "h-14" : "h-20 border border-edge"}`}
       >
         <svg
           viewBox="0 0 100 100"

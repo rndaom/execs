@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { CROSSHAIR_CANVAS_SIZE, type CrosshairColor, tintCrosshairRgba } from "../lib/crosshair-ui";
-import type { PreviewPixels } from "./useCrosshairDraft";
+import { isDark, type PreviewPixels } from "./crosshairPixels";
+import "./crosshair.css";
 
 /**
  * Paint a crosshair sprite into a 64×64 canvas, tinted the way the engine
@@ -13,12 +14,14 @@ export function paintCrosshair(
   pixels: PreviewPixels | null,
   color: CrosshairColor | null,
 ) {
+  const tinted = pixels && tintCrosshairRgba(pixels.rgba, color);
+  canvas.toggleAttribute("data-dark", tinted !== null && isDark(tinted));
   const ctx = canvas.getContext("2d");
   if (!ctx) {
     return;
   }
   ctx.clearRect(0, 0, canvas.width, canvas.height);
-  if (!pixels || pixels.width <= 0 || pixels.height <= 0) {
+  if (!pixels || !tinted || pixels.width <= 0 || pixels.height <= 0) {
     return;
   }
   const scratch = document.createElement("canvas");
@@ -29,7 +32,7 @@ export function paintCrosshair(
     return;
   }
   const image = scratchCtx.createImageData(pixels.width, pixels.height);
-  image.data.set(tintCrosshairRgba(pixels.rgba, color));
+  image.data.set(tinted);
   scratchCtx.putImageData(image, 0, 0);
   const fit = Math.min(
     1,
@@ -49,7 +52,8 @@ export function paintCrosshair(
 }
 
 /**
- * A small square picture of one crosshair on the app's dark ground. With a
+ * A small square picture of one crosshair on the app's dark ground, or on
+ * a light one when the crosshair itself is dark. With a
  * device pixel per sprite pixel it is pixel-exact; smaller pictures are
  * smoothed so a one-pixel line fades instead of disappearing.
  */

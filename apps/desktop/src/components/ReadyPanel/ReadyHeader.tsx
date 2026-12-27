@@ -5,11 +5,8 @@ import { formatInstallLabel } from "../../lib/finder-ui";
 import { SaveStatusSlot, useSaveActivity } from "../ui/Toast";
 
 /**
- * The app chrome: wordmark, profile switcher, install folder, and either a
- * Launch TF2 button or the game-running dot.
- *
- * The path collapses to its folder name — the full path stays in the `title`
- * and in the copy button — so the chrome stops being a wall of monospace.
+ * The app chrome: wordmark, profile switcher, and either a Launch TF2 button
+ * or the game-running dot.
  */
 export function ReadyHeader({
   path,
@@ -22,14 +19,15 @@ export function ReadyHeader({
   launchWarning,
   launchLabel = "Launch TF2",
   launchTestId = "launch-tf2",
-  copyPathTestId = "install-path-copy",
+  copyPathTestId,
   launchWarningTitle = "Choose which launch options to use before launching TF2.",
   gameSwitcher,
   menu,
   onLaunch,
   onCancelLaunch,
 }: {
-  path: string;
+  /** Shows the install's folder name with a button that copies the whole path. */
+  path?: string;
   running: boolean;
   launching: boolean;
   disabled: boolean;
@@ -73,34 +71,40 @@ export function ReadyHeader({
 
       {menu}
 
-      <div className="mx-1 hidden h-7 w-px bg-edge md:block" />
-
-      <div className="hidden min-w-0 items-center gap-1.5 group-has-[.save-status]/header:shrink-[8] md:flex">
-        <span className="t-meta truncate" title={path}>
-          {formatInstallLabel(path)}
-        </span>
-        <button
-          type="button"
-          data-testid={copyPathTestId}
-          title={feedback === "copied" ? "Copied" : `Copy install path — ${path}`}
-          aria-label={feedback === "copied" ? "Copied install path" : "Copy install path"}
-          onClick={() => void copy(path)}
-          className={`flex shrink-0 items-center gap-1.5 rounded-md p-1.5 transition-colors duration-150 ${
-            feedback === "copied"
-              ? "text-ok"
-              : "text-ink-faint hover:bg-panel-raised hover:text-ink"
-          }`}
-        >
-          {feedback === "copied" ? <Check size={14} weight="bold" /> : <Copy size={14} />}
-          <span aria-live="polite" className={feedback === "idle" ? "sr-only" : "text-[11px]"}>
-            {feedback === "copied" ? "Copied" : feedback === "failed" ? "Copy failed" : ""}
-          </span>
-        </button>
-      </div>
+      {path === undefined ? null : (
+        <>
+          <div className="mx-1 hidden h-7 w-px bg-edge md:block" />
+          <div className="hidden min-w-0 items-center gap-1.5 group-has-[.save-status]/header:shrink-[8] md:flex">
+            <span className="t-meta truncate" title={path}>
+              {formatInstallLabel(path)}
+            </span>
+            <button
+              type="button"
+              data-testid={copyPathTestId}
+              title={feedback === "copied" ? "Copied" : `Copy install path — ${path}`}
+              aria-label={feedback === "copied" ? "Copied install path" : "Copy install path"}
+              onClick={() => void copy(path)}
+              className={`flex shrink-0 items-center gap-1.5 rounded-md p-1.5 transition-colors duration-150 ${
+                feedback === "copied"
+                  ? "text-ok"
+                  : "text-ink-faint hover:bg-panel-raised hover:text-ink"
+              }`}
+            >
+              {feedback === "copied" ? <Check size={14} weight="bold" /> : <Copy size={14} />}
+              <span aria-live="polite" className={feedback === "idle" ? "sr-only" : "text-[11px]"}>
+                {feedback === "copied" ? "Copied" : feedback === "failed" ? "Copy failed" : ""}
+              </span>
+            </button>
+          </div>
+        </>
+      )}
 
       {/* Quiet save progress sits just before the launch controls. The install label
           shortens first, and the launch note steps aside while a message shows. */}
       <SaveStatusSlot className="mr-1 ml-auto" />
+
+      {/* A pane can place its own action beside Launch TF2. */}
+      <div data-header-action="" className="contents" />
 
       {running ? (
         <div className="t-meta flex shrink-0 items-center gap-2">

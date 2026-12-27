@@ -192,7 +192,9 @@ it("derives the output from selected metals and offers a choice only when there 
     for (const item of allRefined.items) item.definition = 5002;
     await h.hide();
     await h.render({ snapshot: allRefined, selectedIds: allRefined.items.map((item) => item.id) });
-    const choices = [...h.box.querySelectorAll("fieldset label")].map((label) => label.textContent);
+    const choices = [...h.box.querySelectorAll('[aria-label="Recipe"] button')].map(
+      (choice) => choice.textContent,
+    );
     expect(choices).toEqual(["Random hat", "Smelt"]);
     expect(h.box.textContent).toContain("3 Refined Metal → 1 random hat");
     expect(h.box.textContent).toContain("premium TF2 account");

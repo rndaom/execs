@@ -137,11 +137,11 @@ fn read_source(
         SettingsCopyScope::Binds => layer_file.is_none(),
         SettingsCopyScope::Gameplay => layer_file
             .as_deref()
-            .is_none_or(|bytes| merge_scope(b"", bytes, ManagedCfgScope::Gameplay).is_err()),
+            .is_none_or(|bytes| !has_lines(bytes, ManagedCfgScope::Gameplay)),
         SettingsCopyScope::Sounds => {
             layer_file
                 .as_deref()
-                .is_none_or(|bytes| merge_scope(b"", bytes, ManagedCfgScope::Sounds).is_err())
+                .is_none_or(|bytes| !has_lines(bytes, ManagedCfgScope::Sounds))
                 && sounds.iter().all(|(_, bytes)| bytes.is_none())
         }
     };
@@ -164,6 +164,10 @@ fn read_source(
         sounds,
         hitsound: manifest.hitsound.clone(),
     })
+}
+
+fn has_lines(bytes: &[u8], scope: ManagedCfgScope) -> bool {
+    merge_scope(b"", bytes, scope).is_ok_and(|lines| !lines.is_empty())
 }
 
 fn plan_copy(
@@ -198,7 +202,11 @@ fn plan_copy(
                 .unwrap_or_else(|| bytes.clone());
             let base = existing.clone().unwrap_or_default();
             validate_quotes(&base)?;
-            merge_scope(&base, &bytes, owned).ok()
+            if has_lines(&bytes, owned) {
+                merge_scope(&base, &bytes, owned).ok()
+            } else {
+                None
+            }
         }
         (_, None) => None,
     };

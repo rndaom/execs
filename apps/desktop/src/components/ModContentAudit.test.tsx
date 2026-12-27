@@ -35,6 +35,10 @@ it("shows the file check on the page, keeps an incomplete scan visible and never
     expect(box.textContent).toContain("Can't tell which one TF2 uses: a, b");
     expect(box.textContent).toContain("2 more results are not shown");
     expect(box.textContent).not.toContain("TF2 uses a.");
+
+    await act(async () => root.render(<ModContentAudit mods={[]} payload={PREVIEW_MODS_STATUS} />));
+    expect(box.querySelector("h2")).toBeNull();
+    expect(box.textContent).toBe("No two packs share a file.");
   } finally {
     await act(async () => root.unmount());
     box.remove();

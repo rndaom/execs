@@ -8,6 +8,7 @@ mod cfg_layer;
 pub mod cfg_script;
 pub mod class_icons;
 pub mod comfig;
+pub mod comfig_move;
 pub mod content_index;
 pub mod crosshair;
 pub mod custom_folders;
@@ -24,6 +25,9 @@ pub mod hitsound;
 pub mod hud;
 pub mod hud_apply;
 pub mod hud_backups;
+mod hud_originals;
+pub mod hud_previews;
+pub mod hud_replaced;
 pub mod hud_schema_compat;
 pub mod hud_schema_index;
 mod hud_text_edit;
@@ -38,12 +42,15 @@ pub mod mdl;
 pub mod mod_audit;
 pub mod mod_import;
 pub mod mods;
+pub mod pack_pictures;
 pub mod pcf;
 pub mod preloader;
 pub mod process_lock;
+mod process_names;
 pub mod profile;
 pub mod profile_compare;
 pub mod restore_points;
+pub mod scene;
 pub mod settings;
 pub mod settings_copy;
 pub mod steam_inf;
@@ -153,11 +160,12 @@ pub use hitsound::{
 };
 pub use hud::{
     apply_schema_options, apply_schema_options_to, catalog_cache_dir, catalog_entry_from_json,
-    extract_hud_archive, extract_hud_zip, hud_id_from_name, hud_schema_view, hud_schema_view_to,
-    hud_tree_from_dir, hud_ui_state, hud_zip_url, install_hud_pack, install_hud_pack_with_cfgs,
-    load_catalog_cache_from, load_hud_tree_from_profile, match_hud_catalog, resolve_hud,
-    save_catalog_cache_to, schema_index_entry_for, sync_hud_exec_lines, sync_hud_exec_lines_to,
-    HudCatalogCache, HudCatalogEntry, HudInstallKind, HudStatus, HudTree, HudUiState,
+    extract_hud_archive, extract_hud_zip, hud_id_from_name, hud_installed_with_options,
+    hud_schema_view, hud_schema_view_to, hud_tree_from_dir, hud_ui_state, hud_zip_url,
+    install_hud_pack, install_hud_pack_with_cfgs, load_catalog_cache_from,
+    load_hud_tree_from_profile, match_hud_catalog, resolve_hud, save_catalog_cache_to,
+    schema_index_entry_for, sync_hud_exec_lines, sync_hud_exec_lines_to, HudCatalogCache,
+    HudCatalogEntry, HudInstallKind, HudStatus, HudTree, HudUiState,
 };
 pub use hud_apply::{
     apply_fitting_hud_options, apply_hud_options, apply_hud_options_for_layer, hud_cfg_path,
@@ -257,3 +265,5 @@ fn test_temp_dir_never_reuses_an_existing_counter_path() {
 
 #[cfg(test)]
 mod contracts;
+#[cfg(test)]
+mod power_cut;

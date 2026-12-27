@@ -55,10 +55,10 @@ impl Tf2RootError {
     pub fn message(&self) -> String {
         match self {
             Self::MissingSteamInf => {
-                "That folder doesn't look like a TF2 install. Pick the Team Fortress 2 folder (it contains tf) or the tf folder itself.".into()
+                "That doesn't look like the TF2 folder. Pick the Team Fortress 2 folder (it contains tf) or the tf folder itself.".into()
             }
             Self::WrongApp { app_id } => {
-                format!("That install is not Team Fortress 2 (steam.inf app {app_id}, expected 440).")
+                format!("That folder is not Team Fortress 2 (steam.inf app {app_id}, expected 440).")
             }
             Self::InvalidPath { reason } => {
                 format!("That TF2 folder cannot be used safely: {reason}")

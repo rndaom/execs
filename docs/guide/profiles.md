@@ -4,7 +4,7 @@ A profile is your whole TF2 customization: your cfg files, `config.cfg`, everyth
 
 ## First run
 
-execs finds TF2 through your Steam libraries. You can also browse to the folder yourself; execs only accepts a folder whose `tf/steam.inf` says it is Team Fortress 2.
+execs finds TF2 through your Steam libraries. You can also choose the folder yourself; execs only accepts a folder whose `tf/steam.inf` says it is Team Fortress 2.
 
 - **If TF2 already has customization**, execs saves it as your first profile. Your files are copied, not moved, and nothing in TF2 changes.
 - **If TF2 is unused**, execs builds a first profile from a mastercomfig preset.
@@ -15,7 +15,7 @@ If TF2 has not been played on this PC for a while, its `config.cfg` may exist on
 
 Switching replaces the whole live setup with the chosen profile, exactly. Files from the old profile are removed only if they are unchanged, then the new profile's files are written. If a switch is ever cut off, execs says so and lets you finish it.
 
-**Compare with current…** shows what a switch would change before you make it: HUD, sounds, packs, cfg files, settings and launch options. It never shows saved passwords.
+**Compare with active…** shows what a switch would change before you make it: HUD, sounds, packs, cfg files, settings and launch options. It never shows saved passwords.
 
 ## Changes made in TF2
 
@@ -28,19 +28,19 @@ For a new pack:
 
 For a missing pack:
 
-- **Remove from profile** deletes the profile's saved copy.
 - **Restore** puts the saved copy back in TF2.
 - **Keep saved** keeps the saved copy but leaves it out of TF2 until you switch away and back.
+- **Delete saved copy** deletes it from the profile for good.
 
-If several saved cfg files go missing from `tf/cfg` together, for example after reinstalling TF2, execs lists them and asks once: **Restore** puts them all back, **Remove from profile** deletes the saved copies. A single cfg you delete is removed from the profile without asking.
+If several saved cfg files go missing from `tf/cfg` together, for example after reinstalling TF2, execs lists them and asks once: **Restore** puts them all back, **Delete saved copy** deletes the saved ones. A single cfg you delete is removed from the profile without asking.
 
-**Apply choices** saves your answers. **Decide later** asks again after your next TF2 session or when you switch profiles.
+execs never picks an answer for a missing pack, so **Apply choices** waits until each one has yours. **Decide later** asks again after your next TF2 session or when you switch profiles.
 
 ## New profiles
 
-**New profile** can start from your **current setup** (your `config.cfg`: binds, audio and other in-game settings) or from **Fresh TF2** (Valve's defaults). Pick a mastercomfig preset and addons, then **Create** to add it without switching, or **Create and switch**.
+**New profile** can start from your **Active profile** (its binds, audio and other in-game settings) or from **TF2's own**. Pick a graphics preset and add-ons, then **Create** to add it without switching, or **Create and switch**.
 
-Your current profile is never converted. To try mastercomfig on a setup that doesn't use it, make a new profile from your current setup; switching back undoes it.
+To try mastercomfig on a setup that doesn't use it, you don't need a new profile: pick a preset in [Graphics](comfig.md#adding-and-removing-mastercomfig), and **Undo** or **TF2's own** takes it out again. Leaving restores your earlier settings; a setting you changed yourself since stays, unless its value is the same as mastercomfig's.
 
 ## Rename, duplicate, delete
 
@@ -56,4 +56,6 @@ Your current profile is never converted. To try mastercomfig on a setup that doe
 
 ## Restore points
 
-A restore point is a saved copy of a profile on this PC. **Restore** adds it as a new profile; TF2 doesn't change until you switch to it. execs keeps 3, 5 or 10 points per profile (5 by default) and removes the oldest when you save a new one.
+A restore point is a saved copy of a profile on this PC. **Restore** adds it as a new profile; TF2 doesn't change until you switch to it. execs keeps 3, 5 or 10 of your points per profile (5 by default) and removes the oldest when you save a new one.
+
+execs also saves one itself before it adds mastercomfig to a profile or takes it out. It keeps the last of each, and they don't count toward your number.

@@ -6,6 +6,8 @@ export type RestorePoint = {
   /** Milliseconds since the Unix epoch. */
   createdAt: number;
   bytes: number;
+  /** Saved by execs before a change; doesn't count toward the limit. */
+  automatic?: boolean;
 };
 
 export type RestorePointList = { points: RestorePoint[]; keepPerProfile: number };

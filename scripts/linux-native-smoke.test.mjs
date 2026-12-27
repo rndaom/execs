@@ -193,7 +193,7 @@ const visibleMenu = () => ({
   height: 640,
   panel: { left: 300, top: 112, right: 944, bottom: 624, width: 644, height: 512 },
   focused: { left: 700, top: 550, right: 830, bottom: 582, width: 130, height: 32 },
-  focusText: "Change install",
+  focusText: "Change TF2 folder",
   focusHit: true,
   lastActionHit: true,
 });
@@ -222,7 +222,7 @@ test("menu evidence checks clipping and hit testing instead of accepting off-scr
   assert.throws(() => assertMenuGeometry({ ...visibleMenu(), focusHit: false }, true), /obscures/);
   assert.throws(
     () => assertMenuGeometry({ ...visibleMenu(), focusText: "Save" }, true),
-    /Change install/,
+    /Change TF2 folder/,
   );
 });
 

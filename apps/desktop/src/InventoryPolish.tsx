@@ -1,6 +1,5 @@
 import { BookmarkSimple, X } from "@phosphor-icons/react";
 import { useMemo, useRef, useState } from "react";
-import { Segmented } from "./components/ui/Segmented";
 import type { InventorySnapshot } from "./lib/bridge";
 import {
   INVENTORY_PREFERENCES_LIMITS,
@@ -16,6 +15,7 @@ import {
   writeInventoryPreferences,
 } from "./lib/inventory-preferences";
 import { type InventorySort, QUALITY_NAMES } from "./lib/inventory-ui";
+import { PanelTabs } from "./scene/panel/Panel";
 
 function localStorageOrNull(): PreferenceStorage | null {
   try {
@@ -135,6 +135,11 @@ export function InventoryPolish(props: InventoryPolishProps) {
   return <AccountInventoryPolish key={props.snapshot.steamId} {...props} />;
 }
 
+const TABS: { id: InventoryPolishTab; label: string }[] = [
+  { id: "searches", label: "Searches" },
+  { id: "layouts", label: "Layouts" },
+  { id: "history", label: "History" },
+];
 const OUTCOMES: Record<InventoryOperation["outcome"], string> = {
   simulated: "Simulated · Steam unchanged",
   confirmed: "Confirmed",
@@ -184,17 +189,12 @@ function AccountInventoryPolish({
   }
   return (
     <section aria-label="Inventory tools" className="mt-4">
-      <Segmented
+      <PanelTabs
         label="Inventory tools"
-        size="sm"
-        value={tab}
-        options={[
-          { id: "searches", label: `Searches · ${preferences.searches.length}` },
-          { id: "layouts", label: `Layouts · ${preferences.layouts.length}` },
-          { id: "history", label: `History · ${preferences.history.length}` },
-        ]}
-        onChange={(next) => {
-          setTab(next);
+        selected={tab}
+        tabs={TABS.map(({ id, label }) => ({ id, label: `${label} ${preferences[id].length}` }))}
+        onSelect={(next) => {
+          setTab(TABS.find(({ id }) => id === next)?.id ?? "searches");
           setFeedback(null);
         }}
       />
@@ -220,7 +220,7 @@ function AccountInventoryPolish({
               <label className="min-w-0 flex-1">
                 <span className="sr-only">Search name</span>
                 <input
-                  className="input w-full"
+                  className="panel-field"
                   value={searchName}
                   maxLength={60}
                   onChange={(event) => setSearchName(event.target.value)}
@@ -284,7 +284,7 @@ function AccountInventoryPolish({
               <label className="min-w-0 flex-1">
                 <span className="sr-only">Layout name</span>
                 <input
-                  className="input w-full"
+                  className="panel-field"
                   value={layoutName}
                   maxLength={60}
                   onChange={(event) => setLayoutName(event.target.value)}

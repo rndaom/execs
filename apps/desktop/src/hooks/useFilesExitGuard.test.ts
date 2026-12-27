@@ -8,7 +8,10 @@ import { createSettingsDraftStore, type SettingsDraft } from "../lib/settings-dr
 import { useFilesExitGuard } from "./useFilesExitGuard";
 
 const native = vi.hoisted(() => ({ listen: vi.fn(), destroy: vi.fn() }));
-vi.mock("../lib/bridge", () => ({ isTauri: () => true }));
+vi.mock("../lib/bridge", async (load) => ({
+  ...(await load<typeof import("../lib/bridge")>()),
+  isTauri: () => true,
+}));
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({ onCloseRequested: native.listen, destroy: native.destroy }),
 }));
@@ -165,7 +168,7 @@ it("checks a newly started native write before the next React render", async () 
 it.each([
   ["mods", "Mods"],
   ["crosshair", "Crosshair"],
-  ["viewmodels", "Viewmodels"],
+  ["viewmodels", "Weapon"],
 ] as const)(
   "keeps explicit %s drafts reviewable without offering an impossible save",
   async (tab, label) => {

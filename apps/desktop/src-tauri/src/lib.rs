@@ -2,6 +2,7 @@ mod activity;
 mod bind_mouse;
 mod comfig_fetch;
 mod commands;
+mod downloads;
 mod error;
 mod external_open;
 mod gamebanana;
@@ -126,6 +127,22 @@ impl WriteGate {
             ExclusiveOperation::LaunchingDeadlock => &self.deadlock_launch,
             _ => &self.operation,
         }
+    }
+
+    /// Whether something holds the serializer right now, for reads that do
+    /// not wait for it.
+    pub fn is_writing(&self) -> bool {
+        self.writes.try_lock().is_err()
+    }
+
+    /// Waits until the save that is running is done. False when an operation
+    /// such as a launch holds saves back instead: that can take minutes.
+    pub async fn save_finished(&self) -> bool {
+        if self.active_operation().is_some() {
+            return false;
+        }
+        drop(self.writes.lock().await);
+        true
     }
 
     pub async fn lock_for_write(
@@ -588,7 +605,7 @@ fn spawn_launch_monitor(token: OperationToken, data_dir: std::path::PathBuf) {
         std::time::Instant::now() + remaining_launch_wait(started, std::time::SystemTime::now());
     let game = token.operation().game();
     std::thread::spawn(move || loop {
-        let running = execs_core::is_game_running(game);
+        let running = execs_core::process_lock::is_game_seen(game);
         if let Ok(true) = observe_pending_launch(&data_dir, &token, running) {
             return;
         }
@@ -747,6 +764,7 @@ fn timestamp() -> String {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    execs_core::scene::return_freed_memory();
     #[cfg(target_os = "linux")]
     configure_linux_rendering();
     install_panic_logger();
@@ -888,6 +906,8 @@ pub fn run() {
             commands::app_settings::set_active_game,
             commands::app_settings::get_storage_usage,
             commands::app_settings::clear_download_caches,
+            commands::mods::pack_pictures,
+            commands::mods::save_pack_picture,
             commands::app_settings::get_hud_backups,
             commands::app_settings::restore_hud_backup,
             commands::app_settings::delete_hud_backup,
@@ -917,6 +937,9 @@ pub fn run() {
             commands::comfig::get_comfig_state,
             commands::comfig::set_comfig_preset,
             commands::comfig::set_comfig_modules,
+            commands::comfig::move_to_comfig,
+            commands::comfig::leave_comfig,
+            commands::comfig::undo_comfig_move,
             commands::comfig::set_comfig_addons,
             commands::comfig::update_comfig_vpks,
             commands::comfig::check_comfig_release,
@@ -935,7 +958,11 @@ pub fn run() {
             commands::hud::select_profile_hud,
             commands::hud::get_hud_album,
             commands::hud::get_hud_stats,
+            commands::hud::preview_hud,
+            commands::hud::list_hud_previews,
             commands::hud::install_hud,
+            commands::hud::install_hud_backup,
+            commands::hud::get_replaced_hud,
             commands::hud::match_hud_catalog,
             commands::hud::update_hud,
             commands::hud::return_to_stock_hud,
@@ -983,8 +1010,18 @@ pub fn run() {
             commands::preloader::cancel_game_file_repair,
             commands::preloader::set_profile_preload,
             commands::hud::import_hud_archive,
+            commands::hud::download_gamebanana_hud,
             commands::hud::install_gamebanana_hud,
             commands::hud::import_hud_folder,
+            commands::scene::scene_state,
+            commands::scene::scene_character,
+            commands::scene::scene_hands,
+            commands::scene::scene_prop,
+            commands::scene::scene_place,
+            commands::scene::scene_hud,
+            commands::scene::scene_hud_font,
+            commands::downloads::cancel_gamebanana_download,
+            commands::downloads::cancel_hud_download,
             commands::mod_import::prepare_import_mod_archive,
             commands::mod_import::prepare_import_mod_folder,
             commands::mod_import::prepare_gamebanana_mod,
@@ -1021,6 +1058,8 @@ pub fn run() {
             app.manage(write_gate);
             app.manage(commands::library::PendingProfileImport::default());
             app.manage(commands::mod_import::PendingModImport::default());
+            app.manage(downloads::Downloads::default());
+            downloads::clear_kept_files(&data_dir);
             execs_core::cleanup_stale_deadlock_staging();
             app.manage(commands::deadlock::PendingDeadlockModInstall::default());
             app.manage(commands::deadlock::PendingDeadlockSetupImport::default());
@@ -1031,8 +1070,15 @@ pub fn run() {
             spawn_lock_poller(app.handle().clone());
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running execs");
+        .build(tauri::generate_context!())
+        .expect("error while running execs")
+        .run(|_, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                if let Ok(data_dir) = execs_core::try_execs_data_dir() {
+                    downloads::clear_kept_files(&data_dir);
+                }
+            }
+        });
 }
 
 #[cfg(target_os = "linux")]

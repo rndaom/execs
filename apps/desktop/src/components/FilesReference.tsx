@@ -1,6 +1,7 @@
 import { lookupCommand } from "@execs/cfglint";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useState } from "react";
 import { REFERENCE_REVIEWED, searchCfgCommands } from "../lib/files-reference";
+import { PanelFind } from "../scene/panel/Panel";
 
 type FilesReferenceProps = {
   command: string | null;
@@ -33,7 +34,6 @@ export function FilesReference({ command }: FilesReferenceProps) {
     name: string;
     cursor: string | null;
   } | null>(null);
-  const commandQueryId = useId();
   useEffect(() => {
     setChosenCommand((chosen) => (chosen?.cursor === command ? chosen : null));
   }, [command]);
@@ -42,83 +42,78 @@ export function FilesReference({ command }: FilesReferenceProps) {
   const commands = searchCfgCommands(commandQuery);
 
   return (
-    <section aria-label="Offline cfg reference" className="grid gap-3">
-      <label htmlFor={commandQueryId} className="sr-only">
-        Search commands
-      </label>
-      <input
-        id={commandQueryId}
-        type="search"
-        value={commandQuery}
-        onChange={(event) => setCommandQuery(event.target.value)}
-        className="input w-full"
-        placeholder="Search commands"
-      />
-      {commandQuery.trim() && (
-        <div className="max-h-40 overflow-y-auto rounded-lg border border-edge bg-panel-raised p-1">
-          {commands.length ? (
-            commands.map((match) => (
-              <button
-                key={match.name}
-                type="button"
-                className="block w-full rounded px-2 py-1 text-left text-sm hover:bg-bg"
-                onClick={() => {
-                  setChosenCommand({ name: match.name, cursor: command });
-                  setCommandQuery("");
-                }}
-              >
-                <code>{match.name}</code>
-                {match.help && <span className="ml-2 text-ink-muted">{match.help}</span>}
-              </button>
-            ))
-          ) : (
-            <p className="p-2 text-sm text-ink-muted">No match in the offline reference.</p>
-          )}
-        </div>
-      )}
-      {!name ? (
-        <p className="rounded-lg border border-edge bg-panel-raised p-3 text-sm">
+    <section aria-label="Offline cfg reference" className="files-reference">
+      <PanelFind term={commandQuery} placeholder="Search commands" onTerm={setCommandQuery} />
+      {commandQuery.trim() ? (
+        commands.length ? (
+          <ul className="panel-rows">
+            {commands.map((match) => (
+              <li key={match.name}>
+                <button
+                  type="button"
+                  className="files-command"
+                  onClick={() => {
+                    setChosenCommand({ name: match.name, cursor: command });
+                    setCommandQuery("");
+                  }}
+                >
+                  <code>{match.name}</code>
+                  {match.help && <span>{match.help}</span>}
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="panel-note">{`Nothing found for "${commandQuery.trim()}".`}</p>
+        )
+      ) : !name ? (
+        <p className="panel-note">
           Place the cursor on a command or search above to see its details.
         </p>
       ) : !entry ? (
-        <p className="rounded-lg border border-edge bg-panel-raised p-3 text-sm">
+        <p className="panel-note">
           No offline details are available for <code>{name}</code>. It may be a custom alias or a
           command from a plugin or a newer game build.
         </p>
       ) : (
-        <article
-          aria-label="Command details"
-          className="rounded-lg border border-edge bg-panel-raised p-4"
-        >
-          <div className="flex flex-wrap items-center gap-2">
-            <h4 className="min-w-0 break-all font-semibold text-ink">
-              <code>{entry.name}</code>
-            </h4>
-            <span className="rounded bg-bg px-2 py-0.5 text-xs text-ink-muted">
+        <article aria-label="Command details">
+          <h3>
+            <code>{entry.name}</code>{" "}
+            <small>
               {entry.kind === "cvar" ? "Setting" : entry.kind === "alias" ? "Alias" : "Command"}
-            </span>
-          </div>
-          <p className="mt-2 text-sm leading-5 text-ink-muted">
-            {entry.help || "No description is documented in this reference."}
-          </p>
-          <dl className="mt-4 grid gap-3 border-edge border-t pt-4 text-sm min-[980px]:grid-cols-2">
-            <div className="min-[980px]:col-span-2">
-              <dt className="t-meta">Syntax</dt>
-              <dd className="mt-1 break-words">
-                {entry.syntax ? <code>{entry.syntax}</code> : "Not documented"}
+            </small>
+          </h3>
+          <p>{entry.help || "No description is documented in this reference."}</p>
+          <dl>
+            <div>
+              <dt>Syntax</dt>
+              <dd>{entry.syntax ? <code>{entry.syntax}</code> : "Not documented"}</dd>
+            </div>
+            <div>
+              <dt>Default</dt>
+              <dd>
+                {entry.defaultValue === undefined ? (
+                  "Not documented"
+                ) : (
+                  <code>{entry.defaultValue || '""'}</code>
+                )}
               </dd>
             </div>
-            <div className="min-[980px]:col-span-2">
-              <dt className="t-meta">Parameters</dt>
-              <dd className="mt-1">
+            {entry.value && (
+              <div>
+                <dt>Value</dt>
+                <dd>{argumentDetail(entry.value) || "Value"}</dd>
+              </div>
+            )}
+            <div>
+              <dt>Parameters</dt>
+              <dd>
                 {entry.arguments?.length ? (
-                  <ul className="grid gap-1">
+                  <ul>
                     {entry.arguments.map((argument) => (
                       <li key={argument.name}>
                         <code>{argument.name}</code>
-                        {argumentDetail(argument) && (
-                          <span className="text-ink-muted"> — {argumentDetail(argument)}</span>
-                        )}
+                        {argumentDetail(argument) && <span> {argumentDetail(argument)}</span>}
                       </li>
                     ))}
                   </ul>
@@ -127,39 +122,18 @@ export function FilesReference({ command }: FilesReferenceProps) {
                 )}
               </dd>
             </div>
-            {entry.value && (
-              <div>
-                <dt className="t-meta">Value</dt>
-                <dd className="mt-1">{argumentDetail(entry.value) || "Value"}</dd>
-              </div>
-            )}
             <div>
-              <dt className="t-meta">Default</dt>
-              <dd className="mt-1">
-                {entry.defaultValue === undefined ? (
-                  "Not documented"
-                ) : (
-                  <code>{entry.defaultValue || '""'}</code>
-                )}
-              </dd>
-            </div>
-            <div className="min-[980px]:col-span-2">
-              <dt className="t-meta">Availability and restrictions</dt>
-              <dd className="mt-1">
+              <dt>Availability and restrictions</dt>
+              <dd>
                 {entry.applicability}
-                {entry.flags.length > 0 && (
-                  <p className="mt-1 text-ink-muted">Flags: {entry.flags.join(", ")}</p>
-                )}
+                {entry.flags.length > 0 && <p>Flags: {entry.flags.join(", ")}</p>}
               </dd>
             </div>
-            <div className="min-[980px]:col-span-2">
-              <dt className="t-meta">Reference sources</dt>
-              <dd className="mt-1 grid gap-1">
+            <div>
+              <dt>Reference sources</dt>
+              <dd>
                 {entry.sources.map((source) => (
-                  <p
-                    key={`${source.url}-${source.revision}`}
-                    className="break-words text-ink-muted"
-                  >
+                  <p key={`${source.url}-${source.revision}`}>
                     {source.description} · {source.revision} · {source.date}
                   </p>
                 ))}
@@ -168,7 +142,7 @@ export function FilesReference({ command }: FilesReferenceProps) {
           </dl>
         </article>
       )}
-      <p className="t-meta">Reference from {REFERENCE_REVIEWED}.</p>
+      <p className="panel-note">Reference from {REFERENCE_REVIEWED}.</p>
     </section>
   );
 }

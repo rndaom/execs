@@ -1,0 +1,590 @@
+/* Home: the team and the player's own view fill the window. Panels are flat
+   surfaces over the picture; the orange dot marks the choice in use. */
+.scene {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.scene-frame {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--color-bg);
+  user-select: none;
+}
+
+.scene-frame[data-over] {
+  cursor: pointer;
+}
+
+.scene-canvas,
+.scene-hud {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.scene-canvas {
+  opacity: 0;
+  transition: opacity var(--motion-move) ease;
+}
+
+.scene-frame[data-ready] .scene-canvas {
+  opacity: 1;
+}
+
+.scene-hud {
+  pointer-events: none;
+}
+
+.scene-undo span {
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scene-name {
+  position: absolute;
+  top: 0;
+  left: 0;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  text-shadow: 0 1px 2px rgb(0 0 0 / 0.75);
+  pointer-events: none;
+  animation: enter-fade 130ms ease-out;
+}
+
+.scene-numbers {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  color: #ff2f2f;
+  font-size: clamp(22px, 4.6vh, 44px);
+  font-weight: 800;
+  line-height: 1;
+  white-space: nowrap;
+  text-shadow:
+    0 0 2px #000,
+    0 2px 2px #000;
+  pointer-events: none;
+}
+
+.scene-numbers[hidden] {
+  display: none;
+}
+
+.scene-numbers[data-kind="healing"] {
+  color: #3ddc4a;
+}
+
+.scene-numbers span {
+  grid-area: 1 / 1;
+  justify-self: center;
+  opacity: 0;
+  animation: number-rise 1500ms linear;
+}
+
+@keyframes number-rise {
+  0%,
+  60% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 0;
+    transform: translateY(-3.2em);
+  }
+}
+
+.scene-tag {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 3;
+  padding: 5px 9px;
+  border-radius: var(--radius-sm);
+  background: rgb(16 15 14 / 0.88);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 110ms ease;
+}
+
+.scene-tag[data-on] {
+  opacity: 1;
+}
+
+.scene-wait {
+  position: absolute;
+  top: 20px;
+  right: 20px;
+  display: grid;
+  padding: 9px;
+  border-radius: var(--radius-sm);
+  background: rgb(16 15 14 / 0.88);
+  pointer-events: none;
+  animation: enter-fade 160ms ease-out;
+}
+
+/* Nothing is drawn yet, so the mark stands where the picture will be. */
+.scene-wait[data-first] {
+  inset: 0;
+  place-content: center;
+  background: none;
+}
+
+.scene-problem {
+  position: absolute;
+  bottom: 20px;
+  left: 50%;
+  z-index: 4;
+  width: max-content;
+  padding: 8px 14px;
+  border: 1px solid var(--color-edge-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-panel);
+  transform: translateX(-50%);
+}
+
+.scene-link {
+  color: var(--color-brand);
+  font-weight: 500;
+}
+
+.scene-link:not(:disabled):hover {
+  color: var(--color-brand-hover);
+}
+
+/* ---- one class ---- */
+
+@keyframes scene-slide {
+  from {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+}
+
+.scene-weapons {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(48px, 1fr));
+  gap: 6px;
+  margin-top: 14px;
+  padding: 0;
+  list-style: none;
+}
+
+.scene-weapons button {
+  position: relative;
+  display: grid;
+  width: 100%;
+  aspect-ratio: 1.15;
+  place-items: center;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: rgb(242 235 228 / 0.05);
+  color: var(--color-ink-muted);
+  font-size: 11px;
+  line-height: 1.2;
+  transition: background-color var(--motion) ease;
+}
+
+.scene-weapons img {
+  width: 100%;
+  height: 100%;
+  padding: 3px;
+  object-fit: contain;
+}
+
+.scene-weapons span {
+  padding: 4px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+/* This weapon has an installed mod. */
+.scene-weapons i {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--color-ink-muted);
+}
+
+.scene-shot-name small,
+.scene-files small {
+  display: block;
+  color: var(--color-ink-faint);
+  font-size: 12.5px;
+}
+
+/* ---- a mod by its author's pictures ---- */
+
+.scene-shots {
+  position: absolute;
+  top: 32px;
+  right: 32px;
+  left: calc(var(--panel-width) + 28px);
+  display: flex;
+  flex-direction: column;
+  /* As wide as a 16:10 picture gets in the height there is. */
+  max-width: calc((100vh - 242px) * 1.6);
+  max-height: calc(100% - 64px);
+  margin: 0 0 0 auto;
+  overflow: hidden;
+  border: 1px solid var(--color-edge-strong);
+  border-radius: var(--radius-2xl);
+  background: var(--color-panel);
+  animation: enter-fade 180ms ease-out;
+}
+
+.scene-shots.is-dialog {
+  position: static;
+  max-width: none;
+  max-height: calc(100dvh - 48px);
+  margin: 0;
+  border: 0;
+  animation: none;
+}
+
+.scene-shot {
+  position: relative;
+  display: grid;
+  flex: 0 1 auto;
+  min-height: 0;
+  aspect-ratio: 16 / 10;
+  place-items: center;
+  overflow: hidden;
+  background: var(--color-bg);
+}
+
+.scene-shot.is-empty {
+  height: 120px;
+  aspect-ratio: auto;
+}
+
+.scene-shot img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  animation: enter-fade 160ms ease-out;
+}
+
+.scene-cover {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: rgb(16 15 14 / 0.72);
+  color: var(--color-ink);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.scene-cover i {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  height: 3px;
+  background: var(--color-brand);
+  transition: width var(--motion) ease;
+}
+
+.scene-shots figcaption {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 16px;
+}
+
+.scene-shot-name {
+  flex: 1;
+  min-width: 0;
+}
+
+.scene-shot-name button {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  font-weight: 600;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scene-shot-note {
+  flex: none;
+  padding: 0 16px 12px;
+  color: var(--color-error);
+  font-size: 13px;
+}
+
+.scene-shot-note.is-info {
+  color: var(--color-ink-muted);
+}
+
+.scene-shot-on::before {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin: 0 7px 2px 0;
+  border-radius: 50%;
+  background: var(--color-brand);
+  content: "";
+}
+
+.scene-dots {
+  display: flex;
+}
+
+.scene-dots button {
+  display: grid;
+  width: 18px;
+  height: 24px;
+  place-items: center;
+}
+
+.scene-dots button::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-ink-faint);
+  opacity: 0.5;
+}
+
+.scene-dots button[aria-pressed="true"]::before {
+  background: var(--color-ink);
+  opacity: 1;
+}
+
+.scene-files {
+  flex: none;
+  max-height: 40vh;
+  margin: 0;
+  padding: 0 8px 8px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.scene-files button {
+  display: block;
+  width: 100%;
+  padding: 8px;
+  border-radius: var(--radius-sm);
+  text-align: left;
+}
+
+.scene-files b {
+  display: block;
+  font-weight: 500;
+}
+
+/* ---- your view ---- */
+
+.scene-aim {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: grid;
+  min-width: 44px;
+  min-height: 44px;
+  place-items: center;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  transition: left 260ms cubic-bezier(0.33, 1, 0.68, 1);
+  pointer-events: none;
+}
+
+/* Without a picture the classes are still there to choose. */
+.scene-list {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: repeat(3, auto);
+  place-content: center;
+  gap: 6px 28px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.scene-list button {
+  padding: 8px 12px;
+  color: var(--color-ink-muted);
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.scene-list button:hover {
+  color: var(--color-ink);
+}
+
+/* What a panel shows over the scene, such as a page of pictures. */
+.scene-aside {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: 1;
+}
+
+.scene-aside .scene-shots {
+  left: 28px;
+}
+
+.scene-aim canvas {
+  background: none;
+}
+
+.scene-aim[data-hot] {
+  box-shadow: 0 0 0 1.5px var(--color-brand);
+}
+
+.scene-part {
+  position: absolute;
+  border-radius: var(--radius-sm);
+}
+
+.scene-part[data-hot] {
+  z-index: 1;
+}
+
+.scene-part-grab {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  cursor: grab;
+}
+
+.scene-part-grab:active {
+  cursor: grabbing;
+}
+
+.scene-part[data-hot] .scene-part-grab {
+  box-shadow: 0 0 0 1.5px var(--color-brand);
+}
+
+.scene-part-name {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  margin-bottom: 6px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  background: rgb(16 15 14 / 0.88);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.scene-part[data-top] .scene-part-name {
+  top: 100%;
+  bottom: auto;
+  margin: 6px 0 0;
+}
+
+.scene-part[data-hot] .scene-part-name {
+  opacity: 1;
+}
+
+.scene-part-size {
+  position: absolute;
+  right: -6px;
+  bottom: -6px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--color-brand);
+  opacity: 0;
+  cursor: nwse-resize;
+}
+
+.scene-part[data-hot] .scene-part-size {
+  opacity: 1;
+}
+
+.scene-classes {
+  display: flex;
+  justify-content: space-between;
+  margin: 16px -4px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.scene-classes button {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--color-ink-faint);
+  font-size: 11px;
+}
+
+/* The class's first letters show only where TF2's emblem could not be read. */
+.scene-classes .class-emblem + .scene-class-initial {
+  display: none;
+}
+
+/* ---- buttons under the pointer, chosen or off: after every plain button ---- */
+
+.scene button:disabled {
+  cursor: not-allowed;
+}
+
+.scene-weapons button:hover {
+  background: rgb(242 235 228 / 0.11);
+}
+
+.scene-weapons button[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1.5px var(--color-brand);
+  color: var(--color-ink);
+}
+
+.scene-shot-name button:hover {
+  text-decoration: underline;
+}
+
+.scene-files button:disabled {
+  opacity: 0.5;
+}
+
+.scene-classes button:hover {
+  color: var(--color-ink);
+}
+
+.scene-classes button[aria-pressed="true"] {
+  color: var(--color-ink);
+  box-shadow: 0 0 0 1.5px var(--color-brand);
+}
+
+.scene-files button:not(:disabled):hover {
+  background: var(--color-panel-raised);
+}
+
+@media (max-width: 1080px) {
+  .scene-undo span {
+    max-width: 84px;
+  }
+}

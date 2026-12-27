@@ -1,24 +1,34 @@
 # execs guide
 
-How execs works, one page per part of the app. The app itself keeps to short labels; the details are here. The **Guide** button in the app's sidebar opens the page for the pane you are on.
+How execs works, one page per part of the app. The app itself keeps to short labels; the details are here. **Guide**, at the end of the app's **All settings** list, opens the page for the part you are on.
 
 - [Installing and removing](install.md): downloads, the Windows warning, Linux, where files live
 - [Profiles](profiles.md): saving, switching, comparing and restoring your setups
-- [Comfig](comfig.md): mastercomfig presets, addons and modules
+- [Home](home.md): your classes, your view, and finding your way around
+
+On Home, beside your own view:
+
+- [HUD](hud.md): trying, installing and setting up HUDs
+- [Crosshair](crosshair.md): picking, drawing and per-weapon crosshairs
+- [Weapon](viewmodels.md): distance, hidden weapons and tracers
+- [Graphics](comfig.md): mastercomfig presets, details and add-ons
+- [Gameplay](gameplay.md): field of view, mouse, weapons and combat feedback
+
+On pages of their own:
+
 - [Binds](binds.md)
-- [Gameplay](gameplay.md): FOV, mouse, weapons and combat feedback
-- [HUD](hud.md)
-- [Crosshair](crosshair.md)
-- [Viewmodels](viewmodels.md)
 - [Sounds](sounds.md): game and music volume, hit and kill sounds
 - [Mods](mods.md): GameBanana, custom packs and Casual setup
 - [Files](files.md): editing cfgs directly
-- [Launch](launch.md): launch options
-- [Deadlock](deadlock.md): profiles, mods, performance, HUD and launch options for Deadlock
-- [Inventory](inventory.md)
+- [Launch options](launch.md)
+- [Inventory](inventory.md): your Steam backpack
 - [App settings](app-settings.md): updates, app data, health and uninstalling
+
+For the other game:
+
+- [Deadlock](deadlock.md): profiles, mods, performance, HUD and launch options for Deadlock
 
 Two rules apply everywhere:
 
-- **execs changes TF2's files only while the game is closed.** If TF2 is running, your changes wait and save as soon as you quit.
+- **execs changes TF2's files only while the game is closed.** While TF2 runs, settings you change wait and save as soon as you quit; choices that can't wait, such as a mod or a HUD, are switched off until then.
 - **Every change belongs to the active profile.** Switching profiles puts each one back exactly as you saved it, so a new profile is the safe place to try something.

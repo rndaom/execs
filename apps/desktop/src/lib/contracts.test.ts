@@ -34,7 +34,7 @@ const PROFILE_FILE = shape<ProfileFile>(
   { path: true, sha256: true, storage: true },
 );
 const HUD = shape<HudRecord>(
-  { id: true, hash: true, source: true, options: true },
+  { id: true, hash: true, source: true, options: true, filesSha256: true },
   { id: true, source: true, options: true },
 );
 const CROSSHAIR = shape<CrosshairRecord>(

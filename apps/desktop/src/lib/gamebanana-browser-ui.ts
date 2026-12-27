@@ -11,6 +11,14 @@ import { compactCount } from "./hud-ui";
 import { formatModBytes } from "./mods-ui";
 
 export const GAMEBANANA_SORTS: { id: GameBananaSort; label: string }[] = [
+  { id: "downloads", label: "Downloads" },
+  { id: "likes", label: "Likes" },
+  { id: "views", label: "Views" },
+  { id: "new", label: "New" },
+  { id: "updated", label: "Updated" },
+];
+
+export const DEADLOCK_GAMEBANANA_SORTS: { id: GameBananaSort; label: string }[] = [
   { id: "new", label: "New" },
   { id: "updated", label: "Updated" },
   { id: "downloads", label: "Popular" },
@@ -18,7 +26,7 @@ export const GAMEBANANA_SORTS: { id: GameBananaSort; label: string }[] = [
   { id: "views", label: "Views" },
 ];
 
-export const GAMEBANANA_DEFAULT_SORT: GameBananaSort = "new";
+export const GAMEBANANA_DEFAULT_SORT: GameBananaSort = "downloads";
 export const GAMEBANANA_SEARCH_DEBOUNCE_MS = 400;
 export const GAMEBANANA_QUERY_MAX_SCALARS = 128;
 export const GAMEBANANA_PAGE_CACHE_MAX_ENTRIES = 32;
@@ -131,36 +139,42 @@ function validTimestamp(value: number | null): value is number {
   return value !== null && Number.isFinite(value) && value > 0;
 }
 
-function dateFact(mod: GameBananaMod, sort: GameBananaSort, now: number): string | null {
-  if (sort === "updated") {
-    return validTimestamp(mod.updatedAt) ? `Updated ${relativeDate(mod.updatedAt, now)}` : null;
-  }
-  if (sort === "new") {
-    return validTimestamp(mod.addedAt) ? `Added ${relativeDate(mod.addedAt, now)}` : null;
-  }
-  return null;
+function counted(value: number | null | undefined, thing: string): string | null {
+  return value == null ? null : `${compactCount(value)} ${thing}${value === 1 ? "" : "s"}`;
 }
 
-/** Facts on a card follow the selected upstream order and never invent missing values. */
+/** The one fact a list is ordered by, or null when GameBanana doesn't tell it. */
+export function gameBananaSortFact(
+  mod: GameBananaMod,
+  sort: GameBananaSort,
+  now: number = Date.now(),
+): string | null {
+  switch (sort) {
+    case "downloads":
+      return counted(mod.downloads, "download");
+    case "likes":
+      return counted(mod.likes, "like");
+    case "views":
+      return counted(mod.views, "view");
+    case "new":
+      return validTimestamp(mod.addedAt) ? relativeDate(mod.addedAt, now) : null;
+    case "updated":
+      return validTimestamp(mod.updatedAt) ? relativeDate(mod.updatedAt, now) : null;
+  }
+}
+
+/** The order's fact with the likes and downloads beside it, for Deadlock's cards. */
 export function gameBananaMetaLine(
   mod: GameBananaMod,
   sort: GameBananaSort,
   now: number = Date.now(),
 ): string {
   const parts: string[] = [];
-  if (sort === "downloads" && mod.downloads !== null) {
-    parts.push(`${compactCount(mod.downloads)} downloads`);
-  } else if (sort === "likes" && mod.likes !== null) {
-    parts.push(`${compactCount(mod.likes)} likes`);
-  } else if (sort === "views" && mod.views !== null) {
-    parts.push(`${compactCount(mod.views)} views`);
-  } else {
-    const date = dateFact(mod, sort, now);
-    if (date) parts.push(date);
-  }
-
-  if (sort !== "likes" && mod.likes !== null) parts.push(`▲ ${compactCount(mod.likes)}`);
-  if (sort !== "downloads" && mod.downloads !== null) {
+  const fact = gameBananaSortFact(mod, sort, now);
+  const dated = sort === "new" ? "Added " : sort === "updated" ? "Updated " : "";
+  if (fact) parts.push(`${dated}${fact}`);
+  if (sort !== "likes" && mod.likes != null) parts.push(`▲ ${compactCount(mod.likes)}`);
+  if (sort !== "downloads" && mod.downloads != null) {
     parts.push(`${compactCount(mod.downloads)} downloads`);
   }
   return parts.length > 0 ? parts.join(" · ") : "Details unavailable";
@@ -259,7 +273,7 @@ export function gameBananaSoundSlot(mod: GameBananaMod): "hit" | "kill" | null {
 }
 
 /** Mods over this size install only by hand; matches native `MAX_MOD_BYTES` / `DEADLOCK_MAX_MOD_BYTES`. */
-export const MOD_MAX_BYTES = 512 * 1024 * 1024;
+export const MOD_MAX_BYTES = 1024 * 1024 * 1024;
 export const DEADLOCK_MOD_MAX_BYTES = 4 * 1024 * 1024 * 1024;
 
 export function modMaxBytesForGame(game: GameId = "tf2"): number {
@@ -267,7 +281,7 @@ export function modMaxBytesForGame(game: GameId = "tf2"): number {
 }
 
 export function modLimitLabelForGame(game: GameId = "tf2"): string {
-  return game === "deadlock" ? "4 GB" : "512 MB";
+  return game === "deadlock" ? "4 GB" : "1 GB";
 }
 
 export function gameBananaVariantOversized(
@@ -275,6 +289,11 @@ export function gameBananaVariantOversized(
   game: GameId = "tf2",
 ): boolean {
   return variant.sizeBytes !== null && variant.sizeBytes > modMaxBytesForGame(game);
+}
+
+/** Sounds are heard on their card; anything else is looked at by its author's pictures. */
+export function gameBananaOpensPictures(mod: GameBananaMod, game: GameId): boolean {
+  return game !== "deadlock" && mod.section !== "sound" && !mod.audioPreviewUrl;
 }
 
 /** The manual route for a mod too large for execs to install. */

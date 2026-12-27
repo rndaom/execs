@@ -372,6 +372,7 @@ export class DevelopmentPackageSession {
       "expected active profile name",
       async () => (await this.driver.read(nativeState)).profile === expectedName,
     );
+    await this.driver.click('[data-testid="all-settings"]');
     await this.driver.click('[data-testid="settings-tab-files"]');
     await waitUntil("installed Files list", () =>
       this.driver.read(

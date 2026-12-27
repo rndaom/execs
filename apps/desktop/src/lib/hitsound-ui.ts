@@ -6,8 +6,10 @@ import type {
   HitsoundSlotChange,
   PickedHitsound,
 } from "./bridge";
+import { type CfgLines, isLinePart, lineParts, linesFromParts } from "./cfg-lines";
 import { communityHitsoundLabel } from "./community-hitsounds";
 import type { GameplaySettings } from "./gameplay-ui";
+import { LOST, type Parts, type SettingRules } from "./setting";
 
 /**
  * The nine built-in effects `tf_dingalingaling_effect` and
@@ -83,6 +85,8 @@ export type SoundsDraft = {
   /** TF2's Game volume and Music volume, 0–1 as the cvars store them. */
   gameVolume: number;
   musicVolume: number;
+  /** The sound cvars the managed cfg has a line for. */
+  lines: CfgLines;
 };
 
 function stockEffect(index: number): number {
@@ -97,6 +101,7 @@ function stockEffect(index: number): number {
 export function seedSoundsDraft(
   record: HitsoundRecord | null | undefined,
   cvars: GameplaySettings,
+  lines: CfgLines = {},
 ): SoundsDraft {
   const slot = (kind: HitsoundKind): SlotDraft => {
     const entry = kind === "hit" ? (record?.hit ?? null) : (record?.kill ?? null);
@@ -127,6 +132,7 @@ export function seedSoundsDraft(
     repeatDelay: cvars.tf_dingalingaling_repeat_delay,
     gameVolume: cvars.volume,
     musicVolume: cvars.snd_musicvolume,
+    lines,
   };
 }
 
@@ -208,6 +214,36 @@ export function packChangeNeeded(draft: SoundsDraft, record: HitsoundRecord | nu
   return hit.change !== "keep" || kill.change !== "keep";
 }
 
+/** The installed file as something the library can install again, if its source is still there. */
+function sourceOf(
+  entry: HitsoundEntry,
+  picked: ReadonlyMap<string, PickedHitsound>,
+): SoundChoice | null {
+  if (entry.source === "comfig" && entry.hash)
+    return { kind: "comfig", hash: entry.hash, name: entry.name };
+  const file = entry.source === "file" && entry.token ? picked.get(entry.token) : undefined;
+  return file ? { kind: "file", picked: file } : null;
+}
+
+/**
+ * What puts a slot back as it was before `change`, or null when that takes a
+ * file execs no longer has. `picked` holds the files added since the app started.
+ */
+export function slotBefore(
+  slot: SlotDraft,
+  change: HitsoundSlotChange,
+  installed: HitsoundEntry | null,
+  picked: ReadonlyMap<string, PickedHitsound>,
+): SlotDraft | null {
+  if (change.change === "keep" || !installed) return slot;
+  // Only its boost or trim changes: the source stays with the profile.
+  if (change.change === "install" && change.pick.kind === "installed")
+    return installed.token || installed.hash ? slot : null;
+  if (slot.choice.kind !== "installed") return null;
+  const choice = sourceOf(installed, picked);
+  return choice && { ...slot, choice };
+}
+
 /** The pick to audition for a slot's current choice. */
 export function pickForChoice(kind: HitsoundKind, choice: SoundChoice): HitsoundPick {
   switch (choice.kind) {
@@ -248,7 +284,7 @@ export function choiceLabel(choice: SoundChoice): string {
 export function choiceSourceLabel(choice: SoundChoice): string {
   switch (choice.kind) {
     case "stock":
-      return choice.effect === 0 ? "TF2 default sound path" : "Built into TF2";
+      return "TF2's own";
     case "community":
       return "Community pack";
     case "file":
@@ -339,4 +375,96 @@ export function serializeSoundsDraft(draft: SoundsDraft): string {
     draft.gameVolume,
     draft.musicVolume,
   ]);
+}
+
+/** What Undo calls the way back from one saved draft to another. */
+export function soundsChangeName(before: SoundsDraft, after: SoundsDraft): string {
+  const changed = (["hit", "kill"] as const).filter(
+    (kind) =>
+      serializeSoundsDraft({ ...before, [kind]: after[kind] }) !== serializeSoundsDraft(before) ||
+      (kind === "hit" && before.repeatDelay !== after.repeatDelay),
+  );
+  const names = [
+    ...changed.map((kind) => (kind === "hit" ? "Hit sound" : "Kill sound")),
+    ...(before.gameVolume === after.gameVolume ? [] : ["Game volume"]),
+    ...(before.musicVolume === after.musicVolume ? [] : ["Music volume"]),
+  ];
+  return names.length === 1 ? names[0] : "sound changes";
+}
+
+type SlotSound = Pick<SlotDraft, "choice" | "boost" | "trimStartMs" | "trimEndMs">;
+const SOUND = ".sound";
+const KINDS = ["hit", "kill"] as const;
+
+/** What can be changed on its own. A sound goes with its loudness and its trim. */
+export function soundParts({ hit, kill, lines, ...others }: SoundsDraft): Parts {
+  const parts: Record<string, unknown> = { ...others, ...lineParts(lines) };
+  for (const [kind, slot] of [["hit", hit] as const, ["kill", kill] as const]) {
+    const { choice, boost, trimStartMs, trimEndMs, ...rest } = slot;
+    parts[kind + SOUND] = { choice, boost, trimStartMs, trimEndMs } satisfies SlotSound;
+    for (const [name, value] of Object.entries(rest)) parts[`${kind}.${name}`] = value;
+  }
+  return parts;
+}
+
+export function soundsFromParts(parts: Parts): SoundsDraft {
+  const [hit, kill] = KINDS.map((kind) => {
+    const rest = Object.entries(parts)
+      .filter(([name]) => name.startsWith(`${kind}.`) && name !== kind + SOUND)
+      .map(([name, value]) => [name.slice(kind.length + 1), value]);
+    return { ...Object.fromEntries(rest), ...(parts[kind + SOUND] as SlotSound) } as SlotDraft;
+  });
+  return {
+    hit,
+    kill,
+    repeatDelay: parts.repeatDelay as number,
+    gameVolume: parts.gameVolume as number,
+    musicVolume: parts.musicVolume as number,
+    lines: linesFromParts(parts),
+  };
+}
+
+/** `record` is what the pack holds now; `picked` the files added since the app started. */
+export function soundRules(
+  record: () => HitsoundRecord | null,
+  picked: ReadonlyMap<string, PickedHitsound>,
+): SettingRules {
+  const key = (name: string, value: unknown) => {
+    if (!name.endsWith(SOUND)) return value;
+    const { choice, boost, trimStartMs, trimEndMs } = value as SlotSound;
+    return [choiceIdentity(choice), boost, trimStartMs ?? 0, trimEndMs ?? null];
+  };
+  return {
+    key,
+    follows: isLinePart,
+    // A sound in the pack is there only for as long as the pack holds it.
+    gone: (parts) =>
+      KINDS.every((kind) => {
+        const { choice } = parts[kind + SOUND] as SlotSound;
+        const entry = record()?.[kind];
+        return (
+          choice.kind !== "installed" ||
+          (entry != null &&
+            JSON.stringify(choiceIdentity(choice)) ===
+              JSON.stringify(choiceIdentity({ kind: "installed", entry })))
+        );
+      })
+        ? null
+        : "Its sound file was deleted.",
+    // A file that leaves the pack can only come back from where it came from.
+    remember: (name, value, from, to) => {
+      const kind = KINDS.find((entry) => name === entry + SOUND);
+      const installed = kind && record()?.[kind];
+      if (!kind || !installed) return value;
+      const change = slotChange(kind, to[name] as SlotDraft, installed);
+      const slot = value as SlotDraft;
+      if (
+        change.change === "keep" ||
+        (slot.choice.kind !== "installed" &&
+          JSON.stringify(key(name, value)) !== JSON.stringify(key(name, from[name])))
+      )
+        return value;
+      return slotBefore(slot, change, installed, picked) ?? LOST;
+    },
+  };
 }

@@ -1,8 +1,7 @@
 import { Check, CheckCircle, Copy, Info, Plus, WarningCircle, X } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
-import { useAutosave } from "../../hooks/useAutosave";
 import { useCopyFeedback } from "../../hooks/useCopyFeedback";
-import { useSeededDraft } from "../../hooks/useSeededDraft";
+import { useSetting } from "../../hooks/useSetting";
 import type { DeadlockLaunchSyncStatus, DeadlockProfileDetail } from "../../lib/bridge";
 import { copyButtonLabel } from "../../lib/copy-ui";
 import {
@@ -11,9 +10,13 @@ import {
   hasLaunchToken,
 } from "../../lib/deadlock-ui";
 import { appendLaunchOption, launchOptionGroups, removeLaunchOption } from "../../lib/launch-ui";
+import type { Parts } from "../../lib/setting";
 import { Alert } from "../ui/Alert";
 import { Modal } from "../ui/Modal";
 import { PaneHeader } from "../ui/PaneHeader";
+
+const textParts = (text: string): Parts => ({ text });
+const partsText = (parts: Parts) => parts.text as string;
 
 /**
  * Deadlock Launch options pane matching TF2's LaunchPane: removable current
@@ -41,9 +44,26 @@ export function DeadlockLaunchPane({
   onRefreshLaunchSync?: () => Promise<void>;
   onDirtyChange?: (dirty: boolean) => void;
 }) {
-  const [draft, setDraft] = useSeededDraft(detail.launchOptions, String, detail.id);
-  const [saving, setSaving] = useState(false);
-  const [accepted, setAccepted] = useState<string | null>(null);
+  const saved = detail.launchOptions;
+  // Saving strips unsafe tokens, so the text that was sent becomes the text that was kept.
+  const {
+    value: draft,
+    change: setDraft,
+    unsaved: dirty,
+    saving,
+    flush,
+  } = useSetting({
+    record: detail.id,
+    seed: saved,
+    split: textParts,
+    join: partsText,
+    locked: running,
+    reread: true,
+    save: async (take) => {
+      const going = take();
+      return going ? onSaveLaunchOptions(going.next, false) : true;
+    },
+  });
   const [adding, setAdding] = useState(false);
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
   const [steamReviewOpen, setSteamReviewOpen] = useState(false);
@@ -56,37 +76,12 @@ export function DeadlockLaunchPane({
     }
   }, [active]);
 
-  const saved = detail.launchOptions;
-  const dirty = draft !== saved;
   // A pane's own autosave must not lock the field under someone still typing.
   const editLocked = busy && !saving;
-
-  // Saving strips unsafe tokens, so the text that was sent becomes the text that was kept.
-  useEffect(() => {
-    if (accepted === null) return;
-    setDraft((current) => (current === accepted ? saved : current));
-    setAccepted(null);
-  }, [accepted, saved, setDraft]);
 
   useEffect(() => {
     onDirtyChange?.(dirty);
   }, [dirty, onDirtyChange]);
-
-  const { flush } = useAutosave({
-    dirty,
-    locked: running,
-    token: draft,
-    save: async () => {
-      setSaving(true);
-      try {
-        const ok = await onSaveLaunchOptions(draft, false);
-        if (ok) setAccepted(draft);
-        return ok;
-      } finally {
-        setSaving(false);
-      }
-    },
-  });
 
   const forbidden = deadlockForbiddenTokens(draft);
   const groups = launchOptionGroups(draft);
