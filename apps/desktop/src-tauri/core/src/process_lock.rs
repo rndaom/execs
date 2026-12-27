@@ -1,5 +1,8 @@
 //! Refuse live-surface / profile-library writes while the active game is running.
 
+#[cfg(debug_assertions)]
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use serde::Serialize;
 use sysinfo::System;
 
@@ -167,7 +170,23 @@ where
     deadlock_running_among_for(current_process_os(), names)
 }
 
+#[cfg(debug_assertions)]
+static TESTING: AtomicBool = AtomicBool::new(cfg!(test));
+
+/// A test hands in the programs it needs, so a game that is open on the
+/// computer doesn't matter to it. The tests of this crate start that way, the
+/// ones outside it call this first. A release build doesn't have it.
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub fn ignore_programs_in_tests() {
+    TESTING.store(true, Ordering::Relaxed);
+}
+
 pub fn live_process_names() -> Vec<String> {
+    #[cfg(debug_assertions)]
+    if TESTING.load(Ordering::Relaxed) {
+        return Vec::new();
+    }
     crate::process_names::names()
 }
 

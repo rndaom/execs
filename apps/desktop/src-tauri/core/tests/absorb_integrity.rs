@@ -23,6 +23,7 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        execs_core::process_lock::ignore_programs_in_tests();
         let base = std::env::temp_dir().join(format!("execs-absorb-{}", uuid::Uuid::new_v4()));
         let root = base.join("game");
         let profiles = base.join("profiles");
