@@ -1001,6 +1001,77 @@ describe("DeadlockWorkspace", () => {
     expect(document.body.textContent).not.toContain("Deadlock is starting");
   });
 
+  /** A preview where the switch to Practice was cut off. */
+  async function cutOff() {
+    const api = createPreviewApi("deadlock-ready");
+    const detail = await api.getDeadlockProfileDetail();
+    if (!detail) throw new Error("no profile");
+    let now: typeof detail = {
+      ...detail,
+      gameinfo: { ...detail.gameinfo, unfinished: "Practice" },
+    };
+    vi.spyOn(api, "getDeadlockProfileDetail").mockImplementation(async () => now);
+    const finish = vi.spyOn(api, "finishDeadlockChange").mockImplementation(async () => {
+      now = { ...detail, id: "practice", name: "Practice" };
+      return true;
+    });
+    return { api, finish, save: vi.spyOn(api, "takeInDeadlockEdits"), was: detail.id };
+  }
+  const shown = async (api: ReturnType<typeof createPreviewApi>, props = {}) => {
+    await act(async () =>
+      root.render(
+        <ToastProvider>
+          <DeadlockWorkspace {...workspace(api, false).props} {...props} />
+        </ToastProvider>,
+      ),
+    );
+    await flushUi();
+  };
+
+  it("finishes a change that was cut off before it looks for edits", async () => {
+    const { api, finish, save, was } = await cutOff();
+    await shown(api);
+    expect(finish).toHaveBeenCalledOnce();
+    expect(document.body.textContent).toContain("Finished the switch to Practice");
+    expect(save).not.toHaveBeenCalledWith(was);
+  });
+
+  it("waits with a change that was cut off until Deadlock is closed", async () => {
+    const { api, finish, save, was } = await cutOff();
+    await shown(api, { running: true });
+    expect(finish).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("Finishing Practice once Deadlock is closed");
+    await shown(api);
+    expect(finish).toHaveBeenCalledOnce();
+    expect(save).not.toHaveBeenCalledWith(was);
+  });
+
+  it("does not start Deadlock with a change it could not finish", async () => {
+    const { api, finish, save } = await cutOff();
+    finish.mockRejectedValue(new Error("disk full"));
+    const ready: boolean[] = [];
+    const onLaunch = async (prepare: () => Promise<boolean>) => {
+      ready.push(await prepare());
+    };
+    await shown(api, { onLaunch });
+    expect(finish).toHaveBeenCalledOnce();
+    expect(document.body.textContent).toContain("Could not finish the change to Practice");
+    const press = async (label: string) => {
+      const button = [...document.querySelectorAll("button")].find((b) =>
+        b.textContent?.includes(label),
+      );
+      if (!button) throw new Error(`no ${label}`);
+      await act(async () => button.click());
+      await flushUi();
+    };
+    await press("Launch Deadlock");
+    expect(finish).toHaveBeenCalledTimes(2);
+    expect(ready).toEqual([false]);
+    expect(save).not.toHaveBeenCalled();
+    await press("Finish");
+    expect(finish).toHaveBeenCalledTimes(3);
+  });
+
   it("leaves edits alone while the game runs", async () => {
     const api = createPreviewApi("deadlock-ready");
     const save = vi.spyOn(api, "takeInDeadlockEdits");

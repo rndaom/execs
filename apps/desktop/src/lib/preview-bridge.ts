@@ -1700,6 +1700,9 @@ export function createPreviewApi(state: PreviewState): Api {
       }
       return buildDeadlockLibrary();
     },
+    async finishDeadlockChange() {
+      return false;
+    },
     async takeInDeadlockEdits() {
       return null;
     },

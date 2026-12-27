@@ -33,6 +33,13 @@ it.each<[string, Partial<DeadlockGameinfo>, string | null, string | null]>([
   ],
   ["Steam at work with nothing missing", { updating: true }, null, null],
   [
+    "a change that was cut off",
+    { unfinished: "Main", modsOff: true, state: "unsure" },
+    "Main is only partly in the game",
+    "finish",
+  ],
+  ["the same while Steam updates", { unfinished: "Main", updating: true }, null, null],
+  [
     "one line left over",
     { state: "yours", changes: [line] },
     "1 line doesn't fit gameinfo.gi",

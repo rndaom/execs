@@ -5,15 +5,22 @@ export type GameinfoTrouble = {
   /** For a narrow header. */
   short: string;
   /**
-   * "repair" is what Launch does first by itself, "files" is for the player to
-   * decide, and "wait" ends without either.
+   * "finish" and "repair" are what Launch does first by itself, "files" is for
+   * the player to decide, and "wait" ends without any of them.
    */
-  fix: "repair" | "files" | "wait";
+  fix: "finish" | "repair" | "files" | "wait";
 };
 
 /** What is wrong with the profile's gameinfo.gi, in a few words for the header. */
 export function gameinfoTrouble(gameinfo: DeadlockGameinfo): GameinfoTrouble | null {
-  const { state, changes, modsOff, replaced, updating } = gameinfo;
+  const { state, changes, modsOff, replaced, updating, unfinished } = gameinfo;
+  // The game folder can hold parts of two profiles, so nothing else in it counts yet.
+  if (unfinished && !updating)
+    return {
+      text: `${unfinished} is only partly in the game`,
+      short: "Unfinished",
+      fix: "finish",
+    };
   if (modsOff || replaced || state === "updated") {
     if (updating)
       return { text: "Steam is updating Deadlock", short: "Steam is updating", fix: "wait" };

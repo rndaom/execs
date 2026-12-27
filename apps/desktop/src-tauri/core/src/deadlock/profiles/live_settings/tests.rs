@@ -1,10 +1,13 @@
 use super::*;
 use crate::deadlock::binds::DeadlockActionBind;
-use crate::deadlock::perf::{DeadlockPerfOverrides, DeadlockPerfPreset};
+use crate::deadlock::perf::{
+    deadlock_user_baselines_dir, DeadlockPerfOverrides, DeadlockPerfPreset,
+};
+use crate::deadlock::profiles::unfinished::note_change;
 
 const NONE: [&str; 0] = [];
 const VIDEO: &str = "local/cfg/video.txt";
-const MACHINE: &str = "local/cfg/machine_convars.vcfg";
+pub const MACHINE: &str = "local/cfg/machine_convars.vcfg";
 const USER: &str = "local/cfg/user_convars_0_slot0.vcfg";
 const USER_CLOUD: &str = "remote/user_convars.vcfg";
 const HERO: &str = "remote/cfg/citadel_hero_settings.lst";
@@ -12,24 +15,24 @@ const KEYS: &str = "remote/cfg/citadelkeys_personal.lst";
 const CONSOLE: &str = "local/cfg/user_keys_0_slot0.vcfg";
 const CONSOLE_CLOUD: &str = "remote/user_keys.vcfg";
 
-struct Fixture {
+pub struct Fixture {
     _tmp: tempfile::TempDir,
-    data_dir: PathBuf,
-    root: PathBuf,
-    steam: Vec<PathBuf>,
-    main: String,
+    pub data_dir: PathBuf,
+    pub root: PathBuf,
+    pub steam: Vec<PathBuf>,
+    pub main: String,
 }
 
 impl Fixture {
     /// A profile "Main" in use, and a player who started Deadlock before.
-    fn new() -> Self {
+    pub fn new() -> Self {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("Deadlock");
         let citadel = root.join("game/citadel");
         fs::create_dir_all(citadel.join("cfg")).unwrap();
         fs::write(
             citadel.join("gameinfo.gi"),
-            "\"GameInfo\"\n{\n\tPGIVersion \"A\"\n\tFileSystem\n\t{\n\t\tSearchPaths\n\t\t{\n\t\t\tGame\tcitadel\n\t\t\tGame\tcore\n\t\t}\n\t}\n}\n",
+            "\"GameInfo\"\n{\n\tPGIVersion \"A\"\n\tFileSystem\n\t{\n\t\tSearchPaths\n\t\t{\n\t\t\tGame\tcitadel\n\t\t\tGame\tcore\n\t\t}\n\t}\n\tConVars\n\t{\n\t\t\"rate\" \"786432\"\n\t}\n}\n",
         )
         .unwrap();
         fs::write(
@@ -78,22 +81,22 @@ impl Fixture {
         fx
     }
 
-    fn path(&self, file: &str) -> PathBuf {
+    pub fn path(&self, file: &str) -> PathBuf {
         self.steam[0].join("userdata/12345/1422450").join(file)
     }
 
-    fn write(&self, file: &str, text: &str) {
+    pub fn write(&self, file: &str, text: &str) {
         let path = self.path(file);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
     }
 
-    fn text(&self, file: &str) -> String {
+    pub fn text(&self, file: &str) -> String {
         fs::read_to_string(self.path(file)).unwrap()
     }
 
     /// Changes the value of `key`, as Deadlock does when it closes.
-    fn set(&self, file: &str, key: &str, value: &str) {
+    pub fn set(&self, file: &str, key: &str, value: &str) {
         let line = |line: &str| match line.trim_start().trim_start_matches('"') {
             start if start.starts_with(key) => {
                 let (before, _) = line.rsplit_once('"').unwrap();
@@ -110,7 +113,7 @@ impl Fixture {
 
     /// The records of the video and convar files as execs wrote them at first: one Steam account,
     /// and no graphics card.
-    fn older_records(&self) {
+    pub fn older_records(&self) {
         let path = deadlock_user_baselines_dir(&self.data_dir).join("state.json");
         let mut state: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         for file in ["video", "archive"] {
@@ -122,7 +125,7 @@ impl Fixture {
     }
 
     #[track_caller]
-    fn expect(&self, file: &str, key: &str, value: &str) {
+    pub fn expect(&self, file: &str, key: &str, value: &str) {
         let text = self.text(file);
         let mut lines = text.lines().map(str::trim);
         let line = lines.find(|line| line.trim_start_matches('"').starts_with(key));
@@ -130,7 +133,7 @@ impl Fixture {
         assert!(line.ends_with(&format!("\"{value}\"")), "{line}");
     }
 
-    fn create(&self, name: &str) -> String {
+    pub fn create(&self, name: &str) -> String {
         let library =
             create_deadlock_profile_in(&self.data_dir, &self.root, name, false, NONE).unwrap();
         let profile = library.profiles.iter().find(|p| p.name == name).unwrap();
@@ -140,40 +143,40 @@ impl Fixture {
         profile.id.clone()
     }
 
-    fn switch(&self, id: &str) -> DeadlockLibrary {
+    pub fn switch(&self, id: &str) -> DeadlockLibrary {
         let (data_dir, root) = (&self.data_dir, &self.root);
         switch_deadlock_profile_with_steam_in(data_dir, root, id, &self.steam, NONE).unwrap()
     }
 
-    fn detail(&self, id: &str) -> DeadlockProfileDetail {
+    pub fn detail(&self, id: &str) -> DeadlockProfileDetail {
         let (data_dir, root) = (&self.data_dir, &self.root);
         load_deadlock_profile_detail_with_steam_in(data_dir, root, id, &self.steam).unwrap()
     }
 
-    fn perf(&self, config: &DeadlockPerfConfig) -> DeadlockProfileDetail {
+    pub fn perf(&self, config: &DeadlockPerfConfig) -> DeadlockProfileDetail {
         let (data_dir, root, config) = (&self.data_dir, &self.root, config.clone());
         set_deadlock_perf_config_in(data_dir, root, &self.main, config, &self.steam, NONE).unwrap()
     }
 
-    fn gameplay(&self, config: &DeadlockGameplayConfig) -> DeadlockProfileDetail {
+    pub fn gameplay(&self, config: &DeadlockGameplayConfig) -> DeadlockProfileDetail {
         let (data_dir, root, config) = (&self.data_dir, &self.root, config.clone());
         set_deadlock_gameplay_config_in(data_dir, root, &self.main, config, &self.steam, NONE)
             .unwrap()
     }
 
-    fn crosshair(&self, config: &DeadlockCrosshairConfig) -> DeadlockProfileDetail {
+    pub fn crosshair(&self, config: &DeadlockCrosshairConfig) -> DeadlockProfileDetail {
         let (data_dir, root, config) = (&self.data_dir, &self.root, config.clone());
         set_deadlock_crosshair_config_in(data_dir, root, &self.main, config, &self.steam, NONE)
             .unwrap()
     }
 
-    fn binds(&self, config: &DeadlockBindsConfig) -> DeadlockProfileDetail {
+    pub fn binds(&self, config: &DeadlockBindsConfig) -> DeadlockProfileDetail {
         let (data_dir, root, config) = (&self.data_dir, &self.root, config.clone());
         set_deadlock_binds_config_in(data_dir, root, &self.main, config, &self.steam, NONE).unwrap()
     }
 }
 
-fn competitive() -> DeadlockPerfConfig {
+pub fn competitive() -> DeadlockPerfConfig {
     DeadlockPerfConfig {
         preset: DeadlockPerfPreset::Competitive,
         overrides: DeadlockPerfOverrides {
@@ -467,11 +470,11 @@ fn after_a_change_that_stopped_partway_nothing_counts_as_a_choice() {
     let fx = Fixture::new();
     fx.perf(&competitive());
     fx.set(MACHINE, "fps_max", "240");
-    fs::write(unfinished_mark(&fx.data_dir), "").unwrap();
+    note_change(&fx.data_dir, &fx.root, &fx.main).unwrap();
     assert_eq!(fx.detail(&fx.main).performance, competitive());
     fx.switch(&fx.main);
     fx.expect(MACHINE, "fps_max", "1000");
-    assert!(!unfinished_mark(&fx.data_dir).exists());
+    assert_eq!(unfinished_change(&fx.data_dir, &fx.root), None);
 }
 
 #[test]

@@ -842,6 +842,7 @@ pub fn run() {
             commands::deadlock::rename_deadlock_profile,
             commands::deadlock::delete_deadlock_profile,
             commands::deadlock::repair_deadlock_gameinfo,
+            commands::deadlock::finish_deadlock_change,
             commands::deadlock::take_in_deadlock_edits,
             commands::deadlock::reset_deadlock_profile_gameinfo_to_stock,
             commands::deadlock::install_deadlock_gamebanana_mod,

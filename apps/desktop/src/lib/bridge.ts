@@ -2199,6 +2199,8 @@ export type DeadlockGameinfo = {
   replaced: boolean;
   /** Steam is changing Deadlock's files right now, so nothing can be written. */
   updating: boolean;
+  /** The name of the profile a change was cut off on the way to, until execs has finished it. */
+  unfinished?: string;
 };
 
 export type DeadlockModSource =
@@ -2647,6 +2649,11 @@ export async function deleteDeadlockProfile(id: string): Promise<DeadlockLibrary
 /** Puts the player's changes back on the gameinfo.gi of an updated Deadlock. */
 export async function repairDeadlockGameinfo(profileId: string): Promise<DeadlockProfileDetail> {
   return call<DeadlockProfileDetail>("repair_deadlock_gameinfo", { profileId });
+}
+
+/** Finishes a change that was cut off. True when it wrote something: the active profile may be another one. */
+export async function finishDeadlockChange(): Promise<boolean> {
+  return call<boolean>("finish_deadlock_change");
 }
 
 /** Saves gameinfo.gi and cfgs edited outside execs into the profile. Null when there is nothing to save. */

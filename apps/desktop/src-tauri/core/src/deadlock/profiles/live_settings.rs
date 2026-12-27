@@ -6,6 +6,7 @@
 //! missing is not: it only says that Deadlock doesn't keep that option there.
 
 use super::live_gameinfo::{own_value_name, OwnValue};
+use super::unfinished::unfinished_change;
 use super::*;
 use crate::deadlock::binds::{changed_binds, hold_quick_cast_convar, take_changed_binds};
 use crate::deadlock::crosshair::{
@@ -18,8 +19,7 @@ use crate::deadlock::gameplay::{
 use crate::deadlock::kv::canonical_kv_value;
 use crate::deadlock::originals::ChangedFile;
 use crate::deadlock::perf::{
-    changed_perf_files, deadlock_user_baselines_dir, hold_perf_value, ResolvedPerfTargets,
-    ARCHIVE_FILE_NAME, VIDEO_FILE_NAME,
+    changed_perf_files, hold_perf_value, ResolvedPerfTargets, ARCHIVE_FILE_NAME, VIDEO_FILE_NAME,
 };
 
 /// The lines a profile puts in a settings file, as its settings have them.
@@ -73,24 +73,12 @@ pub(super) fn is_still_replaced(
     own.instead_of.is_some() && lines.get(key) == own.instead_of.as_ref()
 }
 
-/// While this file is there, a change stopped partway and the settings files may hold values of
-/// another profile.
-fn unfinished_mark(data_dir: &Path) -> PathBuf {
-    deadlock_user_baselines_dir(data_dir).join("unfinished")
-}
-
 pub(super) fn write_live_settings(
     data_dir: &Path,
     root: &Path,
     steam_roots: &[PathBuf],
     target: &DeadlockManifest,
 ) -> Result<(), ProfileError> {
-    let io = |err: std::io::Error| ProfileError::Io(err.to_string());
-    let mark = unfinished_mark(data_dir);
-    let dir = deadlock_user_baselines_dir(data_dir);
-    fs::create_dir_all(&dir).map_err(io)?;
-    write_atomic_within(&dir, &mark, b"").map_err(io)?;
-
     let lines = |file| lines_to_write(target, file);
     let perf_targets = ResolvedPerfTargets {
         video: lines(VIDEO_FILE_NAME)?,
@@ -108,8 +96,7 @@ pub(super) fn write_live_settings(
     apply_user_convars(data_dir, root, steam_roots, &user_convars)?;
     apply_deadlock_keybinds_file(data_dir, steam_roots, &target.binds)?;
     apply_deadlock_user_keys(data_dir, root, steam_roots, &target.binds)?;
-
-    remove_file_force_within(&dir, &mark).map_err(io)
+    Ok(())
 }
 
 /// Gives the settings of `manifest`, whose values are in the game, what the player changed there.
@@ -120,7 +107,7 @@ pub(super) fn take_changed_settings(
     steam_roots: &[PathBuf],
     manifest: &mut DeadlockManifest,
 ) -> Vec<String> {
-    if unfinished_mark(data_dir).exists() {
+    if unfinished_change(data_dir, root).is_some() {
         return Vec::new();
     }
     let mut changed = changed_perf_files(data_dir, root, steam_roots);
@@ -232,4 +219,4 @@ fn is_close(a: &str, b: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

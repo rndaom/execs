@@ -279,6 +279,7 @@ export function DeadlockWorkspace({
     },
     [queue],
   );
+  const finishRef = useRef((_from: DeadlockProfileDetail) => {});
   const refreshState = useCallback(
     async (quiet = false): Promise<"read" | "failed" | "replaced"> => {
       reading();
@@ -298,8 +299,13 @@ export function DeadlockWorkspace({
         setDetail(nextDetail);
         setLoadFailed(false);
         tellKept(keptMessage(nextLib) ?? keptMessage(nextDetail));
+        const { unfinished, updating } = nextDetail?.gameinfo ?? {};
+        if (unfinished && wasRunningRef.current)
+          tellKept(`Finishing ${unfinished} once Deadlock is closed`);
+        else if (nextDetail && unfinished && !updating && !queue.active)
+          finishRef.current(nextDetail);
         // An update could replace them before the next change here saves them.
-        if (nextDetail && !queue.active && !wasRunningRef.current) {
+        else if (nextDetail && !unfinished && !queue.active && !wasRunningRef.current) {
           void api
             .takeInDeadlockEdits(nextDetail.id)
             .then((keptEdits) => mountedRef.current && tellKept(keptMessage({ keptEdits })))
@@ -677,6 +683,32 @@ export function DeadlockWorkspace({
     return next;
   }
 
+  /** Finishes a change that a crash or a power cut stopped halfway. */
+  async function finishChange(from: DeadlockProfileDetail, failure?: string): Promise<boolean> {
+    const to = from.gameinfo.unfinished;
+    const copy: Copy = {
+      source: "deadlock:finish",
+      failure: failure ?? `Could not finish the change to ${to}`,
+    };
+    const finished = await enqueue(
+      async () => {
+        await api.finishDeadlockChange();
+        await readSwitched();
+        await committed();
+        const now = detailRef.current;
+        copy.success =
+          now && now.id !== from.id
+            ? `Finished the switch to ${now.name}`
+            : `${now?.name ?? to} is in the game again`;
+        return true;
+      },
+      copy,
+      "switch",
+    );
+    return finished !== null;
+  }
+  finishRef.current = (from) => void finishChange(from);
+
   async function handleRepairGameinfo() {
     await repairGameinfo("Could not repair gameinfo.gi");
   }
@@ -712,6 +744,10 @@ export function DeadlockWorkspace({
   async function readyToLaunch(): Promise<boolean> {
     const now = detailRef.current;
     const fix = now && gameinfoTrouble(now.gameinfo)?.fix;
+    if (now && fix === "finish") {
+      const failure = "Deadlock wasn't started: the last change isn't finished";
+      return (await finishChange(now, failure)) && mountedRef.current;
+    }
     if (fix === "wait") {
       toast.startSave("deadlock:gameinfo-repair");
       toast.finishSave(STEAM_UPDATES, "deadlock:gameinfo-repair");
@@ -1032,11 +1068,13 @@ export function DeadlockWorkspace({
         launchWarning: trouble.text,
         launchWarningShort: trouble.short,
         launchWarningTitle: {
+          finish: "Launch finishes the last change first.",
           repair: "Launch repairs it first.",
           files: "Open the file to see what is missing.",
           wait: "Launch waits for Steam.",
         }[trouble.fix],
         launchWarningAction: {
+          finish: { label: "Finish", onClick: () => detail && void finishChange(detail) },
           repair: { label: "Repair", onClick: () => void handleRepairGameinfo() },
           files: { label: "Open", onClick: () => openInFiles("gameinfo.gi") },
           wait: undefined,

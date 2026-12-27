@@ -20,7 +20,7 @@ use crate::game::GameId;
 use crate::hash::{
     copy_verified_atomic_within, create_dir_all_within, metadata_is_link, read_small_file_bounded,
     read_small_text_bounded, remove_file_force_within, remove_tree_within, sha256_file, sha256_hex,
-    validate_dir_within, validate_file_within, write_atomic_within,
+    validate_dir_within, validate_file_within, write_atomic_within, PART_SUFFIX,
 };
 use crate::launch::{
     pick_steam_account_for_app_from, read_steam_launch_options_for_app_from,
@@ -93,6 +93,7 @@ use super::{
 
 mod live_gameinfo;
 mod live_settings;
+mod unfinished;
 
 use live_gameinfo::{
     applied_gameinfo_path, disown_live_gameinfo, record_taken_in, write_live_gameinfo, Game,
@@ -100,6 +101,8 @@ use live_gameinfo::{
 };
 pub use live_gameinfo::{DeadlockGameinfo, DeadlockGameinfoState};
 use live_settings::{take_changed_settings, write_live_settings};
+use unfinished::{change_is_done, start_change, unfinished_change};
+pub use unfinished::{finish_deadlock_change, finish_deadlock_change_in};
 
 const SCHEMA_VERSION: u32 = 1;
 const MAX_ADDON_SLOTS: usize = 99;
@@ -936,6 +939,15 @@ fn collect_user_cfgs_recursive(
     Ok(())
 }
 
+/// The profile is saved as it is in the game.
+fn change_is_saved(data_dir: &Path, root: &Path, profile_id: &str) -> Result<(), ProfileError> {
+    touch_profile_updated(data_dir, profile_id)?;
+    if load_index(data_dir)?.active_profile_id.as_deref() == Some(profile_id) {
+        change_is_done(data_dir, root)?;
+    }
+    Ok(())
+}
+
 fn touch_profile_updated(data_dir: &Path, profile_id: &str) -> Result<(), ProfileError> {
     let mut index = load_index(data_dir)?;
     if let Some(meta) = index.profiles.iter_mut().find(|p| p.id == profile_id) {
@@ -1243,6 +1255,7 @@ where
     if needed_bytes > 0 {
         crate::disk_space::ensure_space(&addons, needed_bytes)?;
     }
+    start_change(data_dir, root, &target.id, undo)?;
     let profiles_dir = deadlock_profiles_dir(data_dir);
     for record in [
         applied_mods_path(data_dir),
@@ -1278,7 +1291,10 @@ where
     if let Ok(entries) = fs::read_dir(&addons) {
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().to_string();
-            if is_pak_slot_name(&name).is_some() {
+            let cut_off = name.strip_suffix(PART_SUFFIX).and_then(is_pak_slot_name);
+            if cut_off.is_some() {
+                remove_stale_file_within(root, &entry.path())?;
+            } else if is_pak_slot_name(&name).is_some() {
                 let lower = name.to_ascii_lowercase();
                 let should_remove = if !expected_slots.contains(&lower) {
                     true
@@ -1343,6 +1359,7 @@ where
 
     // Project video.txt, machine_convars.vcfg, citadel_hero_settings.lst, user_convars, and binds in-place.
     write_live_settings(data_dir, root, steam_roots, target)?;
+    undo.remove_leftovers();
 
     let _ = record_applied_mods(data_dir, root, target_shas);
     record_applied_cfgs(data_dir, root, target_applied)
@@ -1480,6 +1497,11 @@ pub fn load_deadlock_profile_detail_with_steam_in(
     let active = load_index(data_dir)?.active_profile_id;
     let gameinfo = DeadlockGameinfo {
         updating: steam_is_updating(&root),
+        unfinished: unfinished_change(data_dir, &root).and_then(|to| {
+            let index = load_index(data_dir).ok()?;
+            let profile = index.profiles.into_iter().find(|p| p.id == to);
+            profile.map(|p| p.name)
+        }),
         ..side.describe(&game, active.as_deref() == Some(profile_id))
     };
     let manifest = side.manifest;
@@ -2057,6 +2079,9 @@ fn keep_edits(
     if side.save_if_changed(data_dir, &before)? {
         touch_profile_updated(data_dir, profile_id)?;
     }
+    if edited {
+        record_taken_in(data_dir, root, &side, &game)?;
+    }
     let mut manifest = side.manifest;
     let mut files: Vec<String> = edited.then(|| GAMEINFO.to_string()).into_iter().collect();
     files.extend(keep_edited_cfgs(
@@ -2259,7 +2284,10 @@ fn keep_in_active_profile(
             .and_then(|slot| slot_owners.get(slot))
             .filter(|id| replaced.insert((*id).clone()))
             .and_then(|id| manifest.mods.iter().position(|m| m.id == *id))
-            .filter(|at| was_applied(data_dir, root, &manifest.mods[*at].blob_sha256));
+            .filter(|at| {
+                unfinished_change(data_dir, root).is_none()
+                    && was_applied(data_dir, root, &manifest.mods[*at].blob_sha256)
+            });
         if let Some(at) = owner {
             // The file took this mod's place, unless the mod only moved to another slot.
             if !live_shas.contains(manifest.mods[at].blob_sha256.as_str()) {
@@ -2453,6 +2481,7 @@ where
     let mut index = load_index(data_dir)?;
     index.version = SCHEMA_VERSION;
     index.deadlock_root = root.to_string_lossy().to_string();
+    let before = index.clone();
     let ts = now_millis();
     index.profiles.push(DeadlockProfileMeta {
         id: profile_id.clone(),
@@ -2474,6 +2503,8 @@ where
     let commit_res: Result<(), ProfileError> = (|| {
         save_manifest(data_dir, &manifest)?;
         if activate {
+            // Listed first, so that the change can be finished when it is cut off.
+            save_index(data_dir, &index)?;
             undo = Some(change_live_deadlock(
                 data_dir,
                 &root,
@@ -2485,6 +2516,9 @@ where
             index.active_profile_id = Some(profile_id.clone());
         }
         save_index(data_dir, &index)?;
+        if activate {
+            let _ = change_is_done(data_dir, &root);
+        }
         Ok(())
     })();
     if let Err(err) = commit_res {
@@ -2492,6 +2526,7 @@ where
             Some(undo) => undo_live_change(&undo, err, process_names),
             None => err,
         };
+        let _ = save_index(data_dir, &before);
         if prof_dir.exists() {
             let _ = remove_tree_within(&deadlock_profiles_dir(data_dir), &prof_dir);
         }
@@ -2560,7 +2595,11 @@ where
     let mut index = load_index(data_dir)?;
     let before = Side::read(data_dir, profile_id)?;
     let mut target = before.clone();
-    target.settle(&Game::read(data_dir, &root, steam_roots)?)?;
+    let game = Game::read(data_dir, &root, steam_roots)?;
+    target.settle(&game)?;
+    if game.unfinished {
+        target.keep_late_edit(&game)?;
+    }
     target.save_if_changed(data_dir, &before)?;
     let target = target.manifest;
     let prev = index
@@ -2578,6 +2617,8 @@ where
     if let Err(err) = save_index(data_dir, &index) {
         return Err(undo_live_change(&undo, err, process_names));
     }
+    // All of it is saved. A note that stays only makes execs write it once more.
+    let _ = change_is_done(data_dir, &root);
     Ok(DeadlockLibrary {
         kept_mods: kept.mods,
         kept_edits: kept.edits,
@@ -2859,13 +2900,16 @@ where
     S: AsRef<str>,
 {
     let root = normalize_root(root)?;
-    refuse_if_game_running_among(GameId::Deadlock, process_names)?;
+    let names = process_names.into_iter();
+    let names: Vec<String> = names.map(|name| name.as_ref().to_string()).collect();
+    refuse_if_game_running_among(GameId::Deadlock, &names)?;
+    let finished = finish_deadlock_change_in(data_dir, &root, steam_roots, &names)?;
     let Some(active) = load_index(data_dir)?.active_profile_id else {
-        return Ok(false);
+        return Ok(finished);
     };
     // Steam starts the game itself once it is done with the files.
     if steam_is_updating(&root) {
-        return Ok(false);
+        return Ok(finished);
     }
     let mut side = Side::read(data_dir, &active)?;
     let game = Game::read(data_dir, &root, steam_roots)?;
@@ -2873,7 +2917,7 @@ where
     if missing {
         change_gameinfo(data_dir, &root, &side, &game)?;
     }
-    Ok(missing)
+    Ok(missing || finished)
 }
 
 /// Saves a changed profile of which only `gameinfo.gi` is different in the game.
@@ -2888,9 +2932,14 @@ fn change_gameinfo(
     let profile_id = &side.manifest.id;
     let before = Side::read(data_dir, profile_id)?;
     let mut undo = LiveUndo::new(data_dir, root);
+    let active = load_index(data_dir)?.active_profile_id.as_ref() == Some(profile_id);
+    let noted = active && unfinished_change(data_dir, root).is_none();
     let changed = (|| {
+        if noted {
+            start_change(data_dir, root, profile_id, &mut undo)?;
+        }
         side.save(data_dir)?;
-        if load_index(data_dir)?.active_profile_id.as_ref() == Some(profile_id) {
+        if active {
             let profiles_dir = deadlock_profiles_dir(data_dir);
             undo.keep_record(&profiles_dir, applied_gameinfo_path(data_dir))
                 .map_err(io_err)?;
@@ -2903,6 +2952,8 @@ fn change_gameinfo(
     if changed.is_err() {
         before.save(data_dir)?;
         undo.put_back().map_err(io_err)?;
+    } else if noted {
+        let _ = change_is_done(data_dir, root);
     }
     changed
 }
@@ -3505,7 +3556,7 @@ where
     }
 
     save_manifest(data_dir, &manifest)?;
-    touch_profile_updated(data_dir, profile_id)?;
+    change_is_saved(data_dir, &root, profile_id)?;
 
     Ok(DeadlockProfileDetail {
         kept_mods: just_kept.kept,
@@ -3662,7 +3713,7 @@ where
             None => err,
         });
     }
-    touch_profile_updated(data_dir, profile_id)?;
+    change_is_saved(data_dir, &root, profile_id)?;
 
     Ok(DeadlockProfileDetail {
         kept_mods: kept.mods,
@@ -3730,7 +3781,7 @@ where
     }
 
     save_manifest(data_dir, &manifest)?;
-    touch_profile_updated(data_dir, profile_id)?;
+    change_is_saved(data_dir, &root, profile_id)?;
     prune_unused_blobs(data_dir, &index);
 
     Ok(DeadlockProfileDetail {
@@ -4344,7 +4395,7 @@ where
         refuse_if_busy(&root, sample_processes())?;
     }
     save_manifest(data_dir, &manifest)?;
-    touch_profile_updated(data_dir, profile_id)?;
+    change_is_saved(data_dir, &root, profile_id)?;
     prune_unused_blobs(data_dir, &index);
 
     Ok(DeadlockProfileDetail {
@@ -4422,7 +4473,7 @@ where
         refuse_if_busy(&root, sample_processes())?;
     }
     save_manifest(data_dir, &manifest)?;
-    touch_profile_updated(data_dir, profile_id)?;
+    change_is_saved(data_dir, &root, profile_id)?;
     prune_unused_blobs(data_dir, &index);
 
     Ok(DeadlockProfileDetail {
@@ -4645,7 +4696,7 @@ where
         refuse_if_busy(&root, sample_processes())?;
     }
     save_manifest(data_dir, &manifest)?;
-    touch_profile_updated(data_dir, profile_id)?;
+    change_is_saved(data_dir, &root, profile_id)?;
     prune_unused_blobs(data_dir, &index);
 
     Ok(DeadlockProfileDetail {
@@ -4775,7 +4826,7 @@ where
     }
 
     save_manifest(data_dir, &manifest)?;
-    touch_profile_updated(data_dir, profile_id)?;
+    change_is_saved(data_dir, &root, profile_id)?;
     prune_unused_blobs(data_dir, &index);
 
     Ok(DeadlockProfileDetail {
@@ -4864,7 +4915,7 @@ where
     }
 
     save_manifest(data_dir, &manifest)?;
-    touch_profile_updated(data_dir, profile_id)?;
+    change_is_saved(data_dir, &root, profile_id)?;
 
     Ok(DeadlockProfileDetail {
         kept_mods: kept.mods,
@@ -4952,7 +5003,7 @@ where
     }
 
     save_manifest(data_dir, &manifest)?;
-    touch_profile_updated(data_dir, profile_id)?;
+    change_is_saved(data_dir, &root, profile_id)?;
 
     Ok(DeadlockProfileDetail {
         kept_mods: kept.mods,
@@ -5040,7 +5091,7 @@ where
     }
 
     save_manifest(data_dir, &manifest)?;
-    touch_profile_updated(data_dir, profile_id)?;
+    change_is_saved(data_dir, &root, profile_id)?;
 
     Ok(DeadlockProfileDetail {
         kept_mods: kept.mods,
@@ -5479,7 +5530,7 @@ where
         refuse_if_busy(&root, sample_processes())?;
     }
     save_manifest(data_dir, &manifest)?;
-    touch_profile_updated(data_dir, profile_id)?;
+    change_is_saved(data_dir, &root, profile_id)?;
     prune_unused_blobs(data_dir, &index);
 
     Ok(DeadlockProfileDetail {
@@ -5647,6 +5698,7 @@ where
     let mut index = load_index(data_dir)?;
     index.version = SCHEMA_VERSION;
     index.deadlock_root = root.to_string_lossy().to_string();
+    let index_before = index.clone();
 
     let (is_new, activate_target, profile_id, previous_active, mut manifest) = match commit.target {
         DeadlockSetupImportTarget::CreateNew { name, activate } => {
@@ -5841,6 +5893,7 @@ where
 
         save_manifest(data_dir, &manifest)?;
         if activate_target {
+            save_index(data_dir, &index)?;
             undo = Some(change_live_deadlock(
                 data_dir,
                 &root,
@@ -5857,6 +5910,9 @@ where
             }
         }
         save_index(data_dir, &index)?;
+        if activate_target {
+            let _ = change_is_done(data_dir, &root);
+        }
         Ok(())
     })();
 
@@ -5877,6 +5933,9 @@ where
             Some(undo) => undo_live_change(&undo, err, process_names),
             None => err,
         };
+        if is_new {
+            let _ = save_index(data_dir, &index_before);
+        }
         if is_new && prof_dir.exists() {
             let _ = remove_tree_within(&deadlock_profiles_dir(data_dir), &prof_dir);
         }

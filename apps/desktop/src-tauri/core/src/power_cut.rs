@@ -6,7 +6,7 @@
 //! or not, whatever happened before or after it. Recovery then has to bring back
 //! exactly the old state or exactly the new one.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ffi::OsString;
 use std::fs;
@@ -35,6 +35,7 @@ pub(crate) enum Step {
 
 thread_local! {
     static STEPS: RefCell<Option<Vec<Step>>> = const { RefCell::new(None) };
+    static STEPS_LEFT: Cell<Option<usize>> = const { Cell::new(None) };
 }
 
 pub(crate) fn note(step: impl FnOnce() -> Step) {
@@ -43,6 +44,30 @@ pub(crate) fn note(step: impl FnOnce() -> Step) {
             steps.push(step());
         }
     });
+    let left = STEPS_LEFT.with(|left| {
+        let now = left.get().map(|left| left - 1);
+        left.replace(now);
+        now
+    });
+    if left == Some(0) {
+        STEPS_LEFT.with(|left| left.set(None));
+        std::panic::resume_unwind(Box::new(Killed));
+    }
+}
+
+struct Killed;
+
+/// Stops `work` right after its step number `at`, as when the program is killed.
+/// Returns the result when it has fewer steps.
+pub(crate) fn killed_at<R>(at: usize, work: impl FnOnce() -> R) -> Option<R> {
+    STEPS_LEFT.with(|left| left.set(Some(at)));
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
+    STEPS_LEFT.with(|left| left.set(None));
+    match result {
+        Ok(result) => Some(result),
+        Err(stop) if stop.is::<Killed>() => None,
+        Err(panic) => std::panic::resume_unwind(panic),
+    }
 }
 
 fn record<R>(run: impl FnOnce() -> R) -> (R, Vec<Step>) {

@@ -403,6 +403,19 @@ pub async fn delete_deadlock_profile(
     .await
 }
 
+/// Finishes a change that was cut off. The active profile can be another one after it.
+#[tauri::command]
+pub async fn finish_deadlock_change(
+    gate: tauri::State<'_, WriteGate>,
+) -> Result<bool, CommandError> {
+    let _guard = gate.lock_for_deadlock_write().await?;
+    blocking(|| {
+        let root = confirmed_deadlock_root()?;
+        execs_core::finish_deadlock_change(&root).map_err(map_deadlock_err)
+    })
+    .await
+}
+
 /// For the page to call after it read the profile. `None` when there was nothing to save.
 #[tauri::command]
 pub async fn take_in_deadlock_edits(
@@ -2031,6 +2044,7 @@ mod tests {
         const SOUND_LIBRARY: &str = "adds to the sound library all profiles share";
         const TEMPORARY: &str = "drops a temporary download by its own id";
         const STOPS: &str = "stops a download by its own key";
+        const FINISHES: &str = "finishes the change noted on disk";
         let exceptions = BTreeMap::from([
             ("switch_deadlock_profile", OWN_ID),
             ("rename_deadlock_profile", OWN_ID),
@@ -2040,6 +2054,7 @@ mod tests {
             ("pick_deadlock_hitsound_dialog", SOUND_LIBRARY),
             ("import_deadlock_hitsound_bytes", SOUND_LIBRARY),
             ("import_deadlock_comfig_sound", SOUND_LIBRARY),
+            ("finish_deadlock_change", FINISHES),
             ("cancel_deadlock_staged_mod", TEMPORARY),
             ("cancel_deadlock_download", STOPS),
             ("discard_deadlock_setup_import", TEMPORARY),

@@ -6,6 +6,7 @@
 //! hold go to that setting, everything else to the profile's own copy.
 
 use super::live_settings::is_still_replaced;
+use super::unfinished::unfinished_change;
 use super::*;
 use crate::deadlock::gameinfo_edits::{
     carry_over, changed_checked_sections, convar_changes, convar_values, fenced_convars,
@@ -81,6 +82,9 @@ pub struct DeadlockGameinfo {
     pub replaced: bool,
     /// Steam is changing the game's files.
     pub updating: bool,
+    /// The name of the profile a change was cut off on the way to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unfinished: Option<String>,
 }
 
 /// The copies of `gameinfo.gi` in a profile's folder.
@@ -322,6 +326,8 @@ pub(super) struct Game {
     untouched: bool,
     /// The player or an update put the file in place of the one of an execs that kept no record.
     unclear: bool,
+    /// A change was cut off, so the file can be the one of another profile.
+    pub unfinished: bool,
 }
 
 impl Game {
@@ -371,6 +377,7 @@ impl Game {
             applied,
             untouched,
             unclear,
+            unfinished: unfinished_change(data_dir, root).is_some(),
         })
     }
 
@@ -585,6 +592,9 @@ impl Side {
     /// Takes in what the player changed in the live file. Returns whether there was anything.
     pub(super) fn take_in(&mut self, game: &Game) -> Result<bool, ProfileError> {
         self.settle(game)?;
+        if game.unfinished {
+            return Ok(false);
+        }
         match game.author(&self.manifest) {
             Author::Execs | Author::Game => Ok(false),
             Author::Player => {
@@ -609,6 +619,28 @@ impl Side {
                 Ok(false)
             }
         }
+    }
+
+    /// Keeps what the player wrote into the file after a change was cut off, for Repair to put
+    /// back.
+    pub(super) fn keep_late_edit(&mut self, game: &Game) -> Result<(), ProfileError> {
+        let Some(applied) = &game.applied else {
+            return Ok(());
+        };
+        if self.copies.old.is_some() || game.author(&self.manifest) != Author::Player {
+            return Ok(());
+        }
+        let names = applied
+            .convars
+            .iter()
+            .map(|(name, _)| name.to_ascii_lowercase());
+        let ours: BTreeSet<String> = names.chain(fenced_convars(&game.live)).collect();
+        let text = give_back_convars(&game.live, Some(&applied.base), ours.iter())?;
+        let text = patch_addons_search_path(&text, false)?;
+        if !same_settings(&text, &applied.base) {
+            self.set_old(Some((text, Some(applied.base.clone()))), false);
+        }
+        Ok(())
     }
 
     fn take_edit(
@@ -878,6 +910,7 @@ impl Side {
             mods_off: active && self.has_enabled_mods() && !has_addons_search_path(&game.live),
             replaced: active && self.missing_from(game).1,
             updating: false,
+            unfinished: None,
             checked: match (own, &game.original) {
                 (Some(own), Some(original)) => changed_checked_sections(own, original),
                 _ => Vec::new(),

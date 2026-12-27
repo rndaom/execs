@@ -99,7 +99,7 @@ Cfgs you edited in another program are saved too, as soon as you come back to ex
 
 If a file cannot be saved, execs names it and changes nothing. Saved mods take disk space until you remove them or delete the profile.
 
-If a switch fails partway, execs puts your previous setup back. If Deadlock was opened during the switch, close it and switch again.
+If a switch fails partway, execs puts your previous setup back. If Deadlock was opened during the switch, close it and switch again. If execs or your computer stops in the middle of a change, execs finishes it when you open it again.
 
 ## Binds
 
