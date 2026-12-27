@@ -25,6 +25,7 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        execs_core::process_lock::ignore_programs_in_tests();
         // Rust's integration-test executable has no packaged longPathAware
         // manifest. Leave room for the transaction's staging path on Windows.
         let base = std::env::temp_dir().join(format!(

@@ -107,6 +107,7 @@ fn write_stock_vpk(root: &Path) {
 
 impl Fixture {
     fn new() -> Self {
+        execs_core::process_lock::ignore_programs_in_tests();
         let dir = std::env::temp_dir().join(format!(
             "execs-profile-flow-{}",
             execs_core::hash::random_token()

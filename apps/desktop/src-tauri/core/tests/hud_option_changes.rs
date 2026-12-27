@@ -35,6 +35,7 @@ struct Profile {
 
 impl Profile {
     fn with(hud: &HudTree, schema: HudSchema, saved: Options) -> Self {
+        execs_core::process_lock::ignore_programs_in_tests();
         let name = uuid::Uuid::new_v4().simple().to_string();
         let base = std::env::temp_dir().join(format!("execs-ho-{}", &name[..12]));
         let (root, profiles) = (base.join("game"), base.join("profiles"));
