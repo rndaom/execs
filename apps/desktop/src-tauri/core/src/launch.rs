@@ -760,7 +760,7 @@ pub fn pick_steam_account_for_app_from(
         return None;
     }
 
-    // `MostRecent` describes the account Steam actually selected. Consult it
+    // `loginusers.vdf` names the account Steam actually selected. Consult it
     // before the app-directory heuristic: a newly logged-in account may not
     // have created userdata/<id>/<app> yet, while an older account has.
     if let Some(preferred) = prefer_most_recent(steam_roots, &candidates) {
@@ -1081,25 +1081,22 @@ fn prefer_most_recent(steam_roots: &[PathBuf], pool: &[SteamAccount]) -> Option<
     None
 }
 
+/// The account Steam used last. Newer Steam clients no longer write
+/// `MostRecent`, only when each account last logged in.
 fn most_recent_account_id(vdf: &VdfMap) -> Option<String> {
-    let users = vdf
-        .get("users")
-        .or_else(|| vdf.get("Users"))
-        .and_then(VdfValue::as_obj)?;
-    for (steam_id64, value) in &users.entries {
-        let Some(obj) = value.as_obj() else {
-            continue;
-        };
-        let most_recent = obj
-            .get("MostRecent")
-            .or_else(|| obj.get("mostrecent"))
-            .and_then(VdfValue::as_str)
-            .unwrap_or("");
-        if most_recent == "1" {
-            return steamid64_to_account(steam_id64);
-        }
-    }
-    None
+    let users = vdf.get("users").and_then(VdfValue::as_obj)?;
+    let number = |user: &VdfMap, key| user.get(key)?.as_str()?.parse::<u64>().ok();
+    let (id, _) = users
+        .entries
+        .iter()
+        .filter_map(|(id, user)| {
+            let user = user.as_obj()?;
+            let marked = number(user, "MostRecent") == Some(1);
+            let login = number(user, "timestamp").unwrap_or(0);
+            (marked || login > 0).then_some((id, (marked, login)))
+        })
+        .max_by_key(|(_, last)| *last)?;
+    steamid64_to_account(id)
 }
 
 fn steamid64_to_account(id: &str) -> Option<String> {
@@ -1560,6 +1557,38 @@ mod tests {
         assert_eq!(options, "-novid -windowed");
         let cloud = find_cloud_config_from(&[steam]).unwrap();
         assert!(cloud.ends_with(Path::new("440/remote/cfg/config.cfg")));
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn without_most_recent_the_last_login_decides_and_not_the_newest_file() {
+        let dir = crate::test_temp_dir();
+        let steam = dir.join("Steam");
+        let users: String = [(111, 1_700_000_000), (999, 1_800_000_000), (555, 0)]
+            .map(|(id, login)| {
+                let id = STEAM_ID64_BASE + id;
+                format!("\"{id}\" {{ \"AutoLogin\" \"0\" \"timestamp\" \"{login}\" }}\n")
+            })
+            .concat();
+        write_file(
+            &steam.join("config").join("loginusers.vdf"),
+            &format!("\"users\"\n{{\n{users}}}\n"),
+        );
+        let now = std::time::SystemTime::now();
+        for (id, options, age) in [
+            ("999", "-console", 60),
+            ("111", "-novid", 0),
+            ("555", "", 0),
+        ] {
+            let config = steam.join("userdata").join(id).join("config");
+            let path = config.join("localconfig.vdf");
+            write_file(&path, &localconfig(options));
+            let file = fs::File::options().write(true).open(&path).unwrap();
+            file.set_modified(now - std::time::Duration::from_secs(age))
+                .unwrap();
+        }
+
+        assert_eq!(read_launch_options_from(&[steam]), "-console");
         cleanup(&dir);
     }
 
