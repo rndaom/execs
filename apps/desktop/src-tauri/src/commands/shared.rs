@@ -401,8 +401,10 @@ mod tests {
             let (profiles, id) = (self.dir.join("profiles"), self.id.clone());
             let reads = self.reads.clone();
             move || {
+                let manifest = execs_core::load_manifest(&profiles, &id);
+                // Counted when it is over: a save may only end after it was refused.
                 reads.fetch_add(1, Ordering::SeqCst);
-                Ok(execs_core::load_manifest(&profiles, &id)?.id)
+                Ok(manifest?.id)
             }
         }
     }
