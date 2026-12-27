@@ -483,8 +483,10 @@ mod tests {
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(url.strip_prefix("data:image/png;base64,").unwrap())
             .unwrap();
-        let mut decoder = png::Decoder::new(bytes.as_slice()).read_info().unwrap();
-        let mut decoded = vec![0; decoder.output_buffer_size()];
+        let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes))
+            .read_info()
+            .unwrap();
+        let mut decoded = vec![0; decoder.output_buffer_size().unwrap()];
         decoder.next_frame(&mut decoded).unwrap();
         assert_eq!(decoded, [12, 34, 56, 255]);
     }
