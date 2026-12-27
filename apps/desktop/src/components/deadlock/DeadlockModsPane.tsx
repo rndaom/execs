@@ -324,12 +324,7 @@ function GameFiles({
           <PanelItem
             testId="deadlock-gameinfo-card"
             name="gameinfo.gi"
-            note={[
-              state === "yours" ? "Your own" : "Deadlock's own, with mods",
-              gameinfo.livePgiVersion ? `version ${gameinfo.livePgiVersion}` : null,
-            ]
-              .filter(Boolean)
-              .join(" · ")}
+            note={state === "yours" ? "Your own" : "Deadlock's own, with mods"}
             end={
               modsOff ? <span className="panel-note mt-0! text-warn">Mods don't load</span> : null
             }
