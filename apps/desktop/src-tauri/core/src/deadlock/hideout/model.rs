@@ -45,7 +45,6 @@ pub struct Primitive {
 
 #[derive(Debug, Clone)]
 pub struct Mesh {
-    pub name: String,
     /// The mesh's place in the model's lists.
     pub index: usize,
     /// Draw calls of all scene objects, in file order.
@@ -67,7 +66,7 @@ struct VertexBuffer {
 }
 
 /// The vertex and index buffers the draw calls of one mesh share.
-pub struct Buffers {
+struct Buffers {
     vertices: Vec<VertexBuffer>,
     indices: Vec<(Vec<u32>, usize)>,
     /// Vertices follow up to eight bones, packed in fields made for four.
@@ -85,19 +84,7 @@ fn mask(node: &Kv3Node) -> u64 {
 }
 
 /// Meshes of the model's default body: the meshes in the default mesh group and the
-/// most detailed LOD. Each mesh keeps its draw call order so world aggregates can
-/// address draw calls by index.
-pub fn read_model(raw: &[u8]) -> Result<Vec<Mesh>, String> {
-    let res = Source2Resource::parse(raw).map_err(|e| format!("model: {e:?}"))?;
-    let data = res
-        .block(b"DATA")
-        .ok_or("model has no DATA block")
-        .and_then(|b| decode_kv3(b).map_err(|_| "model DATA is not readable"))?
-        .root;
-    read_meshes(&res, &data)
-}
-
-/// `read_model` for a model whose DATA block is already decoded.
+/// most detailed LOD. `data` is the model's DATA block.
 pub fn read_meshes(res: &Source2Resource, data: &Kv3Node) -> Result<Vec<Mesh>, String> {
     let ctrl = match res.block(b"CTRL") {
         Some(b) => {
@@ -125,19 +112,14 @@ pub fn read_meshes(res: &Source2Resource, data: &Kv3Node) -> Result<Vec<Mesh>, S
         if group & default_groups == 0 || lod & 1 == 0 {
             continue;
         }
-        let name = text(embedded, "m_Name").to_string();
         // Several may name the same block.
         described += block_bytes(res, num(embedded, "m_nDataBlock"))?.len();
         if meshes.len() >= MAX_MESHES || described > MAX_MESH_DATA_BYTES {
             return Err("the model has too many meshes".into());
         }
         let primitives = read_embedded(res, embedded, &mut bytes, &mut corners)
-            .map_err(|e| format!("{name}: {e}"))?;
-        meshes.push(Mesh {
-            name,
-            index,
-            primitives,
-        });
+            .map_err(|e| format!("{}: {e}", text(embedded, "m_Name")))?;
+        meshes.push(Mesh { index, primitives });
     }
     Ok(meshes)
 }
@@ -344,7 +326,7 @@ fn column<T>(
 }
 
 /// Reads one entry of a mesh's `m_drawCalls`.
-pub fn read_draw_call(call: &Kv3Node, buffers: &Buffers) -> Result<Primitive, String> {
+fn read_draw_call(call: &Kv3Node, buffers: &Buffers) -> Result<Primitive, String> {
     let mut prim = Primitive {
         material: text(call, "m_material").trim_end_matches("_c").to_string(),
         tint: [1.0; 4],

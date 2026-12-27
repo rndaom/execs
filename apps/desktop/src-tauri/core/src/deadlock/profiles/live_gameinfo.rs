@@ -263,6 +263,20 @@ impl AppliedGameinfo {
     }
 }
 
+/// The profile has the player's edits of the live file now, so only what is
+/// changed after this counts as one.
+pub(super) fn record_taken_in(
+    data_dir: &Path,
+    root: &Path,
+    side: &Side,
+    game: &Game,
+) -> Result<(), ProfileError> {
+    let (_, mut applied) = side.target(game)?;
+    applied.deadlock_root = root.to_string_lossy().to_string();
+    applied.hashes = BTreeSet::from([sha256_hex(game.live.as_bytes())]);
+    applied.save(data_dir)
+}
+
 /// The profile the file was written for is gone, so the file is nobody's now and
 /// the next change saves it.
 pub(super) fn disown_live_gameinfo(data_dir: &Path, root: &Path) -> Result<(), ProfileError> {
@@ -581,7 +595,11 @@ impl Side {
                 }
             }
         }
-        let theirs = give_back_convars(text, base, ours.iter())?;
+        let mut theirs = give_back_convars(text, base, ours.iter())?;
+        if let Some(original) = &game.original {
+            let back = self.drop_undone_values(&convar_values(text)?);
+            theirs = give_back_convars(&theirs, Some(original), back.iter())?;
+        }
         let theirs = patch_addons_search_path(&theirs, false)?;
 
         let repaired = self.manifest.edits.gameinfo_repaired;
@@ -615,6 +633,24 @@ impl Side {
         Ok(self.copies != before.copies
             || self.manifest.performance != before.manifest.performance
             || self.manifest.edits.own_values != before.manifest.edits.own_values)
+    }
+
+    /// Drops the player's own values that are back to what their setting writes.
+    fn drop_undone_values(&mut self, now: &BTreeMap<String, String>) -> Vec<String> {
+        let file = own_value_name(GAMEINFO, "");
+        let mut back = Vec::new();
+        self.manifest.edits.own_values.retain(|name, own| {
+            let Some(key) = name.strip_prefix(&file) else {
+                return true;
+            };
+            let undone = now.get(key).zip(own.instead_of.as_ref());
+            let undone = undone.is_some_and(|(now, before)| same_value(now, before));
+            if undone {
+                back.push(key.to_string());
+            }
+            !undone
+        });
+        back
     }
 
     /// What execs wrote into a text that may have been changed since.

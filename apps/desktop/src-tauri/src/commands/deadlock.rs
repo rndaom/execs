@@ -13,15 +13,15 @@ use execs_core::{
     DeadlockCrosshairConfig, DeadlockDownloadScratch, DeadlockExternalManagerKind,
     DeadlockGameplayConfig, DeadlockHitsoundAssetInfo, DeadlockHitsoundConfig,
     DeadlockHitsoundSlot, DeadlockHitsoundSource, DeadlockHitsoundWaveform, DeadlockHpBarConfig,
-    DeadlockImportCfgEntry, DeadlockImportModStatus, DeadlockLaunchSyncStatus, DeadlockLibrary,
-    DeadlockModSource, DeadlockPerfConfig, DeadlockPerfOverrides, DeadlockProfileDetail,
-    DeadlockSetLaunchResult, DeadlockSetupImportCommit, DeadlockSetupImportResult,
-    DeadlockSetupImportReview, DeadlockSetupImportSelection, DeadlockSetupImportTarget,
-    DeadlockStagedSetupImport, DeadlockStagedVpk, DeadlockVideoCleanupResult,
-    DetectedDeadlockManager, ProfileError, StagedImportModPayload,
+    DeadlockImportCfgEntry, DeadlockImportModStatus, DeadlockKeptEdits, DeadlockLaunchSyncStatus,
+    DeadlockLibrary, DeadlockModSource, DeadlockPerfConfig, DeadlockPerfOverrides,
+    DeadlockProfileDetail, DeadlockSetLaunchResult, DeadlockSetupImportCommit,
+    DeadlockSetupImportResult, DeadlockSetupImportReview, DeadlockSetupImportSelection,
+    DeadlockSetupImportTarget, DeadlockStagedSetupImport, DeadlockStagedVpk,
+    DeadlockVideoCleanupResult, DetectedDeadlockManager, ProfileError, StagedImportModPayload,
 };
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter};
 use tauri_plugin_dialog::DialogExt;
 
 use super::shared::blocking;
@@ -313,27 +313,6 @@ fn map_deadlock_err(err: ProfileError) -> CommandError {
 }
 
 #[tauri::command]
-pub async fn deadlock_hideout_preview(
-    app: AppHandle,
-) -> Result<tauri::ipc::Response, CommandError> {
-    let cache_dir = app
-        .path()
-        .app_cache_dir()
-        .map_err(|err| CommandError::unknown(err.to_string()))?;
-    blocking(move || {
-        // Without a readable install the preview falls back to its flat scene.
-        let bytes = execs_core::remembered_deadlock_root()
-            .and_then(|root| {
-                let citadel = execs_core::deadlock::citadel_dir(&root);
-                execs_core::deadlock::hideout::load_or_build(&citadel, &cache_dir).ok()
-            })
-            .unwrap_or_default();
-        Ok(tauri::ipc::Response::new(bytes))
-    })
-    .await
-}
-
-#[tauri::command]
 pub async fn get_deadlock_library() -> Result<DeadlockLibrary, CommandError> {
     blocking(|| {
         let root = confirmed_deadlock_root()?;
@@ -420,6 +399,20 @@ pub async fn delete_deadlock_profile(
     blocking(move || {
         let root = confirmed_deadlock_root()?;
         execs_core::delete_deadlock_profile(&root, &id).map_err(map_deadlock_err)
+    })
+    .await
+}
+
+/// For the page to call after it read the profile. `None` when there was nothing to save.
+#[tauri::command]
+pub async fn take_in_deadlock_edits(
+    gate: tauri::State<'_, WriteGate>,
+    profile_id: String,
+) -> Result<Option<DeadlockKeptEdits>, CommandError> {
+    let _guard = gate.lock_for_deadlock_write().await?;
+    blocking(move || {
+        let root = root_for_change(&profile_id)?;
+        execs_core::take_in_deadlock_edits(&root, &profile_id).map_err(map_deadlock_err)
     })
     .await
 }
@@ -2061,7 +2054,6 @@ mod tests {
             ("inspect_deadlock_manager_import", ONLY_READS),
             ("inspect_deadlock_share_code", ONLY_READS),
             ("pick_deadlock_setup_import_dialog", ONLY_READS),
-            ("deadlock_hideout_preview", ONLY_READS),
         ]);
         let source = include_str!("deadlock.rs").replace("\r\n", "\n");
         let source = source.split("\n#[cfg(test)]").next().unwrap();

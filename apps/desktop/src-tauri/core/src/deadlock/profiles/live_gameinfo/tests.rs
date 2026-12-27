@@ -67,6 +67,32 @@ impl Fixture {
         repair_deadlock_gameinfo_in(&self.data_dir, &self.root, id, &self.steam, NONE).unwrap()
     }
 
+    fn take_in(&self, id: &str) -> Option<DeadlockKeptEdits> {
+        self.take_in_while(id, &[])
+    }
+
+    fn take_in_while(&self, id: &str, running: &[&str]) -> Option<DeadlockKeptEdits> {
+        take_in_deadlock_edits_in(&self.data_dir, &self.root, id, &self.steam, running).unwrap()
+    }
+
+    /// Every file of execs and when it was written.
+    fn saved(&self) -> Vec<(PathBuf, std::time::SystemTime)> {
+        let mut files = Vec::new();
+        let mut dirs = vec![self.data_dir.clone()];
+        while let Some(dir) = dirs.pop() {
+            for entry in fs::read_dir(dir).unwrap().flatten() {
+                let meta = entry.metadata().unwrap();
+                if meta.is_dir() {
+                    dirs.push(entry.path());
+                } else {
+                    files.push((entry.path(), meta.modified().unwrap()));
+                }
+            }
+        }
+        files.sort();
+        files
+    }
+
     fn restore(&self, running: &[&str]) -> Result<bool, ProfileError> {
         restore_deadlock_gameinfo_in(&self.data_dir, &self.root, &self.steam, running)
     }
@@ -779,4 +805,105 @@ fn a_failed_write_stops_the_start_and_changes_nothing() {
     assert!(result.is_err());
     assert_eq!((fx.live(), fx.copies(&main)), before);
     assert!(fx.restore(&[]).unwrap());
+}
+
+#[test]
+fn an_edit_is_saved_when_it_is_seen_and_an_update_cannot_take_it() {
+    let (fx, main) = Fixture::new();
+    fx.perf(&main, &competitive_plus()).unwrap();
+    fx.set_wide("7");
+    fx.set("r_aspectratio", "2.4");
+    let live = fx.live();
+    assert_eq!(fx.take_in(&main), kept("Main", false));
+    assert_eq!(fx.live(), live);
+
+    let saved = fx.saved();
+    assert_eq!(fx.take_in(&main), None);
+    assert_eq!(fx.saved(), saved);
+    let shown = fx.detail(&main);
+    assert_eq!(shown.gameinfo.state, DeadlockGameinfoState::Yours);
+    assert_eq!(shown.performance.overrides.aspect_ratio, Some(2.4));
+
+    fx.install(2, &game_file("B", ""));
+    assert_eq!(fx.take_in(&main), None);
+    assert_eq!(fx.state(&main), DeadlockGameinfoState::Updated);
+    fx.repair(&main);
+    fx.expect(&[("cl_wide", "7"), ("r_aspectratio", "2.4")]);
+}
+
+#[test]
+fn an_edit_undone_by_hand_leaves_the_profile_too() {
+    let (fx, main) = Fixture::new();
+    fx.add_mod(&main);
+    fx.perf(&main, &competitive_plus()).unwrap();
+    let written = fx.live();
+    let performance = fx.detail(&main).performance;
+    // The last one is out of the range of its setting.
+    for (key, value) in [
+        ("cl_wide", "7"),
+        ("r_aspectratio", "2.4"),
+        ("r_aspectratio", "3.7"),
+    ] {
+        fx.set(key, value);
+        assert_eq!(fx.take_in(&main), kept("Main", false), "{key} {value}");
+        fx.write_live(&written);
+        assert_eq!(fx.take_in(&main), kept("Main", false), "{key} {value}");
+        assert_eq!(fx.copies(&main), Copies::default(), "{key} {value}");
+        assert_eq!(fx.detail(&main).performance, performance, "{key} {value}");
+        fx.switch(&main).unwrap();
+        assert_eq!(fx.live(), written, "{key} {value}");
+    }
+}
+
+#[test]
+fn an_edited_cfg_is_saved_when_it_is_seen() {
+    let (fx, main) = Fixture::new();
+    let save = |text: &str| {
+        let (data_dir, root) = (&fx.data_dir, &fx.root);
+        save_deadlock_cfg_file_in(data_dir, root, &main, "autoexec.cfg", text, NONE).unwrap();
+    };
+    save("fps_max 240\n");
+    let live = live_cfg_dir(&fx.root).join("autoexec.cfg");
+    let stored = || read_stored_cfg(&fx.data_dir, &main, "autoexec.cfg").unwrap();
+    for text in ["fps_max 300\n", "fps_max 240\n"] {
+        fs::write(&live, text).unwrap();
+        assert_eq!(fx.take_in(&main).unwrap().files, ["autoexec.cfg"]);
+        assert_eq!(stored(), text);
+        assert_eq!(fx.take_in(&main), None);
+    }
+}
+
+#[test]
+fn a_look_at_the_edits_waits_and_never_fails() {
+    let (fx, main) = Fixture::new();
+    let second = fx.create("Second");
+    fx.switch(&main).unwrap();
+    fx.set_wide("7");
+    let saved = fx.saved();
+    assert_eq!(fx.take_in(&second), None);
+    assert_eq!(fx.take_in_while(&main, &["project8.exe"]), None);
+    testing::set_flags(&fx.root, 1, 1_048_582);
+    assert_eq!(fx.take_in_while(&main, &["steam"]), None);
+    testing::set_flags(&fx.root, 1, 4);
+    let edited = fx.live();
+    fx.write_live("\"GameInfo\" {");
+    assert_eq!(fx.take_in(&main), None);
+    assert_eq!(fx.saved(), saved);
+    assert!(fx.switch(&main).is_err());
+    fx.write_live(&edited);
+    assert_eq!(fx.take_in(&main), kept("Main", false));
+}
+
+#[test]
+fn a_file_nobody_can_be_named_for_is_saved_once() {
+    let (fx, main) = Fixture::new();
+    fx.set_wide("7");
+    fx.take_in(&main);
+    fx.install(2, &game_file("B", "\n\t\t\"new\" \"1\""));
+    fx.lose_list(2);
+    assert_eq!(fx.take_in(&main), None);
+    assert_eq!(fx.state(&main), DeadlockGameinfoState::Unsure);
+    let saved = fx.saved();
+    assert_eq!(fx.take_in(&main), None);
+    assert_eq!(fx.saved(), saved);
 }

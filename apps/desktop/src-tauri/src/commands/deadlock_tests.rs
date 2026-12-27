@@ -15,7 +15,7 @@ use tauri::Manager;
 
 use super::deadlock::{
     create_deadlock_profile, get_deadlock_profile_detail, repair_deadlock_gameinfo,
-    save_deadlock_cfg_file,
+    save_deadlock_cfg_file, take_in_deadlock_edits,
 };
 use super::finder::{confirm_deadlock_root, ready_deadlock};
 use crate::WriteGate;
@@ -221,7 +221,18 @@ fn in_made_up_home(home: &Path) {
     assert!(!refused.message.is_empty());
     assert!(game.gameinfo().contains("\"cl_wide\" \"7\""));
 
-    // The update takes the mods and both changes out, and has its own width.
+    // Changed in another program, and nothing else is changed in execs before the update.
+    let edited = game
+        .gameinfo()
+        .replace("\"rate\" \"800000\"", "\"rate\" \"900000\"");
+    fs::write(game.root.join("game/citadel/gameinfo.gi"), &edited).unwrap();
+    let take_in = |id: &str| block_on(take_in_deadlock_edits(gate(), id.into()));
+    assert!(take_in("another").is_err());
+    assert_eq!(take_in(&id).unwrap().unwrap().files, ["gameinfo.gi"]);
+    assert_eq!(take_in(&id).unwrap(), None);
+    assert_eq!(game.gameinfo(), edited);
+
+    // The update takes the mods and all changes out, and has its own width.
     game.install(2);
     let shown = detail().gameinfo;
     assert_eq!(shown.state, DeadlockGameinfoState::Updated);
@@ -236,7 +247,7 @@ fn in_made_up_home(home: &Path) {
         .collect();
     assert_eq!(left, ["cl_wide"]);
     let live = game.gameinfo();
-    assert!(live.contains(ADDONS) && live.contains("\"rate\" \"800000\""));
+    assert!(live.contains(ADDONS) && live.contains("\"rate\" \"900000\""));
     assert!(live.contains("\"cl_wide\" \"3\"") && live.contains("PGIVersion \"B\""));
 
     // Another one, and the next thing the player does is Launch.
@@ -248,7 +259,7 @@ fn in_made_up_home(home: &Path) {
     game.set_state(3, 4);
     block_on(ready_deadlock()).unwrap();
     let live = game.gameinfo();
-    assert!(live.contains(ADDONS) && live.contains("\"rate\" \"800000\""));
+    assert!(live.contains(ADDONS) && live.contains("\"rate\" \"900000\""));
     assert!(live.contains("PGIVersion \"C\""));
     assert!(!detail().gameinfo.replaced);
 }

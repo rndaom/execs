@@ -95,8 +95,8 @@ mod live_gameinfo;
 mod live_settings;
 
 use live_gameinfo::{
-    applied_gameinfo_path, disown_live_gameinfo, write_live_gameinfo, Game, ProfileEdits, Side,
-    GAMEINFO,
+    applied_gameinfo_path, disown_live_gameinfo, record_taken_in, write_live_gameinfo, Game,
+    ProfileEdits, Side, GAMEINFO,
 };
 pub use live_gameinfo::{DeadlockGameinfo, DeadlockGameinfoState};
 use live_settings::{take_changed_settings, write_live_settings};
@@ -2743,6 +2743,81 @@ where
         new_profile: false,
     });
     Ok(detail)
+}
+
+/// Saves edits made outside execs to `gameinfo.gi` and the profile's cfgs, so that an update of
+/// Deadlock can't take them. It never writes to the game folder. What can't be saved is left for the
+/// next change to name.
+pub fn take_in_deadlock_edits(
+    root: &Path,
+    profile_id: &str,
+) -> Result<Option<DeadlockKeptEdits>, ProfileError> {
+    let data_dir = try_default_deadlock_data_dir()?;
+    take_in_deadlock_edits_in(
+        &data_dir,
+        root,
+        profile_id,
+        &discover_steam_roots(),
+        live_process_names(),
+    )
+}
+
+pub fn take_in_deadlock_edits_in<I, S>(
+    data_dir: &Path,
+    root: &Path,
+    profile_id: &str,
+    steam_roots: &[PathBuf],
+    process_names: I,
+) -> Result<Option<DeadlockKeptEdits>, ProfileError>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let root = normalize_root(root)?;
+    let names = process_names.into_iter();
+    let names: Vec<String> = names.map(|name| name.as_ref().to_string()).collect();
+    if load_index(data_dir)?.active_profile_id.as_deref() != Some(profile_id)
+        || refuse_if_busy(&root, &names).is_err()
+    {
+        return Ok(None);
+    }
+    let before = Side::read(data_dir, profile_id)?;
+    let mut side = before.clone();
+    let game = Game::read(data_dir, &root, steam_roots)?;
+    // An update that began just now may have written half of the file.
+    if refuse_if_busy(&root, &names).is_err() {
+        return Ok(None);
+    }
+    let mut files = Vec::new();
+    if let Ok(edited) = side.take_in(&game) {
+        game.remember_original(data_dir, &side.manifest)?;
+        if side.save_if_changed(data_dir, &before)? {
+            touch_profile_updated(data_dir, profile_id)?;
+        }
+        if edited {
+            record_taken_in(data_dir, &root, &side, &game)?;
+            files.push(GAMEINFO.to_string());
+        }
+    } else {
+        side = before;
+    }
+    let mut manifest = side.manifest;
+    let cfgs = keep_edited_cfgs(data_dir, &root, &mut manifest, &[]).unwrap_or_default();
+    if !cfgs.is_empty() {
+        let mut applied = read_applied_cfgs(data_dir, &root);
+        applied.retain(|(rel, _)| !cfgs.contains(rel));
+        applied.extend(cfgs.iter().filter_map(|rel| {
+            let text = read_stored_cfg(data_dir, profile_id, rel)?;
+            Some((rel.clone(), sha256_hex(text.as_bytes())))
+        }));
+        record_applied_cfgs(data_dir, &root, applied)?;
+        files.extend(cfgs);
+    }
+    Ok((!files.is_empty()).then_some(DeadlockKeptEdits {
+        files,
+        profile_name: manifest.name,
+        new_profile: false,
+    }))
 }
 
 /// Puts back what an update took out of `gameinfo.gi`, right before Deadlock

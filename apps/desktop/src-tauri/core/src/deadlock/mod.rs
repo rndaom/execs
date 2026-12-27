@@ -6,7 +6,7 @@ pub mod crosshair;
 pub mod gameinfo;
 mod gameinfo_edits;
 pub mod gameplay;
-pub mod hideout;
+mod hideout;
 pub mod hitsounds;
 pub mod hpbars;
 pub mod importers;
@@ -110,13 +110,13 @@ pub use profiles::{
     set_deadlock_hitsounds_config_in, set_deadlock_hpbars_config, set_deadlock_hpbars_config_in,
     set_deadlock_launch_options, set_deadlock_launch_options_in, set_deadlock_mods,
     set_deadlock_mods_in, set_deadlock_perf_config, set_deadlock_perf_config_in,
-    switch_deadlock_profile, switch_deadlock_profile_in, DeadlockArchiveVpkEntry, DeadlockCfgFile,
-    DeadlockDownloadScratch, DeadlockGameinfo, DeadlockGameinfoState, DeadlockKeptEdits,
-    DeadlockKeptMods, DeadlockLaunchSyncStatus, DeadlockLibrary, DeadlockModRecord,
-    DeadlockModSource, DeadlockModSwitch, DeadlockModView, DeadlockProfileDetail,
-    DeadlockProfileSummary, DeadlockSetLaunchResult, DeadlockSetupImportCommit,
-    DeadlockSetupImportResult, DeadlockStagedPackImport, DeadlockStagedSource, DeadlockStagedVpk,
-    DeadlockVideoCleanupResult,
+    switch_deadlock_profile, switch_deadlock_profile_in, take_in_deadlock_edits,
+    take_in_deadlock_edits_in, DeadlockArchiveVpkEntry, DeadlockCfgFile, DeadlockDownloadScratch,
+    DeadlockGameinfo, DeadlockGameinfoState, DeadlockKeptEdits, DeadlockKeptMods,
+    DeadlockLaunchSyncStatus, DeadlockLibrary, DeadlockModRecord, DeadlockModSource,
+    DeadlockModSwitch, DeadlockModView, DeadlockProfileDetail, DeadlockProfileSummary,
+    DeadlockSetLaunchResult, DeadlockSetupImportCommit, DeadlockSetupImportResult,
+    DeadlockStagedPackImport, DeadlockStagedSource, DeadlockStagedVpk, DeadlockVideoCleanupResult,
 };
 pub use vpk_meta::{
     check_mods_stock_layout_compatibility, compute_mod_conflicts, inspect_vpk_bytes,

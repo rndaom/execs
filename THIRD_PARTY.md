@@ -77,9 +77,8 @@ Steam helper is documented in
 - [ruzstd](https://github.com/KillingSpark/zstd-rs) 0.9.1 by Moritz Borcherding
   reads the Zstandard parts of Deadlock's own model files. MIT license; its
   notice is included in the dependency inventory.
-- [Three.js](https://threejs.org/) draws Home for Team Fortress 2 and the HP Bars
-  preview for Deadlock. MIT license; its notice is included in the dependency
-  inventory.
+- [Three.js](https://threejs.org/) draws Home for Team Fortress 2 and Deadlock.
+  MIT license; its notice is included in the dependency inventory.
 - [tauri-gstreamer-plugin](https://github.com/tauri-apps/tauri-gstreamer-plugin)
   `gst-plugin-tauri-v0.0.2` (`libgsttauriasset.so`, SHA-256
   `7e94585bd146e20022df4fee574f10967840bae9ded3b5099a13b182cdb0d2f8`) is added
