@@ -1,6 +1,6 @@
 //! Exact-replace profile switch with real progress steps.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -13,9 +13,9 @@ use crate::absorb::{
 use crate::blob::blob_path;
 use crate::content_index::normalize_virtual_path;
 use crate::hash::{
-    copy_verified_atomic_within, read_small_file_bounded, remove_dir_unflushed_within,
-    remove_dir_within, remove_file_force_within, sha256_file, validate_dir_within,
-    validate_file_within, Unflushed, MAX_CFG_FILE_BYTES,
+    at_once, part_path, read_small_file_bounded, remove_dir_unflushed_within, remove_dir_within,
+    remove_file_force_within, sha256_file, validate_dir_within, validate_file_within, Unflushed,
+    MAX_CFG_FILE_BYTES,
 };
 use crate::hud::{inactive_hud_packs, preserve_live_huds_for_switch};
 use crate::launch::LaunchWriteReason;
@@ -661,41 +661,74 @@ fn remove_unmodified_live(
         .iter()
         .map(|file| portable_path_key(&file.path))
         .collect::<Result<_, _>>()?;
-    let gone = Unflushed::default();
+    // Profiles can have the same place with other files in it, or spell it in
+    // another case. One writer goes through all that is said about a place.
+    let mut places: BTreeMap<String, Vec<(PathBuf, &str)>> = BTreeMap::new();
     for file in files {
         if !is_profile_ownable_rel_path(&file.path) {
             return Err(ProfileError::ForbiddenPath(file.path.clone()));
         }
+        let place = places.entry(portable_path_key(&file.path)?).or_default();
         for candidate in live_candidates(tf2_root, &file.path) {
+            place.push((candidate, file.sha256.as_str()));
+        }
+    }
+    let places: Vec<_> = places.into_iter().collect();
+    let gone = Unflushed::default();
+    at_once(&places, |(_, candidates)| {
+        for (candidate, sha256) in candidates {
+            // Left by a switch that was cut off.
+            let part = part_path(candidate);
+            if part.is_file() {
+                refuse_if_running_among(live_process_names())?;
+                gone.remove(tf2_root, &part).map_err(io_error)?;
+            }
             if !candidate.is_file() {
                 continue;
             }
-            crate::hash::validate_file_within(tf2_root, &candidate)
-                .map_err(|e| ProfileError::Io(e.to_string()))?;
-            let hash = sha256_file(&candidate).map_err(|e| ProfileError::Io(e.to_string()))?;
-            if hash == file.sha256 {
+            validate_file_within(tf2_root, candidate).map_err(io_error)?;
+            if sha256_file(candidate).map_err(io_error)? == *sha256 {
                 // Files extracted from some HUD and mod archives carry the
                 // read-only attribute; Windows refuses a plain remove on
                 // those, which used to fail the switch after preflight.
                 refuse_if_running_among(live_process_names())?;
-                gone.remove(tf2_root, &candidate)
-                    .map_err(|e| ProfileError::Io(e.to_string()))?;
-                if !retained.contains(&portable_path_key(&file.path)?) {
-                    prune_removed_vpk_cache(&candidate, tf2_root);
-                }
-                prune_empty_parents(&candidate, tf2_root);
+                gone.remove(tf2_root, candidate).map_err(io_error)?;
+            }
+        }
+        Ok::<_, ProfileError>(())
+    })?;
+    // Also for files that an interrupted switch removed.
+    let mut parents = BTreeSet::new();
+    for (place, candidates) in &places {
+        for (candidate, _) in candidates {
+            if !retained.contains(place) {
+                prune_removed_vpk_cache(candidate, tf2_root);
+            }
+            // The switch may not have made all of the folders.
+            let deepest = candidate
+                .ancestors()
+                .find(|path| path.parent().is_some_and(Path::is_dir));
+            if let Some(path) = deepest.filter(|path| parents.insert(path.parent())) {
+                prune_empty_parents(path, tf2_root);
             }
         }
     }
-    gone.flush().map_err(|e| ProfileError::Io(e.to_string()))
+    gone.flush().map_err(io_error)
 }
 
+fn io_error(err: std::io::Error) -> ProfileError {
+    ProfileError::Io(err.to_string())
+}
+
+/// Copy every file beside its place, wait for the drive once, and only then
+/// move them in: TF2 never gets a half-written file.
 fn write_target_live(
     profiles_dir: &Path,
     tf2_root: &Path,
     target: &ProfileManifest,
 ) -> Result<(), ProfileError> {
     let extra_huds = inactive_hud_packs(target);
+    let mut writes = Vec::new();
     for file in &target.files {
         if !is_profile_ownable_rel_path(&file.path) {
             return Err(ProfileError::ForbiddenPath(file.path.clone()));
@@ -712,13 +745,57 @@ fn write_target_live(
         {
             continue;
         }
-        let source = target_source(profiles_dir, target, file)?;
         let dest = live_path(tf2_root, &file.path);
-        refuse_if_running_among(live_process_names())?;
-        copy_verified_atomic_within(tf2_root, &source, &dest, &file.sha256)
-            .map_err(|e| ProfileError::Io(e.to_string()))?;
+        writes.push(LiveWrite {
+            source: target_source(profiles_dir, target, file)?,
+            part: part_path(&dest),
+            dest,
+            sha256: &file.sha256,
+        });
     }
-    Ok(())
+    let result = write_together(tf2_root, &writes);
+    if result.is_err() {
+        for write in writes.iter().filter(|write| write.part.is_file()) {
+            // The next switch removes what has to stay for now.
+            if refuse_if_running_among(live_process_names()).is_err() {
+                break;
+            }
+            let _ = remove_file_force_within(tf2_root, &write.part);
+        }
+    }
+    result
+}
+
+struct LiveWrite<'a> {
+    source: PathBuf,
+    part: PathBuf,
+    dest: PathBuf,
+    sha256: &'a str,
+}
+
+fn write_together(tf2_root: &Path, writes: &[LiveWrite<'_>]) -> Result<(), ProfileError> {
+    let written = Unflushed::default();
+    at_once(writes, |write| {
+        refuse_if_running_among(live_process_names())?;
+        let actual = written
+            .copy(tf2_root, &write.source, &write.part, None)
+            .map_err(io_error)?;
+        if !actual.eq_ignore_ascii_case(write.sha256) {
+            return Err(ProfileError::Io(format!(
+                "sha256 mismatch: expected {}, got {actual}",
+                write.sha256
+            )));
+        }
+        Ok(())
+    })?;
+    written.flush_files().map_err(io_error)?;
+    at_once(writes, |write| {
+        refuse_if_running_among(live_process_names())?;
+        written
+            .rename(tf2_root, &write.part, &write.dest)
+            .map_err(io_error)
+    })?;
+    written.flush().map_err(io_error)
 }
 
 fn dual_write_target_config(
@@ -1125,6 +1202,16 @@ mod tests {
 }}
 "#
         )
+    }
+
+    fn walk(dir: &Path, found: &mut Vec<String>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            found.push(path.to_string_lossy().replace('\\', "/"));
+            if path.is_dir() {
+                walk(&path, found);
+            }
+        }
     }
 
     fn cleanup(dir: &Path) {
@@ -1859,6 +1946,14 @@ mod tests {
             switch_profile_to(&profiles, &root, &b, unlocked(), no_steam(), |_| {}).unwrap_err();
 
         assert!(err.message().contains("mid-switch"), "{err:?}");
+        let mut left = Vec::new();
+        walk(&root, &mut left);
+        assert!(
+            !left
+                .iter()
+                .any(|name| name.ends_with(crate::hash::PART_SUFFIX)),
+            "{left:?}"
+        );
         // A's files are gone from the live tree. If the index still named A,
         // the next auto-absorb would absorb their absence into A and destroy it.
         assert!(!root.join("tf/cfg/overrides/autoexec.cfg").exists());
@@ -2440,5 +2535,108 @@ mod tests {
         let result = absorb_owned_to(&profiles, &root, unlocked(), no_steam()).unwrap();
         assert!(!result.delta.has_pack_changes(), "{:?}", result.delta);
         cleanup(&dir);
+    }
+
+    /// Both profiles have every file, each with its own bytes, so the list of
+    /// files to remove names each place twice.
+    #[test]
+    fn several_writers_switch_between_the_same_places() {
+        let dir = crate::test_temp_dir();
+        let profiles = dir.join("execs").join("profiles");
+        let root = dir.join("Team Fortress 2");
+        write_live(&root.join("tf/steam.inf"), "appID=440\n");
+        let paths: Vec<String> = (0..40)
+            .map(|at| format!("tf/custom/pack/part{}/f{at}.txt", at % 7))
+            .collect();
+        let make = |name: &str| {
+            let files: Vec<_> = paths
+                .iter()
+                .map(|path| (path.as_str(), name.as_bytes()))
+                .collect();
+            library_profile(&profiles, &root, name, &files)
+        };
+        let made = [("A", make("A")), ("B", make("B"))];
+        let look: crate::profile::SharedLook = std::sync::Arc::new(Vec::new);
+        crate::profile::with_shared_look(&look, || {
+            for (name, id) in made.iter().cycle().take(10) {
+                switch_profile_to(&profiles, &root, id, unlocked(), no_steam(), |_| {}).unwrap();
+                for path in &paths {
+                    assert_eq!(fs::read(live_path(&root, path)).unwrap(), name.as_bytes());
+                }
+            }
+        });
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn a_game_that_starts_at_any_moment_stops_the_switch_and_the_next_one_finishes_it() {
+        let dir = crate::test_temp_dir();
+        let mut stopped = 0;
+        for at in 0.. {
+            let profiles = dir.join(format!("{at}/execs/profiles"));
+            let root = dir.join(format!("{at}/Team Fortress 2"));
+            write_live(&root.join("tf/custom/ahud/info.vdf"), "a\n");
+            write_live(&root.join("tf/custom/ahud/resource/ui/z.res"), "z\n");
+            save(&profiles, &root, "A");
+            let b = library_profile(
+                &profiles,
+                &root,
+                "B",
+                &[
+                    ("tf/custom/ahud/info.vdf", b"b\n"),
+                    ("tf/custom/alt/one.txt", b"one\n"),
+                    ("tf/custom/alt/two/two.txt", b"two\n"),
+                ],
+            );
+            let switch = |looks: usize| {
+                let mut left = looks;
+                let started = std::rc::Rc::new(std::cell::RefCell::new(None));
+                let (seen, live) = (started.clone(), root.clone());
+                let names = move || {
+                    if left > 0 {
+                        left -= 1;
+                        return Vec::new();
+                    }
+                    if seen.borrow().is_none() {
+                        *seen.borrow_mut() = Some(contents(&live));
+                    }
+                    vec![tf2_name().to_string()]
+                };
+                let result = crate::profile::with_profile_process_sampler(names, || {
+                    switch_profile_to(&profiles, &root, &b, unlocked(), no_steam(), |_| {})
+                });
+                let started = started.borrow().clone();
+                (result.is_ok(), started)
+            };
+            let (finished, started) = switch(at);
+            if finished {
+                stopped = at;
+                break;
+            }
+            // Not one file changed after the game was there.
+            assert_eq!(contents(&root), started.unwrap(), "look {at}");
+            assert!(switch(usize::MAX).0, "look {at}");
+            let of_b = [
+                ("tf/custom/ahud/info.vdf", "b\n"),
+                ("tf/custom/alt/one.txt", "one\n"),
+                ("tf/custom/alt/two/two.txt", "two\n"),
+            ];
+            let of_b = of_b.map(|(path, text)| (path.to_string(), text.as_bytes().to_vec()));
+            assert_eq!(contents(&root), BTreeMap::from(of_b), "look {at}");
+            assert!(!root.join("tf/custom/ahud/resource").exists(), "look {at}");
+        }
+        assert!(stopped > 8, "{stopped}");
+        cleanup(&dir);
+    }
+
+    fn contents(root: &Path) -> BTreeMap<String, Vec<u8>> {
+        let mut found = Vec::new();
+        walk(root, &mut found);
+        let prefix = format!("{}/", root.to_string_lossy().replace('\\', "/"));
+        found
+            .into_iter()
+            .filter(|path| Path::new(path).is_file())
+            .map(|path| (path.replace(&prefix, ""), fs::read(&path).unwrap()))
+            .collect()
     }
 }

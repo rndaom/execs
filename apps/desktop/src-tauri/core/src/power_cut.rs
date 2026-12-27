@@ -868,6 +868,92 @@ fn a_few_files() -> Save {
     )
 }
 
+/// The power goes at every point of a switch. TF2 never finds a damaged file,
+/// and the next switch, to either profile, leaves exactly that profile.
+#[test]
+fn a_switch_survives_a_power_cut() {
+    without_a_game(|| {
+        let game = Game::new();
+        game.install("firsthud", FIRST);
+        let shared = "tf/custom/execs-crosshair/scripts/a.txt";
+        game.save(&[(shared, "a of main\n")], &[]);
+        let library =
+            create_profile_record_to(&game.profiles, &game.root, "Other", NOT_RUNNING).unwrap();
+        let other = library.profiles.last().unwrap().id.clone();
+        let files: Vec<(String, &str)> = SECOND
+            .iter()
+            .map(|(path, text)| (format!("tf/custom/secondhud/{path}"), *text))
+            .chain([(shared.to_string(), "a of other\n")])
+            .collect();
+        let puts: Vec<_> = files
+            .iter()
+            .map(|(path, text)| (path.clone(), FileSource::Bytes(text.as_bytes())))
+            .collect();
+        mutate_profile_files_to(
+            &game.profiles,
+            &game.root,
+            &other,
+            &puts,
+            &[],
+            ProfileLiveProjection::MirrorIfActive,
+            NOT_RUNNING,
+            |_| Ok(()),
+        )
+        .unwrap();
+        let switch = |id: &str| {
+            let options = crate::absorb::AbsorbOptions {
+                cloud_config: None,
+                steam_roots: Some(&[]),
+            };
+            let (profiles, root) = (&game.profiles, &game.root);
+            crate::switch::switch_profile_to(profiles, root, id, NOT_RUNNING, options, |_| {})
+        };
+        // Folders as well, so that an empty one counts.
+        let live = || {
+            let Left { folders, files } = Left::read(&game.base);
+            let of_tf2 = |path: &PathBuf| path.starts_with("Team Fortress 2");
+            let folders: Vec<_> = folders.into_iter().filter(of_tf2).collect();
+            let files: Files = files.into_iter().filter(|(path, _)| of_tf2(path)).collect();
+            (folders, files)
+        };
+        let before = Left::read(&game.base);
+        let old = live();
+        let (switched, steps) = record(|| switch(&other));
+        switched.unwrap();
+        let new = live();
+        assert_ne!(old, new);
+
+        let mut tried = HashSet::new();
+        for drive in [Drive::KeepsParents, Drive::InOrder] {
+            before.write(&game.base);
+            let mut disk = Disk::read(drive, &game.base);
+            let mut dice = Dice(0x9e37_79b9_7f4a_7c15);
+            for (at, step) in steps.iter().enumerate() {
+                disk.take(step);
+                for left in cuts(&disk, &mut dice) {
+                    if !tried.insert(left.digest()) {
+                        continue;
+                    }
+                    let cut = format!("{drive:?}, cut after step {at} {}", short(step));
+                    left.write(&game.base);
+                    for (path, bytes) in live().1 {
+                        let whole = [&old.1, &new.1]
+                            .iter()
+                            .any(|files| files.get(&path) == Some(&bytes));
+                        let is_part = path.to_string_lossy().ends_with(".execs-part");
+                        assert!(whole || is_part, "{cut}: damaged {}", path.display());
+                    }
+                    for (id, wanted) in [(&other, &new), (&game.id, &old)] {
+                        left.write(&game.base);
+                        switch(id).unwrap_or_else(|err| panic!("{cut}: {}", err.message()));
+                        assert_eq!(&live(), wanted, "{cut}");
+                    }
+                }
+            }
+        }
+    });
+}
+
 /// What a flush is for: the folder it is in, and which one of its kind.
 fn flushes(save: &Save) -> Vec<(String, std::ops::Range<usize>)> {
     let place = |step: &Step| {
