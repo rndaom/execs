@@ -90,4 +90,26 @@ describe("installed pack Casual notes", () => {
     expect(packAuditNotes(mods, audit([]))[mods[0].id]).toEqual({ problem: null, note: null });
     expect(packsCasualState([], audit([]))).toBeNull();
   });
+  it("calls a pack damaged only when part of its file is missing", () => {
+    const mods = PREVIEW_PROFILE_MODS.slice(0, 2);
+    const notes = packAuditNotes(mods, {
+      ...payload,
+      contentAudit: {
+        packs: [{ ...pack, pack: mods[0].pack, restrictedSounds: true }],
+        overlaps: [],
+        splitModels: [],
+        incomplete: [],
+        omittedDetails: 0,
+        unusable: [
+          { pack: mods[0].pack, damaged: true },
+          { pack: mods[1].pack, damaged: false },
+        ],
+      },
+    });
+    expect(notes[mods[0].id]).toMatchObject({
+      unusable: true,
+      problem: "Damaged: part of the file is missing",
+    });
+    expect(notes[mods[1].id]).toMatchObject({ unusable: true, problem: null });
+  });
 });

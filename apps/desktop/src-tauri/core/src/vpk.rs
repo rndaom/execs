@@ -905,6 +905,40 @@ pub(crate) fn validate_vpk_file(path: &Path) -> Result<(), VpkError> {
     inspect_import_vpk(&tree, on_disk_len, &mut |_| Ok(()), false).map(|_| ())
 }
 
+/// Whether part of a VPK that should be complete on its own is missing, or it
+/// is another kind of file. One that is only too large for execs, or lists a
+/// file twice, still works in TF2.
+pub(crate) fn is_damaged_vpk(path: &Path) -> Result<bool, VpkError> {
+    let (mut file, ..) = open_regular_no_follow(path, false)?;
+    let io = |err: std::io::Error| VpkError(err.to_string());
+    let on_disk_len = file.metadata().map_err(io)?.len();
+    if on_disk_len < 12 {
+        return Ok(true);
+    }
+    let mut head = [0u8; 12];
+    file.read_exact(&mut head).map_err(io)?;
+    let number = |at: usize| u32::from_le_bytes(head[at..at + 4].try_into().expect("fixed slice"));
+    let header_size = match number(4) {
+        1 => 12,
+        2 => 28,
+        _ => return Ok(true),
+    };
+    if number(0) != SIGNATURE || header_size + u64::from(number(8)) > on_disk_len {
+        return Ok(true);
+    }
+    let limits = DIRECTORY_LIMITS.as_mounted();
+    let (tree, on_disk_len) = read_tree_from_file(&mut file, limits)?;
+    let mut end = 0;
+    walk_vpk_tree(&tree, on_disk_len, limits, &mut |entry| {
+        if entry.archive_index == DIR_ARCHIVE {
+            let from = entry.data_base + u64::from(entry.offset);
+            end = end.max(from + u64::from(entry.length));
+        }
+        Ok(())
+    })?;
+    Ok(end > on_disk_len)
+}
+
 /// Validate a single-file VPK and inspect each normalized virtual path without
 /// materializing entry bodies. The imported-pack entry, tree, path-metadata,
 /// entry-size, and aggregate-byte limits also apply to the callback.

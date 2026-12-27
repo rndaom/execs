@@ -200,7 +200,9 @@ export function ModList({
                 locked={locked}
                 onSetEnabled={onSetEnabled && ((enabled) => onSetEnabled(mod.id, enabled))}
                 onManageParticles={onManageParticles}
-                onCopy={onCopy && (() => setCopying(mod.id))}
+                onCopy={
+                  onCopy && !casualNotes?.[mod.id]?.unusable ? () => setCopying(mod.id) : undefined
+                }
                 onRemove={() => setConfirming(mod)}
               />
             ))}
@@ -451,7 +453,7 @@ function PackCell({
           <Switch
             label={`Enable ${mod.name}`}
             checked={!mod.inactivePack}
-            disabled={locked || selected}
+            disabled={locked || selected || casual?.unusable}
             onChange={onSetEnabled}
           />
         ) : null}

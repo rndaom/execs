@@ -52,6 +52,8 @@ export function packCasualProblem(
 }
 
 export type PackAuditNote = {
+  /** Not a file execs can switch off or copy. */
+  unusable?: boolean;
   problem: string | null;
   /** Everything the check says about the pack; null when it wasn't checked. */
   note: string | null;
@@ -65,6 +67,19 @@ export function packAuditNotes(
     mods
       .filter((mod) => !mod.inactivePack)
       .map((mod) => {
+        const unusable = payload?.contentAudit?.unusable?.find((entry) => entry.pack === mod.pack);
+        if (unusable) {
+          return [
+            mod.id,
+            {
+              unusable: true,
+              problem: unusable.damaged ? "Damaged: part of the file is missing" : null,
+              note: unusable.damaged
+                ? "Remove it, then add it again."
+                : "execs can't switch this file off, only remove it.",
+            },
+          ];
+        }
         const pack = payload?.contentAudit?.packs.find((entry) => entry.pack === mod.pack);
         return [
           mod.id,

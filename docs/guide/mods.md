@@ -28,7 +28,8 @@ Every pack you added is here, newest first, with its picture if it has one. With
 
 - Turn a pack's switch off to keep it in the profile without TF2 loading it.
 - **Add to another profile…** copies the saved pack without downloading it again.
-- **External** marks a pack that execs didn't install, such as one that was already in `tf/custom` when you first saved your setup. It can be turned off or removed like the others, but removing it may delete your only copy. HUDs, split or damaged VPKs and packs you kept out of the profile aren't listed here.
+- **External** marks a pack that execs didn't install, such as one that was already in `tf/custom` when you first saved your setup. It can be turned off or removed like the others, but removing it may delete your only copy. HUDs, split VPKs and packs you kept out of the profile aren't listed here.
+- **Damaged: part of the file is missing** marks a VPK such as a download that was cut off. It can only be removed; add it again from a complete file.
 - **Check for updates** compares GameBanana packs with their listing.
 - A pack used by Casual setup can't be turned off or removed until you change that selection.
 - **Undo** at the top takes back turning a pack on or off, an install or an import, also of a HUD. Removing a pack can't be undone: download it again, or import your original file.
