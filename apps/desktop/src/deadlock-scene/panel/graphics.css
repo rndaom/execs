@@ -11,3 +11,7 @@
 .graphics-details .panel-slide[data-wide] {
   grid-template-columns: 124px 1fr 76px;
 }
+
+.camera-view .panel-slide {
+  grid-template-columns: 96px 1fr 34px;
+}

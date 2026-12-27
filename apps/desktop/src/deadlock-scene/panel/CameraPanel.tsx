@@ -18,6 +18,7 @@ import {
 } from "../../scene/panel/Panel";
 import { CHANGED_SINCE, type Undone } from "../../scene/useSceneUndo";
 import type { DeadlockPanelHost } from "./host";
+import "./graphics.css";
 
 const FOVS = [
   { id: 90, label: "90° Default" },
@@ -124,58 +125,60 @@ export function CameraPanel({ host }: { host: DeadlockPanelHost }) {
   );
   return (
     <Panel title="Camera" back="Close" onBack={host.onBack}>
-      <PanelGroup title="View">
-        <PanelSetting
-          changed={gameplay.draft.cameraFov !== undefined}
-          back={BACK}
-          blocked={blocked}
-          onBack={() => gameplay.patch({ cameraFov: undefined })}
-        >
-          <PanelSlide
-            label={GAMEPLAY_NAMES.cameraFov}
-            value={fov}
-            min={DEADLOCK_CAMERA_FOV_MIN}
-            max={DEADLOCK_CAMERA_FOV_MAX}
-            shown={`${fov}°`}
-            disabled={disabled}
-            onChange={(cameraFov) => gameplay.patch({ cameraFov })}
-          />
-          <PanelPick
-            label="Usual fields of view"
-            options={FOVS}
-            value={fov}
-            disabled={disabled}
-            onPick={(cameraFov) => gameplay.patch({ cameraFov })}
-          />
-        </PanelSetting>
-      </PanelGroup>
-      <PanelGroup>
-        <PanelSetting
-          changed={performance.draft.overrides.aspectRatio !== undefined}
-          back={BACK}
-          blocked={blocked}
-          onBack={() => setAspect(null)}
-        >
-          <PanelSlide
-            label={ASPECT_NAME}
-            value={aspect === 0 ? ASPECT_OFF : aspect}
-            min={ASPECT_OFF}
-            max={ASPECT_MAX}
-            step={0.01}
-            shown={aspect === 0 ? "16:9" : aspect.toFixed(2)}
-            disabled={disabled}
-            onChange={setAspect}
-          />
-          <PanelPick
-            label="Usual aspect ratios"
-            options={ASPECTS}
-            value={nearest?.id ?? null}
-            disabled={disabled}
-            onPick={setAspect}
-          />
-          <p className="panel-note">Shows more at the sides; everything looks narrower.</p>
-        </PanelSetting>
-      </PanelGroup>
+      <div className="camera-view">
+        <PanelGroup title="View">
+          <PanelSetting
+            changed={gameplay.draft.cameraFov !== undefined}
+            back={BACK}
+            blocked={blocked}
+            onBack={() => gameplay.patch({ cameraFov: undefined })}
+          >
+            <PanelSlide
+              label={GAMEPLAY_NAMES.cameraFov}
+              value={fov}
+              min={DEADLOCK_CAMERA_FOV_MIN}
+              max={DEADLOCK_CAMERA_FOV_MAX}
+              shown={`${fov}°`}
+              disabled={disabled}
+              onChange={(cameraFov) => gameplay.patch({ cameraFov })}
+            />
+            <PanelPick
+              label="Usual fields of view"
+              options={FOVS}
+              value={fov}
+              disabled={disabled}
+              onPick={(cameraFov) => gameplay.patch({ cameraFov })}
+            />
+          </PanelSetting>
+        </PanelGroup>
+        <PanelGroup>
+          <PanelSetting
+            changed={performance.draft.overrides.aspectRatio !== undefined}
+            back={BACK}
+            blocked={blocked}
+            onBack={() => setAspect(null)}
+          >
+            <PanelSlide
+              label={ASPECT_NAME}
+              value={aspect === 0 ? ASPECT_OFF : aspect}
+              min={ASPECT_OFF}
+              max={ASPECT_MAX}
+              step={0.01}
+              shown={aspect === 0 ? "16:9" : aspect.toFixed(2)}
+              disabled={disabled}
+              onChange={setAspect}
+            />
+            <PanelPick
+              label="Usual aspect ratios"
+              options={ASPECTS}
+              value={nearest?.id ?? null}
+              disabled={disabled}
+              onPick={setAspect}
+            />
+            <p className="panel-note">Shows more at the sides; everything looks narrower.</p>
+          </PanelSetting>
+        </PanelGroup>
+      </div>
       <PanelGroup title="Comfort">
         {toggle("reduceCameraShake")}
         <PanelSetting

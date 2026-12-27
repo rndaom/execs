@@ -908,7 +908,7 @@ export function DeadlockWorkspace({
 
   async function handleSaveLaunchOptions(options: string, writeSteam: boolean): Promise<boolean> {
     setLocalError(null);
-    toast.startSave("deadlock:launch-save");
+    if (writeSteam) toast.startSave("deadlock:launch-save");
     try {
       const res = await turn(
         async (profileId) => {
@@ -921,6 +921,7 @@ export function DeadlockWorkspace({
         { what: DEADLOCK_TAB_LABELS.launch },
       );
       if (!writeSteam) {
+        toast.clearSource("deadlock:launch-save");
         toast.noteQuietSave();
         return true;
       }
@@ -940,7 +941,7 @@ export function DeadlockWorkspace({
     } catch (err) {
       const message = invokeErrorMessage(err) || "Operation failed.";
       setLocalError(message);
-      tellFailure(err, "Could not save", "deadlock:launch-save");
+      tellFailure(err, "Could not save", "deadlock:launch-save", writeSteam);
       void refreshState();
       return false;
     }

@@ -514,6 +514,21 @@ describe("DeadlockWorkspace", () => {
     root = createRoot(box);
   });
 
+  it("stops saying that it saves once the launch options are saved", async () => {
+    const api = createPreviewApi("deadlock-launch");
+    const save = vi.spyOn(api, "setDeadlockLaunchOptions");
+    await show(api, { initialTab: "launch" });
+    const field = box.querySelector<HTMLTextAreaElement>('[data-testid="launch-options"]');
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+      setter?.call(field, "-novid -high");
+      field?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await pass(3000);
+    expect(save).toHaveBeenCalledOnce();
+    expect(document.body.textContent).not.toContain("Saving…");
+  });
+
   it("flushes a pending Launch draft through useFilesExitGuard and lets staged VPK modal cancel while Deadlock runs", async () => {
     const api = createPreviewApi("deadlock-launch");
     const cancelSpy = vi.spyOn(api, "cancelDeadlockStagedMod").mockResolvedValue(undefined);
