@@ -728,3 +728,24 @@ test("native switch flow records deferred Steam sync before the disk checkpoint"
   ]);
   assert.deepEqual(captures, ["candidate-switch-complete"]);
 });
+
+test("a settings page is opened through the list its version has, without a fallback", async () => {
+  const open = async (settingsList, missing) => {
+    const session = new DevelopmentPackageSession({ settingsList });
+    const clicks = [];
+    session.driver = {
+      click: async (selector) => {
+        if (selector === missing) throw new Error("no such element");
+        clicks.push(selector);
+      },
+    };
+    await session.openSettings("files");
+    return clicks;
+  };
+  const allSettings = '[data-testid="all-settings"]';
+  const files = '[data-testid="settings-tab-files"]';
+  assert.deepEqual(await open("sidebar"), [files]);
+  assert.deepEqual(await open("all-settings"), [allSettings, files]);
+  await assert.rejects(open("all-settings", allSettings), /no such element/);
+  await assert.rejects(open(undefined), /Unknown settings list/);
+});

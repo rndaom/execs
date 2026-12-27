@@ -15,7 +15,7 @@ use crate::content_index::normalize_virtual_path;
 use crate::hash::{
     copy_verified_atomic_within, read_small_file_bounded, remove_dir_unflushed_within,
     remove_dir_within, remove_file_force_within, sha256_file, validate_dir_within,
-    validate_file_within, MAX_CFG_FILE_BYTES,
+    validate_file_within, Unflushed, MAX_CFG_FILE_BYTES,
 };
 use crate::hud::{inactive_hud_packs, preserve_live_huds_for_switch};
 use crate::launch::LaunchWriteReason;
@@ -661,6 +661,7 @@ fn remove_unmodified_live(
         .iter()
         .map(|file| portable_path_key(&file.path))
         .collect::<Result<_, _>>()?;
+    let gone = Unflushed::default();
     for file in files {
         if !is_profile_ownable_rel_path(&file.path) {
             return Err(ProfileError::ForbiddenPath(file.path.clone()));
@@ -677,7 +678,7 @@ fn remove_unmodified_live(
                 // read-only attribute; Windows refuses a plain remove on
                 // those, which used to fail the switch after preflight.
                 refuse_if_running_among(live_process_names())?;
-                remove_file_force_within(tf2_root, &candidate)
+                gone.remove(tf2_root, &candidate)
                     .map_err(|e| ProfileError::Io(e.to_string()))?;
                 if !retained.contains(&portable_path_key(&file.path)?) {
                     prune_removed_vpk_cache(&candidate, tf2_root);
@@ -686,7 +687,7 @@ fn remove_unmodified_live(
             }
         }
     }
-    Ok(())
+    gone.flush().map_err(|e| ProfileError::Io(e.to_string()))
 }
 
 fn write_target_live(

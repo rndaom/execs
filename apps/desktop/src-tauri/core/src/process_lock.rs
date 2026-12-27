@@ -288,6 +288,16 @@ where
     }
 }
 
+/// The game's own program on this system.
+#[cfg(test)]
+pub(crate) fn tf2_process() -> String {
+    if cfg!(windows) {
+        "tf_win64.exe".into()
+    } else {
+        "tf_linux64".into()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

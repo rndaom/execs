@@ -979,6 +979,7 @@ pub(crate) fn same_tree_revision(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::process_lock::tf2_process;
 
     fn fixture() -> (PathBuf, PathBuf, PathBuf, PathBuf, String) {
         let area = crate::test_temp_dir();
@@ -1109,7 +1110,7 @@ mod tests {
 
         // One that was moved out of the way has only its files.
         let live_revision = revision(&live);
-        assert!(use_copy(&live, &live_revision, &["tf_linux64".into()]).is_err());
+        assert!(use_copy(&live, &live_revision, &[tf2_process()]).is_err());
         assert!(use_copy(&live, "0", &[]).is_err());
         assert!(root.join("tf/custom/rayshud").is_dir());
         let detail = use_copy(&live, &live_revision, &[]).unwrap();

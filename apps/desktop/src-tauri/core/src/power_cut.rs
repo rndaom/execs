@@ -83,9 +83,12 @@ enum Drive {
     /// Nothing. A folder nobody flushed can go missing with all that is in it.
     Bare,
     /// Nothing is kept in a folder that isn't kept itself (ext4, btrfs, xfs).
+    /// Also what NTFS promises, and enough for a library on another drive than
+    /// TF2, where neither drive knows what the other has kept.
     KeepsParents,
     /// Entries reach the drive in the order they were made, each file flush
-    /// takes the earlier ones along, and folders cannot be flushed (NTFS).
+    /// takes the earlier ones along, and folder flushes do nothing. How NTFS
+    /// works, for when it refuses to flush a folder.
     InOrder,
 }
 
@@ -443,6 +446,11 @@ struct Game {
     id: String,
 }
 
+/// A path as a profile writes it.
+fn slashes(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
 const NOT_RUNNING: [&str; 1] = ["not-running"];
 
 fn hud(files: &[(&str, &str)]) -> HudTree {
@@ -545,7 +553,7 @@ impl Game {
                 .map(|dir| (dir, b"empty folder".to_vec())),
         );
         files.retain(|path, _| {
-            let name = path.to_string_lossy();
+            let name = slashes(path);
             let record = name.starts_with("profiles") && name.ends_with(".execs-part");
             !record && !name.contains("/hud-backups/")
         });
@@ -557,7 +565,7 @@ impl Game {
     fn hud_copies(&self) -> Files {
         let mut files = Left::read(&self.base).files;
         files.retain(|path, _| {
-            let name = path.to_string_lossy();
+            let name = slashes(path);
             name.contains("/hud-backups/") && !name.ends_with(".execs-part")
         });
         files
@@ -970,7 +978,7 @@ fn every_flush_is_there_for_a_reason() {
 #[test]
 fn a_library_file_that_a_cut_lost_comes_back_from_any_copy() {
     let save = a_few_files();
-    let is_backup = |path: &Path| path.to_string_lossy().contains("/old/tf/");
+    let is_backup = |path: &Path| slashes(path).contains("/old/tf/");
     let moved = |step: &Step| matches!(step, Step::Rename(_, to) if is_backup(to));
     let last = save.steps.iter().rposition(moved).unwrap();
     without_a_game(|| {
@@ -1019,7 +1027,7 @@ fn only_a_whole_pack_moves_as_one_folder() {
             "tf/custom/secondhud/resource/ui/hudammo.res",
         );
         whole_after_every_cut(&save);
-        let is_kept = |path: &Path| path.to_string_lossy().contains("/files/tf/custom/");
+        let is_kept = |path: &Path| slashes(path).contains("/files/tf/custom/");
         let count = |of: &dyn Fn(&Path, &Path) -> bool| {
             let is_move = |step: &&Step| matches!(step, Step::Rename(from, to) if of(from, to));
             save.steps.iter().filter(is_move).count()
@@ -1044,7 +1052,7 @@ fn names(folder: &Path) -> Named {
     let mut names: Vec<_> = left
         .into_iter()
         .map(|(path, bytes)| {
-            let name = path.to_string_lossy().replace('\\', "/");
+            let name = slashes(&path);
             (if folds { name.to_lowercase() } else { name }, bytes)
         })
         .collect();
@@ -1297,8 +1305,12 @@ fn several_writers_leave_one_whole_version() {
                     let look = counted.fetch_add(1, Ordering::SeqCst) + 1;
                     match stop {
                         Stop::Closed => assert!(look < at, "the app closed"),
-                        Stop::Started if look == at => return vec!["tf_linux64".into()],
-                        Stop::StartedForGood if look >= at => return vec!["tf_linux64".into()],
+                        Stop::Started if look == at => {
+                            return vec![crate::process_lock::tf2_process()]
+                        }
+                        Stop::StartedForGood if look >= at => {
+                            return vec![crate::process_lock::tf2_process()]
+                        }
                         _ => {}
                     }
                     Vec::new()
@@ -1339,7 +1351,9 @@ fn edited_during_a_save(place: fn(&Game) -> PathBuf) {
         let game = Game::new();
         without_a_game(|| game.save(&[(path, "a\n"), ("tf/custom/pack/b.txt", "b\n")], &[]));
         let old = versions(&game);
-        let file = place(&game).join(path);
+        let file = path
+            .split('/')
+            .fold(place(&game), |file, part| file.join(part));
         let edited = std::rc::Rc::new(std::cell::Cell::new(false));
         let looks = std::rc::Rc::new(std::cell::Cell::new(0));
         let look = {

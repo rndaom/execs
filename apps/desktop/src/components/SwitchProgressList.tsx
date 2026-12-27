@@ -48,7 +48,8 @@ export function SwitchProgressList({
       aria-atomic="true"
       aria-busy={active}
       aria-label="Profile progress"
-      className="overlay fixed inset-x-4 bottom-4 z-50 p-4 text-left sm:left-auto sm:right-6 sm:w-[26rem]"
+      // Above the row at the bottom, and under the list that opens from it.
+      className="overlay fixed inset-x-4 bottom-19 z-40 p-4 text-left sm:left-auto sm:right-6 sm:w-[26rem]"
     >
       <div className="flex items-center justify-between gap-3">
         <p className="t-row">{complete ? "Profile applied" : "Applying profile"}</p>
