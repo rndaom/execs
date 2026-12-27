@@ -35,6 +35,8 @@ export type Setup = {
   look: DeadlockSceneLook;
   enemy: string;
   place: string;
+  /** The place to use while that one takes long, and where it can't be had. */
+  instead?: string;
   /** Raised when the same names stand for other files, such as after an install. */
   rev: number;
 };
@@ -43,7 +45,8 @@ type Who = "hero" | "enemy";
 type Cast = Record<Who, Figure | null>;
 /** One hero rising over another; `from` is still drawn above the line. */
 type Wipe = { who: Who; from: Figure; low: number; high: number; t: number };
-type Shown = { setup: Setup; place: Place; keys: Record<Who, string> };
+/** `placeId` is the place drawn, which may be the one used instead. */
+type Shown = { setup: Setup; placeId: string; place: Place; keys: Record<Who, string> };
 
 const ACTORS = 1;
 /** Each figure alone, for the soft dark under it. */
@@ -57,6 +60,8 @@ export const BACK = new THREE.Color().setHex(0x100f0e, THREE.LinearSRGBColorSpac
 /** Heroes that wait off stage for their next turn, and places beside the one on screen. */
 const KEPT_HEROES = 3;
 const KEPT_PLACES = 1;
+/** How long a new place may keep the last picture up when there is another to use instead. */
+const PATIENCE_MS = 1000;
 
 /** Full speed while someone is here, then slower, then still. */
 const BUSY_MS = 1500;
@@ -85,9 +90,9 @@ export function lookKey(look: DeadlockSceneLook): string {
 }
 /** Two setups with the same key look the same on screen. */
 export function setupKey(setup: Setup): string {
-  const { view, hero, look, enemy, place, rev } = setup;
+  const { view, hero, look, enemy, place, instead, rev } = setup;
   const other = view.at === "eye" ? enemy : "";
-  return JSON.stringify([view.at, hero, lookKey(look), other, place, rev]);
+  return JSON.stringify([view.at, hero, lookKey(look), other, place, instead, rev]);
 }
 
 const COPY = /* glsl */ `
@@ -127,6 +132,8 @@ export class Stage {
   private readonly figures = new Map<string, Figure>();
   private readonly places = new Map<string, Place>();
   private readonly coming = new Map<string, Promise<unknown>>();
+  /** Places that could not be had, so that each change of hero does not try them again. */
+  private readonly failed = new Set<string>();
   /** What the latest call asked for, which may be ready before the rest of it. */
   private wanted = new Set<string>();
   private readonly cast: Cast = { hero: null, enemy: null };
@@ -245,36 +252,64 @@ export class Stage {
       hero: `hero ${hero} ${lookKey(look)} ${rev}`,
       enemy: view.at === "eye" ? `enemy ${enemy} profile ${rev}` : "",
     };
-    // An installed mod leaves the place as it is nearly always, so nobody waits for it.
-    const known = this.shown?.setup.place === setup.place ? this.shown.place : null;
-    const placeKey = `${setup.place} ${rev}`;
-    this.wanted = new Set([keys.hero, keys.enemy, placeKey]);
-    const placed = known && !this.places.has(placeKey) ? known : this.fetchPlace(setup.place, rev);
+    const { now, later } = this.placeFor(setup);
+    this.wanted = new Set([keys.hero, keys.enemy, `${setup.place} ${rev}`]);
     try {
-      const [place, own, other] = await Promise.all([
-        // The heroes are worth seeing without it.
-        orPlain(placed),
+      const [{ placeId, place }, own, other] = await Promise.all([
+        now,
         this.fetchHero(keys.hero, hero, look),
         // Your own view is still worth seeing when the other hero can't be read.
         view.at === "eye" ? this.fetchHero(keys.enemy, enemy, PROFILE).catch(() => null) : null,
       ]);
       if (this.gone) return;
       if (late()) return this.latest;
-      this.change({ setup, place, keys }, { hero: own, enemy: other });
+      this.change({ setup, placeId, place, keys }, { hero: own, enemy: other });
     } catch (reason) {
       if (this.gone) return;
       if (late()) return this.latest;
       throw reason;
     }
-    if (known && placed === known) {
-      this.fetchPlace(setup.place, rev).then(
-        (place) => {
-          if (late() || this.gone || this.lost || !this.shown) return;
-          this.change({ ...this.shown, place }, { ...this.cast });
-        },
-        () => {},
-      );
-    }
+    later?.then(
+      (place) => {
+        if (late() || this.gone || this.lost || !this.shown || this.shown.place === place) return;
+        this.change({ ...this.shown, placeId: setup.place, place }, { ...this.cast });
+      },
+      () => {},
+    );
+  }
+
+  /** The place to draw now, and the one asked for when that may come after it. */
+  private placeFor({ view, place: id, instead, rev }: Setup): {
+    now: Promise<{ placeId: string; place: Place }>;
+    later?: Promise<Place>;
+  } {
+    // The heroes are worth seeing without a place.
+    const only = async (placeId: string, place: Place | Promise<Place>) => ({
+      placeId,
+      place: await orPlain(place),
+    });
+    const key = `${id} ${rev}`;
+    const { shown, life } = this;
+    if (this.places.has(key)) return { now: only(id, this.fetchPlace(id, rev)) };
+    const other = instead !== id && instead;
+    // Without these formats a second place takes several times the memory.
+    if (other && (!this.bptc || this.failed.has(key)))
+      return { now: only(other, this.fetchPlace(other, rev)) };
+    const later = this.fetchPlace(id, rev);
+    later.catch(() => {
+      if (life === this.life) this.failed.add(key);
+    });
+    // An installed mod leaves the place as it is nearly always, so nobody waits for it.
+    if (shown?.placeId === id) return { now: only(id, shown.place), later };
+    if (!other) return { now: only(id, later) };
+    const waits = shown?.placeId === other && shown.setup.view.at === view.at ? 0 : PATIENCE_MS;
+    const now = Promise.race([
+      later.then((place) => ({ placeId: id, place })),
+      new Promise<null>((done) => setTimeout(done, waits, null)),
+    ])
+      .catch(() => null)
+      .then((ready) => ready ?? only(other, this.fetchPlace(other, rev)));
+    return { now, later };
   }
 
   /** Follows the setting while its slider moves, so nothing is read or made here. */
@@ -620,7 +655,7 @@ export class Stage {
     const was = this.shown;
     const still = wantsStill();
     const moves = was !== null && was.setup.view.at === next.setup.view.at;
-    const cut = !was || !moves || was.setup.place !== next.setup.place;
+    const cut = !was || !moves || was.placeId !== next.placeId;
     if (was && cut && !still) this.keepPicture();
     this.finishWipes();
     this.shown = next;

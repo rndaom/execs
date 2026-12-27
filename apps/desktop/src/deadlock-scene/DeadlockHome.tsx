@@ -130,6 +130,8 @@ export function DeadlockHome({
     heroId;
   const places = placesOf(state, inEye ? "view" : "hero");
   const placeId = chosen(places, inEye ? memory.places.view : memory.places.hero)?.id ?? "";
+  // The hero's place is loaded already, so it can stand in for one that isn't.
+  const instead = chosen(placesOf(state, "hero"), memory.places.hero)?.id;
 
   const [hover, setHover] = useState<Thing | null>(null);
   const [play, setPlay] = useState<ScenePlay | null>(null);
@@ -238,7 +240,10 @@ export function DeadlockHome({
     if (!stage || !heroId || !placeId) return;
     const turn = ++shows.current;
     const at = inEye ? "eye" : "hero";
-    track("scene", stage.show({ view: { at }, hero: heroId, look, enemy, place: placeId, rev }))
+    track(
+      "scene",
+      stage.show({ view: { at }, hero: heroId, look, enemy, place: placeId, instead, rev }),
+    )
       .then(() => {
         if (turn !== shows.current) return;
         setProblem(null);
@@ -251,7 +256,7 @@ export function DeadlockHome({
     return () => {
       shows.current += 1;
     };
-  }, [stage, inEye, heroId, look, enemy, placeId, rev, track]);
+  }, [stage, inEye, heroId, look, enemy, placeId, instead, rev, track]);
 
   // Nothing is drawn behind another page, or while the game runs and nobody is here.
   const [near, setNear] = useState(true);

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Setup, Stage } from "./stage";
 
 vi.mock("three", async (original) => {
@@ -34,25 +34,32 @@ const setup: Setup = {
   rev: 0,
 };
 const hero = vi.fn<() => Promise<ArrayBuffer>>();
+const place = vi.fn<(id: string) => Promise<ArrayBuffer>>();
 const drawn: string[] = [];
+const places: string[] = [];
 const lost = vi.fn();
 let canvas: HTMLCanvasElement;
 let stage: Stage;
 
 beforeEach(() => {
-  drawn.length = 0;
+  drawn.length = places.length = 0;
   lost.mockReset();
   hero.mockReset().mockImplementation(async () => empty());
-  const drawing = Stage.prototype as unknown as { change(next: { setup: Setup }): void };
-  vi.spyOn(drawing, "change").mockImplementation(({ setup }) => {
-    drawn.push(setup.hero);
+  place.mockReset().mockImplementation(async () => empty());
+  type Shown = { setup: Setup; placeId: string };
+  const drawing = Stage.prototype as unknown as { shown: Shown; change(next: Shown): void };
+  vi.spyOn(drawing, "change").mockImplementation(function (this: typeof drawing, next) {
+    this.shown = next;
+    drawn.push(next.setup.hero);
+    places.push(next.placeId);
   });
   canvas = document.createElement("canvas");
-  stage = new Stage(canvas, { hero, place: async () => empty() });
+  stage = new Stage(canvas, { hero, place });
   stage.onLost = lost;
 });
 afterEach(() => {
   stage.dispose();
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -94,4 +101,62 @@ it("says so too when his picture was already up", async () => {
   hero.mockImplementation(async () => empty());
   await stage.show(setup);
   expect(drawn).toEqual(["hero_atlas", "hero_atlas"]);
+});
+
+describe("a place with another to use instead", () => {
+  const eye: Setup = { ...setup, view: { at: "eye" }, instead: "hideout" };
+  const slowly = () => {
+    let end = { done: (_: ArrayBuffer) => {}, fail: (_: Error) => {} };
+    place.mockImplementation((id) =>
+      id === "midtown"
+        ? new Promise((done, fail) => (end = { done, fail }))
+        : Promise.resolve(empty()),
+    );
+    return () => end;
+  };
+
+  it("is waited for when it comes soon", async () => {
+    await stage.show(eye);
+    expect(places).toEqual(["midtown"]);
+  });
+
+  it("comes later when it takes long, and nobody waits for it again until then", async () => {
+    vi.useFakeTimers();
+    const end = slowly();
+    const first = stage.show(eye);
+    await vi.advanceTimersByTimeAsync(900);
+    expect(places).toEqual([]);
+    await vi.advanceTimersByTimeAsync(200);
+    await first;
+    const second = stage.show({ ...eye, hero: "hero_lash" });
+    await vi.advanceTimersByTimeAsync(20);
+    await second;
+    expect(places).toEqual(["hideout", "hideout"]);
+    end().done(empty());
+    await vi.advanceTimersByTimeAsync(50);
+    expect(places).toEqual(["hideout", "hideout", "midtown"]);
+    expect(drawn.at(-1)).toBe("hero_lash");
+  });
+
+  it("is given up for these files once it fails", async () => {
+    const end = slowly();
+    const first = stage.show(eye);
+    end().fail(new Error("damaged"));
+    await first;
+    await stage.show({ ...eye, hero: "hero_lash" });
+    expect(places).toEqual(["hideout", "hideout"]);
+    const asked = () => place.mock.calls.filter(([id]) => id === "midtown").length;
+    expect(asked()).toBe(1);
+    place.mockImplementation(async () => empty());
+    await stage.show({ ...eye, rev: 1 });
+    expect(asked()).toBe(2);
+    expect(places.at(-1)).toBe("midtown");
+  });
+
+  it("is never read where its pictures would have to be unpacked", async () => {
+    Object.assign(stage, { bptc: false });
+    await stage.show(eye);
+    expect(places).toEqual(["hideout"]);
+    expect(place.mock.calls.map(([id]) => id)).toEqual(["hideout"]);
+  });
 });
