@@ -222,6 +222,7 @@ mod tests {
         install_hud_pack_to, install_hud_pack_with_cfgs_to, return_to_stock_hud_to, HudTree,
     };
     use crate::hud_backups::{install_hud_backup_to, move_live_hud_backup_to_data};
+    use crate::process_lock::tf2_process;
     use crate::profile::{create_profile_record_to, set_active_profile_to};
     use std::fs;
 
@@ -484,7 +485,7 @@ mod tests {
 
         // A change that is refused replaces nothing.
         let (profiles, root, id) = (&game.profiles, &game.root, &game.id);
-        let refused = return_to_stock_hud_to(profiles, root, id, ["tf_linux64"]);
+        let refused = return_to_stock_hud_to(profiles, root, id, [tf2_process()]);
         assert!(refused.is_err());
         assert!(game.is_unknown());
 

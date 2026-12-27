@@ -1,5 +1,6 @@
 use super::*;
 use crate::absorb::{absorb_packs_to, PackChoice};
+use crate::process_lock::tf2_process;
 use crate::profile::{
     load_library_from, recover_all_profile_mutations_to, save_current_as_to,
     with_profile_process_sampler, SaveCurrentOptions,
@@ -9,14 +10,6 @@ use crate::vpk::write_vpk_v1;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const HUD: &str = "tf/custom/hud/info.vdf";
-
-fn tf2_process() -> String {
-    if cfg!(windows) {
-        "tf_win64.exe".into()
-    } else {
-        "tf_linux64".into()
-    }
-}
 
 fn base() -> Vec<u8> {
     write_vpk_v1(&BTreeMap::from([

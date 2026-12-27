@@ -1902,7 +1902,7 @@ mod tests {
             };
             crate::absorb::absorb_owned_to(&profiles, &tf2, names.iter().copied(), options)
         };
-        assert!(absorb(&["tf_linux64"]).is_err());
+        assert!(absorb(&[&crate::process_lock::tf2_process()]).is_err());
         assert!(load_manifest(&profiles, &id).unwrap().mods.is_empty());
         absorb(&[]).unwrap();
         let first = load_manifest(&profiles, &id).unwrap();

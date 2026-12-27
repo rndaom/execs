@@ -511,7 +511,7 @@ mod tests {
         bytes[at..at + 4].copy_from_slice(&long.to_le_bytes());
         let path = dir.path().join("bigger.vpk");
         std::fs::write(&path, &bytes).unwrap();
-        let file = std::fs::File::options().append(true).open(&path).unwrap();
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
         file.set_len(u64::from(long) + 4096).unwrap();
         let mut files = GameFiles::default();
         assert!(files.put_first(&path) && files.exists("a.txt"));
