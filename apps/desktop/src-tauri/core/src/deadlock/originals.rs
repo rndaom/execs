@@ -93,7 +93,7 @@ impl ChangedFile {
 }
 
 /// Deadlock writes numbers back in its own way, such as 0.699999988 for 0.7.
-fn is_same_value(a: &str, b: &str) -> bool {
+pub(super) fn is_same_value(a: &str, b: &str) -> bool {
     let (a, b) = (canonical_kv_value(a), canonical_kv_value(b));
     a == b || {
         let numbers = a.parse::<f64>().ok().zip(b.parse::<f64>().ok());

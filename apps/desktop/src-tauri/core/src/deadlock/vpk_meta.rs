@@ -456,7 +456,7 @@ pub fn check_mods_stock_layout_compatibility(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::deadlock::kv3::{
         encode_kv3_v5, Kv3Document, Kv3Node, Kv3Value, Source2Block, Source2Resource,
@@ -464,7 +464,7 @@ mod tests {
     };
     use crate::vpk::write_vpk_v2;
 
-    fn sample_vxml_with_ids(ids: &[&str]) -> Vec<u8> {
+    pub(in crate::deadlock) fn sample_vxml_with_ids(ids: &[&str]) -> Vec<u8> {
         let children: Vec<Kv3Node> = ids
             .iter()
             .map(|id| {

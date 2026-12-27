@@ -108,6 +108,19 @@ impl Fixture {
         self.write(file, &changed);
     }
 
+    /// The records of the video and convar files as execs wrote them at first: one Steam account,
+    /// and no graphics card.
+    fn older_records(&self) {
+        let path = deadlock_user_baselines_dir(&self.data_dir).join("state.json");
+        let mut state: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        for file in ["video", "archive"] {
+            let mut record = state[file][0].take();
+            record.as_object_mut().unwrap().remove("madeFor");
+            state[file] = record;
+        }
+        fs::write(&path, state.to_string()).unwrap();
+    }
+
     #[track_caller]
     fn expect(&self, file: &str, key: &str, value: &str) {
         let text = self.text(file);
@@ -459,4 +472,36 @@ fn after_a_change_that_stopped_partway_nothing_counts_as_a_choice() {
     fx.switch(&fx.main);
     fx.expect(MACHINE, "fps_max", "1000");
     assert!(!unfinished_mark(&fx.data_dir).exists());
+}
+
+#[test]
+fn records_of_an_older_execs_still_count() {
+    let fx = Fixture::new();
+    let mut perf = competitive();
+    perf.overrides.fps_max = Some(240);
+    fx.perf(&perf);
+    fx.older_records();
+
+    fx.set(MACHINE, "fps_max", "144");
+    fx.set(VIDEO, "setting.r_fullscreen_gamma", "2.200000");
+    let shown = fx.detail(&fx.main).performance;
+    assert_eq!(shown.overrides.fps_max, Some(144));
+    fx.switch(&fx.main);
+    fx.expect(MACHINE, "fps_max", "144");
+    fx.expect(VIDEO, "setting.r_fullscreen_gamma", "2.200000");
+}
+
+#[test]
+fn a_new_video_file_is_no_choice_for_an_older_record_either() {
+    let fx = Fixture::new();
+    let new_file = fx.text(VIDEO);
+    fx.perf(&competitive());
+    fx.older_records();
+    let written = fx.text(VIDEO);
+    assert_ne!(written, new_file);
+
+    fx.write(VIDEO, &new_file);
+    assert_eq!(fx.detail(&fx.main).performance, competitive());
+    fx.switch(&fx.main);
+    fx.expect(VIDEO, "setting.r_citadel_shadow_quality", "1");
 }

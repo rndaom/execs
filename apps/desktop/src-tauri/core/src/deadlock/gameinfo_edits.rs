@@ -226,9 +226,15 @@ pub(super) struct Carried {
 }
 
 /// Puts what the player changed from `old` to `theirs` into `new`. What `new`
-/// changed as well, and what matchmaking checks, stays as it is there.
-pub(super) fn carry_over(old: &str, theirs: &str, new: &str) -> Result<Carried, ProfileError> {
-    let old = patch_addons_search_path(old, false)?;
+/// changed as well, and what matchmaking checks, stays as it is there. When
+/// `old` isn't known, what only `new` has counts as new in it.
+pub(super) fn carry_over(
+    old: Option<&str>,
+    theirs: &str,
+    new: &str,
+) -> Result<Carried, ProfileError> {
+    let knows_old = old.is_some();
+    let old = patch_addons_search_path(old.unwrap_or(new), false)?;
     let theirs = patch_addons_search_path(&without_marks(theirs), false)?;
     let new = patch_addons_search_path(new, false)?;
     let (old_root, their_root, new_root) = (scan_kv(&old)?, scan_kv(&theirs)?, scan_kv(&new)?);
@@ -240,6 +246,7 @@ pub(super) fn carry_over(old: &str, theirs: &str, new: &str) -> Result<Carried, 
         theirs: &theirs,
         new: &new,
         newline: newline_of(&new),
+        knows_old,
         edits: Vec::new(),
         changes: Vec::new(),
     };
@@ -318,6 +325,7 @@ struct Carry<'a> {
     theirs: &'a str,
     new: &'a str,
     newline: &'static str,
+    knows_old: bool,
     edits: Vec<TextEdit>,
     changes: Vec<DeadlockGameinfoChange>,
 }
@@ -341,7 +349,14 @@ impl Carry<'_> {
                 continue;
             }
             let checked = section.is_empty() && is_pgi_checked_section(&entry.key);
-            if same_group(&was, &is) && !checked {
+            if !self.knows_old && wanted.is_empty() {
+                continue;
+            }
+            let look_inside = !self.knows_old && wanted.len() == 1 && wanted[0].is_block();
+            if same_group(&was, &is)
+                && !checked
+                && !(look_inside && is.len() == 1 && is[0].is_block())
+            {
                 self.replace(new, &wanted, &is);
                 self.list(section, &entry.key, &was, &wanted, &is, true);
                 continue;
@@ -587,7 +602,7 @@ mod tests {
                 "\t\t\"cl_smooth\" \"1\" // smoothing\n\t\t\"new\" \"1\"\n",
             )
             .replace('\n', "\r\n");
-        let carried = carry_over(GAME, &written(&theirs, &[]), &new).unwrap();
+        let carried = carry_over(Some(GAME), &written(&theirs, &[]), &new).unwrap();
         let expected = [
             change("SoundSystem/Extra", "a", Some("b"), None, true),
             change(
@@ -612,7 +627,7 @@ mod tests {
         assert!(!values.contains_key("cl_smooth"));
         assert!(carried.text.contains("PGIVersion \"10\""));
         // A second time, nothing is left to do.
-        let again = carry_over(GAME, &theirs, &carried.text).unwrap();
+        let again = carry_over(Some(GAME), &theirs, &carried.text).unwrap();
         assert!(again.changes.is_empty(), "{:?}", again.changes);
         assert_eq!(again.text, carried.text);
     }
@@ -624,7 +639,7 @@ mod tests {
             .replace("\"Depth\"", "\"Mine\"")
             .replace("\"98304\"", "\"1\"");
         let new = GAME.replace("\"786432\"", "\"800000\"");
-        let carried = carry_over(GAME, &theirs, &new).unwrap();
+        let carried = carry_over(Some(GAME), &theirs, &new).unwrap();
         assert_eq!(
             carried.changes,
             [
@@ -653,7 +668,7 @@ mod tests {
     #[test]
     fn repeated_and_missing_blocks_are_handled_as_one() {
         let theirs = GAME.replace("Game\tcore\n", "Game\tcore\n\t\t\tGame\tmine\n");
-        let carried = carry_over(GAME, &theirs, GAME).unwrap();
+        let carried = carry_over(Some(GAME), &theirs, GAME).unwrap();
         assert_eq!(
             carried.changes,
             [change(
@@ -666,9 +681,9 @@ mod tests {
         );
         assert!(same_settings(&carried.text, &theirs), "{}", carried.text);
         let without = GAME.replace("\tSoundSystem\n\t{\n\t\t\"Steam\" \"1\"\n\t}\n", "");
-        let carried = carry_over(GAME, &without, GAME).unwrap();
+        let carried = carry_over(Some(GAME), &without, GAME).unwrap();
         assert!(same_settings(&carried.text, &without), "{}", carried.text);
-        let back = carry_over(&without, GAME, &without).unwrap();
+        let back = carry_over(Some(&without), GAME, &without).unwrap();
         assert!(same_settings(&back.text, GAME), "{}", back.text);
     }
 
@@ -676,12 +691,12 @@ mod tests {
     fn damaged_text_never_panics() {
         for at in 0..GAME.len() {
             let cut = &GAME[..at];
-            let _ = carry_over(cut, GAME, GAME);
-            let _ = carry_over(GAME, cut, GAME);
-            let _ = carry_over(GAME, GAME, cut);
+            let _ = carry_over(Some(cut), GAME, GAME);
+            let _ = carry_over(Some(GAME), cut, GAME);
+            let _ = carry_over(Some(GAME), GAME, cut);
             let _ = convar_changes(cut, Some(GAME), &convars(OURS), true);
         }
         let deep = "a{".repeat(100_000);
-        assert!(carry_over(&deep, GAME, GAME).is_err());
+        assert!(carry_over(Some(&deep), GAME, GAME).is_err());
     }
 }

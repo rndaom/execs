@@ -1491,15 +1491,30 @@ pub fn load_deadlock_profile_detail_with_steam_in(
     let mut layout_inputs: Vec<(String, PathBuf, Vec<String>)> = Vec::new();
     let mut slot_by_id: BTreeMap<String, u8> = BTreeMap::new();
     let mut next_slot = 1u8;
+    let live_slots: BTreeMap<u8, PathBuf> = if active.as_deref() == Some(profile_id) {
+        let slots = scan_live_addon_slots(&root).unwrap_or_default();
+        slots
+            .into_iter()
+            .map(|(slot, _, path)| (slot, path))
+            .collect()
+    } else {
+        BTreeMap::new()
+    };
     for record in &manifest.mods {
         let paths = load_blob_entry_paths(data_dir, &record.blob_sha256).unwrap_or_default();
+        // A mod the player updated in the game's folder is judged by the file the game loads.
+        let replaced = live_slots.get(&next_slot).filter(|path| {
+            record.enabled && fs::metadata(path).is_ok_and(|meta| meta.len() != record.bytes)
+        });
         if paths
             .iter()
             .any(|p| super::vpk_meta::is_panorama_layout_path(p))
         {
             layout_inputs.push((
                 record.id.clone(),
-                blobs_dir.join(format!("{}.vpk", record.blob_sha256)),
+                replaced
+                    .cloned()
+                    .unwrap_or_else(|| blobs_dir.join(format!("{}.vpk", record.blob_sha256))),
                 paths.clone(),
             ));
         }
@@ -1743,6 +1758,7 @@ fn save_live_setup(
     if activate {
         // Every live mod now belongs to this profile, so earlier records no longer apply.
         let _ = record_applied_mods(data_dir, root, live_shas);
+        let _ = record_taken_in(data_dir, root, &side, &game);
     }
     Ok(mod_count)
 }
@@ -8921,6 +8937,42 @@ mod tests {
             fs::read_to_string(fx.root.join("game/citadel/cfg/autoexec.cfg")).unwrap(),
             "fps_max 1\n"
         );
+    }
+
+    #[test]
+    fn a_mod_updated_in_the_game_folder_is_no_longer_called_old() {
+        const TOP_BAR: &str = "panorama/layout/citadel_hud_top_bar_player.vxml_c";
+        let layout = |ids: &[&str]| {
+            let page = super::super::vpk_meta::tests::sample_vxml_with_ids(ids);
+            write_vpk_v2(&BTreeMap::from([(TOP_BAR.into(), page)]))
+        };
+        let fx = KeepFixture::new();
+        let stock = fx.root.join("game/citadel/pak01_dir.vpk");
+        fs::write(stock, layout(&["HeroBadge", "NewPanel"])).unwrap();
+        let main = profile_id(&fx.create("Main"), "Main");
+        fx.install(&main, "Other");
+        install_deadlock_mod_bytes_in(
+            &fx.data_dir,
+            &fx.root,
+            &main,
+            "Top bar.vpk",
+            &layout(&["HeroBadge"]),
+            DeadlockModSource::Local {
+                file_name: "Top bar.vpk".into(),
+            },
+            no_processes(),
+        )
+        .unwrap();
+        let old = || {
+            let detail =
+                load_deadlock_profile_detail_with_steam_in(&fx.data_dir, &fx.root, &main, &[]);
+            let mods = detail.unwrap().mods.into_iter();
+            mods.map(|m| !m.layout_issues.is_empty())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(old(), [false, true]);
+        fs::write(fx.pak(2), layout(&["HeroBadge", "NewPanel"])).unwrap();
+        assert_eq!(old(), [false, false]);
     }
 
     #[test]

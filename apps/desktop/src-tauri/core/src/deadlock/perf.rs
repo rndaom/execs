@@ -22,7 +22,9 @@ use super::kv::{
     set_block_values, KvSpan,
 };
 use super::live_cfg_dir;
-use super::originals::{backup_file_name, ChangedFile, SavedOriginal, SavedOriginals};
+use super::originals::{
+    backup_file_name, is_same_value, ChangedFile, SavedOriginal, SavedOriginals,
+};
 use super::profiles::DeadlockArchiveVpkEntry;
 
 pub(super) const VIDEO_FILE_NAME: &str = "video.txt";
@@ -1104,20 +1106,35 @@ pub(super) fn changed_perf_files(
         let (base, path) = resolve_deadlock_user_cfg_file(root, steam_roots, kind.file_name())?;
         let record = originals.take(&path.to_string_lossy())?;
         let text = read_regular_file_if_safe(&base, &path)?;
-        if matches!(kind, UserCfgKind::Video)
-            && (record.made_for.is_none() || record.made_for != graphics_card_of(&text))
-        {
-            return None;
-        }
         let block = validate_user_cfg_block(kind, &text).ok()?;
         let block: Vec<&str> = block.iter().map(String::as_str).collect();
         let live = scan_kv(&text).ok()?.values_of(&block);
-        let written = record.managed_keys.values();
+        let now = |key: &str| live.get(key)?.first().cloned();
+        let written: Vec<(&str, &str)> = record
+            .managed_keys
+            .values()
+            .filter_map(|r| Some((r.key.as_str(), r.last_written.as_deref()?)))
+            .collect();
+        if matches!(kind, UserCfgKind::Video) {
+            let same_file = match &record.made_for {
+                Some(card) => graphics_card_of(&text).as_ref() == Some(card),
+                // Older records don't have the card. In a new file most values are different.
+                None => {
+                    let kept = written.iter().filter(|(key, value)| {
+                        now(&key.to_ascii_lowercase()).is_some_and(|now| is_same_value(&now, value))
+                    });
+                    kept.count() * 2 > written.len()
+                }
+            };
+            if !same_file {
+                return None;
+            }
+        }
         Some(ChangedFile::new(
             kind.file_name(),
             &path,
-            written.filter_map(|r| Some((r.key.as_str(), r.last_written.as_deref()?))),
-            |key| live.get(key)?.first().cloned(),
+            written.into_iter(),
+            now,
         ))
     };
     [

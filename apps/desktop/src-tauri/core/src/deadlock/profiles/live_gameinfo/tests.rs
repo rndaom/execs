@@ -550,17 +550,20 @@ fn an_edit_survives_a_switch_that_fails() {
 }
 
 #[test]
-fn a_file_written_before_there_was_a_record_is_no_edit() {
+fn a_file_without_a_record_is_the_players_where_the_settings_say_otherwise() {
     let (fx, main) = Fixture::new();
     fx.perf(&main, &competitive_plus()).unwrap();
-    // An older version of execs may have written other values.
-    fx.set("r_aspectratio", "2.3");
     let record = applied_gameinfo_path(&fx.data_dir);
     fs::remove_file(&record).unwrap();
     assert_eq!(fx.state(&main), DeadlockGameinfoState::Game);
     assert_eq!(fx.switch(&main).unwrap().kept_edits, None);
     assert_eq!(fx.copies(&main), Copies::default());
-    fx.expect(&[("r_aspectratio", "2.1")]);
+
+    fs::remove_file(&record).unwrap();
+    fx.set("r_aspectratio", "2.3");
+    assert_eq!(fx.switch(&main).unwrap().kept_edits, kept("Main", false));
+    assert_eq!(fx.copies(&main), Copies::default());
+    fx.expect(&[("r_aspectratio", "2.3")]);
 
     fs::remove_file(&record).unwrap();
     fx.set_wide("7");
@@ -906,4 +909,244 @@ fn a_file_nobody_can_be_named_for_is_saved_once() {
     let saved = fx.saved();
     assert_eq!(fx.take_in(&main), None);
     assert_eq!(fx.saved(), saved);
+}
+
+impl Fixture {
+    /// The same game for an execs that was just installed: it knows no file and saves this setup.
+    fn first_run(&self) -> String {
+        fs::remove_dir_all(&self.data_dir).unwrap();
+        let (data_dir, root) = (&self.data_dir, &self.root);
+        let library =
+            capture_deadlock_profile_in(data_dir, root, &self.steam, "Main", NONE).unwrap();
+        library.active_profile_id.unwrap()
+    }
+}
+
+#[test]
+fn a_first_profile_has_what_an_earlier_execs_left_in_the_file() {
+    let (fx, main) = Fixture::new();
+    let mut perf = competitive_plus();
+    perf.preset = DeadlockPerfPreset::Stock;
+    perf.overrides.ragdoll_duration = Some(0);
+    perf.extra_convars
+        .insert("not_a_setting".into(), "0.12".into());
+    fx.perf(&main, &perf).unwrap();
+    let left = fx.live();
+    assert!(has_execs_marks(&left));
+
+    let main = fx.first_run();
+    assert_eq!(fx.live(), left);
+    assert_eq!(fx.take_in(&main), None);
+    let overrides = fx.detail(&main).performance.overrides;
+    assert_eq!(overrides.aspect_ratio, Some(2.1));
+    assert_eq!(overrides.ragdoll_duration, Some(0));
+    fx.set("citadel_death_ragdoll_duration", "3");
+    assert_eq!(fx.take_in(&main), kept("Main", false));
+
+    fx.install(2, &game_file("B", ""));
+    fx.repair(&main);
+    fx.expect(&[
+        ("r_aspectratio", "2.1"),
+        ("citadel_death_ragdoll_duration", "3"),
+        ("not_a_setting", "0.12"),
+    ]);
+}
+
+#[test]
+fn an_update_of_a_file_nobody_saw_unchanged_keeps_its_new_lines() {
+    let (fx, _) = Fixture::new();
+    let top = "ConVars\n\t{\n";
+    let mine = format!("{top}\t\t\"mine\" \"7\"\n\t\t\"r_aspectratio\" \"2.35\"\n");
+    fx.edit_live(top, &mine);
+    let main = fx.first_run();
+    assert_eq!(fx.take_in(&main), None);
+    let aspect_ratio = |fx: &Fixture| fx.detail(&main).performance.overrides.aspect_ratio;
+    assert_eq!(aspect_ratio(&fx), Some(2.35));
+
+    let new = game_file("A", "").replace(top, &format!("{top}\t\t\"new\" \"1\"\n"));
+    fx.install(2, &new);
+    let shown = fx.detail(&main).gameinfo;
+    assert!(shown.changes.iter().all(|c| c.key != "new"), "{shown:?}");
+    fx.repair(&main);
+    fx.expect(&[("mine", "7"), ("r_aspectratio", "2.35"), ("new", "1")]);
+}
+
+#[test]
+fn a_line_of_the_players_own_turns_its_setting_on_and_off() {
+    let (fx, main) = Fixture::new();
+    let ratio = "\n\t\t\"r_aspectratio\" \"2.35\"";
+    fx.write_live(&game_file("A", &format!("\n\t\t\"mine\" \"7\"{ratio}")));
+    assert_eq!(fx.take_in(&main), kept("Main", false));
+    let shown = || fx.detail(&main).performance.overrides.aspect_ratio;
+    assert_eq!(shown(), Some(2.35));
+    let saved = fx.saved();
+    assert_eq!(fx.take_in(&main), None);
+    assert_eq!(fx.saved(), saved);
+
+    fx.edit_live(ratio, "");
+    assert_eq!(fx.take_in(&main), kept("Main", false));
+    assert!(shown().is_none_or(|ratio| ratio == 0.0));
+    fx.switch(&main).unwrap();
+    fx.expect(&[("mine", "7")]);
+    assert_eq!(fx.value("r_aspectratio"), None);
+}
+
+#[test]
+fn an_update_that_stopped_before_the_new_file_is_still_one() {
+    let (fx, main) = Fixture::new();
+    fx.set_wide("7");
+    fx.take_in(&main);
+    let edited = fx.live();
+    fx.install(2, &game_file("A", "\n\t\t\"new\" \"1\""));
+    let new = fx.live();
+    fx.write_live(&edited);
+    fx.take_in(&main);
+    fx.write_live(&new);
+    fx.take_in(&main);
+    assert_eq!(fx.state(&main), DeadlockGameinfoState::Updated);
+    fx.repair(&main);
+    fx.expect(&[("cl_wide", "7"), ("new", "1")]);
+}
+
+/// What execs kept before it had records of `gameinfo.gi`, with "Main" in use.
+fn older_library(fx: &Fixture, performance: &str, own: Option<&str>) -> String {
+    let id = "11111111-2222-4333-8444-555555555555";
+    let dir = fx.data_dir.join("deadlock");
+    fs::remove_dir_all(&dir).unwrap();
+    let profile = dir.join("profiles").join(id);
+    fs::create_dir_all(profile.join("cfg")).unwrap();
+    fs::create_dir_all(dir.join("gameinfo-stock")).unwrap();
+    let root = serde_json::to_string(&fx.root).unwrap();
+    let mode = if own.is_some() {
+        "custom"
+    } else {
+        "stock_managed"
+    };
+    let has_own = own.is_some();
+    for (path, text) in [
+        (
+            dir.join("profiles/index.json"),
+            format!(
+                r#"{{"version":1,"deadlockRoot":{root},"activeProfileId":"{id}","profiles":[{{"id":"{id}","name":"Main","createdAt":1,"updatedAt":1}}]}}"#
+            ),
+        ),
+        (
+            dir.join("profiles/applied.json"),
+            format!(r#"{{"deadlockRoot":{root},"mods":[]}}"#),
+        ),
+        (
+            profile.join("manifest.json"),
+            format!(
+                r#"{{"version":1,"id":"{id}","name":"Main","gameinfoMode":"{mode}","gameinfoPgi":"A","hasCustomGameinfo":{has_own},"launchOptions":"-novid","mods":[],"cfgFiles":[],"performance":{performance}}}"#
+            ),
+        ),
+        (dir.join("gameinfo-stock/A.gi"), game_file("A", "")),
+    ] {
+        fs::write(path, text).unwrap();
+    }
+    if let Some(own) = own {
+        fs::write(profile.join("gameinfo.gi"), own).unwrap();
+    }
+    id.to_string()
+}
+
+const OLDER_PERF: &str =
+    r#"{"preset":"stock","overrides":{"aspectRatio":2.35,"ragdollDuration":0}}"#;
+/// The lines that made of it.
+const OLDER_LINES: &str = "\n\t\t// >>> execs-convars\n\t\t\"citadel_death_ragdoll_duration\"\t\t\"0\"\n\t\t\"r_aspectratio\"\t\t\"2.35\"\n\t\t// <<< execs-convars";
+
+fn older_file(lines: &str) -> String {
+    let file = game_file("A", lines);
+    format!("// execs:perf (managed by execs)\n{file}")
+}
+
+#[test]
+fn a_library_of_an_older_execs_goes_on_as_it_was() {
+    let (fx, _) = Fixture::new();
+    let main = older_library(&fx, OLDER_PERF, None);
+    fx.write_live(&older_file(OLDER_LINES));
+    assert_eq!(fx.take_in(&main), None);
+    assert_eq!(fx.state(&main), DeadlockGameinfoState::Game);
+    assert_eq!(fx.switch(&main).unwrap().kept_edits, None);
+    assert_eq!(fx.copies(&main), Copies::default());
+    fx.expect(&[
+        ("r_aspectratio", "2.35"),
+        ("citadel_death_ragdoll_duration", "0"),
+    ]);
+
+    // The first start of the new execs may come after an update.
+    let main = older_library(&fx, OLDER_PERF, None);
+    fx.install(2, &game_file("B", "\n\t\t\"new\" \"1\""));
+    assert!(fx.detail(&main).gameinfo.replaced);
+    assert!(fx.restore(&[]).unwrap());
+    fx.expect(&[("r_aspectratio", "2.35"), ("new", "1")]);
+}
+
+#[test]
+fn what_an_older_execs_left_and_no_profile_explains_is_kept() {
+    let (fx, _) = Fixture::new();
+    let main = older_library(&fx, OLDER_PERF, None);
+    let lines = OLDER_LINES.replace("2.35", "2.1").replace(
+        "\n\t\t// <<<",
+        "\n\t\t\"cloth_update\"\t\t\"false\"\n\t\t\"decay\"\t\t\"0.12\"\n\t\t// <<<",
+    );
+    fx.write_live(&older_file(&lines));
+    assert_eq!(fx.take_in(&main), kept("Main", false));
+    assert_eq!(fx.take_in(&main), None);
+    let overrides = fx.detail(&main).performance.overrides;
+    assert_eq!(overrides.aspect_ratio, Some(2.1));
+    assert_eq!(overrides.cloth_simulation, Some(false));
+    fx.install(2, &game_file("B", ""));
+    fx.repair(&main);
+    fx.expect(&[
+        ("r_aspectratio", "2.1"),
+        ("cloth_update", "false"),
+        ("decay", "0.12"),
+        ("citadel_death_ragdoll_duration", "0"),
+    ]);
+}
+
+#[test]
+fn an_own_file_of_an_older_execs_goes_onto_the_games_new_one() {
+    let (fx, _) = Fixture::new();
+    let own = game_file("A", "\n\t\t\"mine\" \"7\"");
+    // An update can leave `PGIVersion` as it was.
+    let new = game_file("A", "").replace("ConVars\n\t{\n", "ConVars\n\t{\n\t\t\"new\" \"1\"\n");
+    let main = older_library(&fx, OLDER_PERF, Some(&own));
+    fx.write_live(&older_file(&format!("\n\t\t\"mine\" \"7\"{OLDER_LINES}")));
+    assert_eq!(fx.state(&main), DeadlockGameinfoState::Yours);
+    fx.switch(&main).unwrap();
+    fx.expect(&[("mine", "7"), ("r_aspectratio", "2.35")]);
+
+    for in_use in [true, false] {
+        let main = older_library(&fx, OLDER_PERF, Some(&own));
+        fx.install(2, &new);
+        if !in_use {
+            fx.create("Second");
+        }
+        assert_eq!(fx.state(&main), DeadlockGameinfoState::Updated, "{in_use}");
+        fx.switch(&main).unwrap();
+        fx.expect(&[("new", "1"), ("r_aspectratio", "2.35")]);
+        fx.repair(&main);
+        fx.expect(&[("new", "1"), ("mine", "7"), ("r_aspectratio", "2.35")]);
+    }
+}
+
+#[test]
+fn an_own_file_of_an_older_execs_is_kept_when_steams_list_is_missing() {
+    let (fx, _) = Fixture::new();
+    let own = game_file("A", "\n\t\t\"mine\" \"7\"");
+    let main = older_library(&fx, OLDER_PERF, Some(&own));
+    fx.install(2, &game_file("A", "\n\t\t\"new\" \"1\""));
+    fx.lose_list(2);
+    for _ in 0..2 {
+        fx.take_in(&main);
+        assert_eq!(fx.state(&main), DeadlockGameinfoState::Unsure);
+        assert_eq!(fx.copies(&main).old.as_deref(), Some(own.as_str()));
+    }
+    for _ in 0..2 {
+        fx.switch(&main).unwrap();
+        fx.expect(&[("new", "1"), ("r_aspectratio", "2.35")]);
+        assert_eq!(fx.copies(&main).old.as_deref(), Some(own.as_str()));
+    }
 }

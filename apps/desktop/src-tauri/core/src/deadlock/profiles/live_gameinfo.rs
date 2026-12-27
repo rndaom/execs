@@ -238,6 +238,9 @@ struct AppliedGameinfo {
     own: bool,
     original: Option<String>,
     convars: Vec<(String, String)>,
+    /// The file is one of the player's in which execs marked nothing.
+    #[serde(default)]
+    unmarked: bool,
 }
 
 pub(super) fn applied_gameinfo_path(data_dir: &Path) -> PathBuf {
@@ -271,7 +274,16 @@ pub(super) fn record_taken_in(
     side: &Side,
     game: &Game,
 ) -> Result<(), ProfileError> {
+    if game.author(&side.manifest) != Author::Player {
+        return Ok(());
+    }
     let (_, mut applied) = side.target(game)?;
+    let now = convar_values(&game.live)?;
+    applied.convars.retain(|(key, value)| {
+        let now = now.get(&key.to_ascii_lowercase());
+        now.is_some_and(|now| same_value(now, value))
+    });
+    applied.unmarked = !has_execs_marks(&game.live);
     applied.deadlock_root = root.to_string_lossy().to_string();
     applied.hashes = BTreeSet::from([sha256_hex(game.live.as_bytes())]);
     applied.save(data_dir)
@@ -308,6 +320,8 @@ pub(super) struct Game {
     applied: Option<AppliedGameinfo>,
     /// The file is still the one execs wrote.
     untouched: bool,
+    /// The player or an update put the file in place of the one of an execs that kept no record.
+    unclear: bool,
 }
 
 impl Game {
@@ -326,6 +340,11 @@ impl Game {
         let stock_dir = deadlock_gameinfo_stock_dir(data_dir);
         let recorded = || applied.as_ref().and_then(|a| a.original.clone());
         let saved = || load_stock_snapshot(&stock_dir, &parse_pgi_version(&live)?);
+        let unclear = listed.is_none()
+            && applied.is_none()
+            && !has_execs_marks(&live)
+            && saved().is_some_and(|text| !same_settings(&text, &live))
+            && !active_own_file(data_dir).is_some_and(|own| same_settings(&own, &live));
         let original = match listed {
             Some(listed) => std::iter::once(live.clone())
                 .chain(patch_addons_search_path(&live, false).ok())
@@ -333,9 +352,12 @@ impl Game {
                 .chain(recorded())
                 .chain(saved_originals(&stock_dir))
                 .find(|text| steam_sha1(text.as_bytes()) == listed),
-            None if applied.is_none() => saved(),
+            None if applied.is_none() => saved().filter(|_| !unclear),
             None if untouched || same_version || has_execs_marks(&live) => {
-                recorded().or_else(saved)
+                // An update can leave `PGIVersion` as it was, so what is saved may be older.
+                let base = applied.as_ref().map(|a| a.base.as_str());
+                let is_base = |text: &String| base.is_some_and(|base| same_settings(text, base));
+                recorded().or_else(|| saved().filter(is_base))
             }
             // Replaced after an update: what is saved may be the file of the version before.
             None => saved().filter(|text| same_settings(text, &live)),
@@ -348,6 +370,7 @@ impl Game {
             original,
             applied,
             untouched,
+            unclear,
         })
     }
 
@@ -364,12 +387,15 @@ impl Game {
         {
             return Author::Game;
         }
+        if self.unclear {
+            return Author::Unknown;
+        }
         let marks = has_execs_marks(&self.live);
         let Some(applied) = &self.applied else {
             // Written by a version of execs that kept no record of it.
             let unknown_stock =
                 self.original.is_none() && manifest.gameinfo_mode == GameInfoMode::StockManaged;
-            return if marks && unknown_stock {
+            return if marks && unknown_stock && self.has_only_convars_of(manifest) {
                 Author::Execs
             } else if marks
                 || self.listed.is_some()
@@ -386,6 +412,17 @@ impl Game {
         } else {
             Author::Unknown
         }
+    }
+
+    /// Whether everything between the marks of execs is what the settings write.
+    fn has_only_convars_of(&self, manifest: &DeadlockManifest) -> bool {
+        let written = resolve_manifest_gameinfo_convars(manifest).unwrap_or_default();
+        let now = convar_values(&self.live).unwrap_or_default();
+        fenced_convars(&self.live).iter().all(|name| {
+            let written = written.iter().find(|(k, _)| k.eq_ignore_ascii_case(name));
+            let both = written.zip(now.get(name));
+            both.is_some_and(|((_, written), now)| same_value(written, now))
+        })
     }
 
     fn is_own_file(&self, text: &str) -> Option<bool> {
@@ -430,6 +467,11 @@ impl Game {
         }
         Ok(())
     }
+}
+
+fn active_own_file(data_dir: &Path) -> Option<String> {
+    let active = load_index(data_dir).ok()?.active_profile_id?;
+    Copies::read(data_dir, &active).ok()?.own
 }
 
 fn saved_originals(stock_dir: &Path) -> impl Iterator<Item = String> + '_ {
@@ -490,12 +532,25 @@ impl Side {
         let version = &self.manifest.edits.gameinfo_version;
         // Only the player's own file may have another `PGIVersion` than the installed game.
         let from_player = game.original.is_none() && game.author(&self.manifest) == Author::Player;
-        if version.is_some() && *version == game.version && (self.fits(own, game) || from_player) {
+        // Steam may have been closed between the new version and the new file.
+        let new_file = matches!((&self.copies.original, &game.original),
+            (Some(before), Some(now)) if !same_settings(before, now));
+        if version.is_some()
+            && *version == game.version
+            && !new_file
+            && (self.fits(own, game) || from_player)
+        {
             return Ok(changed);
         }
         let same_original = match (&self.copies.original, &game.original) {
             (Some(before), Some(now)) => same_settings(before, now),
-            _ if version.is_none() => self.fits(own, game),
+            // Kept by an execs that didn't note the version.
+            _ if version.is_none() => {
+                self.fits(own, game)
+                    && game.original.as_ref().is_none_or(|now| {
+                        carry_over(None, own, now).is_ok_and(|c| same_settings(&c.text, own))
+                    })
+            }
             // Steam only replaces a file that is different in the new version.
             _ => {
                 let applied = game.applied.as_ref();
@@ -566,6 +621,7 @@ impl Side {
         let base = written.base.as_deref();
         let changes = convar_changes(text, base, &written.convars, written.began_as_ours)?;
         let mut ours = changes.ours;
+        ours.extend(self.take_new_values(text, written)?);
         for (key, value) in changes.theirs {
             let held = hold_gameinfo_convar(&self.manifest.performance, &key, value.as_deref());
             let wanted = |manifest: &DeadlockManifest| {
@@ -635,6 +691,42 @@ impl Side {
             || self.manifest.edits.own_values != before.manifest.edits.own_values)
     }
 
+    /// Gives values in lines of the player's own to the settings that can hold them.
+    fn take_new_values(
+        &mut self,
+        text: &str,
+        written: &Written,
+    ) -> Result<Vec<String>, ProfileError> {
+        let base = written.base.as_deref().map(convar_values).transpose()?;
+        let base = base.unwrap_or_default();
+        let mut taken = Vec::new();
+        for (key, value) in convar_values(text)? {
+            let is_known = |(k, _): &(String, String)| k.eq_ignore_ascii_case(&key);
+            if written.convars.iter().any(is_known)
+                || base.get(&key).is_some_and(|base| same_value(base, &value))
+            {
+                continue;
+            }
+            let held = hold_gameinfo_convar(&self.manifest.performance, &key, Some(&value));
+            let Some(performance) = held else {
+                continue;
+            };
+            let mut next = self.manifest.clone();
+            next.performance = performance;
+            let mut before = resolve_manifest_gameinfo_convars(&self.manifest)?;
+            let mut after = resolve_manifest_gameinfo_convars(&next)?;
+            before.retain(|entry| !is_known(entry));
+            let writes = after.iter().find(|entry| is_known(entry)).cloned();
+            after.retain(|entry| !is_known(entry));
+            // A setting that writes other lines as well says more than the player did.
+            if before == after && writes.is_some_and(|(_, now)| same_value(&now, &value)) {
+                self.manifest = next;
+                taken.push(key);
+            }
+        }
+        Ok(taken)
+    }
+
     /// Drops the player's own values that are back to what their setting writes.
     fn drop_undone_values(&mut self, now: &BTreeMap<String, String>) -> Vec<String> {
         let file = own_value_name(GAMEINFO, "");
@@ -664,20 +756,19 @@ impl Side {
         let convars = match &game.applied {
             Some(applied) => applied.convars.clone(),
             None if !marks => Vec::new(),
-            // Without a record, every line execs may have written counts as such.
+            // Without a record, only what the settings write counts as execs'.
             None => {
-                let mut names = fenced_convars(text);
-                let resolved = resolve_manifest_gameinfo_convars(&self.manifest);
-                names.extend(resolved.unwrap_or_default().into_iter().map(|(k, _)| k));
                 let now = convar_values(text).unwrap_or_default();
-                let own = |name: &String| Some((name.clone(), now.get(name)?.clone()));
-                names.iter().filter_map(own).collect()
+                let mut written =
+                    resolve_manifest_gameinfo_convars(&self.manifest).unwrap_or_default();
+                written.retain(|(key, _)| now.contains_key(&key.to_ascii_lowercase()));
+                written
             }
         };
         Written {
             convars,
             base,
-            began_as_ours: marks,
+            began_as_ours: marks || game.applied.as_ref().is_some_and(|a| a.unmarked),
         }
     }
 
@@ -727,8 +818,7 @@ impl Side {
     fn older_changes(&self, game: &Game) -> Vec<DeadlockGameinfoChange> {
         let carried = self.copies.old.as_ref().and_then(|old| {
             let now = self.base(game).ok()?;
-            let original = self.copies.old_original.as_ref().unwrap_or(&now);
-            carry_over(original, old, &now).ok()
+            carry_over(self.copies.old_original.as_deref(), old, &now).ok()
         });
         carried.map(|carried| carried.changes).unwrap_or_default()
     }
@@ -892,7 +982,7 @@ impl Side {
         };
         let now = self.base(game)?;
         let old_original = self.copies.old_original.clone();
-        let carried = carry_over(old_original.as_ref().unwrap_or(&now), &old, &now)?;
+        let carried = carry_over(old_original.as_deref(), &old, &now)?;
         let left = carried.changes.iter().any(|change| !change.fits);
         if carried.changes.iter().any(|change| change.fits) {
             self.set_own(carried.text, game);
