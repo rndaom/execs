@@ -118,6 +118,8 @@ User-facing changes only. The release workflow publishes the matching
 - Changing to another HUD takes seconds instead of a minute or more when the HUD has many files, and
   execs recovers several times faster from a save that was cut off.
 - Hiding a weapon, or showing only your hands, saves in about a second instead of several.
+- Windows: a power cut right after a save or a profile switch can no longer bring removed files back
+  into TF2 when TF2 is on another drive than execs' profiles.
 - A profile that couldn't be opened after a cut-off save is repaired from another copy of the missing
   file. If there is none, the message says which file it is and where it goes.
 - execs refuses to write when it can't read the list of running programs. Before, it took that as TF2

@@ -441,6 +441,23 @@ fn finish_part(output: &mut File, part: &Path) -> io::Result<()> {
 }
 
 fn sync_parent(path: &Path) -> io::Result<()> {
+    injected_fault(path)?;
+    path.parent().map_or(Ok(()), flush_folder)
+}
+
+/// [`sync_parent`] after a move to or from `path`. On Windows the move itself
+/// has waited for the drive (`MOVEFILE_WRITE_THROUGH`).
+fn sync_moved(path: &Path) -> io::Result<()> {
+    if cfg!(not(windows)) {
+        return sync_parent(path);
+    }
+    injected_fault(path)?;
+    #[cfg(test)]
+    note(|| Step::FlushFolder(path.parent().unwrap().to_path_buf()));
+    Ok(())
+}
+
+fn injected_fault(path: &Path) -> io::Result<()> {
     #[cfg(test)]
     {
         let should_fail = TEST_SYNC_PARENT_FAULT.with(|slot| {
@@ -451,7 +468,8 @@ fn sync_parent(path: &Path) -> io::Result<()> {
             return Err(io::Error::other("injected parent sync failure"));
         }
     }
-    path.parent().map_or(Ok(()), flush_folder)
+    let _ = path;
+    Ok(())
 }
 
 /// Open a file that was just written. A virus scanner can hold it for a moment.
@@ -474,15 +492,31 @@ fn open_to_flush(file: &Path) -> io::Result<File> {
 }
 
 fn flush_folder(folder: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        File::open(folder)?.sync_all()?;
-        #[cfg(test)]
-        note(|| Step::FlushFolder(folder.to_path_buf()));
+    let flushed = open_folder_to_flush(folder).and_then(|folder| folder.sync_all());
+    // Only NTFS is known to do this, and a drive that refuses must not stop
+    // every save. The order of the changes on one NTFS drive holds without it.
+    if cfg!(windows) && flushed.is_err() {
+        return Ok(());
     }
-    #[cfg(not(unix))]
-    let _ = folder;
+    flushed?;
+    #[cfg(test)]
+    note(|| Step::FlushFolder(folder.to_path_buf()));
     Ok(())
+}
+
+#[cfg(not(windows))]
+fn open_folder_to_flush(folder: &Path) -> io::Result<File> {
+    File::open(folder)
+}
+
+#[cfg(windows)]
+fn open_folder_to_flush(folder: &Path) -> io::Result<File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    OpenOptions::new()
+        .write(true)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(folder)
 }
 
 /// How many times a rename is retried before giving up. Antivirus scanners
@@ -593,9 +627,9 @@ fn replace_file_once(from: &Path, to: &Path) -> io::Result<()> {
 /// APIs rather than `std::fs`.
 pub fn move_dir_no_replace_within(root: &Path, from: &Path, to: &Path) -> io::Result<()> {
     rename_dir_within(root, from, to)?;
-    sync_parent(to)?;
+    sync_moved(to)?;
     if from.parent() != to.parent() {
-        sync_parent(from)?;
+        sync_moved(from)?;
     }
     Ok(())
 }
@@ -696,7 +730,7 @@ pub fn write_atomic(dest: &Path, bytes: &[u8]) -> io::Result<()> {
         let _ = fs::remove_file(&part);
         return Err(err);
     }
-    sync_parent(dest)?;
+    sync_moved(dest)?;
     Ok(())
 }
 
@@ -721,7 +755,7 @@ pub fn write_atomic_within(root: &Path, dest: &Path, bytes: &[u8]) -> io::Result
         let _ = fs::remove_file(&part);
         return Err(err);
     }
-    sync_parent(dest)
+    sync_moved(dest)
 }
 
 /// Copy `src` to `dest` while hashing. Does not load the whole file into memory.
@@ -751,7 +785,7 @@ pub fn copy_and_sha256(src: &Path, dest: &Path) -> io::Result<String> {
         let _ = fs::remove_file(&part);
         return Err(err);
     }
-    sync_parent(dest)?;
+    sync_moved(dest)?;
     Ok(hash)
 }
 
@@ -779,7 +813,7 @@ pub fn copy_and_sha256_within(root: &Path, src: &Path, dest: &Path) -> io::Resul
         let _ = fs::remove_file(&part);
         return Err(err);
     }
-    sync_parent(dest)?;
+    sync_moved(dest)?;
     Ok(hash)
 }
 
@@ -814,7 +848,7 @@ pub fn copy_and_sha256_exact_within(
         let _ = fs::remove_file(&part);
         return Err(err);
     }
-    sync_parent(dest)?;
+    sync_moved(dest)?;
     Ok(hash)
 }
 
@@ -822,9 +856,9 @@ pub fn copy_and_sha256_exact_within(
 pub fn move_file_within(root: &Path, from: &Path, to: &Path) -> io::Result<()> {
     rename_file_within(root, from, to)?;
     // The new place first, so that a power cut can't lose the file in both.
-    sync_parent(to)?;
+    sync_moved(to)?;
     if from.parent() != to.parent() {
-        sync_parent(from)?;
+        sync_moved(from)?;
     }
     Ok(())
 }
@@ -924,11 +958,17 @@ impl Unflushed {
         }
     }
 
-    /// Wait until the drive has all of it, the data before the names. Windows
-    /// has no flush for folders; NTFS keeps the order of the changes instead.
+    /// Wait until the drive has all of it, the data before the names.
     pub(crate) fn flush(&self) -> io::Result<()> {
         self.flush_files()?;
-        at_once(&take(&self.folders), |folder| flush_folder(folder))
+        // A folder that was removed since is a change of the one it was in.
+        let folders: BTreeSet<PathBuf> = take(&self.folders)
+            .iter()
+            .filter_map(|folder| folder.ancestors().find(|folder| folder.is_dir()))
+            .map(Path::to_path_buf)
+            .collect();
+        let folders: Vec<_> = folders.into_iter().collect();
+        at_once(&folders, |folder| flush_folder(folder))
     }
 
     /// Only the data, for files that are about to be renamed into place.
@@ -1037,7 +1077,7 @@ pub fn copy_verified_atomic_within(
         let _ = fs::remove_file(&part);
         return Err(err);
     }
-    sync_parent(dest)?;
+    sync_moved(dest)?;
     Ok(actual)
 }
 
@@ -1121,8 +1161,8 @@ pub(crate) fn move_entry_within(root: &Path, from: &Path, to: &Path) -> io::Resu
     move_dir_once(from, to)?;
     #[cfg(test)]
     note(|| Step::Rename(from.to_path_buf(), to.to_path_buf()));
-    sync_parent(to)?;
-    sync_parent(from)
+    sync_moved(to)?;
+    sync_moved(from)
 }
 
 /// Whether names in `dir` that differ only in case are the same file. Seen from
@@ -1205,7 +1245,9 @@ pub fn remove_tree_within(root: &Path, target: &Path) -> io::Result<()> {
         Ok(_) => {}
     }
     let mut visited = 0usize;
-    remove_tree_entry_within(root, target, &mut visited)
+    remove_tree_entry_within(root, target, &mut visited)?;
+    // Without its own name nothing in it can be found any more.
+    sync_parent(target)
 }
 
 fn remove_tree_entry_within(root: &Path, path: &Path, visited: &mut usize) -> io::Result<()> {
@@ -1224,7 +1266,7 @@ fn remove_tree_entry_within(root: &Path, path: &Path, visited: &mut usize) -> io
         )));
     }
     if metadata.is_file() {
-        return remove_file_force_within(root, path);
+        return remove_file_unflushed_within(root, path);
     }
     if !metadata.is_dir() {
         return Err(invalid_path(format!(
@@ -1237,7 +1279,7 @@ fn remove_tree_entry_within(root: &Path, path: &Path, visited: &mut usize) -> io
         let child = entry?.path();
         remove_tree_entry_within(root, &child, visited)?;
     }
-    remove_dir_within(root, path)
+    remove_dir_unflushed_within(root, path)
 }
 
 /// Validate a regular file and all of its parents without following a link or
@@ -1272,6 +1314,17 @@ pub fn validate_dir_within(root: &Path, dir: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    /// Windows needs another kind of handle for this, and [`super::flush_folder`]
+    /// passes over a drive that refuses.
+    #[test]
+    fn a_folder_can_be_flushed() {
+        let dir = crate::test_temp_dir();
+        let flush = |dir| super::open_folder_to_flush(dir).and_then(|dir| dir.sync_all());
+        flush(&dir).unwrap();
+        std::fs::remove_dir(&dir).unwrap();
+        assert!(flush(&dir).is_err());
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_new_file_that_is_held_for_a_moment_is_flushed_later() {
