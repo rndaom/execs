@@ -62,6 +62,33 @@ it("holds the startup screen over an inert app until the first pane has loaded",
   );
 });
 
+it("names no game before the settings say which one to open", async () => {
+  const pageStart = performance.now();
+  const now = performance.now.bind(performance);
+  vi.spyOn(performance, "now").mockImplementation(() => now() - pageStart);
+  const api = createPreviewApi("home");
+  const settings = { ...(await api.getAppSettings()), activeGame: "deadlock" as const };
+  let read = () => {};
+  vi.spyOn(api, "getAppSettings").mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        read = () => resolve(settings);
+      }),
+  );
+  vi.spyOn(api, "getDeadlockRoot").mockReturnValue(new Promise(() => {}));
+  await act(async () => root.render(<App api={api} preview="home" bootSplash />));
+  await act(() => new Promise((resolve) => setTimeout(resolve, 60)));
+
+  const splash = box.querySelector('[data-testid="boot-splash"]');
+  const told = [splash?.textContent];
+  const watch = new MutationObserver(() => told.push(splash?.textContent));
+  if (splash) watch.observe(splash, { childList: true, subtree: true, characterData: true });
+  await act(async () => read());
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  watch.disconnect();
+  expect([...new Set(told)]).toEqual(["execs", "execsLooking for Deadlock…"]);
+});
+
 it("shows the banner of a launch wait instead of loading behind the startup screen", async () => {
   const api = createPreviewApi("home");
   const idle = await api.getLifecycleStatus();

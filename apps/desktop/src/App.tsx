@@ -558,8 +558,13 @@ export function App({
     paneLabel: SETTINGS_TAB_LABELS[settingsTab],
     failed: error !== null || firstRun.problem !== null,
   };
-  const boot =
-    activeGame === "deadlock"
+  // Which game to open is in the app's settings.
+  const gameKnown =
+    activeGameUserSet.current ||
+    (appSettings.data ? appSettings.data.activeGame === activeGame : !appSettings.loading);
+  const boot = !gameKnown
+    ? { settled: false, status: "" }
+    : activeGame === "deadlock"
       ? {
           settled: !deadlockInstall.scanning || error !== null,
           status: deadlockInstall.scanning ? "Looking for Deadlock…" : "",
