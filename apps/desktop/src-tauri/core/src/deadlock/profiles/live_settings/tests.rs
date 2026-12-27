@@ -27,7 +27,9 @@ impl Fixture {
     /// A profile "Main" in use, and a player who started Deadlock before.
     pub fn new() -> Self {
         let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().join("Deadlock");
+        // As execs names it: the temp folder can have a short name on Windows.
+        let base = crate::finder::existing_canonical(tmp.path()).unwrap();
+        let root = base.join("Deadlock");
         let citadel = root.join("game/citadel");
         fs::create_dir_all(citadel.join("cfg")).unwrap();
         fs::write(
@@ -41,8 +43,8 @@ impl Fixture {
         )
         .unwrap();
         let mut fx = Self {
-            data_dir: tmp.path().join("data"),
-            steam: vec![tmp.path().join("Steam")],
+            data_dir: base.join("data"),
+            steam: vec![base.join("Steam")],
             root,
             main: String::new(),
             _tmp: tmp,
