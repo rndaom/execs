@@ -338,6 +338,28 @@ describe("ModList", () => {
     expect(box.querySelectorAll('[data-testid="mods-remove-pack-0"]')).toHaveLength(1);
   });
 
+  it("offers only removal for a damaged pack", async () => {
+    await act(async () =>
+      root.render(
+        <ModList
+          mods={[mod]}
+          locked={false}
+          running={false}
+          onRemove={vi.fn()}
+          onSetEnabled={vi.fn()}
+          onCopy={vi.fn()}
+          casualNotes={{ [mod.id]: { unusable: true, problem: "Damaged", note: "Remove it." } }}
+        />,
+      ),
+    );
+    expect(line(mod.id)).toBe("Damaged");
+    const button = (name: string) =>
+      box.querySelector<HTMLButtonElement>(`[aria-label^="${name}"]`);
+    expect(box.querySelector<HTMLButtonElement>('[role="switch"]')?.disabled).toBe(true);
+    expect(button("Add ")).toBeNull();
+    expect(button("Remove")?.disabled).toBe(false);
+  });
+
   it("can be searched and sorted from twelve packs on", async () => {
     const render = (mods: ModRecord[], focus?: { pack: string; key: number }) =>
       root.render(

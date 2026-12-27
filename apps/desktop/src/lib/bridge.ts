@@ -1971,6 +1971,8 @@ export type ModContentAudit = {
   overlaps: ContentOverlap[];
   splitModels: { model: string; components: ContentOverlap[] }[];
   incomplete: string[];
+  /** Packs execs can't use; `damaged` when part of the file is missing. */
+  unusable?: { pack: string; damaged: boolean }[];
   omittedDetails: number;
 };
 

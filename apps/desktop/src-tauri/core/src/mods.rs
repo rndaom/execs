@@ -890,10 +890,12 @@ pub(crate) fn record_unlisted_packs(
         let Ok(bytes) = size else {
             continue;
         };
-        // A VPK that turning it on would refuse could be turned off for good.
+        // One that can't be read is listed, so that it can be removed.
         if files[0].path == format!("tf/custom/{name}")
-            && (validate_vpk_file(&sources[0]).is_err()
-                || crate::hud::refuse_hud_vpk(&sources[0], &files[0].path, None).is_err())
+            && matches!(
+                crate::hud::refuse_hud_vpk(&sources[0], &files[0].path, None),
+                Err(ProfileError::HudImportRequired(_))
+            )
         {
             continue;
         }
@@ -921,7 +923,7 @@ pub(crate) fn record_unlisted_packs(
 }
 
 /// A VPK that is complete on its own, not a part of a numbered set.
-fn is_whole_vpk(name: &str) -> bool {
+pub(crate) fn is_whole_vpk(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     lower.strip_suffix(".vpk").is_some_and(|stem| {
         let part = stem.rsplit_once('_').map(|(_, part)| part);
@@ -1338,6 +1340,18 @@ where
     }
     let files = list_saved_mod_files(profiles, &manifest, &record)?;
     let mut next = record.clone();
+    // Turning it on again would refuse it, so it would stay off for good.
+    if !enabled
+        && has_extension(&record.pack, "vpk")
+        && files
+            .iter()
+            .any(|file| validate_vpk_file(&file.source).is_err())
+    {
+        return Err(ProfileError::Io(format!(
+            "execs can't switch {} off, only remove it.",
+            record.pack
+        )));
+    }
     if enabled {
         next.pack = next.inactive_pack.take().ok_or(ProfileError::InvalidPath)?;
     } else {
@@ -1840,12 +1854,19 @@ mod tests {
         records.iter().map(|record| record.pack.as_str()).collect()
     }
 
-    fn by_hand() -> [(&'static str, &'static str, usize, u64); 2] {
+    fn by_hand() -> [(&'static str, &'static str, usize, u64); 3] {
         let len = loose_vpk().len() as u64;
         [
             ("Loose", "Loose.vpk", 1, len),
             ("My Skins", "My Skins", 2, 3),
+            ("broken", "broken.vpk", 1, 3),
         ]
+    }
+
+    /// [`by_hand`] without the folder that a test took away.
+    fn without_skins() -> [(&'static str, &'static str, usize, u64); 2] {
+        let [loose, _, broken] = by_hand();
+        [loose, broken]
     }
 
     #[test]
@@ -1869,6 +1890,16 @@ mod tests {
         fs::write(skins.join("sound/sound.cache"), b"cache").unwrap();
         for record in manifest.mods {
             let live = tf2.join("tf/custom").join(&record.pack);
+            if record.pack == "broken.vpk" {
+                let refused =
+                    set_mod_enabled_to(&profiles, &tf2, &id, &record.id, false, unlocked());
+                assert!(refused.unwrap_err().message().contains("only remove it"));
+                assert!(live.is_file());
+                let left = remove_mod_to(&profiles, &tf2, &id, &record.id, unlocked()).unwrap();
+                assert!(left.mods.iter().all(|other| other.id != record.id));
+                assert!(!live.exists());
+                continue;
+            }
             set_mod_enabled_to(&profiles, &tf2, &id, &record.id, false, unlocked()).unwrap();
             assert!(!live.exists(), "{}", record.pack);
             set_mod_enabled_to(&profiles, &tf2, &id, &record.id, true, unlocked()).unwrap();
@@ -1958,7 +1989,7 @@ mod tests {
         );
         let manifest = load_manifest(&profiles, &id).unwrap();
         assert!(!manifest.cloud_sync_pending);
-        assert_eq!(listed(&manifest), by_hand()[..1]);
+        assert_eq!(listed(&manifest), without_skins());
         cleanup(&root);
     }
 
@@ -1978,12 +2009,12 @@ mod tests {
             .files
             .iter()
             .any(|file| file.path.contains("/My Skins/")));
-        assert_eq!(listed(&manifest), by_hand()[..1]);
+        assert_eq!(listed(&manifest), without_skins());
         cleanup(&root);
     }
 
     #[test]
-    fn a_vpk_that_could_not_be_turned_on_again_is_not_listed() {
+    fn a_hud_in_a_vpk_is_not_listed_and_one_that_cannot_be_read_is() {
         let (root, _, tf2, _) = setup();
         let custom = tf2.join("tf/custom");
         fs::write(custom.join("good.vpk"), loose_vpk()).unwrap();
@@ -2015,7 +2046,7 @@ mod tests {
         assert!(record_unlisted_packs(&mut manifest, |file| {
             Ok(tf2.join(&file.path))
         }));
-        assert_eq!(listed_packs(&manifest.mods), ["good.vpk"]);
+        assert_eq!(listed_packs(&manifest.mods), ["good.vpk", "part.vpk"]);
         cleanup(&root);
     }
 

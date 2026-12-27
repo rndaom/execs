@@ -35,6 +35,15 @@ pub struct SplitModel {
     pub components: Vec<ContentOverlap>,
 }
 
+/// A pack that execs can only remove.
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnusablePack {
+    pub pack: String,
+    /// Part of the file is missing, or it isn't a VPK at all.
+    pub damaged: bool,
+}
+
 #[derive(Debug, Default, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModContentAudit {
@@ -42,11 +51,35 @@ pub struct ModContentAudit {
     pub overlaps: Vec<ContentOverlap>,
     pub split_models: Vec<SplitModel>,
     pub incomplete: Vec<String>,
+    pub unusable: Vec<UnusablePack>,
     pub omitted_details: usize,
 }
 
 pub fn audit_custom_content(root: &Path) -> ModContentAudit {
-    audit_index(scan_all_custom_paths(root))
+    ModContentAudit {
+        unusable: unusable_packs(root),
+        ..audit_index(scan_all_custom_paths(root))
+    }
+}
+
+fn unusable_packs(root: &Path) -> Vec<UnusablePack> {
+    let Ok(entries) = std::fs::read_dir(root.join("tf/custom")) else {
+        return Vec::new();
+    };
+    let mut packs: Vec<_> = entries
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+        .filter_map(|entry| Some((entry.file_name().into_string().ok()?, entry.path())))
+        .filter(|(name, path)| {
+            crate::mods::is_whole_vpk(name) && crate::vpk::validate_vpk_file(path).is_err()
+        })
+        .map(|(pack, path)| UnusablePack {
+            pack,
+            damaged: crate::vpk::is_damaged_vpk(&path).unwrap_or(false),
+        })
+        .collect();
+    packs.sort_by(|a, b| a.pack.cmp(&b.pack));
+    packs
 }
 
 fn sound_script(path: &str) -> bool {
@@ -250,6 +283,59 @@ mod tests {
         let result = audit_custom_content(&root);
         assert!(!result.incomplete.is_empty());
         assert!(result.overlaps[0].winner.is_none());
+        let _ = fs::remove_dir_all(root);
+    }
+    #[test]
+    fn a_cut_off_pack_is_damaged_and_one_with_a_file_twice_is_not() {
+        let root = crate::test_temp_dir();
+        let custom = root.join("tf/custom");
+        fs::create_dir_all(&custom).unwrap();
+        let file = |path: &str| (path.to_string(), vec![7u8; 300]);
+        let files = BTreeMap::from([file("materials/a.vtf"), file("materials/b.vtf")]);
+        let whole = [
+            crate::vpk::write_vpk_v1(&files),
+            crate::vpk::write_vpk_v2(&files),
+        ];
+        for (version, bytes) in whole.iter().enumerate() {
+            fs::write(custom.join(format!("whole{version}.vpk")), bytes).unwrap();
+            // Without its last data, and cut in the list of files.
+            fs::write(
+                custom.join(format!("data{version}.vpk")),
+                &bytes[..bytes.len() - 320],
+            )
+            .unwrap();
+            fs::write(custom.join(format!("list{version}.vpk")), &bytes[..40]).unwrap();
+        }
+        // The same length, with the second name spelled like the first.
+        let mut twice = whole[0].clone();
+        let second = twice
+            .windows(4)
+            .position(|part| part == b"\xff\xffb\0")
+            .unwrap();
+        twice[second + 2] = b'A';
+        fs::write(custom.join("twice.vpk"), twice).unwrap();
+        fs::write(custom.join("page.vpk"), "<html>not found</html>").unwrap();
+        fs::write(custom.join("empty.vpk"), "").unwrap();
+        fs::write(custom.join("split_dir.vpk"), "part").unwrap();
+        fs::write(custom.join("notes.txt"), "text").unwrap();
+        let found: Vec<_> = audit_custom_content(&root)
+            .unusable
+            .into_iter()
+            .map(|pack| (pack.pack, pack.damaged))
+            .collect();
+        let expected = [
+            ("data0.vpk", true),
+            ("data1.vpk", true),
+            ("empty.vpk", true),
+            ("list0.vpk", true),
+            ("list1.vpk", true),
+            ("page.vpk", true),
+            ("twice.vpk", false),
+        ];
+        assert_eq!(
+            found,
+            expected.map(|(pack, damaged)| (pack.to_string(), damaged))
+        );
         let _ = fs::remove_dir_all(root);
     }
 }
