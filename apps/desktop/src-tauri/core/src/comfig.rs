@@ -24,6 +24,9 @@ use crate::wizard::{
 
 const SETUP_HOOK: &str = "tf/cfg/overrides/setup_hook.cfg";
 const MODULES_CFG: &str = "tf/cfg/overrides/modules.cfg";
+const VOICE_MODULE: &str = "voice_chat";
+/// What earlier versions of execs called it.
+const OLD_VOICE_MODULE: &str = "voice";
 const BASE_VPK: &str = "tf/custom/mastercomfig-base.vpk";
 const CUSTOM_PREFIX: &str = "tf/custom/comfig-custom/";
 const MAX_COMFIG_CFG_BYTES: u64 = 1024 * 1024;
@@ -206,7 +209,68 @@ pub fn parse_modules_cfg(text: &str) -> BTreeMap<String, String> {
         }
         modules.insert(name.to_ascii_lowercase(), level.to_string());
     }
+    if let Some(level) = modules.remove(OLD_VOICE_MODULE) {
+        modules.entry(VOICE_MODULE.to_string()).or_insert(level);
+    }
     modules
+}
+
+/// `modules.cfg` with an old Voice chat line under mastercomfig's own name for
+/// it, every other byte kept. `None` when there is nothing to rename.
+fn rename_voice_module(text: &str) -> Option<String> {
+    let name_of = |line: &str| {
+        line.split_once('=')
+            .map(|(name, _)| name.trim().to_ascii_lowercase())
+    };
+    if text
+        .lines()
+        .any(|line| name_of(line).as_deref() == Some(VOICE_MODULE))
+    {
+        return None;
+    }
+    let mut renamed = false;
+    let lines: String = text
+        .split_inclusive('\n')
+        .map(|line| match line.split_once('=') {
+            Some((name, level))
+                if name.trim().eq_ignore_ascii_case(OLD_VOICE_MODULE)
+                    && matches!(level.trim(), "off" | "hidden" | "on") =>
+            {
+                renamed = true;
+                format!("{VOICE_MODULE}={level}")
+            }
+            _ => line.to_string(),
+        })
+        .collect();
+    renamed.then_some(lines)
+}
+
+/// Earlier versions saved Voice chat as `voice`, which mastercomfig ignores.
+/// Gives a profile's saved choice the name that works.
+pub(crate) fn rename_voice_module_to(
+    profiles_dir: &Path,
+    tf2_root: &Path,
+    profile_id: &str,
+    running: &[String],
+) -> Result<(), ProfileError> {
+    let manifest = load_manifest(profiles_dir, profile_id)?;
+    let Some(text) = read_profile_text(profiles_dir, profile_id, &manifest.files, MODULES_CFG)?
+        .as_deref()
+        .and_then(rename_voice_module)
+    else {
+        return Ok(());
+    };
+    ensure_comfig_profile_from(profiles_dir, tf2_root, profile_id)?;
+    write_owned_file_to(
+        profiles_dir,
+        tf2_root,
+        profile_id,
+        MODULES_CFG,
+        text.as_bytes(),
+        running,
+        WriteOwnedOptions::default(),
+    )
+    .map(|_| ())
 }
 
 pub fn serialize_modules_cfg(modules: &BTreeMap<String, String>) -> String {
@@ -1394,6 +1458,94 @@ mod tests {
             serialize_modules_cfg(&modules),
             "shadows=off\ntexture_quality=high\n"
         );
+    }
+
+    #[test]
+    fn an_old_voice_line_reads_and_saves_as_voice_chat() {
+        let modules = parse_modules_cfg("shadows=off\nVoice = hidden\n");
+        assert_eq!(
+            serialize_modules_cfg(&modules),
+            "shadows=off\nvoice_chat=hidden\n"
+        );
+        let both = parse_modules_cfg("voice_chat=on\nvoice=off\n");
+        assert_eq!(serialize_modules_cfg(&both), "voice_chat=on\n");
+    }
+
+    #[test]
+    fn renaming_the_voice_line_keeps_everything_else() {
+        assert_eq!(
+            rename_voice_module("// mine\r\nvoice=off\r\nvoice_steal=2\r\n\r\nshadows=low")
+                .as_deref(),
+            Some("// mine\r\nvoice_chat=off\r\nvoice_steal=2\r\n\r\nshadows=low")
+        );
+        for untouched in [
+            "",
+            "shadows=low\n",
+            "// voice=off\n",
+            "voice=loud\n",
+            "voice_chat=on\nvoice=off\n",
+        ] {
+            assert_eq!(rename_voice_module(untouched), None, "{untouched:?}");
+        }
+    }
+
+    #[test]
+    fn absorb_gives_a_saved_voice_choice_its_working_name() {
+        let absorb = |profiles: &Path, root: &Path| {
+            crate::absorb::absorb_owned_to(
+                profiles,
+                root,
+                unlocked(),
+                crate::absorb::AbsorbOptions::default(),
+            )
+        };
+        let dir = test_temp_dir();
+        let (profiles, root, id) = fresh_profile(&dir);
+        set_active_profile_to(&profiles, &root, &id, unlocked()).unwrap();
+        write_owned_file_to(
+            &profiles,
+            &root,
+            &id,
+            MODULES_CFG,
+            b"// mine\nvoice=off\n",
+            unlocked(),
+            WriteOwnedOptions::default(),
+        )
+        .unwrap();
+        // An edit made outside the app is taken in first, then renamed with it.
+        write_file(&root.join(MODULES_CFG), "// edited\nvoice=hidden\n");
+
+        absorb(&profiles, &root).unwrap();
+
+        let expected = "// edited\nvoice_chat=hidden\n";
+        let stored = exclusive_file_path(&profiles, &id, MODULES_CFG);
+        assert_eq!(fs::read_to_string(&stored).unwrap(), expected);
+        assert_eq!(
+            fs::read_to_string(root.join(MODULES_CFG)).unwrap(),
+            expected
+        );
+        let again = absorb(&profiles, &root).unwrap();
+        assert!(again.delta.owned_changed.is_empty());
+        assert_eq!(fs::read_to_string(&stored).unwrap(), expected);
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn a_profile_without_mastercomfig_keeps_its_modules_file() {
+        let dir = test_temp_dir();
+        let (profiles, root, id) = vanilla_profile(&dir);
+        let text = "voice=off\n";
+        write_file(&root.join(MODULES_CFG), text);
+        set_active_profile_to(&profiles, &root, &id, unlocked()).unwrap();
+        crate::absorb::absorb_owned_to(
+            &profiles,
+            &root,
+            unlocked(),
+            crate::absorb::AbsorbOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(fs::read_to_string(root.join(MODULES_CFG)).unwrap(), text);
+        cleanup(&dir);
     }
 
     #[test]

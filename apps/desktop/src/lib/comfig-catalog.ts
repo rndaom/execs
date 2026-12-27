@@ -241,7 +241,7 @@ export const COMFIG_MODULE_GROUPS: ComfigModuleGroup[] = [
     label: "Sound",
     modules: [
       { id: "sound", label: "Sound", levels: ["low", "medium", "high", "very_high", "ultra"] },
-      { id: "voice", label: "Voice chat", levels: ["off", "hidden", "on"] },
+      { id: "voice_chat", label: "Voice chat", levels: ["off", "hidden", "on"] },
     ],
   },
 ];
