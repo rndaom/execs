@@ -4,11 +4,11 @@
 use super::super::bsp::{add, cross, dot, mul, rows, spread, sub, unit, V3};
 use super::super::places::Camera;
 
-const WIDE: usize = 800;
-const TALL: usize = 360;
+pub const WIDE: usize = 800;
+pub const TALL: usize = 360;
 const NEAR: f32 = 0.1;
 /// Pixels looked at for one view. Whatever is left then counts as seen.
-const MAX_PIXELS: usize = 1_000_000_000;
+pub const MAX_PIXELS: usize = 1_000_000_000;
 
 pub struct Shape<'s> {
     pub points: &'s [V3],
@@ -19,21 +19,26 @@ pub struct Shape<'s> {
     pub behind: bool,
 }
 
-struct View {
+pub struct View {
     eye: V3,
     axes: [V3; 3],
     scale: [f32; 2],
 }
 
-/// Which triangles show up from any of the cameras, per shape. The first may
-/// also drift to the side by `step`.
-pub fn seen(shapes: &[Shape], cameras: &[Camera], step: f32) -> Vec<Vec<bool>> {
+/// The cameras, of which the first may also drift to the side by `step`.
+pub fn views(cameras: &[Camera], step: f32) -> Vec<View> {
     let mut views = Vec::new();
     for (i, camera) in cameras.iter().enumerate() {
         let steps = [[0.0, 0.0], [1.0, 0.0], [-1.0, 0.0], [0.0, 0.6], [0.0, -0.3]];
         let steps = &steps[..if i == 0 { 5 } else { 1 }];
         views.extend(steps.iter().map(|&by| view(camera, by.map(|v| v * step))));
     }
+    views
+}
+
+/// Which triangles show up from any of the cameras, per shape.
+pub fn seen(shapes: &[Shape], cameras: &[Camera], step: f32) -> Vec<Vec<bool>> {
+    let views = views(cameras, step);
     let mut found = spread(&views, |v| look(shapes, v, MAX_PIXELS)).into_iter();
     let mut out = found.next().unwrap_or_default();
     for more in found {
@@ -58,24 +63,27 @@ fn view(camera: &Camera, [x, y]: [f32; 2]) -> View {
     }
 }
 
+impl View {
+    /// Where a point is on the screen, and its closeness. That is below zero
+    /// for whatever isn't in front.
+    pub fn project(&self, p: V3) -> V3 {
+        let p = sub(p, self.eye);
+        let z = dot(p, self.axes[2]);
+        if z < NEAR {
+            return [0.0, 0.0, -1.0];
+        }
+        [
+            WIDE as f32 / 2.0 + dot(p, self.axes[0]) / z * self.scale[0],
+            TALL as f32 / 2.0 - dot(p, self.axes[1]) / z * self.scale[1],
+            1.0 / z,
+        ]
+    }
+}
+
 fn look(shapes: &[Shape], view: &View, mut left: usize) -> Vec<Vec<bool>> {
     let screens: Vec<Vec<V3>> = shapes
         .iter()
-        .map(|s| {
-            let project = |&p: &V3| {
-                let p = sub(p, view.eye);
-                let z = dot(p, view.axes[2]);
-                if z < NEAR {
-                    return [0.0, 0.0, -1.0];
-                }
-                [
-                    WIDE as f32 / 2.0 + dot(p, view.axes[0]) / z * view.scale[0],
-                    TALL as f32 / 2.0 - dot(p, view.axes[1]) / z * view.scale[1],
-                    1.0 / z,
-                ]
-            };
-            s.points.iter().map(project).collect()
-        })
+        .map(|s| s.points.iter().map(|&p| view.project(p)).collect())
         .collect();
     let mut depth = vec![0f32; WIDE * TALL];
     for (shape, screen) in shapes.iter().zip(&screens) {
@@ -123,22 +131,30 @@ fn look(shapes: &[Shape], view: &View, mut left: usize) -> Vec<Vec<bool>> {
         .collect()
 }
 
-fn corners(screen: &[V3], t: &[u32]) -> [V3; 3] {
+pub fn corners(screen: &[V3], t: &[u32]) -> [V3; 3] {
     [t[0], t[1], t[2]].map(|i| screen[i as usize])
 }
 
 /// The most pixels `draw` may go through for a triangle.
-fn pixels([a, b, c]: [V3; 3]) -> usize {
+pub fn pixels([a, b, c]: [V3; 3]) -> usize {
     let side = |i: usize, top: usize| {
         let low = a[i].min(b[i]).min(c[i]).clamp(0.0, top as f32);
         let high = a[i].max(b[i]).max(c[i]).clamp(0.0, top as f32);
         (high - low) as usize + 1
     };
+    let beside = |i: usize, top: usize| {
+        let all = [a[i], b[i], c[i]];
+        all.iter().all(|v| *v < 0.0) || all.iter().all(|v| *v > top as f32)
+    };
+    let behind = [a, b, c].iter().any(|p| p[2] < 0.0);
+    if behind || beside(0, WIDE) || beside(1, TALL) {
+        return 1;
+    }
     side(0, WIDE) * side(1, TALL)
 }
 
 /// Visits the pixels of a triangle with their closeness until `visit` says stop.
-fn draw([a, b, c]: [V3; 3], mut visit: impl FnMut(usize, f32) -> bool) -> bool {
+pub fn draw([a, b, c]: [V3; 3], mut visit: impl FnMut(usize, f32) -> bool) -> bool {
     if a[2] < 0.0 || b[2] < 0.0 || c[2] < 0.0 {
         return false;
     }
@@ -160,9 +176,13 @@ fn draw([a, b, c]: [V3; 3], mut visit: impl FnMut(usize, f32) -> bool) -> bool {
     }
     let step = |p: V3, q: V3| [(p[1] - q[1]) / area, (q[0] - p[0]) / area];
     let (du, dv) = (step(b, c), step(c, a));
-    for y in low(1, TALL)..high(1, TALL) {
+    let (across, down) = (low(0, WIDE)..high(0, WIDE), low(1, TALL)..high(1, TALL));
+    if across.is_empty() {
+        return false;
+    }
+    for y in down {
         let py = y as f32 + 0.5;
-        for x in low(0, WIDE)..high(0, WIDE) {
+        for x in across.clone() {
             let px = x as f32 + 0.5;
             let u = (px - b[0]) * du[0] + (py - b[1]) * du[1];
             let v = (px - c[0]) * dv[0] + (py - c[1]) * dv[1];
@@ -218,6 +238,39 @@ mod tests {
         assert_eq!(found[2], [true, true]);
         assert_eq!(found[3], [false, false]);
         assert_eq!(found[4], [false, false]);
+    }
+
+    #[test]
+    fn triangles_that_are_not_drawn_take_no_pixels() {
+        let square = |z: f32, half: f32| {
+            [[-half, -half], [half, -half], [half, half], [-half, half]].map(|[x, y]| [x, y, z])
+        };
+        // One passes the camera on its right, the other is beside the picture.
+        let passing = [[1.0, -1.0, 5.0], [1.0, 1.0, 5.0], [1.0, 0.0, -5.0]];
+        let beside = [[90.0, -9.0, -5.0], [90.0, 9.0, -5.0], [99.0, 0.0, -5.0]];
+        let (wall, hidden) = (square(-5.0, 2.0), square(-9.0, 1.0));
+        let (many, two) = ([0, 1, 2].repeat(100), [0, 1, 2, 0, 2, 3]);
+        let shape = |points, triangles| Shape {
+            points,
+            triangles,
+            solid: true,
+            behind: false,
+        };
+        let shapes = [
+            shape(&passing, &many),
+            shape(&beside, &many),
+            shape(&wall, &two),
+            shape(&hidden, &two),
+        ];
+        let camera = Camera {
+            pos: [0.0; 3],
+            target: [0.0, 0.0, -1.0],
+            fov: 60.0,
+        };
+        let found = look(&shapes, &view(&camera, [0.0; 2]), 2 * WIDE * TALL);
+        assert_eq!(found[1], [false; 100]);
+        assert_eq!(found[2], [true, true]);
+        assert_eq!(found[3], [false, false]);
     }
 
     #[test]

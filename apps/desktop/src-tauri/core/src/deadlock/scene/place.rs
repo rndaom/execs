@@ -29,6 +29,7 @@
 //! `meta`, see `meta()`.
 
 pub mod bc6h;
+mod cull;
 mod light;
 mod model;
 mod picture;
@@ -39,10 +40,12 @@ mod thin;
 mod world;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde_json::{json, Map, Value};
 
-use super::places::{Camera, Duel, Place, Spot, PLACES};
+use super::places::{Camera, Duel, Kind, Place, Spot, PLACES};
 use crate::deadlock::hideout::kv::floats;
 use crate::scene::bsp::{add, cross, dot, length, mul, rows, spread, sub, unit, V3};
 use crate::scene::files::GameFiles;
@@ -51,6 +54,7 @@ use crate::scene::place::sight;
 use crate::scene::places::Camera as Eye;
 use crate::scene::texture::{Format, Texture};
 use crate::scene::SCALE;
+use cull::Look;
 use light::{Baked, Cube, Probes};
 use model::{Budget, Model, Part};
 use picture::Picture;
@@ -59,6 +63,10 @@ use world::{axes, metres, moved, turned, Affine, Entity, Placed};
 
 /// Triangles that are kept or dropped together.
 const CLUSTER: usize = 16;
+/// Models that are unpacked at once.
+const TOGETHER: usize = 64;
+/// What is this close to the way to a hero may matter to where they stand.
+const ROOM: V3 = [2.0, 4.0, 2.0];
 /// Parts with fewer triangles are left as they are.
 const THIN: usize = 32;
 /// Smaller things than this share of the picture's height are left out.
@@ -129,10 +137,206 @@ struct Item {
 /// Where the corners of one draw call are, in metres, and which triangles of it
 /// are still wanted.
 struct Draft {
+    item: usize,
     points: Vec<V3>,
     triangles: Vec<u32>,
     /// Hides what is behind it.
     solid: bool,
+}
+
+/// The parts of a map that may be in view.
+struct Scenery<'m> {
+    files: &'m GameFiles,
+    budget: &'m Budget,
+    limits: &'m Limits,
+    placed: &'m [Placed],
+    models: &'m [Option<Model>],
+    items: &'m [Item],
+    /// Around every item, in metres.
+    boxes: &'m [(V3, V3)],
+    /// Which materials hide what is behind them.
+    solid: Vec<bool>,
+    cones: &'m [Cone],
+    /// How many are in memory.
+    corners: AtomicUsize,
+    triangles: AtomicUsize,
+}
+
+impl Scenery<'_> {
+    fn much(&self) -> bool {
+        self.corners.load(Ordering::Relaxed) > self.limits.corners
+            || self.triangles.load(Ordering::Relaxed) > self.limits.triangles
+    }
+
+    /// Unpacks where some items are. Damaged ones go to `unread`.
+    fn drafts(
+        &self,
+        some: &[usize],
+        looks: &[Mutex<Look>],
+        unread: &mut BTreeSet<usize>,
+    ) -> Vec<Draft> {
+        let mut models: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for &i in some {
+            models.entry(self.items[i].model).or_default().push(i);
+        }
+        let models: Vec<(usize, Vec<usize>)> = models.into_iter().collect();
+        let looks: Vec<_> = looks.iter().map(look).collect();
+        let hidden = |low: V3, high: V3| {
+            !self.cones.iter().any(|cone| cone.holds(low, high))
+                || !looks.is_empty() && looks.iter().all(|look| look.hides(low, high))
+        };
+        let found = spread(&models, |(m, some)| {
+            let mut calls: Vec<usize> = some.iter().map(|&i| self.items[i].call).collect();
+            calls.sort_unstable();
+            calls.dedup();
+            let model = self.models[*m].as_ref();
+            let parts = model
+                .map(|model| model.shapes(self.files, &calls, self.budget))
+                .unwrap_or_default();
+            let draft = |&i: &usize| {
+                let item = &self.items[i];
+                let at = &self.placed[item.placed].at;
+                let part = parts.get(&item.call).ok_or(i)?;
+                self.corners.fetch_add(part.points.len(), Ordering::Relaxed);
+                if self.much() {
+                    return Err(i);
+                }
+                let points: Vec<V3> = part.points.iter().map(|&p| metres(moved(at, p))).collect();
+                let inside = |p: &V3| p.iter().all(|v| v.abs() < LIMIT);
+                let fine = points.iter().all(inside);
+                let triangles = if fine {
+                    ahead(part, at, hidden)
+                } else {
+                    Vec::new()
+                };
+                let count = triangles.len() / 3;
+                self.triangles.fetch_add(count, Ordering::Relaxed);
+                Ok(Draft {
+                    item: i,
+                    triangles,
+                    points,
+                    solid: self.solid[item.material],
+                })
+            };
+            let drafts: Vec<Result<Draft, usize>> = some.iter().map(draft).collect();
+            self.budget.back(parts.values().map(Part::bytes).sum());
+            drafts
+        });
+        let mut out = Vec::new();
+        for draft in found.into_iter().flatten() {
+            match draft {
+                Ok(draft) => out.push(draft),
+                Err(i) => {
+                    unread.insert(i);
+                }
+            }
+        }
+        out
+    }
+
+    /// The items in view with those of their triangles that show up. `fit` first
+    /// moves the place to where the map has its floor.
+    fn seen(
+        &self,
+        place: &mut Place,
+        fit: bool,
+        unread: &mut BTreeSet<usize>,
+    ) -> Result<Vec<(usize, Vec<u32>)>, String> {
+        let around = lines(place).map(|(a, b)| {
+            let low = [0, 1, 2].map(|i| a[i].min(b[i]) - ROOM[i]);
+            (low, [0, 1, 2].map(|i| a[i].max(b[i]) + ROOM[i]))
+        });
+        let around: Vec<(V3, V3)> = around.collect();
+        let close = |i: usize| {
+            let (low, high) = self.boxes[i];
+            let meets = |(a, b): &(V3, V3)| (0..3).all(|k| a[k] <= high[k] && b[k] >= low[k]);
+            around.iter().any(meets)
+        };
+        let (first, rest): (Vec<usize>, Vec<usize>) =
+            (0..self.items.len()).partition(|&i| fit && close(i));
+        let mut drafts = self.drafts(&first, &[], unread);
+        if fit {
+            settle(place, &mut drafts)?;
+        }
+        let eyes = views(place);
+        let looks: Vec<Mutex<Look>> = sight::views(&eyes, 0.8)
+            .into_iter()
+            .map(|view| Look::new(view).into())
+            .collect();
+
+        // By model, so that none is unpacked twice.
+        let mut models: BTreeMap<usize, (f32, Vec<usize>)> = BTreeMap::new();
+        for i in rest {
+            let (low, high) = self.boxes[i];
+            let away = |eye: &Eye| {
+                length([0, 1, 2].map(|k| {
+                    let (low, high) = (low[k] - eye.pos[k], eye.pos[k] - high[k]);
+                    low.max(high).max(0.0)
+                }))
+            };
+            let away = eyes.iter().map(away).fold(f32::MAX, f32::min);
+            let model = models.entry(self.items[i].model);
+            let model = model.or_insert((f32::MAX, Vec::new()));
+            model.0 = model.0.min(away);
+            model.1.push(i);
+        }
+        let mut models: Vec<(f32, Vec<usize>)> = models.into_values().collect();
+        models.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+        let mut out = Vec::new();
+        let mut more = models.chunks(TOGETHER);
+        loop {
+            if self.much() || self.budget.spent() {
+                return Err(TOO_LARGE.into());
+            }
+            if unread.len() > MAX_MISSING {
+                return Err(DAMAGED.into());
+            }
+            spread(&looks, |l| {
+                let mut look = look(l);
+                for draft in drafts.iter().filter(|d| d.solid) {
+                    look.add(&draft.points, &draft.triangles);
+                }
+                look.added();
+            });
+            out.append(&mut drafts);
+            let Some(next) = more.next() else { break };
+            let next = next.iter().flat_map(|(_, items)| items).copied();
+            let next: Vec<usize> = {
+                let looks: Vec<_> = looks.iter().map(look).collect();
+                let hidden = |i: &usize| {
+                    let (low, high) = self.boxes[*i];
+                    looks.iter().all(|look| look.hides(low, high))
+                };
+                next.filter(|i| !hidden(i)).collect()
+            };
+            drafts = self.drafts(&next, &looks, unread);
+        }
+        out.sort_by_key(|draft| draft.item);
+
+        let found = spread(&looks, |l| {
+            let mut look = look(l);
+            let seen = out.iter().map(|draft| {
+                let (low, high) = self.boxes[draft.item];
+                if draft.triangles.is_empty() || look.hides(low, high) {
+                    return Vec::new();
+                }
+                look.seen(&draft.points, &draft.triangles)
+            });
+            seen.collect::<Vec<Vec<bool>>>()
+        });
+        let kept = out.iter().enumerate().map(|(d, draft)| {
+            let seen = |t: usize| found.iter().any(|f| f[d].get(t) == Some(&true));
+            (draft.item, keep(&draft.triangles, seen))
+        });
+        Ok(kept
+            .filter(|(_, triangles)| !triangles.is_empty())
+            .collect())
+    }
+}
+
+fn look(look: &Mutex<Look>) -> MutexGuard<'_, Look> {
+    look.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// One draw call where it stands, in metres.
@@ -233,84 +437,83 @@ fn build_within(
     fit_in(files, &mut surfaces);
     items.retain(|i| surfaces[i.material].is_some());
 
-    let mut wanted: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
-    for item in &items {
-        wanted.entry(item.model).or_default().insert(item.call);
-    }
-    let wanted: Vec<(usize, Vec<usize>)> = wanted
-        .into_iter()
-        .map(|(model, calls)| (model, calls.into_iter().collect()))
+    let boxes: Vec<(V3, V3)> = items
+        .iter()
+        .map(|i| {
+            let call = models[i.model].as_ref().map(|m| &m.calls[i.call]);
+            let (low, high) = call.map_or(([0.0; 3], [0.0; 3]), |c| (c.low, c.high));
+            bounds(&placed[i.placed].at, low, high)
+        })
         .collect();
-    let unpacked = spread(&wanted, |(m, calls)| {
+    let trifle = |i: usize| length(sub(boxes[i].1, boxes[i].0)) < TRIFLE;
+    let scenery = Scenery {
+        files,
+        budget: &budget,
+        limits,
+        placed: &placed,
+        models: &models,
+        items: &items,
+        boxes: &boxes,
+        solid: surfaces
+            .iter()
+            .map(|s| {
+                let s = s.as_ref();
+                s.is_some_and(|s| s.mix == Mix::Solid && s.cutoff.is_none())
+            })
+            .collect(),
+        cones: &cones,
+        corners: 0.into(),
+        triangles: 0.into(),
+    };
+    let mut unread = BTreeSet::new();
+    let left = scenery.seen(place, fit, &mut unread)?;
+    let mut needed: BTreeMap<usize, BTreeMap<usize, Vec<bool>>> = BTreeMap::new();
+    for (i, triangles) in &left {
+        let calls = needed.entry(items[*i].model).or_default();
+        let corners = calls.entry(items[*i].call).or_default();
+        for &t in triangles {
+            let t = t as usize;
+            corners.resize(corners.len().max(t + 1), false);
+            corners[t] = true;
+        }
+    }
+
+    // Only now, with most of the map gone, comes everything else about it.
+    let needed: Vec<(usize, BTreeMap<usize, Vec<bool>>)> = needed.into_iter().collect();
+    let unpacked = spread(&needed, |(m, calls)| {
         let model = models[*m].as_ref();
         model
-            .map(|model| model.parts(files, calls, &budget))
+            .map(|model| model.corners(files, calls, &budget))
             .unwrap_or_default()
     });
-    let parts: HashMap<(usize, usize), &Part> = wanted
-        .iter()
-        .zip(&unpacked)
-        .flat_map(|((m, _), parts)| parts.iter().map(|(c, part)| ((*m, *c), part)))
-        .collect();
     if budget.spent() {
         return Err(TOO_LARGE.into());
     }
-    let mut drawn: Vec<(&Item, &Part)> = Vec::with_capacity(items.len());
-    let mut missing: Vec<&str> = Vec::new();
-    let (mut corners, mut triangles) = (0, 0);
-    for item in &items {
-        let Some(&part) = parts.get(&(item.model, item.call)) else {
-            let call = models[item.model].as_ref().map(|m| &m.calls[item.call]);
-            let trifle = call.is_some_and(|call| {
-                let (low, high) = bounds(&placed[item.placed].at, call.low, call.high);
-                length(sub(high, low)) < TRIFLE
-            });
-            if trifle && missing.len() < MAX_MISSING {
-                missing.push(names[item.model]);
-                continue;
-            }
-            return Err(DAMAGED.into());
-        };
-        corners += part.points.len();
-        triangles += part.triangles.len() / 3;
-        if corners > limits.corners || triangles > limits.triangles {
-            return Err(TOO_LARGE.into());
-        }
-        drawn.push((item, part));
-    }
-    let mut drafts = spread(&drawn, |(item, part)| {
-        let at = &placed[item.placed].at;
-        let surface = surfaces[item.material].as_ref();
-        Draft {
-            triangles: ahead(part, at, &cones),
-            points: part.points.iter().map(|&p| metres(moved(at, p))).collect(),
-            solid: surface.is_some_and(|s| s.mix == Mix::Solid && s.cutoff.is_none()),
-        }
-    });
-    let inside = |p: &V3| p.iter().all(|v| v.abs() < LIMIT);
-    for draft in &mut drafts {
-        if !draft.points.iter().all(inside) {
-            draft.triangles.clear();
+    let mut parts: HashMap<(usize, usize), (&Part, Vec<u32>)> = HashMap::new();
+    for ((m, calls), unpacked) in needed.iter().zip(&unpacked) {
+        for (c, part) in unpacked {
+            let mut next = 0;
+            let number = |&some: &bool| {
+                next += u32::from(some);
+                next.saturating_sub(1)
+            };
+            parts.insert((*m, *c), (part, calls[c].iter().map(number).collect()));
         }
     }
-    if fit {
-        settle(place, &mut drafts)?;
+    for (i, _) in &left {
+        if !parts.contains_key(&(items[*i].model, items[*i].call)) {
+            unread.insert(*i);
+        }
     }
-    let shapes: Vec<sight::Shape> = drafts
-        .iter()
-        .map(|d| sight::Shape {
-            points: &d.points,
-            triangles: &d.triangles,
-            solid: d.solid,
-            behind: false,
-        })
-        .collect();
-    let seen = sight::seen(&shapes, &views(place), 0.8);
-    drop(shapes);
-    let numbers: Vec<usize> = (0..drafts.len()).collect();
-    let mut pieces: Vec<Piece> = spread(&numbers, |&i| {
-        let (item, part) = drawn[i];
-        let part = keep(part, &drafts[i].triangles, &seen[i])?;
+    if unread.len() > MAX_MISSING || !unread.iter().all(|&i| trifle(i)) {
+        return Err(DAMAGED.into());
+    }
+    let mut missing: Vec<&str> = unread.iter().map(|&i| names[items[i].model]).collect();
+    let mut pieces: Vec<Piece> = spread(&left, |(i, triangles)| {
+        let item = &items[*i];
+        let (part, number) = parts.get(&(item.model, item.call))?;
+        let triangles: Vec<u32> = triangles.iter().map(|&i| number[i as usize]).collect();
+        let part = pick(part, &triangles).0;
         let (model, surface) = (
             models[item.model].as_ref()?,
             surfaces[item.material].as_ref()?,
@@ -320,8 +523,8 @@ fn build_within(
     .into_iter()
     .flatten()
     .collect();
-    drop(drafts);
-    drop(drawn);
+    drop((left, parts));
+    drop((unpacked, needed));
     let unknown = |s: usize| surfaces[s].as_ref().is_some_and(|s| s.plain.is_some());
     if share(&pieces, &eyes, unknown) > MAX_PLAIN {
         return Err(DAMAGED.into());
@@ -333,8 +536,6 @@ fn build_within(
             .filter(|s| unknown(*s))
             .map(|s| materials[s]),
     );
-    drop(parts);
-    drop(unpacked);
 
     let mut pack = Pack::new();
     let mut extras = Map::new();
@@ -415,6 +616,16 @@ fn build_within(
 }
 
 /// Moves the spots onto the floor and clears the view of the heroes.
+/// From the cameras to the heroes in front of them.
+fn lines(place: &Place) -> impl Iterator<Item = (V3, V3)> {
+    let over = place.duel.as_ref().map(|duel| {
+        let eye = shoulder(duel, SHOULDER).pos;
+        [(eye, duel.hero), (eye, duel.enemy)]
+    });
+    let front = (place.camera.pos, place.hero.pos);
+    std::iter::once(front).chain(over.into_iter().flatten())
+}
+
 fn settle(place: &mut Place, drafts: &mut [Draft]) -> Result<(), String> {
     fn shape(draft: &Draft) -> room::Shape<'_> {
         room::Shape {
@@ -437,11 +648,7 @@ fn settle(place: &mut Place, drafts: &mut [Draft]) -> Result<(), String> {
         }
         Some(duel)
     });
-    let mut lines = vec![(place.camera.pos, place.hero.pos)];
-    if let Some(duel) = &place.duel {
-        let eye = shoulder(duel, SHOULDER).pos;
-        lines.extend([(eye, duel.hero), (eye, duel.enemy)]);
-    }
+    let lines: Vec<(V3, V3)> = lines(place).collect();
     let mut loose: Vec<Vec<bool>> = Vec::new();
     for (eye, hero) in &lines {
         let more = room::in_the_way(&all, *eye, *hero);
@@ -495,7 +702,10 @@ fn cameras(place: &Place) -> Vec<Camera> {
 fn views(place: &Place) -> Vec<Eye> {
     let Camera { pos, target, fov } = place.camera;
     let fov = fov.max(WIDEST);
-    let mut all = vec![Eye { pos, target, fov }];
+    let mut all = Vec::new();
+    if place.kind == Kind::Hero {
+        all.push(Eye { pos, target, fov });
+    }
     for from in std::iter::once(SHOULDER).chain(SHOULDERS) {
         let Some(duel) = &place.duel else { continue };
         let Camera { pos, target, .. } = shoulder(duel, from);
@@ -558,8 +768,8 @@ impl Cone {
     }
 }
 
-/// The clusters of a part that are ahead of any camera. Whole streets may be one part.
-fn ahead(part: &Part, at: &Affine, cones: &[Cone]) -> Vec<u32> {
+/// The clusters of a part that may show up. Whole streets may be one part.
+fn ahead(part: &Part, at: &Affine, hidden: impl Fn(V3, V3) -> bool) -> Vec<u32> {
     let mut triangles = Vec::new();
     for cluster in part.triangles.chunks(CLUSTER * 3) {
         let (mut low, mut high) = ([f32::MAX; 3], [f32::MIN; 3]);
@@ -569,7 +779,7 @@ fn ahead(part: &Part, at: &Affine, cones: &[Cone]) -> Vec<u32> {
             high = [0, 1, 2].map(|k| high[k].max(p[k]));
         }
         let (low, high) = bounds(at, low, high);
-        if cones.iter().any(|cone| cone.holds(low, high)) {
+        if !hidden(low, high) {
             triangles.extend_from_slice(cluster);
         }
     }
@@ -705,15 +915,15 @@ fn share(pieces: &[Piece], eyes: &[Eye], which: impl Fn(usize) -> bool) -> f32 {
     eyes.iter().map(one).fold(0.0, f32::max)
 }
 
-/// Some of a part's triangles: the clusters of which something is seen.
-fn keep(part: &Part, triangles: &[u32], seen: &[bool]) -> Option<Part> {
+/// The clusters of triangles of which something is seen.
+fn keep(triangles: &[u32], seen: impl Fn(usize) -> bool) -> Vec<u32> {
     let mut kept = Vec::new();
-    for (cluster, seen) in triangles.chunks(CLUSTER * 3).zip(seen.chunks(CLUSTER)) {
-        if seen.iter().any(|s| *s) {
+    for (c, cluster) in triangles.chunks(CLUSTER * 3).enumerate() {
+        if (0..cluster.len() / 3).any(|t| seen(c * CLUSTER + t)) {
             kept.extend_from_slice(cluster);
         }
     }
-    (!kept.is_empty()).then(|| pick(part, &kept).0)
+    kept
 }
 
 /// Some triangles with only the corners they use, and which ones those were.

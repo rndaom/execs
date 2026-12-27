@@ -430,8 +430,11 @@ fn older_models_look_the_same() {
         files.put_memory_first([("a.vmdl_c".to_string(), raw)].into());
         let budget = Budget::new(1 << 20, 100);
         let model = Model::open(&files, "a.vmdl", &budget)?;
-        let part = model.parts(&files, &[0], &budget).remove(&0)?;
-        Some((part.points, part.normals, part.uvs, part.triangles))
+        let shape = model.shapes(&files, &[0], &budget).remove(&0)?;
+        let all = [(0, vec![true; shape.points.len()])].into();
+        let part = model.corners(&files, &all, &budget).remove(&0)?;
+        assert_eq!(part.points, shape.points);
+        Some((part.points, part.normals, part.uvs, shape.triangles))
     };
     let draws = || vec![draw("a.vmat", 0, 6)];
     let old = old_squares(&squares_of, draws());
@@ -593,8 +596,9 @@ fn one_model_cannot_unpack_without_end() {
     let model = Model::open(&files, "a.vmdl", &Budget::new(1 << 24, MAX_CALLS_TESTED)).unwrap();
     let budget = Budget::new(1 << 20, MAX_CALLS_TESTED);
     let all: Vec<usize> = (0..model.calls.len()).collect();
+    let some = all.iter().map(|&i| (i, vec![true; 4])).collect();
     // Each takes 400 bytes at least.
-    assert!(model.parts(&files, &all, &budget).len() < (1 << 20) / 400);
+    assert!(model.corners(&files, &some, &budget).len() < (1 << 20) / 400);
     assert!(budget.spent());
     assert!(Model::open(&files, "a.vmdl", &budget).is_none());
 }
@@ -659,4 +663,18 @@ fn pictures_without_smaller_levels_get_them() {
     let made = picture.texture(&files, 64, true).unwrap();
     assert_eq!((made.width, made.height, made.mips.len()), (64, 64, 7));
     assert!(made.mips[0][0].abs_diff(102) < 3);
+}
+
+#[test]
+fn memory_can_be_used_again_but_not_forever() {
+    let budget = Budget::new(100, 1);
+    let mut times = 0;
+    while budget.bytes(60).is_some() {
+        budget.back(60);
+        times += 1;
+    }
+    assert_eq!(times, 6);
+    assert!(budget.spent());
+    let budget = Budget::new(100, 1);
+    assert!(budget.bytes(60).is_some() && budget.bytes(60).is_none());
 }

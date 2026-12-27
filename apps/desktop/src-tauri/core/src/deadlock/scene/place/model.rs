@@ -1,7 +1,8 @@
 //! Reads single draw calls out of large map models. The table of contents says
 //! where each one lies, so most of a map never has to be unpacked.
 
-use std::collections::{HashMap, HashSet};
+use std::cell::Cell;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -23,9 +24,16 @@ const MAX_BUFFERS: usize = 16;
 const MAX_FIELDS: usize = 32;
 const MAX_NAME: usize = 512;
 
-/// What one place may unpack altogether. Small files can ask for a lot.
+/// How often a place may fill its memory over again.
+const WORK: usize = 4;
+
+/// What one place may unpack. Small files can ask for a lot.
 pub struct Budget {
+    /// The memory in use at one time, so that no file can fill the computer's.
     bytes: AtomicUsize,
+    /// Everything read and unpacked so far, given back or not, so that no
+    /// file can keep the app busy without end.
+    work: AtomicUsize,
     calls: AtomicUsize,
     spent: AtomicBool,
 }
@@ -34,6 +42,7 @@ impl Budget {
     pub fn new(bytes: usize, calls: usize) -> Self {
         Self {
             bytes: bytes.into(),
+            work: bytes.saturating_mul(WORK).into(),
             calls: calls.into(),
             spent: false.into(),
         }
@@ -59,8 +68,14 @@ impl Budget {
         }
     }
 
-    fn bytes(&self, n: usize) -> Option<()> {
+    pub fn bytes(&self, n: usize) -> Option<()> {
+        self.take(&self.work, n)?;
         self.take(&self.bytes, n)
+    }
+
+    /// Says that memory isn't used any more.
+    pub fn back(&self, n: usize) {
+        self.bytes.fetch_add(n, Ordering::Relaxed);
     }
 
     /// Reads one block of values. A few bytes can hold very many.
@@ -194,6 +209,13 @@ pub struct Part {
     pub paint: Vec<[f32; 4]>,
     pub blend: Vec<[f32; 4]>,
     pub triangles: Vec<u32>,
+}
+
+impl Part {
+    /// What `shapes` counted for it.
+    pub fn bytes(&self) -> usize {
+        self.points.len() * POINT + self.triangles.len() * 4
+    }
 }
 
 fn use_of(name: &str, index: usize) -> Option<Use> {
@@ -423,40 +445,77 @@ impl Model {
         })
     }
 
-    fn bytes(&self, files: &GameFiles, buffer: &Buffer, budget: &Budget) -> Option<Vec<u8>> {
+    fn bytes(
+        &self,
+        files: &GameFiles,
+        buffer: &Buffer,
+        budget: &Budget,
+        used: &Cell<usize>,
+    ) -> Option<Vec<u8>> {
         let range = &buffer.range;
         // An unpacked index takes at least four bytes.
         let full = buffer.count * buffer.stride.max(4);
-        budget.bytes(full.checked_add(range.len())?)?;
+        let both = full.checked_add(range.len())?;
+        budget.bytes(both)?;
+        used.set(used.get() + both);
         files.read_part(&self.file, range.start, range.len())
     }
 
-    /// Unpacks these draw calls. Damaged ones are missing from the result.
-    pub fn parts(
+    /// Unpacks only where the corners of these draw calls are. Damaged ones are
+    /// missing from the result.
+    pub fn shapes(
         &self,
         files: &GameFiles,
         wanted: &[usize],
         budget: &Budget,
     ) -> HashMap<usize, Part> {
+        let wanted: Vec<(usize, Option<&[bool]>)> = wanted.iter().map(|&i| (i, None)).collect();
+        self.unpack(files, &wanted, budget)
+    }
+
+    /// Unpacks some corners of draw calls: those marked, counted as in `shapes`.
+    /// The result has no triangles.
+    pub fn corners(
+        &self,
+        files: &GameFiles,
+        wanted: &BTreeMap<usize, Vec<bool>>,
+        budget: &Budget,
+    ) -> HashMap<usize, Part> {
+        let wanted: Vec<_> = wanted.iter().map(|(&i, c)| (i, Some(&c[..]))).collect();
+        self.unpack(files, &wanted, budget)
+    }
+
+    fn unpack(
+        &self,
+        files: &GameFiles,
+        wanted: &[(usize, Option<&[bool]>)],
+        budget: &Budget,
+    ) -> HashMap<usize, Part> {
         let mut out = HashMap::new();
         for (m, mesh) in self.meshes.iter().enumerate() {
             let mine = || {
-                let all = wanted.iter().filter_map(|&i| Some((i, self.calls.get(i)?)));
-                all.filter(|(_, call)| call.mesh == m)
+                let all = wanted.iter();
+                let all = all.filter_map(|&(i, some)| Some((i, some, self.calls.get(i)?)));
+                all.filter(|(_, _, call)| call.mesh == m)
             };
             let used: HashSet<usize> = mine()
-                .flat_map(|(_, c)| c.vertices.iter().map(|v| v.0))
+                .flat_map(|(_, _, c)| c.vertices.iter().map(|v| v.0))
                 .collect();
-            let indexed: HashSet<usize> = mine().map(|(_, c)| c.indices).collect();
+            let indexed: HashSet<usize> = mine().map(|(_, _, c)| c.indices).collect();
+            let all = mine().any(|(_, some, _)| some.is_some());
+            let taken = Cell::new(0);
             let vertices: Vec<Vec<u8>> = mesh
                 .vertices
                 .iter()
                 .enumerate()
                 .map(|(i, buffer)| {
-                    if buffer.fields.is_empty() || !used.contains(&i) {
+                    let mut fields = buffer.fields.iter();
+                    if !fields.any(|f| all || f.what == Use::Point) || !used.contains(&i) {
                         return Vec::new();
                     }
-                    let raw = self.bytes(files, buffer, budget).unwrap_or_default();
+                    let raw = self
+                        .bytes(files, buffer, budget, &taken)
+                        .unwrap_or_default();
                     if buffer.packed {
                         meshopt::decode_vertex_buffer(buffer.count, buffer.stride, &raw)
                             .unwrap_or_default()
@@ -473,7 +532,9 @@ impl Model {
                     if !indexed.contains(&i) {
                         return Vec::new();
                     }
-                    let raw = self.bytes(files, buffer, budget).unwrap_or_default();
+                    let raw = self
+                        .bytes(files, buffer, budget, &taken)
+                        .unwrap_or_default();
                     if buffer.packed {
                         meshopt::decode_index_buffer(buffer.count, &raw).unwrap_or_default()
                     } else if buffer.stride == 2 {
@@ -485,21 +546,27 @@ impl Model {
                     }
                 })
                 .collect();
-            for (i, call) in mine() {
-                if let Some(part) = read_call(call, mesh, &vertices, &indices, budget) {
+            for (i, some, call) in mine() {
+                if let Some(part) = read_call(call, mesh, &vertices, &indices, some, budget) {
                     out.insert(i, part);
                 }
             }
+            drop((vertices, indices));
+            budget.back(taken.get());
         }
         out
     }
 }
+
+/// The bytes that say where a corner is.
+const POINT: usize = 12;
 
 fn read_call(
     call: &Call,
     mesh: &Mesh,
     vertices: &[Vec<u8>],
     indices: &[Vec<u32>],
+    some: Option<&[bool]>,
     budget: &Budget,
 ) -> Option<Part> {
     let used = indices.get(call.indices)?.get(call.range.clone())?;
@@ -515,14 +582,20 @@ fn read_call(
         }
         part.triangles.push(slot);
     }
-    // Everything a corner may have.
-    budget.bytes(order.len().saturating_mul(100))?;
+    if let Some(some) = some {
+        let mut some = some.iter();
+        order.retain(|_| some.next() == Some(&true));
+        part.triangles.clear();
+    }
+    // Everything a corner may have, or only where it is.
+    let each = if some.is_some() { 100 } else { POINT };
+    budget.bytes(order.len().saturating_mul(each))?;
     let mut read: Vec<Use> = Vec::new();
     for &(b, skip) in call.vertices.iter().rev() {
         let (buffer, bytes) = (mesh.vertices.get(b)?, vertices.get(b)?);
         for field in buffer.fields.iter().rev() {
             // The last one counts.
-            if read.contains(&field.what) {
+            if read.contains(&field.what) || some.is_none() && field.what != Use::Point {
                 continue;
             }
             read.push(field.what);
@@ -561,7 +634,9 @@ fn read_call(
     if part.points.len() != count || !part.triangles.len().is_multiple_of(3) {
         return None;
     }
-    part.normals.resize(count, [0.0, 0.0, 1.0]);
-    part.uvs.resize(count, [0.0; 2]);
+    if some.is_some() {
+        part.normals.resize(count, [0.0, 0.0, 1.0]);
+        part.uvs.resize(count, [0.0; 2]);
+    }
     Some(part)
 }
