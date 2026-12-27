@@ -369,6 +369,7 @@ mod tests {
 
     impl Profile {
         fn new() -> Self {
+            execs_core::process_lock::ignore_programs_in_tests();
             let dir = std::env::temp_dir().join(format!(
                 "execs-read-beside-saves-{}",
                 execs_core::hash::random_token()
