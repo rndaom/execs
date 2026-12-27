@@ -122,8 +122,8 @@ export function DeadlockHome({
   const heroes = state?.heroes ?? [];
   const hero = chosen(heroes, memory.hero);
   const heroId = hero?.id ?? "";
-  const wanted = useRef({ id: heroId, name: "" });
-  wanted.current = { id: heroId, name: hero?.name ?? "The hero" };
+  const wanted = useRef({ id: heroId, name: "", inEye });
+  wanted.current = { id: heroId, name: hero?.name ?? "The hero", inEye };
   const enemy =
     ENEMIES.find((id) => id !== heroId && heroes.some((entry) => entry.id === id)) ??
     heroes.find(({ id }) => id !== heroId)?.id ??
@@ -144,6 +144,8 @@ export function DeadlockHome({
   /** The hero in the picture, who stays until the next one can be drawn. */
   const [drawn, setDrawn] = useState<string | null>(null);
   const ready = drawn !== null;
+  /** Your view is in the picture, and not still the last one. */
+  const [eyeUp, setEyeUp] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [stage, setStage] = useState<Stage | null>(null);
@@ -178,7 +180,7 @@ export function DeadlockHome({
     }
     box.prepend(element);
     next.onLost = (lost, reason) => {
-      const { id, name } = wanted.current;
+      const { id, name, inEye } = wanted.current;
       if (lost) {
         setProblem("The graphics card stopped. Starting again…");
         return;
@@ -187,6 +189,7 @@ export function DeadlockHome({
       const failed = reason !== undefined;
       setProblem(failed ? reasonFor(reason, name) : null);
       setDrawn(failed ? null : id);
+      setEyeUp(inEye);
     };
     setStage(next);
     return () => {
@@ -248,10 +251,13 @@ export function DeadlockHome({
         if (turn !== shows.current) return;
         setProblem(null);
         setDrawn(heroId);
+        setEyeUp(inEye);
       })
       .catch((failure) => {
         // A place or an enemy that can't be drawn is left out, so this is about the hero.
-        if (turn === shows.current) setProblem(reasonFor(failure, wanted.current.name));
+        if (turn !== shows.current) return;
+        setProblem(reasonFor(failure, wanted.current.name));
+        setEyeUp(inEye);
       });
     return () => {
       shows.current += 1;
@@ -307,7 +313,7 @@ export function DeadlockHome({
     return () => {
       stage.onFrame = null;
     };
-  }, [stage, ready, named, inEye, zoom]);
+  }, [stage, ready, named, inEye, eyeUp, zoom]);
 
   /* ---- moving around ---- */
 
@@ -456,7 +462,7 @@ export function DeadlockHome({
             {named}
           </div>
         ) : null}
-        {(ready || flat) && inEye ? (
+        {inEye && (flat || (ready && eyeUp)) ? (
           <>
             <div
               ref={bar}

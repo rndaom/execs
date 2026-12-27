@@ -279,6 +279,20 @@ it("shows your own view with the places there, and what is clicked opens its lis
   expect(frame()?.dataset.view).toBe("hero");
 });
 
+it("waits with the crosshair and the health bar until your own view is in the picture", async () => {
+  await show();
+  let ready = () => {};
+  drawn.until = new Promise((done) => {
+    ready = done;
+  });
+  await press("Your view");
+  expect(box.querySelector(".scene-aim, .scene-bar")).toBeNull();
+  ready();
+  await settle();
+  expect(box.querySelector(".scene-aim")).not.toBeNull();
+  expect(box.querySelector<HTMLElement>(".scene-bar")?.hidden).toBe(false);
+});
+
 it("shows your own view in a hero's place when none is made for it", async () => {
   await show({ ...SCENE, places: SCENE.places.filter(({ kind }) => kind === "hero") });
   await press("Your view");
