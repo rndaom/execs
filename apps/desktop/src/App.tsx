@@ -24,6 +24,7 @@ import { SwitchProgressList } from "./components/SwitchProgressList";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { ClassIconProvider } from "./components/ui/ClassIcon";
 import { Modal } from "./components/ui/Modal";
+import { OperationError } from "./components/ui/OperationError";
 import { Loading } from "./components/ui/Spinner";
 import { ToastProvider } from "./components/ui/Toast";
 import { Wordmark } from "./components/ui/Wordmark";
@@ -913,16 +914,27 @@ export function App({
           className="flex w-full max-w-[640px] flex-col items-center text-center"
         >
           <Wordmark target />
-          <p className="t-body mt-8 text-ink-muted">
-            <Loading size={16}>Checking this install…</Loading>
-          </p>
-          <button
-            type="button"
-            onClick={() => filesExit.request(install.change)}
-            className="btn btn-ghost mt-6"
-          >
-            Change install
-          </button>
+          {firstRun.problem ? (
+            <OperationError message={firstRun.problem} className="mt-8 w-full text-left" />
+          ) : (
+            <p className="t-body mt-8 text-ink-muted">
+              <Loading size={16}>Checking this install…</Loading>
+            </p>
+          )}
+          <div className="mt-6 flex gap-3">
+            {firstRun.problem ? (
+              <button type="button" onClick={firstRun.retry} className="btn btn-primary">
+                Try again
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => filesExit.request(install.change)}
+              className="btn btn-ghost"
+            >
+              Change install
+            </button>
+          </div>
         </section>
       );
     }

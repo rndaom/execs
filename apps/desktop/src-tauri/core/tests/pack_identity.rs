@@ -4,9 +4,13 @@ use execs_core::absorb::{
     absorb_owned_to, absorb_packs_to, scan_absorb_delta_to, AbsorbDelta, AbsorbOptions, PackChoice,
 };
 use execs_core::apply::{get_active_profile_detail_from, write_managed_cfg_to};
+use execs_core::first_run::{classify_first_run_with, FirstRunKind};
+use execs_core::hud::{install_hud_pack_to, HudTree};
+use execs_core::mods::{install_mod_to, ModContent, ModSource};
 use execs_core::profile::{
     create_profile_record_to, exclusive_file_path, load_manifest, mutate_profile_files_to,
-    save_current_as_to, ProfileError, ProfileLiveProjection, SaveCurrentOptions,
+    save_current_as_to, HudRecord, HudSource, ProfileError, ProfileLiveProjection,
+    SaveCurrentOptions,
 };
 use execs_core::surface::{inventory_live_surface, CfgLayer};
 use execs_core::switch::switch_profile_to;
@@ -681,4 +685,135 @@ fn published_mastercomfig_base_and_standalone_addon_match_the_supported_loader()
             bytes.len()
         );
     }
+}
+
+/// A pack whose data starts with `first`, cut off after `kept` bytes of data.
+fn cut_off_pack(first: &str, rest: &[(&str, &[u8])], kept: usize) -> Vec<u8> {
+    let mut files: std::collections::BTreeMap<String, Vec<u8>> = rest
+        .iter()
+        .map(|(rel, bytes)| ((*rel).to_string(), bytes.to_vec()))
+        .collect();
+    files.insert(first.into(), vec![b'/'; 8192]);
+    let mut pack = execs_core::vpk::write_vpk_v2(&files);
+    let tree = u32::from_le_bytes(pack[8..12].try_into().unwrap()) as usize;
+    pack.truncate(28 + tree + kept);
+    pack
+}
+
+#[test]
+fn a_cut_off_pack_without_a_loader_does_not_block_the_library() {
+    let damaged = "tf/custom/broken-download.vpk";
+    let bytes = cut_off_pack("materials/a.vtf", &[], 3000);
+    for (loader, layer, prefix) in [
+        (false, CfgLayer::Vanilla, ""),
+        (true, CfgLayer::Comfig, "overrides/"),
+    ] {
+        let f = Fixture::new();
+        f.write(damaged, &bytes);
+        if loader {
+            f.write(
+                "tf/custom/mastercomfig-base.vpk",
+                &execs_core::vpk::write_vpk_v2(&loader_files()),
+            );
+        }
+        assert_eq!(
+            classify_first_run_with(&f.root, None).unwrap().kind,
+            FirstRunKind::Existing
+        );
+        assert_eq!(inventory_live_surface(&f.root).unwrap().layer, layer);
+        let id = f.save();
+        assert_eq!(f.stored(&id, damaged), bytes);
+        write_managed_cfg_to(
+            &f.profiles,
+            &f.root,
+            &id,
+            &format!("tf/cfg/{prefix}execs_binds.cfg"),
+            b"bind x +attack\n",
+            unlocked(),
+        )
+        .unwrap();
+        install_mod_to(
+            &f.profiles,
+            &f.root,
+            &id,
+            "Sounds",
+            ModContent::Tree(vec![("sound/a.wav".into(), b"wav".to_vec())]),
+            ModSource::Local,
+            unlocked(),
+        )
+        .unwrap();
+        let hud = HudTree {
+            files: std::collections::BTreeMap::from([(
+                "info.vdf".into(),
+                b"\"hud\" { \"ui_version\" \"3\" }\n".to_vec(),
+            )]),
+        };
+        install_hud_pack_to(
+            &f.profiles,
+            &f.root,
+            &id,
+            &hud,
+            HudRecord {
+                id: "hud".into(),
+                hash: None,
+                source: HudSource::Local,
+                options: Default::default(),
+            },
+            unlocked(),
+        )
+        .unwrap();
+        let empty = f.empty_profile(&id);
+        f.switch(&empty);
+        assert!(!f.root.join(damaged).exists());
+        f.switch(&id);
+        assert_eq!(fs::read(f.root.join(damaged)).unwrap(), bytes);
+        assert_eq!(inventory_live_surface(&f.root).unwrap().layer, layer);
+    }
+}
+
+#[test]
+fn a_damaged_pack_that_may_hold_the_loader_is_refused_by_name() {
+    let loader = b"exec comfig/comfig.cfg;exec overrides/autoexec.cfg\n".as_slice();
+    let core = b"echo synthetic core\n".as_slice();
+    let mut cut_directory = execs_core::vpk::write_vpk_v2(&loader_files());
+    cut_directory.truncate(40);
+    for bytes in [
+        cut_off_pack("cfg/aaa.cfg", &[("cfg/autoexec.cfg", loader)], 3000),
+        cut_off_pack("cfg/aaa.cfg", &[("cfg/comfig/comfig.cfg", core)], 3000),
+        cut_directory,
+    ] {
+        let f = Fixture::new();
+        f.write("tf/custom/broken-download.vpk", &bytes);
+        for err in [
+            inventory_live_surface(&f.root).unwrap_err(),
+            classify_first_run_with(&f.root, None).unwrap_err(),
+        ] {
+            let message = err.message();
+            assert!(
+                message.contains("tf/custom/broken-download.vpk"),
+                "{message}"
+            );
+            assert!(!message.contains('\n'), "{message}");
+        }
+    }
+}
+
+#[test]
+fn a_cut_off_hud_pack_is_refused_by_name() {
+    let f = Fixture::new();
+    let info = b"\"hud\" { \"ui_version\" \"3\" }\n".as_slice();
+    f.write(
+        "tf/custom/broken-hud.vpk",
+        &cut_off_pack("resource/a.res", &[("info.vdf", info)], 3000),
+    );
+    let id = f.save();
+    let empty = f.empty_profile(&id);
+    let err =
+        switch_profile_to(&f.profiles, &f.root, &empty, unlocked(), opts(), |_| {}).unwrap_err();
+    assert!(
+        err.message().contains("broken-hud.vpk"),
+        "{}",
+        err.message()
+    );
+    assert!(f.root.join("tf/custom/broken-hud.vpk").exists());
 }

@@ -68,3 +68,25 @@ it("renders no startup screen unless asked", async () => {
   );
   expect(box.querySelector('[data-testid="boot-splash"]')).toBeNull();
 });
+
+it("names the file that stopped the first install check and checks again", async () => {
+  const api = createPreviewApi("first-existing");
+  const problem =
+    "Could not update the profile library: Could not inspect the cfg loader in tf/custom/broken-download.vpk: VPK directory tree is truncated. Replace or remove this file.";
+  const classify = vi.spyOn(api, "classifyFirstRun").mockRejectedValueOnce(new Error(problem));
+
+  await act(async () => root.render(<App api={api} preview="first-existing" />));
+
+  expect(box.querySelector('[role="alert"]')?.textContent).toBe(problem);
+  expect(box.textContent).not.toContain("Checking this install…");
+  expect(box.textContent).toContain("Change install");
+
+  const retry = [...box.querySelectorAll("button")].find(
+    (item) => item.textContent === "Try again",
+  );
+  await act(async () => retry?.click());
+
+  expect(classify).toHaveBeenCalledTimes(2);
+  expect(box.querySelector('[role="alert"]')).toBeNull();
+  expect(box.querySelector('[data-testid="first-run-existing"]')).not.toBeNull();
+});
