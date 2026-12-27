@@ -20,7 +20,7 @@ use crate::viewmodel_source::{
     StockSourceError,
 };
 use crate::viewmodel_vpk_candidate::{prototype_viewmodel_vpk, VerifiedClassModel};
-use crate::vpk::{crc32, map_vpk_entries, read_vpk_entry};
+use crate::vpk::{crc32, mapped_vpk_entries, read_vpk_entry, with_directory_memo};
 
 const MAX_STOCK_MDL_BYTES: usize = 8 * 1024 * 1024;
 
@@ -133,6 +133,13 @@ pub fn prototype_selected_group_vpk_from_install(
     tf2_root: &Path,
     request: &ProvisionalGroupRequest,
 ) -> Result<InstalledGroupVpkCandidate, StockSourceError> {
+    with_directory_memo(|| compose_from_install(tf2_root, request))
+}
+
+fn compose_from_install(
+    tf2_root: &Path,
+    request: &ProvisionalGroupRequest,
+) -> Result<InstalledGroupVpkCandidate, StockSourceError> {
     let items = read_stock_item_catalog(tf2_root)?;
     let scripts = read_stock_weapon_scripts(tf2_root)?;
     let animations = read_stock_animation_index(tf2_root)?;
@@ -165,7 +172,7 @@ pub fn prototype_selected_group_vpk_from_install(
     };
     let root = normalize_tf2_root(tf2_root).map_err(|error| invalid(error.message()))?;
     let vpk = root.join("tf/tf2_misc_dir.vpk");
-    let entries = map_vpk_entries(&vpk)
+    let entries = mapped_vpk_entries(&vpk)
         .map_err(|error| invalid(format!("Could not map tf2_misc VPK: {}", error.0)))?;
     let mut selected_entries = BTreeMap::new();
     let mut model_bytes = BTreeMap::new();
@@ -199,7 +206,7 @@ pub fn prototype_selected_group_vpk_from_install(
             "TF2 Viewmodels sources changed during candidate composition",
         ));
     }
-    let updated_entries = map_vpk_entries(&vpk)
+    let updated_entries = mapped_vpk_entries(&vpk)
         .map_err(|error| invalid(format!("Could not recheck tf2_misc VPK: {}", error.0)))?;
     for (path, original) in selected_entries {
         let entry = updated_entries

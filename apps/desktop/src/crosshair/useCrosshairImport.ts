@@ -4,19 +4,11 @@ import type { StockCrosshairSprite } from "../lib/bridge";
 import { CROSSHAIR_CANVAS_SIZE } from "../lib/crosshair-ui";
 
 /** A 100 MB PNG decodes into the webview; `accept` is only a hint. */
-export const MAX_PNG_BYTES = 2 * 1024 * 1024;
+const MAX_PNG_BYTES = 2 * 1024 * 1024;
 /** Matches the native cap on a stored crosshair VTF. */
-export const MAX_VTF_BYTES = 16 * 1024 * 1024;
+const MAX_VTF_BYTES = 16 * 1024 * 1024;
 const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const VTF_MAGIC = [0x56, 0x54, 0x46, 0x00];
-
-export type PendingImage = {
-  image: HTMLImageElement;
-  url: string;
-  width: number;
-  height: number;
-  label: string;
-};
 
 function fileLabel(name: string): string {
   return name.replace(/\.[^.]+$/, "").trim() || "Imported";
@@ -26,7 +18,7 @@ function fileLabel(name: string): string {
  * Fit an image into the 64×64 sprite, centred, keeping its proportions.
  * Enlarging keeps hard pixels; shrinking averages so thin lines survive.
  */
-export function rasterizeToSprite(
+function rasterizeToSprite(
   image: CanvasImageSource,
   width: number,
   height: number,
@@ -63,9 +55,8 @@ async function startsWith(file: File, magic: number[]): Promise<boolean> {
  * Import a PNG or VTF into the library under its file name.
  *
  * Validates before decoding anything into a texture: size caps, real file
- * signatures (an extension is not evidence), exact 64×64 PNGs or an explicit
- * choice to fit, and the native VTF reader for VTFs. Hiding the pane cancels
- * an import in flight.
+ * signatures (an extension is not evidence), and the native VTF reader for VTFs.
+ * Hiding the page cancels an import in flight.
  */
 export function useCrosshairImport({
   onImage,
@@ -77,7 +68,6 @@ export function useCrosshairImport({
   previewVtf: (bytes: number[]) => Promise<StockCrosshairSprite>;
 }) {
   const [error, setError] = useState<string | null>(null);
-  const [pending, setPending] = useState<PendingImage | null>(null);
   const [reading, setReading] = useState(false);
   const active = useContext(AutosaveActivity);
   const generation = useRef(0);
@@ -92,7 +82,6 @@ export function useCrosshairImport({
       URL.revokeObjectURL(decoding.current.url);
       decoding.current = null;
     }
-    setPending(null);
   }, []);
 
   useEffect(() => cancel, [cancel]);
@@ -136,15 +125,10 @@ export function useCrosshairImport({
       decoding.current = { image, url };
       image.onload = () => {
         if (!current()) return;
-        const { naturalWidth: width, naturalHeight: height } = image;
-        if (width === CROSSHAIR_CANVAS_SIZE && height === CROSSHAIR_CANVAS_SIZE) {
-          const pixels = rasterizeToSprite(image, width, height);
-          cancel();
-          if (pixels) onImage(pixels, label);
-          else setError("Could not read that PNG.");
-          return;
-        }
-        setPending({ image, url, width, height, label });
+        const pixels = rasterizeToSprite(image, image.naturalWidth, image.naturalHeight);
+        cancel();
+        if (pixels) onImage(pixels, label);
+        else setError("Could not read that PNG.");
       };
       image.onerror = () => {
         if (!current()) return;
@@ -159,22 +143,5 @@ export function useCrosshairImport({
     }
   }
 
-  function fit() {
-    if (!pending) return;
-    const pixels = rasterizeToSprite(pending.image, pending.width, pending.height);
-    const label = pending.label;
-    cancel();
-    if (pixels) onImage(pixels, label);
-    else setError("Could not read that PNG.");
-  }
-
-  return {
-    pick,
-    pending,
-    reading,
-    error,
-    fit,
-    cancel,
-    dismissError: () => setError(null),
-  };
+  return { pick, reading, error };
 }

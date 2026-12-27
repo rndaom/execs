@@ -150,7 +150,7 @@ fn refuse_game(system: &mut System) -> Result<()> {
         .values()
         .any(|p| is_game(&p.name().to_string_lossy()))
     {
-        return Err("Close TF2 before connecting the inventory probe".into());
+        return Err("Close TF2 first.".into());
     }
     Ok(())
 }
@@ -213,9 +213,7 @@ unsafe fn connect(
     let init = library.get::<unsafe extern "C" fn() -> bool>(b"SteamAPI_Init\0")?;
     let shutdown = *library.get::<unsafe extern "C" fn()>(b"SteamAPI_Shutdown\0")?;
     if !init() {
-        return Err(
-            "Steam initialization failed. Start Steam and sign in under the same OS user".into(),
-        );
+        return Err("Start Steam and sign in.".into());
     }
     let _shutdown = Shutdown(shutdown);
     let create = library.get::<unsafe extern "C" fn(*const c_char) -> Interface>(
@@ -228,7 +226,7 @@ unsafe fn connect(
     let user_handle = library.get::<unsafe extern "C" fn() -> i32>(b"SteamAPI_GetHSteamUser\0")?();
     let pipe = library.get::<unsafe extern "C" fn() -> i32>(b"SteamAPI_GetHSteamPipe\0")?();
     if user_handle == 0 || pipe == 0 {
-        return Err("Steam has no connected user".into());
+        return Err("Start Steam and sign in.".into());
     }
     type GetInterface = unsafe extern "C" fn(Interface, i32, i32, *const c_char) -> Interface;
     let get_user = library.get::<GetInterface>(b"SteamAPI_ISteamClient_GetISteamUser\0")?;
@@ -247,7 +245,7 @@ unsafe fn connect(
     let identity = library
         .get::<unsafe extern "C" fn(Interface) -> u64>(b"SteamAPI_ISteamUser_GetSteamID\0")?;
     if !logged_on(user) {
-        return Err("Sign into the Steam client first".into());
+        return Err("Sign in to Steam.".into());
     }
     let steam_id = identity(user);
     if steam_id == 0 {
@@ -257,7 +255,7 @@ unsafe fn connect(
         .as_ref()
         .is_some_and(|s| s.steam_id() != steam_id.to_string())
     {
-        return Err("Signed-in Steam account differs from the reviewed account".into());
+        return Err("Another Steam account is signed in now.".into());
     }
     eprintln!("Connected to the existing Steam session.");
     let get_gc =
@@ -291,7 +289,7 @@ unsafe fn connect(
             account_presentation = persona(&library, client, user_handle, pipe, steam_id);
         }
         if !logged_on(user) || identity(user) != steam_id {
-            return Err("Steam disconnected or changed account; discarded the snapshot".into());
+            return Err("Steam disconnected or changed account.".into());
         }
         if !welcomed && last_hello.is_none_or(|at: Instant| at.elapsed() >= Duration::from_secs(5))
         {
@@ -301,7 +299,7 @@ unsafe fn connect(
             hello.extend(0u32.to_le_bytes());
             let result = (gc_api.send)(gc, kind, hello.as_ptr().cast(), hello.len() as u32);
             if result != 0 {
-                return Err(format!("Coordinator hello failed ({result})").into());
+                return Err(format!("TF2's item server could not be reached ({result}).").into());
             }
             last_hello = Some(Instant::now());
         }
@@ -324,7 +322,7 @@ unsafe fn connect(
                 &mut received,
             );
             if result != 0 || received > size {
-                return Err(format!("Coordinator receive failed ({result})").into());
+                return Err(format!("TF2's item server could not be read ({result}).").into());
             }
             bytes.truncate(received as usize);
             eprintln!(
@@ -388,9 +386,9 @@ unsafe fn connect(
                     last_refresh = None;
                 }
                 25 if operation.is_some() => {
-                    return Err("Inventory cache subscription ended".into())
+                    return Err("TF2's item server ended the connection.".into())
                 }
-                4008 => return Err("Coordinator ended the session".into()),
+                4008 => return Err("TF2's item server ended the connection.".into()),
                 _ => {}
             }
         }
@@ -453,7 +451,7 @@ unsafe fn connect(
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    Err(format!("Timed out waiting for a complete backpack (coordinator welcome: {welcomed}); no empty inventory was inferred").into())
+    Err("TF2's item server did not send your backpack in time.".into())
 }
 
 #[cfg(test)]

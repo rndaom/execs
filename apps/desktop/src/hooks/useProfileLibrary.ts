@@ -225,6 +225,13 @@ export function useProfileLibrary(
   useEffect(() => {
     absorb.current.gate += 1;
   }, [busy, running, quitNonce]);
+  // A pass that failed is tried again on coming back to execs; one that is done
+  // for this quit is not repeated.
+  useEffect(() => {
+    const onFocus = () => setAbsorbRetry((value) => value + 1);
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, []);
   // biome-ignore lint/correctness/useExhaustiveDependencies: absorbRetry resumes serialized work after an invalidated request settles.
   useEffect(() => {
     if (!confirmed || !libraryReady || running || busy || quitNonce === 0) {

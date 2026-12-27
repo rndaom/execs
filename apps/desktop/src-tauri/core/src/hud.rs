@@ -1,6 +1,6 @@
 //! HUD pack detection, zip extract, catalog helpers, and one-HUD install.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -20,6 +20,8 @@ use crate::hash::{
 };
 #[cfg(all(test, unix))]
 use crate::hash::{remove_dir_within, remove_file_force_within, validate_file_within};
+use crate::hud_backups::Settled;
+use crate::hud_replaced::LiveHuds;
 use crate::process_lock::{live_process_names, refuse_if_running_among};
 use crate::profile::{
     exclusive_file_path, is_file_safe_rel_path, load_library_from, load_manifest,
@@ -629,8 +631,10 @@ pub fn catalog_entry_from_json(
     })
 }
 
+const CATALOG_DIR: &str = "hud-catalog";
+
 pub fn catalog_cache_dir() -> PathBuf {
-    execs_data_dir().join("hud-catalog")
+    execs_data_dir().join(CATALOG_DIR)
 }
 
 pub fn catalog_cache_file(dir: &Path) -> PathBuf {
@@ -832,6 +836,7 @@ pub fn resolve_hud(manifest: &ProfileManifest) -> Option<HudStatus> {
             hash: None,
             source: HudSource::Local,
             options: BTreeMap::new(),
+            files_sha256: None,
         },
         inferred: true,
     })
@@ -924,8 +929,19 @@ where
     )
 }
 
+/// Where an install puts one of a HUD's files.
+pub(crate) fn installed_hud_path(id: &str, rel: &str) -> Result<String, ProfileError> {
+    let path = normalize_rel_path(&format!("tf/custom/{id}/{rel}"))?;
+    if !is_file_safe_rel_path(&path) {
+        return Err(ProfileError::ForbiddenPath(path));
+    }
+    Ok(path)
+}
+
+/// With `precommit`, the files are the player's own rather than a fresh
+/// download, so no digest is kept that would let them go without a copy.
 #[allow(clippy::too_many_arguments)]
-fn install_hud_pack_with_cfgs_checked_to<I, S>(
+pub(crate) fn install_hud_pack_with_cfgs_checked_to<I, S>(
     profiles_dir: &Path,
     tf2_root: &Path,
     profile_id: &str,
@@ -943,6 +959,7 @@ where
         .into_iter()
         .map(|name| name.as_ref().to_string())
         .collect();
+    crate::hud_replaced::forget(profiles_dir);
     refuse_if_running_among(&running).map_err(ProfileError::from)?;
     let id = sanitize_hud_id(&record.id)?;
     validate_hud_info(tree)?;
@@ -950,11 +967,7 @@ where
     // name must fail here, not after the previous HUD is already gone.
     let mut batch: Vec<(String, FileSource<'_>)> = Vec::with_capacity(tree.files.len());
     for (rel, bytes) in &tree.files {
-        let path = normalize_rel_path(&format!("tf/custom/{id}/{rel}"))?;
-        if !is_file_safe_rel_path(&path) {
-            return Err(ProfileError::ForbiddenPath(path));
-        }
-        batch.push((path, FileSource::Bytes(bytes)));
+        batch.push((installed_hud_path(&id, rel)?, FileSource::Bytes(bytes)));
     }
 
     let manifest = load_manifest(profiles_dir, profile_id)?;
@@ -1030,10 +1043,21 @@ where
     } else {
         Vec::new()
     };
+    let live_huds = if active {
+        LiveHuds::read(tf2_root, &manifest, &live_renames)?
+    } else {
+        LiveHuds::Elsewhere
+    };
     let LiveHudReplacementPlan {
         renames: live_renames,
-        owned: owned_live,
-    } = partition_owned_live_huds(profiles_dir, tf2_root, &manifest, live_renames, Some(&id))?;
+        owned: mut settled,
+    } = partition_owned_live_huds(
+        profiles_dir,
+        tf2_root,
+        &manifest,
+        live_renames,
+        Some((&id, tree)),
+    )?;
 
     let cfg_paths: Vec<String> = batch
         .iter()
@@ -1041,19 +1065,28 @@ where
         .chain(remove.iter().cloned())
         .collect();
     ownership::require_unchanged_live_cfgs(profiles_dir, tf2_root, &manifest, &cfg_paths)?;
-    ownership::preserve_library_hud_originals(profiles_dir, &manifest, &previous)?;
+    let mut saved = ownership::preserve_library_hud_originals(
+        profiles_dir,
+        tf2_root,
+        &manifest,
+        &previous,
+        &live_renames,
+    )?;
+    settled.extend(saved.settled.take());
     let recheck = || {
         if let Some(precommit) = precommit {
             precommit()?;
         }
-        require_owned_live_huds_unchanged(tf2_root, &owned_live)?;
+        require_huds_unchanged(&settled)?;
         ownership::require_unchanged_live_cfgs(profiles_dir, tf2_root, &manifest, &cfg_paths)?;
         Ok(())
     };
 
+    let reviewed = precommit.is_some();
+    let written: BTreeSet<&str> = batch.iter().map(|(path, _)| path.as_str()).collect();
     let mut stored = record;
     stored.id = id.clone();
-    let manifest = mutate_profile_files_with_live_renames_checked_to(
+    let changed = mutate_profile_files_with_live_renames_checked_to(
         profiles_dir,
         tf2_root,
         profile_id,
@@ -1062,6 +1095,15 @@ where
         &live_renames,
         &running,
         move |manifest| {
+            // A folder the player chose in a review can hold their edits, and
+            // an outdated one that was there before can hold their files.
+            let only_installed = manifest
+                .files
+                .iter()
+                .filter(|file| is_installed_hud_file(&file.path, &id))
+                .all(|file| written.contains(file.path.as_str()));
+            stored.files_sha256 =
+                (!reviewed && only_installed).then(|| hud_files_digest(manifest, &id));
             manifest.hud = Some(stored);
             manifest.hud_roots = Some(vec![id.clone()]);
             manifest.hud_selected_root = Some(id.clone());
@@ -1075,23 +1117,35 @@ where
         },
         Some(&recheck),
     )?;
+    let now = changed.hud.as_ref().map(|hud| hud.id.as_str());
+    crate::hud_replaced::remember(
+        (profiles_dir, tf2_root),
+        &manifest,
+        now,
+        &live_huds,
+        &live_renames,
+        &saved,
+    );
 
     if active {
         for path in &remove {
             prune_empty_parents(&live_path(tf2_root, path), tf2_root);
         }
     }
-    detail_from_manifest(profiles_dir, &manifest)
+    detail_from_manifest(profiles_dir, &changed)
 }
 
 /// Return a profile to TF2's own HUD. This is HUD install without a new HUD:
 /// the profile's HUD folders (every root of a legacy multi-HUD profile), its
 /// managed option cfgs and their autoexec exec lines leave the profile in one
 /// recoverable transaction, and the HUD record clears. On the active profile,
-/// exact owned HUD files leave the live surface while their library recovery
-/// copy stays. Trees with untracked or changed files move beneath the backup
-/// container intact. No earlier HUD is reactivated. Other packs, cfg settings
-/// and preload selections stay as they are.
+/// exact owned HUD files leave the live surface; the library keeps a recovery
+/// copy unless the catalog can bring the same HUD back or another copy already
+/// holds the same files. Trees with untracked or changed files move beneath the
+/// backup container intact, and are the only copy when every saved file is in
+/// them unchanged. No earlier HUD is
+/// reactivated. Other packs, cfg settings and preload selections stay as they
+/// are.
 pub fn return_to_stock_hud_to<I, S>(
     profiles_dir: &Path,
     tf2_root: &Path,
@@ -1106,6 +1160,7 @@ where
         .into_iter()
         .map(|name| name.as_ref().to_string())
         .collect();
+    crate::hud_replaced::forget(profiles_dir);
     refuse_if_running_among(&running).map_err(ProfileError::from)?;
     let manifest = load_manifest(profiles_dir, profile_id)?;
     refuse_profile_hud_vpks(profiles_dir, &manifest)?;
@@ -1132,9 +1187,14 @@ where
     } else {
         Vec::new()
     };
+    let live_huds = if active {
+        LiveHuds::read(tf2_root, &manifest, &live_renames)?
+    } else {
+        LiveHuds::Elsewhere
+    };
     let LiveHudReplacementPlan {
         renames: live_renames,
-        owned: owned_live,
+        owned: mut settled,
     } = partition_owned_live_huds(profiles_dir, tf2_root, &manifest, live_renames, None)?;
     if manifest.hud.is_none()
         && previous.is_empty()
@@ -1142,6 +1202,14 @@ where
         && autoexec.is_none()
         && live_renames.is_empty()
     {
+        crate::hud_replaced::remember(
+            (profiles_dir, tf2_root),
+            &manifest,
+            None,
+            &live_huds,
+            &live_renames,
+            &crate::hud_backups::SavedHud::default(),
+        );
         return detail_from_manifest(profiles_dir, &manifest);
     }
 
@@ -1155,12 +1223,19 @@ where
         .chain(remove.iter().cloned())
         .collect();
     ownership::require_unchanged_live_cfgs(profiles_dir, tf2_root, &manifest, &cfg_paths)?;
-    ownership::preserve_library_hud_originals(profiles_dir, &manifest, &previous)?;
+    let mut saved = ownership::preserve_library_hud_originals(
+        profiles_dir,
+        tf2_root,
+        &manifest,
+        &previous,
+        &live_renames,
+    )?;
+    settled.extend(saved.settled.take());
     let recheck = || {
-        require_owned_live_huds_unchanged(tf2_root, &owned_live)?;
+        require_huds_unchanged(&settled)?;
         ownership::require_unchanged_live_cfgs(profiles_dir, tf2_root, &manifest, &cfg_paths)
     };
-    let manifest = mutate_profile_files_with_live_renames_checked_to(
+    let changed = mutate_profile_files_with_live_renames_checked_to(
         profiles_dir,
         tf2_root,
         profile_id,
@@ -1182,12 +1257,20 @@ where
         },
         Some(&recheck),
     )?;
+    crate::hud_replaced::remember(
+        (profiles_dir, tf2_root),
+        &manifest,
+        None,
+        &live_huds,
+        &live_renames,
+        &saved,
+    );
     if active {
         for path in &remove {
             prune_empty_parents(&live_path(tf2_root, path), tf2_root);
         }
     }
-    detail_from_manifest(profiles_dir, &manifest)
+    detail_from_manifest(profiles_dir, &changed)
 }
 
 pub fn match_hud_catalog(
@@ -1235,6 +1318,7 @@ where
         hash,
         source: HudSource::HudDb,
         options,
+        files_sha256: None,
     };
 
     let current_id = resolve_hud(&manifest).map(|status| status.record.id);
@@ -1453,7 +1537,7 @@ fn load_hud_tree_from_manifest_with_limit(
 /// matched by identity rather than spelling: the id is lowercased but a
 /// manifest keeps the folder as it was on disk (`tf/custom/RaysHUD/...` after
 /// an absorb), and a case-sensitive prefix strip saw zero files there.
-fn hud_file_rel<'a>(path: &'a str, hud_id: &str) -> Option<&'a str> {
+pub(crate) fn hud_file_rel<'a>(path: &'a str, hud_id: &str) -> Option<&'a str> {
     if !pack_key(path)?.eq_ignore_ascii_case(hud_id) {
         return None;
     }
@@ -1543,6 +1627,21 @@ where
     last.ok_or_else(|| ProfileError::Io("No HUD files to write.".into()))
 }
 
+/// A HUD that its author changed was installed with the profile's options:
+/// taking one of them back gives the author's new files.
+pub fn hud_installed_with_options(
+    profile_id: &str,
+    hud_id: &str,
+    options: &BTreeMap<String, String>,
+    shipped: &HudTree,
+    installed: &HudTree,
+) {
+    let profile = crate::profile::profile_dir(&profiles_dir(), profile_id);
+    let shipped = (shipped, &BTreeMap::new());
+    let now = (installed, options);
+    crate::hud_originals::options_saved(&profile, hud_id, now, shipped, now);
+}
+
 pub fn apply_schema_options(
     tf2_root: &Path,
     profile_id: &str,
@@ -1586,10 +1685,10 @@ where
     }
     let folder = manifest_hud_folder_resolved(&manifest.files, &status.record.id)
         .unwrap_or_else(|| status.record.id.clone());
-    let mut tree = load_hud_tree_from_manifest(profiles_dir, profile_id, &manifest, &folder)?;
+    let replaced = load_hud_tree_from_manifest(profiles_dir, profile_id, &manifest, &folder)?;
     // The options that do not fit these files are the ones the pane showed as
     // unavailable: their saved values stay, and they are not applied.
-    let blocked = crate::hud_apply::unavailable_controls(schema, &tree);
+    let blocked = crate::hud_apply::unavailable_controls(schema, &replaced);
     crate::hud_schema_compat::preserve_blocked_options(
         schema,
         &blocked,
@@ -1601,13 +1700,14 @@ where
     // lowercased id: `RaysHUD/` and `rayshud/` are two entries on disk on
     // Linux and two manifest paths everywhere.
     let layer = crate::apply::cfg_layer_from_manifest(profiles_dir, &manifest)?;
-    let applied = crate::hud_apply::apply_hud_options_except(
-        &mut tree,
-        schema,
-        &status.record.id,
-        &options,
-        layer,
-        &blocked,
+    let (hud_id, saved) = (status.record.id, status.record.options);
+    let profile = crate::profile::profile_dir(profiles_dir, profile_id);
+    let (before, held) =
+        crate::hud_originals::before_options(&profile, &hud_id, (&replaced, &saved))
+            .unwrap_or_else(|| (replaced.clone(), saved.clone()));
+    let mut tree = before.clone();
+    let applied = crate::hud_apply::change_hud_options(
+        &mut tree, schema, &hud_id, &options, &held, layer, &blocked,
     )?;
     let autoexec = prepare_hud_autoexec_update(
         profiles_dir,
@@ -1653,6 +1753,7 @@ where
         puts.push((path.clone(), FileSource::Bytes(bytes)));
     }
 
+    let record_options = options.clone();
     let manifest = mutate_profile_files_to(
         profiles_dir,
         tf2_root,
@@ -1667,10 +1768,17 @@ where
                     "Install a HUD before saving options.".into(),
                 ));
             };
-            hud.options = options;
+            hud.options = record_options;
             Ok(())
         },
     )?;
+    crate::hud_originals::options_saved(
+        &profile,
+        &hud_id,
+        (&replaced, &saved),
+        (&before, &held),
+        (&tree, &options),
+    );
     let active = load_library_from(profiles_dir, Some(tf2_root))?
         .active_profile_id
         .as_deref()
@@ -1791,6 +1899,21 @@ fn profile_detail_fallback(
 ) -> Result<ProfileDetail, ProfileError> {
     let manifest = load_manifest(profiles_dir, profile_id)?;
     detail_from_manifest(profiles_dir, &manifest)
+}
+
+fn is_installed_hud_file(path: &str, folder: &str) -> bool {
+    hud_file_rel(path, folder).is_some() || is_managed_hud_cfg(path)
+}
+
+/// What a HUD's files are: its folder and the cfgs its options write.
+pub(crate) fn hud_files_digest(manifest: &ProfileManifest, folder: &str) -> String {
+    let files: BTreeMap<&str, String> = manifest
+        .files
+        .iter()
+        .filter(|file| is_installed_hud_file(&file.path, folder))
+        .map(|file| (file.path.as_str(), file.sha256.to_ascii_lowercase()))
+        .collect();
+    crate::hash::sha256_hex(&serde_json::to_vec(&files).unwrap_or_default())
 }
 
 pub(crate) fn is_managed_hud_cfg(path: &str) -> bool {
@@ -2006,7 +2129,7 @@ pub(crate) fn recover_legacy_hud_backups_to(
 
 struct LiveHudReplacementPlan {
     renames: Vec<ProfileLiveRename>,
-    owned: Vec<(String, String)>,
+    owned: Vec<Settled>,
 }
 
 fn partition_owned_live_huds(
@@ -2014,7 +2137,7 @@ fn partition_owned_live_huds(
     root: &Path,
     manifest: &ProfileManifest,
     plans: Vec<ProfileLiveRename>,
-    replacement: Option<&str>,
+    replacement: Option<(&str, &HudTree)>,
 ) -> Result<LiveHudReplacementPlan, ProfileError> {
     let mut preserved = Vec::new();
     let mut owned = Vec::new();
@@ -2022,14 +2145,26 @@ fn partition_owned_live_huds(
         // Case-normalizing a root still needs the directory transaction so
         // Windows does not retain its old spelling and Linux cannot mount two.
         let folder = plan.from.rsplit('/').next().unwrap_or_default();
-        if replacement.is_some_and(|name| folder.eq_ignore_ascii_case(name) && folder != name) {
+        if replacement.is_some_and(|(name, _)| folder.eq_ignore_ascii_case(name) && folder != name)
+        {
             preserved.push(plan);
             continue;
         }
-        if let Some(revision) =
-            crate::hud_backups::owned_live_tree_revision(profiles, root, manifest, &plan.from)?
-        {
-            owned.push((plan.from, revision));
+        let revision = match crate::hud_backups::owned_live_tree_revision(
+            profiles, root, manifest, &plan.from,
+        )? {
+            Some(revision) => Some(revision),
+            None => match replacement.filter(|(name, _)| folder == *name) {
+                Some((_, tree)) => crate::hud_backups::same_tree_revision(root, &plan.from, tree)?,
+                None => None,
+            },
+        };
+        if let Some(revision) = revision {
+            owned.push(Settled {
+                base: root.to_path_buf(),
+                folder: root.join(&plan.from),
+                revision,
+            });
         } else {
             preserved.push(plan);
         }
@@ -2040,13 +2175,10 @@ fn partition_owned_live_huds(
     })
 }
 
-fn require_owned_live_huds_unchanged(
-    root: &Path,
-    owned: &[(String, String)],
-) -> Result<(), ProfileError> {
-    for (relative, revision) in owned {
-        if crate::hud_backups::snapshot(root, &root.join(relative))?.revision() != *revision {
-            return Err(ProfileError::Io("The installed HUD changed while preparing its replacement. Its files were kept; try again.".into()));
+fn require_huds_unchanged(settled: &[Settled]) -> Result<(), ProfileError> {
+    for hud in settled {
+        if crate::hud_backups::snapshot(&hud.base, &hud.folder)?.revision() != hud.revision {
+            return Err(ProfileError::Io("The installed HUD or its kept copy changed while preparing its replacement. Its files were kept; try again.".into()));
         }
     }
     Ok(())
@@ -2302,6 +2434,7 @@ mod tests {
             hash: None,
             source: HudSource::HudDb,
             options: BTreeMap::new(),
+            files_sha256: None,
         };
         for _ in 0..2 {
             install_hud_pack_to(&profiles, &root, id, &tree, record.clone(), unlocked()).unwrap();
@@ -2405,6 +2538,7 @@ mod tests {
             hash: None,
             source: HudSource::Local,
             options: BTreeMap::new(),
+            files_sha256: None,
         };
         install_hud_pack_to(&profiles, &root, id, &tree, record.clone(), unlocked()).unwrap();
         let before = load_manifest(&profiles, id).unwrap();
@@ -3194,6 +3328,7 @@ mod tests {
                 hash: Some("abc123".into()),
                 source: HudSource::HudDb,
                 options: BTreeMap::new(),
+                files_sha256: None,
             },
             unlocked(),
         )
@@ -3274,6 +3409,7 @@ mod tests {
                 hash: None,
                 source: HudSource::Local,
                 options: BTreeMap::new(),
+                files_sha256: None,
             },
             unlocked(),
         )
@@ -3349,6 +3485,7 @@ mod tests {
                 hash: None,
                 source: HudSource::Local,
                 options: BTreeMap::new(),
+                files_sha256: None,
             },
             unlocked(),
         )
@@ -3418,6 +3555,7 @@ mod tests {
                 hash: None,
                 source: HudSource::Local,
                 options: BTreeMap::new(),
+                files_sha256: None,
             },
             unlocked(),
         )
@@ -3495,6 +3633,174 @@ mod tests {
         catalog_match_target_collision(false);
     }
 
+    /// A HUD with one option and this many other files, saved and installed.
+    fn hud_with_an_option(dir: &Path, others: usize) -> (PathBuf, PathBuf, String) {
+        let (profiles, root, id) = active_profile(dir);
+        fs::write(root.join("tf/steam.inf"), "appID=440\n").unwrap();
+        let mut tree = HudTree::default();
+        tree.insert("info.vdf", info_vdf().to_vec());
+        tree.insert(
+            "resource/colors.res",
+            b"\"Scheme\"\n{\n\t\"Colors\"\n\t{\n\t\t\"Buff\"\t\t\"255 0 0 255\"\n\t}\n}\n".to_vec(),
+        );
+        for number in 0..others {
+            tree.insert(
+                format!("resource/ui/{number}.res"),
+                format!("{number}\n").into_bytes(),
+            );
+        }
+        install_hud_pack_to(&profiles, &root, &id, &tree, rays_record(), unlocked()).unwrap();
+        (profiles, root, id)
+    }
+
+    fn save_an_option(
+        profiles: &Path,
+        root: &Path,
+        id: &str,
+    ) -> Result<ProfileDetail, ProfileError> {
+        let schema = crate::hud_apply::parse_hud_schema(
+            r##"{"Author": "Test", "Controls": {"Colors": [{
+                "Name": "Buff", "Type": "ColorPicker", "Value": "0 153 255 255",
+                "Files": {"resource/colors.res": {"Scheme": {"Colors": {"Buff": "$value"}}}}
+            }]}}"##,
+        )
+        .unwrap();
+        let options = BTreeMap::from([("Buff".to_string(), "0 153 255 255".to_string())]);
+        apply_schema_options_to(profiles, root, id, &schema, options, unlocked())
+    }
+
+    fn files_below(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+        let mut found = BTreeMap::new();
+        for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+            if entry.path().is_dir() {
+                found.append(&mut files_below(&entry.path()));
+            } else {
+                found.insert(entry.path(), fs::read(entry.path()).unwrap());
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn an_option_writes_only_the_files_it_changes() {
+        let dir = test_temp_dir();
+        let (profiles, root, id) = hud_with_an_option(&dir, 38);
+        let before = files_below(&root);
+        let looks = std::rc::Rc::new(std::cell::Cell::new(0));
+        let counted = looks.clone();
+        crate::profile::with_profile_process_sampler(
+            move || {
+                counted.set(counted.get() + 1);
+                Vec::new()
+            },
+            || save_an_option(&profiles, &root, &id).unwrap(),
+        );
+        assert!(
+            looks.get() < 40,
+            "{} looks for one changed file",
+            looks.get()
+        );
+        let changed: Vec<_> = files_below(&root)
+            .into_iter()
+            .filter(|(path, bytes)| before.get(path) != Some(bytes))
+            .map(|(path, _)| path.file_name().unwrap().to_os_string())
+            .collect();
+        assert_eq!(changed, ["colors.res"]);
+        for file in load_manifest(&profiles, &id).unwrap().files {
+            let saved = fs::read(exclusive_file_path(&profiles, &id, &file.path)).unwrap();
+            assert_eq!(crate::hash::sha256_hex(&saved), file.sha256);
+            assert_eq!(fs::read(root.join(&file.path)).unwrap(), saved);
+        }
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn an_option_refuses_a_missing_or_damaged_library_file() {
+        for name in ["info.vdf", "resource/colors.res", "resource/ui/1.res"] {
+            for damage in [None, Some("damaged\n")] {
+                let dir = test_temp_dir();
+                let (profiles, root, id) = hud_with_an_option(&dir, 2);
+                let path = load_manifest(&profiles, &id)
+                    .unwrap()
+                    .files
+                    .into_iter()
+                    .find(|file| file.path.ends_with(name))
+                    .unwrap()
+                    .path;
+                let saved = exclusive_file_path(&profiles, &id, &path);
+                match damage {
+                    Some(text) => fs::write(&saved, text).unwrap(),
+                    None => fs::remove_file(&saved).unwrap(),
+                }
+                let before = (files_below(&profiles), files_below(&root));
+                assert!(
+                    save_an_option(&profiles, &root, &id).is_err(),
+                    "{name} {damage:?}"
+                );
+                assert_eq!((files_below(&profiles), files_below(&root)), before);
+                cleanup(&dir);
+            }
+        }
+    }
+
+    #[test]
+    fn an_option_cut_off_anywhere_is_saved_or_not() {
+        let dir = test_temp_dir();
+        let (profiles, root, id) = hud_with_an_option(&dir, 2);
+        let before = files_below(&root);
+        save_an_option(&profiles, &root, &id).unwrap();
+        let after = files_below(&root);
+        let colors = |files: &BTreeMap<PathBuf, Vec<u8>>| {
+            files
+                .iter()
+                .find(|(path, _)| path.ends_with("resource/colors.res"))
+                .map(|(_, bytes)| bytes.clone())
+        };
+        cleanup(&dir);
+        let mut outcomes = BTreeSet::new();
+        for allowed in 0.. {
+            let dir = test_temp_dir();
+            let (profiles, root, id) = hud_with_an_option(&dir, 2);
+            let looks = std::rc::Rc::new(std::cell::Cell::new(0));
+            let counted = looks.clone();
+            let game = if cfg!(windows) {
+                "tf_win64.exe"
+            } else {
+                "tf_linux64"
+            };
+            let _ = crate::profile::with_profile_process_sampler(
+                move || {
+                    counted.set(counted.get() + 1);
+                    if counted.get() > allowed {
+                        vec![game.to_string()]
+                    } else {
+                        Vec::new()
+                    }
+                },
+                || save_an_option(&profiles, &root, &id),
+            );
+            crate::profile::with_profile_process_sampler(Vec::new, || {
+                crate::profile::recover_all_profile_mutations_to(&profiles, &root, unlocked())
+                    .unwrap();
+            });
+            let live = files_below(&root);
+            assert_eq!(live.len(), before.len());
+            let saved = colors(&live) == colors(&after);
+            assert!(saved || colors(&live) == colors(&before));
+            outcomes.insert(saved);
+            for file in load_manifest(&profiles, &id).unwrap().files {
+                let library = fs::read(exclusive_file_path(&profiles, &id, &file.path)).unwrap();
+                assert_eq!(crate::hash::sha256_hex(&library), file.sha256);
+                assert_eq!(fs::read(root.join(&file.path)).unwrap(), library);
+            }
+            cleanup(&dir);
+            if looks.get() <= allowed {
+                break;
+            }
+        }
+        assert_eq!(outcomes.len(), 2);
+    }
+
     #[test]
     fn options_recover_a_preexisting_catalog_record_with_an_import_folder() {
         let dir = test_temp_dir();
@@ -3570,6 +3876,7 @@ mod tests {
                 hash: None,
                 source: HudSource::HudDb,
                 options: BTreeMap::new(),
+                files_sha256: None,
             },
             [tf2_name()],
         )
@@ -3610,6 +3917,7 @@ mod tests {
                 hash: Some("old".into()),
                 source: HudSource::HudDb,
                 options: options.clone(),
+                files_sha256: None,
             },
             unlocked(),
         )
@@ -3679,6 +3987,7 @@ mod tests {
                 hash: Some("new".into()),
                 source: HudSource::HudDb,
                 options: options.clone(),
+                files_sha256: None,
             },
             unlocked(),
         )
@@ -3776,6 +4085,400 @@ mod tests {
         cleanup(&dir);
     }
 
+    const RAYS_REPO: &str = "https://github.com/raysfire/rayshud";
+
+    fn offer_in_catalog(profiles: &Path, hash: &str, repo: &str) {
+        let raw = serde_json::json!({
+            "name": "rayshud", "author": "a", "hash": hash, "repo": repo,
+        });
+        let entry = catalog_entry_from_json("rayshud", &raw.to_string(), &"0".repeat(40)).unwrap();
+        let cache = HudCatalogCache {
+            tree_sha: "0".repeat(40),
+            entries: vec![entry],
+        };
+        save_catalog_cache_to(&profiles.parent().unwrap().join(CATALOG_DIR), &cache).unwrap();
+    }
+
+    fn kept_copies(profiles: &Path, root: &Path) -> usize {
+        let report = crate::hud_backups::list_hud_backups_to(profiles, root).unwrap();
+        assert!(report.unreadable.is_empty());
+        report.backups.len()
+    }
+
+    #[test]
+    fn an_unedited_hud_the_catalog_still_offers_leaves_no_copy() {
+        let dir = test_temp_dir();
+        let (profiles, root, id) = active_profile(&dir);
+        offer_in_catalog(&profiles, "abc123", RAYS_REPO);
+        let install = |record: HudRecord| {
+            install_hud_pack_to(&profiles, &root, &id, &rays_tree(), record, unlocked()).unwrap()
+        };
+        install(rays_record());
+        // TF2 leaves its own cache in the folder.
+        let cache = root.join("tf/custom/rayshud/sound/sound.cache");
+        fs::create_dir_all(cache.parent().unwrap()).unwrap();
+        fs::write(&cache, b"cache").unwrap();
+        return_to_stock_hud_to(&profiles, &root, &id, unlocked()).unwrap();
+        assert_eq!(kept_copies(&profiles, &root), 0);
+        assert!(!root.join("tf/custom/rayshud").exists());
+
+        // Replacing it with another HUD is the same.
+        install(rays_record());
+        let mut other = rays_record();
+        other.id = "other".into();
+        other.source = HudSource::Local;
+        install(other);
+        assert_eq!(kept_copies(&profiles, &root), 0);
+        // An imported one can't be downloaded again.
+        install(rays_record());
+        assert_eq!(kept_copies(&profiles, &root), 1);
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn a_hud_that_would_not_come_back_the_same_is_kept() {
+        let edit_live = |_: &Path, root: &Path, _: &str| {
+            fs::write(root.join("tf/custom/rayshud/info.vdf"), info_vdf_edited()).unwrap();
+        };
+        let edit_saved = |profiles: &Path, root: &Path, id: &str| {
+            let puts = [("tf/custom/rayshud/resource/ui/hudlayout.res", b"mine\n")];
+            let puts = puts.map(|(path, bytes)| (path.to_string(), FileSource::Bytes(bytes)));
+            mutate_profile_files_to(
+                profiles,
+                root,
+                id,
+                &puts,
+                &[],
+                ProfileLiveProjection::MirrorIfActive,
+                unlocked(),
+                |_| Ok(()),
+            )
+            .unwrap();
+        };
+        let update = |profiles: &Path, _: &Path, _: &str| {
+            offer_in_catalog(profiles, "def456", RAYS_REPO);
+        };
+        // These links carry no version, so the download may be another one.
+        let dropbox = |profiles: &Path, _: &Path, _: &str| {
+            offer_in_catalog(
+                profiles,
+                "abc123",
+                "https://www.dropbox.com/s/a/rayshud.zip",
+            );
+        };
+        let gamebanana = |profiles: &Path, _: &Path, _: &str| {
+            offer_in_catalog(profiles, "abc123", "https://gamebanana.com/mods/1");
+        };
+        let delist = |profiles: &Path, _: &Path, _: &str| {
+            fs::remove_dir_all(profiles.parent().unwrap().join(CATALOG_DIR)).unwrap();
+        };
+        let forget = |profiles: &Path, root: &Path, id: &str| {
+            let mut manifest = load_manifest(profiles, id).unwrap();
+            manifest.hud.as_mut().unwrap().files_sha256 = None;
+            save_manifest(profiles, root, &manifest, unlocked()).unwrap();
+        };
+        let set_option = |profiles: &Path, root: &Path, id: &str| {
+            let mut manifest = load_manifest(profiles, id).unwrap();
+            let hud = manifest.hud.as_mut().unwrap();
+            hud.options.insert("crosshair".into(), "true".into());
+            save_manifest(profiles, root, &manifest, unlocked()).unwrap();
+        };
+        type Change<'a> = &'a dyn Fn(&Path, &Path, &str);
+        let changes: [Change<'_>; 8] = [
+            &edit_live,
+            &edit_saved,
+            &update,
+            &dropbox,
+            &gamebanana,
+            &delist,
+            &forget,
+            &set_option,
+        ];
+        for (at, change) in changes.iter().enumerate() {
+            let dir = test_temp_dir();
+            let (profiles, root, id) = active_profile(&dir);
+            offer_in_catalog(&profiles, "abc123", RAYS_REPO);
+            let tree = rays_tree();
+            install_hud_pack_to(&profiles, &root, &id, &tree, rays_record(), unlocked()).unwrap();
+            change(&profiles, &root, &id);
+            return_to_stock_hud_to(&profiles, &root, &id, unlocked()).unwrap();
+            assert_eq!(kept_copies(&profiles, &root), 1, "change {at}");
+            cleanup(&dir);
+        }
+    }
+
+    const LAYOUT: &str = "resource/ui/hudlayout.res";
+
+    fn copies_of(profiles: &Path, root: &Path) -> Vec<crate::hud_backups::HudBackup> {
+        let report = crate::hud_backups::list_hud_backups_to(profiles, root).unwrap();
+        assert!(report.unreadable.is_empty());
+        report.backups
+    }
+
+    fn install_other(profiles: &Path, root: &Path, id: &str) {
+        let mut other = rays_record();
+        other.id = "other".into();
+        install_hud_pack_to(profiles, root, id, &rays_tree(), other, unlocked()).unwrap();
+    }
+
+    fn absorb_edits(profiles: &Path, root: &Path) {
+        let options = crate::absorb::AbsorbOptions {
+            cloud_config: None,
+            steam_roots: Some(&[]),
+        };
+        crate::absorb::absorb_owned_to(profiles, root, unlocked(), options).unwrap();
+    }
+
+    #[test]
+    fn an_edited_hud_leaves_one_copy_with_the_edits() {
+        let add = |root: &Path| {
+            let added = root.join("tf/custom/rayshud/resource/ui/new.res");
+            fs::write(added, b"added\n").unwrap();
+        };
+        let edit = |root: &Path| {
+            add(root);
+            fs::write(root.join("tf/custom/rayshud").join(LAYOUT), b"mine\n").unwrap();
+        };
+        // An edited file needs the original too, unless it can be downloaded.
+        type Case<'a> = (&'a dyn Fn(&Path), bool, bool);
+        let cases: [Case<'_>; 3] = [
+            (&edit, true, false),
+            (&edit, false, true),
+            (&add, false, false),
+        ];
+        for (at, (change, absorbed, offered)) in cases.into_iter().enumerate() {
+            let dir = test_temp_dir();
+            let (profiles, root, id) = active_profile(&dir);
+            if offered {
+                offer_in_catalog(&profiles, "abc123", RAYS_REPO);
+            }
+            // One from before, which has nothing to do with this.
+            let old = root.join("tf/custom").join(HUD_BACKUP_CONTAINER);
+            let old = old.join("c".repeat(32)).join("rayshud");
+            fs::create_dir_all(&old).unwrap();
+            fs::write(old.join("info.vdf"), info_vdf()).unwrap();
+            let tree = rays_tree();
+            install_hud_pack_to(&profiles, &root, &id, &tree, rays_record(), unlocked()).unwrap();
+            change(&root);
+            let layout = fs::read(root.join("tf/custom/rayshud").join(LAYOUT)).unwrap();
+            if absorbed {
+                absorb_edits(&profiles, &root);
+            }
+            install_other(&profiles, &root, &id);
+            assert_eq!(live_hud_keys(&root), ["other"]);
+            assert_eq!(fs::read(old.join("info.vdf")).unwrap(), info_vdf());
+            let copies = copies_of(&profiles, &root);
+            assert_eq!(copies.len(), 2, "case {at}: {copies:?}");
+            let new = copies.iter().find(|copy| copy.files > 1).unwrap();
+            assert_eq!(new.id.starts_with("library/"), absorbed);
+            let kept = crate::hud_backups::backup_hud_folder(&profiles, &root, &new.id).unwrap();
+            assert_eq!(fs::read(kept.join("info.vdf")).unwrap(), info_vdf());
+            assert_eq!(fs::read(kept.join(LAYOUT)).unwrap(), layout);
+            assert_eq!(
+                fs::read(kept.join("resource/ui/new.res")).unwrap(),
+                b"added\n"
+            );
+            cleanup(&dir);
+        }
+    }
+
+    #[test]
+    fn a_damaged_folder_never_replaces_the_saved_original() {
+        // Where the HUD came from, and what the catalog says of it by now.
+        let cases = [
+            (HudSource::Local, None),
+            (
+                HudSource::HudDb,
+                Some(("abc123", "https://gamebanana.com/mods/1")),
+            ),
+            (
+                HudSource::HudDb,
+                Some(("abc123", "https://www.dropbox.com/s/a/rayshud.zip")),
+            ),
+            (HudSource::HudDb, Some(("def456", RAYS_REPO))),
+            (HudSource::HudDb, None),
+        ];
+        for (at, (source, offer)) in cases.into_iter().enumerate() {
+            for to_stock in [true, false] {
+                let dir = test_temp_dir();
+                let (profiles, root, id) = active_profile(&dir);
+                let mut record = rays_record();
+                record.source = source;
+                if source == HudSource::Local {
+                    record.hash = None;
+                }
+                let tree = rays_tree();
+                install_hud_pack_to(&profiles, &root, &id, &tree, record, unlocked()).unwrap();
+                fs::write(root.join("tf/custom/rayshud").join(LAYOUT), b"").unwrap();
+                if let Some((hash, repo)) = offer {
+                    offer_in_catalog(&profiles, hash, repo);
+                }
+                if to_stock {
+                    return_to_stock_hud_to(&profiles, &root, &id, unlocked()).unwrap();
+                } else {
+                    install_other(&profiles, &root, &id);
+                }
+                let mut layouts: Vec<_> = copies_of(&profiles, &root)
+                    .iter()
+                    .map(|copy| {
+                        let hud = crate::hud_backups::backup_hud_folder(&profiles, &root, &copy.id);
+                        fs::read(hud.unwrap().join(LAYOUT)).unwrap()
+                    })
+                    .collect();
+                layouts.sort();
+                let original = tree.get(LAYOUT).unwrap().to_vec();
+                assert_eq!(layouts, [Vec::new(), original], "case {at}, {to_stock}");
+                cleanup(&dir);
+            }
+        }
+    }
+
+    #[test]
+    fn both_copies_stay_when_the_edited_folder_lacks_something_saved() {
+        let edit = |root: &Path, text: &[u8]| {
+            fs::write(root.join("tf/custom/rayshud").join(LAYOUT), text).unwrap();
+        };
+        let missing_file = |_: &Path, root: &Path, _: &str| {
+            fs::remove_file(root.join("tf/custom/rayshud").join(LAYOUT)).unwrap();
+            fs::write(root.join("tf/custom/rayshud/notes.txt"), b"notes").unwrap();
+        };
+        // The first edit is only in the profile, and the second one only in TF2.
+        let second_edit = |profiles: &Path, root: &Path, _: &str| {
+            edit(root, b"first edit\n");
+            absorb_edits(profiles, root);
+            edit(root, b"second edit\n");
+        };
+        let options = |profiles: &Path, root: &Path, id: &str| {
+            let mut manifest = load_manifest(profiles, id).unwrap();
+            let hud = manifest.hud.as_mut().unwrap();
+            hud.options.insert("crosshair".into(), "true".into());
+            save_manifest(profiles, root, &manifest, unlocked()).unwrap();
+            edit(root, b"mine\n");
+        };
+        type Change<'a> = &'a dyn Fn(&Path, &Path, &str);
+        let changes: [Change<'_>; 3] = [&missing_file, &second_edit, &options];
+        for (at, change) in changes.iter().enumerate() {
+            let dir = test_temp_dir();
+            let (profiles, root, id) = active_profile(&dir);
+            let tree = rays_tree();
+            install_hud_pack_to(&profiles, &root, &id, &tree, rays_record(), unlocked()).unwrap();
+            change(&profiles, &root, &id);
+            install_other(&profiles, &root, &id);
+            assert_eq!(copies_of(&profiles, &root).len(), 2, "change {at}");
+            cleanup(&dir);
+        }
+    }
+
+    #[test]
+    fn an_edit_that_arrives_while_the_folder_is_kept_stops_the_replacement() {
+        let dir = test_temp_dir();
+        let (profiles, root, id) = active_profile(&dir);
+        let tree = rays_tree();
+        install_hud_pack_to(&profiles, &root, &id, &tree, rays_record(), unlocked()).unwrap();
+        fs::write(root.join("tf/custom/rayshud/notes.txt"), b"notes").unwrap();
+        let mut other = rays_record();
+        other.id = "other".into();
+        let live = root.join("tf/custom/rayshud").join(LAYOUT);
+        let late = || {
+            fs::remove_file(&live).unwrap();
+            Ok(())
+        };
+        let result = install_hud_pack_with_cfgs_checked_to(
+            &profiles,
+            &root,
+            &id,
+            &tree,
+            other,
+            &[],
+            unlocked(),
+            Some(&late),
+        );
+        assert!(result.unwrap_err().message().contains("kept copy changed"));
+        assert!(root.join("tf/custom/rayshud/notes.txt").is_file());
+        assert!(!root.join("tf/custom/other").exists());
+        assert_eq!(
+            load_manifest(&profiles, &id).unwrap().hud.unwrap().id,
+            "rayshud"
+        );
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn a_kept_copy_that_changes_meanwhile_is_not_relied_on() {
+        let dir = test_temp_dir();
+        let (profiles, root, id) = active_profile(&dir);
+        let tree = rays_tree();
+        let install = |precommit: Option<&dyn Fn() -> Result<(), ProfileError>>, name: &str| {
+            let mut record = rays_record();
+            record.id = name.into();
+            let running = unlocked();
+            install_hud_pack_with_cfgs_checked_to(
+                &profiles,
+                &root,
+                &id,
+                &tree,
+                record,
+                &[],
+                running,
+                precommit,
+            )
+        };
+        install(None, "rayshud").unwrap();
+        install(None, "other").unwrap();
+        install(None, "rayshud").unwrap();
+        let copies = copies_of(&profiles, &root);
+        let copy = copies.iter().find(|copy| copy.name == "rayshud").unwrap();
+        let kept = crate::hud_backups::backup_hud_folder(&profiles, &root, &copy.id).unwrap();
+        let late = || {
+            fs::write(kept.join(LAYOUT), b"").unwrap();
+            Ok(())
+        };
+        let error = install(Some(&late), "other").unwrap_err();
+        assert!(error.message().contains("kept copy changed"));
+        assert_eq!(live_hud_keys(&root), ["rayshud"]);
+        let hud = load_manifest(&profiles, &id).unwrap().hud.unwrap();
+        assert_eq!(hud.id, "rayshud");
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn files_an_outdated_folder_already_had_are_kept_with_the_hud() {
+        let dir = test_temp_dir();
+        let (profiles, root, id) = active_profile(&dir);
+        offer_in_catalog(&profiles, "abc123", RAYS_REPO);
+        let mine = "tf/custom/rayshud/resource/ui/mine.res";
+        let puts = [(mine.to_string(), FileSource::Bytes(b"mine\n"))];
+        mutate_profile_files_to(
+            &profiles,
+            &root,
+            &id,
+            &puts,
+            &[],
+            ProfileLiveProjection::MirrorIfActive,
+            unlocked(),
+            |_| Ok(()),
+        )
+        .unwrap();
+        let tree = rays_tree();
+        install_hud_pack_to(&profiles, &root, &id, &tree, rays_record(), unlocked()).unwrap();
+        let manifest = load_manifest(&profiles, &id).unwrap();
+        assert!(manifest.files.iter().any(|file| file.path == mine));
+        assert_eq!(manifest.hud.unwrap().files_sha256, None);
+
+        return_to_stock_hud_to(&profiles, &root, &id, unlocked()).unwrap();
+        assert!(!root.join(mine).exists());
+        let copies = fs::read_dir(profiles.join(&id).join("hud-backups")).unwrap();
+        let copies: Vec<_> = copies.map(|copy| copy.unwrap().path()).collect();
+        assert_eq!(copies.len(), 1);
+        let kept = copies[0].join("files").join(mine);
+        assert_eq!(fs::read(kept).unwrap(), b"mine\n");
+        cleanup(&dir);
+    }
+
+    fn info_vdf_edited() -> Vec<u8> {
+        [info_vdf(), b"// mine\n"].concat()
+    }
+
     #[test]
     fn owned_hud_no_backup_path_rechecks_new_unowned_files_before_commit() {
         let dir = test_temp_dir();
@@ -3793,14 +4496,21 @@ mod tests {
         let injected = std::rc::Rc::new(std::cell::Cell::new(false));
         let fired = injected.clone();
         let notes = root.join("tf/custom/rayshud/notes.txt");
+        let staging = profiles.join(&id).join(".mutation-data");
         let result = crate::profile::with_profile_process_sampler(
             move || {
-                if !fired.replace(true) {
+                if staging.is_dir() && !fired.replace(true) {
                     fs::write(&notes, b"arrived during staging").unwrap();
                 }
                 Vec::new()
             },
-            || return_to_stock_hud_to(&profiles, &root, &id, unlocked()),
+            || {
+                let record = HudRecord {
+                    id: "otherhud".into(),
+                    ..rays_record()
+                };
+                install_hud_pack_to(&profiles, &root, &id, &rays_tree(), record, unlocked())
+            },
         );
         assert!(injected.get());
         assert!(result.unwrap_err().message().contains("changed"));
@@ -3809,6 +4519,75 @@ mod tests {
             fs::read(root.join("tf/custom/rayshud/notes.txt")).unwrap(),
             b"arrived during staging"
         );
+        cleanup(&dir);
+    }
+
+    /// Install a HUD and stop where a closed app would, with the first file in
+    /// place and the next one half copied.
+    fn cut_off_install(profiles: &Path, root: &Path, id: &str) {
+        fs::write(root.join("tf/steam.inf"), "appID=440\n").unwrap();
+        let hud = root.join("tf/custom/rayshud");
+        let (first, journal) = (
+            hud.join("info.vdf"),
+            profiles.join(id).join(".mutation-journal.json"),
+        );
+        let install = std::panic::AssertUnwindSafe(|| {
+            crate::profile::with_profile_process_sampler(
+                move || {
+                    let written = journal.is_file()
+                        && fs::read(&first).is_ok_and(|bytes| bytes == info_vdf());
+                    assert!(!written, "the app closed");
+                    Vec::new()
+                },
+                || install_hud_pack_to(profiles, root, id, &rays_tree(), rays_record(), unlocked()),
+            )
+        });
+        assert!(std::panic::catch_unwind(install).is_err());
+        fs::create_dir_all(hud.join("resource/ui")).unwrap();
+        fs::write(hud.join("resource/ui/hudlayout.res.execs-part"), b"half").unwrap();
+    }
+
+    #[test]
+    fn an_install_cut_off_by_closing_the_app_leaves_no_folder() {
+        for own_folder in [false, true] {
+            let dir = test_temp_dir();
+            let (profiles, root, id) = active_profile(&dir);
+            let hud = root.join("tf/custom/rayshud");
+            if own_folder {
+                fs::create_dir_all(&hud).unwrap();
+            }
+            cut_off_install(&profiles, &root, &id);
+            crate::profile::recover_all_profile_mutations_to(&profiles, &root, unlocked()).unwrap();
+            assert!(load_manifest(&profiles, &id).unwrap().hud.is_none());
+            assert_eq!(hud.exists(), own_folder);
+            if own_folder {
+                assert_eq!(fs::read_dir(&hud).unwrap().count(), 0);
+            }
+            cleanup(&dir);
+        }
+    }
+
+    #[test]
+    fn an_update_cut_off_by_closing_the_app_puts_the_hud_back() {
+        let dir = test_temp_dir();
+        let (profiles, root, id) = active_profile(&dir);
+        let mut old = rays_tree();
+        old.files
+            .insert("info.vdf".into(), [info_vdf(), b"\n"].concat());
+        install_hud_pack_to(&profiles, &root, &id, &old, rays_record(), unlocked()).unwrap();
+        let hud = root.join("tf/custom/rayshud");
+        fs::write(hud.join("notes.txt"), b"mine").unwrap();
+        let before = load_manifest(&profiles, &id).unwrap();
+        cut_off_install(&profiles, &root, &id);
+        crate::profile::recover_all_profile_mutations_to(&profiles, &root, unlocked()).unwrap();
+        assert_eq!(load_manifest(&profiles, &id).unwrap(), before);
+        assert_eq!(fs::read(hud.join("notes.txt")).unwrap(), b"mine");
+        assert_eq!(
+            fs::read(hud.join("info.vdf")).unwrap(),
+            old.files["info.vdf"]
+        );
+        assert!(!hud.join("resource/ui/hudlayout.res.execs-part").exists());
+        assert!(!root.join("tf/custom").join(HUD_BACKUP_CONTAINER).exists());
         cleanup(&dir);
     }
 
@@ -4077,6 +4856,7 @@ mod tests {
             hash: Some("abc123".into()),
             source: HudSource::HudDb,
             options: BTreeMap::new(),
+            files_sha256: None,
         }
     }
 

@@ -10,7 +10,7 @@ use execs_core::preloader::{
 use serde::Serialize;
 
 use super::shared::{
-    active_profile_id, blocking, confirmed_root, preloader_recovery_required,
+    active_profile_id, blocking, confirmed_root, preloader_recovery_required, read_beside_saves,
     recover_pending_profile_mutations, refuse_pending_switch, with_root, ProfileSelectionContext,
 };
 use crate::error::CommandError;
@@ -301,7 +301,10 @@ pub async fn get_preloader_status(
     gate: tauri::State<'_, WriteGate>,
 ) -> Result<PreloaderStatusPayload, CommandError> {
     let repairing = gate.operation_is(ExclusiveOperation::SteamVerification);
-    with_root(move |root| preloader_status_payload(&root, repairing)).await
+    read_beside_saves(&gate, move || {
+        preloader_status_payload(&confirmed_root()?, repairing)
+    })
+    .await
 }
 
 /// Finish a durable preloader transaction without changing the user's

@@ -2,12 +2,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Api } from "../lib/api";
 import { invokeErrorMessage } from "../lib/bridge";
 import { type HealthStatus, healthItems, type InstallHealth } from "../lib/health-ui";
+import { PanelItem, PanelRows } from "../scene/panel/Panel";
+import { foldAtSlashes } from "./AppSettingsParts";
 import { Loading } from "./ui/Spinner";
 
-const STATUS_DOT: Record<HealthStatus, string> = {
-  ok: "bg-ok",
-  attention: "bg-warn",
-  unknown: "bg-ink-faint",
+const STATUS_COLOR: Record<HealthStatus, string> = {
+  ok: "text-ok",
+  attention: "text-warn",
+  unknown: "text-ink-faint",
 };
 
 const STATUS_LABEL: Record<HealthStatus, string> = {
@@ -48,50 +50,43 @@ export function InstallHealthPanel({ api }: { api: Pick<Api, "getInstallHealth">
   return (
     <div data-testid="install-health" aria-busy={loading}>
       {health ? (
-        <ul className="divide-y divide-edge">
+        <PanelRows>
           {healthItems(health).map((item) => (
-            <li
+            <PanelItem
               key={item.id}
-              data-testid={`health-${item.id}`}
-              data-status={item.status}
-              className="flex min-w-0 gap-3 py-2"
-            >
-              <span
-                aria-hidden="true"
-                className={`mt-[7px] size-2 shrink-0 rounded-full ${STATUS_DOT[item.status]}`}
-              />
-              <span className="min-w-0">
-                <span className="t-row block">
-                  {item.title}
-                  <span className="sr-only">: {STATUS_LABEL[item.status]}</span>
+              testId={`health-${item.id}`}
+              name={item.title}
+              note={item.lines.map((line) => (
+                <span key={line} className="block">
+                  {foldAtSlashes(line)}
                 </span>
-                {item.lines.map((line) => (
-                  <span key={line} className="t-meta block break-words">
-                    {line}
-                  </span>
-                ))}
-              </span>
-            </li>
+              ))}
+              end={
+                <span className={`text-[13px] ${STATUS_COLOR[item.status]}`}>
+                  {STATUS_LABEL[item.status]}
+                </span>
+              }
+            />
           ))}
-        </ul>
+        </PanelRows>
       ) : loading ? (
-        <p className="t-meta">
-          <Loading>Checking your installation…</Loading>
+        <p className="panel-note">
+          <Loading>Checking…</Loading>
         </p>
       ) : null}
       {error ? (
-        <p role="alert" className="t-meta mt-2 text-error">
+        <p role="alert" className="panel-note text-error">
           {error}
         </p>
       ) : null}
       <button
         type="button"
-        className="btn btn-ghost mt-3"
+        className="panel-link mt-2"
         data-testid="health-refresh"
         disabled={loading}
         onClick={() => void load()}
       >
-        {loading && health ? <Loading>Checking…</Loading> : "Check again"}
+        {loading && health ? <Loading>Checking…</Loading> : "Refresh"}
       </button>
     </div>
   );

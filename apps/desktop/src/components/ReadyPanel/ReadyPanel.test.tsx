@@ -40,7 +40,6 @@ beforeEach(() => {
   root = createRoot(box);
   status = { error: null, setError: vi.fn(), busy: false, running: false };
   props = {
-    path: "C:/TF2",
     profiles: {
       library: { ...previewImportedLibrary("C:/TF2"), activeProfileId: null },
       packPrompt: null,
@@ -210,8 +209,8 @@ it("reviews exact saved Casual removals and preserves Cancel as an explicit choi
   const review = box.querySelector<HTMLElement>('[data-testid="retired-casual-review"]');
   expect(review?.textContent).toContain("factory new");
   expect(review?.textContent).toContain("Square Series");
-  expect(review?.textContent).toContain("Direct-author addons (1)");
-  expect(review?.textContent).toContain("Cancel keeps it exactly as it is");
+  expect(review?.textContent).toContain("other add-ons (1)");
+  expect(review?.textContent).toContain("cancel to keep it as it is");
   expect(props.profiles.confirmRetiredCasualReview).not.toHaveBeenCalled();
   await act(async () =>
     [...(review?.querySelectorAll<HTMLButtonElement>("button") ?? [])]
@@ -222,7 +221,7 @@ it("reviews exact saved Casual removals and preserves Cancel as an explicit choi
   expect(props.profiles.confirmRetiredCasualReview).not.toHaveBeenCalled();
   await act(async () =>
     [...(review?.querySelectorAll<HTMLButtonElement>("button") ?? [])]
-      .find((button) => button.textContent === "Remove saved choices and switch")
+      .find((button) => button.textContent === "Remove and switch")
       ?.click(),
   );
   expect(props.profiles.confirmRetiredCasualReview).toHaveBeenCalledOnce();
@@ -258,7 +257,7 @@ it("keeps Cancel and Escape closed while a reviewed Casual clear is in flight", 
   const review = box.querySelector<HTMLElement>('[data-testid="retired-casual-review"]');
   expect(review).not.toBeNull();
   expect(review?.querySelector('[role="status"]')?.textContent).toContain("Please wait");
-  expect(review?.textContent).not.toContain("Cancel keeps it exactly as it is");
+  expect(review?.textContent).not.toContain("cancel to keep it as it is");
   const cancel = [...(review?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(
     (button) => button.textContent === "Cancel",
   );
@@ -292,19 +291,22 @@ it("discloses credentials and included custom packs before export and offers Fil
     await Promise.resolve();
   });
   expect(props.onInspectExport).toHaveBeenCalledWith("preview-1");
+  expect(box.querySelector<HTMLDetailsElement>('[data-testid="profile-library"]')?.open).toBe(
+    false,
+  );
   expect(box.textContent).toContain("tf/cfg/config.cfg:8");
   expect(box.textContent).toContain("Custom packs in this ZIP: 3");
   expect(box.textContent).toContain("tf/custom/creator.vpk");
   expect(box.textContent).toContain("tf/custom/execs-crosshairs/");
-  expect(box.textContent).toContain("modified copies of installed TF2 files");
+  expect(box.textContent).toContain("changed copies of TF2’s own files");
   expect(box.textContent).toContain("tf/custom/execs-viewmodels.vpk");
   expect(box.textContent).toContain("another creator’s animations");
-  expect(box.textContent).toContain("Export does not verify permission");
+  expect(box.textContent).toContain("May contain server passwords");
   expect(box.textContent).not.toContain("hunter2");
   expect(props.profiles.exportProfile).not.toHaveBeenCalled();
   await act(async () => {
     [...box.querySelectorAll<HTMLButtonElement>("button")]
-      .find((button) => button.textContent?.trim() === "Review Files")
+      .find((button) => button.textContent?.trim() === "Open Files")
       ?.click();
   });
   expect(props.onReviewFiles).toHaveBeenCalledOnce();
@@ -354,7 +356,7 @@ it("closes deletion review before routing to Files from export review", async ()
     await Promise.resolve();
   });
   const exportDialog = [...box.querySelectorAll<HTMLElement>('[role="dialog"]')].find((node) =>
-    node.textContent?.includes("Possible saved credentials"),
+    node.textContent?.includes("Possible passwords"),
   );
   expect(exportDialog).toBeDefined();
   expect(exportDialog?.getAttribute("aria-modal")).toBe("true");
@@ -362,7 +364,7 @@ it("closes deletion review before routing to Files from export review", async ()
   expect(exportDialog?.contains(document.activeElement)).toBe(true);
   await act(async () => {
     [...box.querySelectorAll<HTMLButtonElement>("button")]
-      .find((button) => button.textContent?.trim() === "Review Files")
+      .find((button) => button.textContent?.trim() === "Open Files")
       ?.click();
   });
   await render();
@@ -400,11 +402,11 @@ it.each<Partial<ProfileLibrary>>([
   { pendingSwitchProfileId: "preview-1" },
   { profiles: [] },
   { activeProfileId: "preview-1" },
-])("preserves the existing fallback for library state %j", async (state) => {
+])("offers no profile to choose for library state %j", async (state) => {
   props.profiles.library = { ...(props.profiles.library as ProfileLibrary), ...state };
   await render();
   expect(choose()).toBeUndefined();
-  expect(box.querySelector("h1")).toBeNull();
+  expect(box.querySelector("h1")?.textContent).toBe("Profiles");
 });
 
 it("keeps the recovery prompt instead of offering the ordinary inactive-library action", async () => {

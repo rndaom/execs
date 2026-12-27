@@ -33,11 +33,7 @@ export function CfgOverridesAlert({ provenance, onOpen }: PanelProps) {
   const { overrides } = provenance;
   if (overrides.length === 0) return null;
   return (
-    <div
-      role="alert"
-      data-testid="cfg-overrides"
-      className="mb-5 rounded-lg border border-warn/50 bg-warn/10 px-4 py-3 text-ink"
-    >
+    <div role="alert" data-testid="cfg-overrides" className="panel-note text-warn">
       <p>
         {overrides.length === 1 ? "A later startup line sets" : "Later startup lines set"} this
         again after execs saves it, so a change here does not reach the game until that line

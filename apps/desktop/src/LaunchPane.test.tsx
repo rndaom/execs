@@ -93,6 +93,17 @@ function element<T extends HTMLElement>(selector: string): T {
   if (!value) throw new Error(`Missing ${selector}`);
   return value;
 }
+/** A choice of the open catalog, by its name. */
+function preset(label: string): HTMLButtonElement | undefined {
+  return [
+    ...box.querySelectorAll<HTMLButtonElement>('[data-testid="launch-catalog"] .panel-row'),
+  ].find((entry) => entry.textContent?.startsWith(label));
+}
+function needPreset(label: string): HTMLButtonElement {
+  const found = preset(label);
+  if (!found) throw new Error(`Missing ${label}`);
+  return found;
+}
 async function click(selector: string) {
   await act(async () => element(selector).click());
 }
@@ -116,7 +127,7 @@ describe("Launch workspace", () => {
     await render();
     await click("button[aria-label='Remove +exec \"my config.cfg\"']");
     expect(draft).toBe("-novid -particles 1");
-    expect(document.activeElement?.getAttribute("aria-label")).toBe("Remove -particles 1");
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Remove Reduce beam count");
     expect(save).not.toHaveBeenCalled();
     await debounce();
     expect(save).toHaveBeenCalledTimes(1);
@@ -125,8 +136,8 @@ describe("Launch workspace", () => {
   it("retains a guided value while hidden and only autosaves after Add", async () => {
     await render();
     await click('[data-testid="launch-add-open"]');
-    expect(document.activeElement).toBe(element('[data-testid="launch-preset-nojoy"]'));
-    await click('[data-testid="launch-preset-freq"]');
+    expect(document.activeElement).toBe(needPreset("Disable joystick"));
+    await act(async () => needPreset("Refresh rate").click());
     await input('[data-testid="launch-value-refresh"]', "144");
     expect(element<HTMLButtonElement>('[data-testid="launch-steam-retry"]').disabled).toBe(true);
     await debounce();
@@ -147,20 +158,20 @@ describe("Launch workspace", () => {
   it("cancels an addition with Escape and never carries it into another profile", async () => {
     await render();
     await click('[data-testid="launch-add-open"]');
-    await click('[data-testid="launch-preset-console"]');
+    await act(async () => needPreset("Open developer console").click());
     await act(async () =>
-      element('[data-testid="launch-preset-console"]').dispatchEvent(
+      needPreset("Open developer console").dispatchEvent(
         new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
       ),
     );
-    expect(box.querySelector('[data-testid="launch-preset-console"]')).toBeNull();
+    expect(preset("Open developer console")).toBeUndefined();
     expect(document.activeElement).toBe(element('[data-testid="launch-add-open"]'));
     expect([...pending.values()].some(Boolean)).toBe(false);
     await click('[data-testid="launch-add-open"]');
-    await click('[data-testid="launch-preset-console"]');
+    await act(async () => needPreset("Open developer console").click());
     profileId = "profile-b";
     await render();
-    expect(box.querySelector('[data-testid="launch-preset-console"]')).toBeNull();
+    expect(preset("Open developer console")).toBeUndefined();
     expect(draft).toBe(saved);
     expect([...pending.values()].some(Boolean)).toBe(false);
   });
@@ -169,7 +180,7 @@ describe("Launch workspace", () => {
     running = true;
     await render();
     await input("textarea", '-novid +exec "my config.cfg" -console');
-    await click('button[aria-label="Remove -novid"]');
+    await click('button[aria-label="Remove Skip intro video"]');
     expect(element<HTMLTextAreaElement>("textarea").disabled).toBe(false);
     expect(element<HTMLButtonElement>('[data-testid="launch-steam-retry"]').disabled).toBe(true);
     await debounce();
@@ -230,7 +241,7 @@ describe("Launch workspace", () => {
     expect(element('[data-testid="launch-steam-status"]').textContent).toContain(
       "different options",
     );
-    expect(element("#launch-steam-guide").textContent).toBe("Apply through Steam");
+    expect(element('[data-testid="launch-steps"]').textContent).toContain("Steam");
   });
 
   it("reports an unsaved draft and ignores a comparison made for other options", async () => {
@@ -250,7 +261,7 @@ describe("Launch workspace", () => {
     draft = '+exec "cfg;name.cfg"; +echo "-an argument"';
     saved = draft;
     await render();
-    expect(box.querySelector("[data-launch-token]")).toBeNull();
+    expect(box.querySelector('[data-testid="launch-current"]')).toBeNull();
     expect(element<HTMLButtonElement>('[data-testid="launch-add-open"]').disabled).toBe(true);
     await click('[data-testid="launch-copy"]');
     expect(clipboard).toHaveBeenCalledWith(draft);
@@ -260,46 +271,42 @@ describe("Launch workspace", () => {
 
   it("shows manual Steam steps only when its write did not complete", async () => {
     await render();
-    expect(box.querySelector("#launch-steam-guide")).toBeNull();
+    expect(box.querySelector('[data-testid="launch-steps"]')).toBeNull();
     status = "steam_open";
     await render();
-    expect(element("#launch-steam-guide").textContent).toBe("Apply through Steam");
+    expect(element('[data-testid="launch-steps"]').textContent).toContain("Steam");
     status = null;
     sync = { profileOptions: saved, steamOptions: null, inSync: false, steamRunning: false };
     await render();
-    expect(element("#launch-steam-guide").textContent).toBe("Apply through Steam");
+    expect(element('[data-testid="launch-steps"]').textContent).toContain("Steam");
     expect(box.querySelector('[data-testid="launch-steam-retry"]')).toBeNull();
     sync = null;
     status = "written";
     await render();
-    expect(box.querySelector("#launch-steam-guide")).toBeNull();
+    expect(box.querySelector('[data-testid="launch-steps"]')).toBeNull();
   });
 
   it("adds width and height together and prevents duplicate guided options", async () => {
     await render();
     await click('[data-testid="launch-add-open"]');
-    expect(element<HTMLButtonElement>('[data-testid="launch-preset-novid"]').disabled).toBe(true);
-    await click('nav[aria-label="Launch option pages"] button:last-child');
-    await click('[data-testid="launch-preset-resolution"]');
+    expect(preset("Skip intro video")).toBeUndefined();
+    await act(async () => needPreset("Resolution").click());
     await input('[data-testid="launch-value-width"]', "1920");
     await input('[data-testid="launch-value-height"]', "1080");
     await click('[data-testid="launch-add-submit"]');
     expect(draft).toBe('-novid +exec "my config.cfg" -particles 1 -w 1920 -h 1080');
     await click('[data-testid="launch-add-open"]');
-    expect(element<HTMLButtonElement>('[data-testid="launch-preset-resolution"]').disabled).toBe(
-      true,
-    );
+    expect(preset("Resolution")).toBeUndefined();
   });
 
-  it("pages the catalog, searches by documented purpose, and guards conflicting display modes", async () => {
+  it("lists every option, searches by documented purpose, and guards conflicting display modes", async () => {
     await render();
     await click('[data-testid="launch-add-open"]');
-    expect(element('nav[aria-label="Launch option pages"]').textContent).toContain("Page 1 of 3");
-    expect(box.querySelector('[data-testid="launch-preset-displayindex"]')).toBeNull();
-    await input("#launch-catalog-search", "display index");
-    expect(element('[data-testid="launch-preset-displayindex"]').textContent).toContain("Linux");
-    expect(box.querySelector('nav[aria-label="Launch option pages"]')).toBeNull();
-    await click('[data-testid="launch-preset-displayindex"]');
+    expect(preset("Display index")).toBeDefined();
+    await input(".panel-find input", "display index");
+    expect(needPreset("Display index").textContent).toContain("Linux");
+    expect(preset("Resolution")).toBeUndefined();
+    await act(async () => needPreset("Display index").click());
     await input('[data-testid="launch-value-displayindex"]', "0");
     await click('[data-testid="launch-add-submit"]');
     expect(draft).toContain("-displayindex 0");
@@ -308,13 +315,9 @@ describe("Launch workspace", () => {
     saved = draft;
     await render();
     await click('[data-testid="launch-add-open"]');
-    await input("#launch-catalog-search", "fullscreen");
-    expect(element<HTMLButtonElement>('[data-testid="launch-preset-fullscreen"]').disabled).toBe(
-      true,
-    );
-    expect(element('[data-testid="launch-preset-fullscreen"]').textContent).toContain(
-      "Remove -windowed first",
-    );
+    await input(".panel-find input", "fullscreen");
+    expect(needPreset("Fullscreen mode").disabled).toBe(true);
+    expect(needPreset("Fullscreen mode").textContent).toContain("Remove -windowed first");
   });
 });
 
@@ -368,7 +371,7 @@ it("offers only a fresh check while Steam is open, because execs never writes th
     reviewToken: "review-a",
   };
   await render();
-  expect(element('[data-testid="launch-steam-retry"]').textContent).toBe("Check again");
+  expect(element('[data-testid="launch-steam-retry"]').textContent).toBe("Refresh");
   await click('[data-testid="launch-steam-retry"]');
   expect(document.body.textContent).not.toContain("Replace Steam launch options?");
   expect(save).toHaveBeenCalledTimes(1);

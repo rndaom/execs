@@ -7,10 +7,10 @@ export type FirstRunSurface = "ready" | "first-existing" | "first-unused" | "loa
 export type ComfigPresetId = ComfigPreset;
 
 /**
- * "Start from": the Create-new wizard's two tiles. `current` copies the
+ * "Start from" on the New profile page. `current` copies the
  * active install's live `config.cfg`, including changes made since the last
- * profile save; `fresh` is Valve's `config_default.cfg`. First run has no
- * active profile to copy, so it is always Fresh TF2.
+ * profile save; `fresh` is the game's `config_default.cfg`. First run has no
+ * active profile to copy, so it is always `fresh`.
  */
 export const START_FROM_OPTIONS: {
   id: StartFrom;
@@ -19,19 +19,19 @@ export const START_FROM_OPTIONS: {
 }[] = [
   {
     id: "current",
-    label: "Current setup",
+    label: "Active profile",
     description: "Your binds and settings.",
   },
   {
     id: "fresh",
-    label: "Fresh TF2",
-    description: "Valve's defaults.",
+    label: "TF2's own",
+    description: "The game's binds and settings.",
   },
 ];
 
 /**
  * The choice only exists when there is an active profile whose `config.cfg` we
- * can copy: the first-run wizard shows no tiles and stays Fresh.
+ * can copy: the first-run page doesn't show it and stays `fresh`.
  */
 export function showStartFromChoice(library: ProfileLibrary | null, creating: boolean): boolean {
   return creating && library !== null && library.activeProfileId !== null;
@@ -49,7 +49,7 @@ export const OFFICIAL_ADDONS = [
   { id: "lowmem", label: "Low memory" },
   { id: "null-canceling-movement", label: "Null-canceling movement" },
   { id: "flat-mouse", label: "Flat mouse" },
-  { id: "transparent-viewmodels", label: "Transparent viewmodels" },
+  { id: "transparent-viewmodels", label: "Transparent weapons" },
 ] as const;
 
 export type OfficialAddonId = OfficialAddon;

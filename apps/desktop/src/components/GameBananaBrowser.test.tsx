@@ -7,6 +7,16 @@ import type { GameBananaInstallProgress, GameBananaMod, GameBananaPage } from ".
 import type { ModInstallResult } from "../lib/mods-ui";
 import { GameBananaBrowser } from "./GameBananaBrowser";
 
+/** One of the author's files, as the open pictures list them. */
+function file(name: string): HTMLButtonElement {
+  const found = [
+    ...document.querySelectorAll<HTMLButtonElement>('[data-testid="scene-files"] button'),
+  ].find((entry) => entry.textContent?.includes(name));
+  if (!found) throw new Error(`Missing ${name}`);
+  return found;
+}
+const pictures = () => document.querySelector('[data-testid="mods-gb-pictures"]');
+
 const records: GameBananaMod[] = [
   {
     id: 11,
@@ -142,10 +152,10 @@ describe("GameBananaBrowser presentation", () => {
     );
 
     expect(box.textContent).toContain("Effects");
-    expect(box.textContent).toContain("Rocket Author · GameBanana");
+    expect(box.textContent).toContain("by Rocket Author");
     expect(box.textContent).toContain("800 downloads");
     expect(
-      box.querySelector('button[aria-label="View A very descriptive rocket trail on GameBanana"]'),
+      box.querySelector('button[aria-label="Pictures of A very descriptive rocket trail"]'),
     ).not.toBeNull();
     expect(box.querySelector<HTMLInputElement>('[data-testid="mods-gb-search"]')?.disabled).toBe(
       false,
@@ -160,7 +170,17 @@ describe("GameBananaBrowser presentation", () => {
     expect(box.textContent).toContain("No preview");
   });
 
-  it("shows author file descriptions and requires an explicit variant before installing", async () => {
+  it("shows no number on a card that has none", async () => {
+    const list = page(1);
+    const without: Partial<GameBananaMod> = { ...list.records[0] };
+    delete without.downloads;
+    search.mockResolvedValue({ ...list, records: [without as GameBananaMod] });
+    await render();
+    expect(box.textContent).toContain("by Rocket Author");
+    expect(box.textContent).not.toMatch(/undefined|NaN|\d downloads/);
+  });
+
+  it("asks which file to install when the author uploaded several", async () => {
     const onInstall = vi.fn(async () => false);
     await render(onInstall);
     const install = box.querySelector<HTMLButtonElement>('[data-testid="mods-gb-install-11"]');
@@ -170,20 +190,12 @@ describe("GameBananaBrowser presentation", () => {
     expect(variants).toHaveBeenCalledWith(11, "mod", "pack");
     expect(box.textContent).toContain("Optional class menu");
     expect(onInstall).not.toHaveBeenCalled();
-    const selected = box.querySelector<HTMLButtonElement>(
-      '[data-testid="mods-gb-install-selected"]',
-    );
-    expect(selected?.disabled).toBe(true);
-    await act(async () => {
-      box.querySelector<HTMLInputElement>('input[value="112"]')?.click();
-    });
-    expect(selected?.disabled).toBe(false);
-    await act(async () => selected?.click());
-    await act(async () => Promise.resolve());
+    await act(async () => file("Optional class menu").click());
 
-    expect(onInstall).toHaveBeenCalledWith(11, 112, "mod");
+    expect(onInstall).toHaveBeenCalledWith(11, 112, "mod", "A very descriptive rocket trail");
     expect(box.querySelector('[role="alert"]')?.textContent).toContain("Install failed");
-    expect(install?.getAttribute("aria-label")).toBe("Retry A very descriptive rocket trail");
+    expect(install?.getAttribute("aria-label")).toBe("Try again A very descriptive rocket trail");
+    expect(pictures()?.querySelector('[role="alert"]')).not.toBeNull();
   });
 
   it("keeps the failure reason on the card after the header notice fades", async () => {
@@ -193,12 +205,7 @@ describe("GameBananaBrowser presentation", () => {
       box.querySelector<HTMLButtonElement>('[data-testid="mods-gb-install-11"]')?.click(),
     );
     await act(async () => Promise.resolve());
-    await act(async () => {
-      box.querySelector<HTMLInputElement>('input[value="112"]')?.click();
-    });
-    await act(async () =>
-      box.querySelector<HTMLButtonElement>('[data-testid="mods-gb-install-selected"]')?.click(),
-    );
+    await act(async () => file("Optional class menu").click());
     await act(async () => Promise.resolve());
     expect(box.querySelector('[role="alert"]')?.textContent).toBe(
       "Install failed: That archive is damaged.",
@@ -226,7 +233,8 @@ describe("GameBananaBrowser presentation", () => {
         splitPart: false,
       },
     ]);
-    await render(vi.fn(async () => false));
+    const onInstall = vi.fn(async () => false);
+    await render(onInstall);
     await act(async () =>
       box.querySelector<HTMLButtonElement>('[data-testid="mods-gb-install-11"]')?.click(),
     );
@@ -236,14 +244,12 @@ describe("GameBananaBrowser presentation", () => {
       "split into parts",
     );
     expect(box.textContent).toContain("Part of a split download");
-    expect(box.querySelector<HTMLInputElement>('input[value="121"]')?.disabled).toBe(true);
-    expect(box.querySelector<HTMLInputElement>('input[value="122"]')?.checked).toBe(false);
-    expect(
-      box.querySelector<HTMLButtonElement>('[data-testid="mods-gb-install-selected"]')?.disabled,
-    ).toBe(true);
+    expect(file("PART 1").disabled).toBe(true);
+    expect(file("Community Map").disabled).toBe(false);
+    expect(onInstall).not.toHaveBeenCalled();
   });
 
-  it("chooses the only installable file up front and still waits for Download", async () => {
+  it("installs the only usable file without asking", async () => {
     const onInstall = vi.fn(async () => false);
     variants.mockResolvedValue([
       {
@@ -271,14 +277,40 @@ describe("GameBananaBrowser presentation", () => {
     );
     await act(async () => Promise.resolve());
 
-    expect(box.querySelector('[data-testid="mods-gb-split-notice"]')).toBeNull();
-    expect(box.querySelector<HTMLInputElement>('input[value="131"]')?.checked).toBe(true);
-    expect(box.textContent).toContain("Not supported for Mods");
-    expect(onInstall).not.toHaveBeenCalled();
+    expect(pictures()).toBeNull();
+    expect(onInstall).toHaveBeenCalledWith(11, 131, "mod", "A very descriptive rocket trail");
+  });
+
+  it("opens the author's pictures in the app and installs from there", async () => {
+    variants.mockResolvedValue([
+      {
+        id: 131,
+        fileName: "trail.zip",
+        description: "",
+        sizeBytes: 1_000,
+        addedAt: 1_665_100_800,
+        supported: true,
+        splitPart: false,
+      },
+    ]);
+    const onInstall = vi.fn(async () => true);
+    await render(onInstall);
+    const open = box.querySelector<HTMLButtonElement>('[data-testid="mods-gb-card-11"] button');
+    await act(async () => open?.click());
+    expect(pictures()?.textContent).toContain("A very descriptive rocket trail");
+    expect(variants).not.toHaveBeenCalled();
     await act(async () =>
-      box.querySelector<HTMLButtonElement>('[data-testid="mods-gb-install-selected"]')?.click(),
+      document.querySelector<HTMLButtonElement>('[aria-label="Close pictures"]')?.click(),
     );
-    expect(onInstall).toHaveBeenCalledWith(11, 131, "mod");
+    expect(pictures()).toBeNull();
+
+    await act(async () => open?.click());
+    const install = document.querySelector<HTMLButtonElement>('[data-testid="scene-get"]');
+    expect(install?.textContent).toBe("Install");
+    await act(async () => install?.click());
+    await act(async () => Promise.resolve());
+    expect(onInstall).toHaveBeenCalledWith(11, 131, "mod", "A very descriptive rocket trail");
+    expect(pictures()).toBeNull();
   });
 
   it("installs GUI HUDs as the HUD and other GUI mods like any mod", async () => {
@@ -322,20 +354,17 @@ describe("GameBananaBrowser presentation", () => {
     expect(box.querySelector('[data-testid="mods-gb-route-22"]')).toBeNull();
     expect(box.querySelector('[data-testid="mods-gb-install-22"]')).not.toBeNull();
     const install = box.querySelector<HTMLButtonElement>('[data-testid="mods-gb-install-21"]');
-    expect(install?.textContent).toBe("Install HUD");
+    expect(install?.textContent).toBe("Install");
 
     await act(async () => install?.click());
+    expect(pictures()?.textContent).toContain("This replaces budhud, your current HUD.");
+    expect(onInstallHud).not.toHaveBeenCalled();
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>('[data-testid="scene-get"]')?.click(),
+    );
     await act(async () => Promise.resolve());
     expect(variants).toHaveBeenCalledWith(21, "mod", "hud");
-    expect(box.textContent).toContain("This replaces budhud, your current HUD.");
-    const confirm = box.querySelector<HTMLButtonElement>(
-      '[data-testid="mods-gb-install-selected"]',
-    );
-    expect(confirm?.textContent).toBe("Download and replace HUD");
-    await act(async () => {
-      box.querySelector<HTMLInputElement>('input[value="111"]')?.click();
-    });
-    await act(async () => confirm?.click());
+    await act(async () => file("Main version").click());
     expect(onInstallHud).toHaveBeenCalledWith(hudListing, 111);
     expect(onInstall).not.toHaveBeenCalled();
 
@@ -373,15 +402,9 @@ describe("GameBananaBrowser presentation", () => {
       box.querySelector<HTMLButtonElement>('[data-testid="mods-gb-install-21"]')?.click(),
     );
     await act(async () => Promise.resolve());
-    expect(box.textContent).toContain("Download and install HUD");
-    await act(async () => {
-      box.querySelector<HTMLInputElement>('input[value="111"]')?.click();
-    });
-    await act(async () =>
-      box.querySelector<HTMLButtonElement>('[data-testid="mods-gb-install-selected"]')?.click(),
-    );
+    await act(async () => file("Main version").click());
     expect(box.textContent).toContain("Install failed: No HUD folder was found.");
-    expect(box.querySelector('[data-testid="mods-gb-install-21"]')?.textContent).toBe("Retry");
+    expect(box.querySelector('[data-testid="mods-gb-install-21"]')?.textContent).toBe("Try again");
   });
 
   it("browses GameBanana's Sounds section and sends hit sounds to Sounds, not Install", async () => {
@@ -428,24 +451,16 @@ describe("GameBananaBrowser presentation", () => {
     );
     await act(async () => Promise.resolve());
 
-    expect(search).toHaveBeenLastCalledWith("", "new", null, 1, false, false, "sound");
+    expect(search).toHaveBeenLastCalledWith("", "downloads", null, 1, false, false, "sound");
     expect(categories).toHaveBeenLastCalledWith(false, "sound");
     const use = box.querySelector<HTMLButtonElement>('[data-testid="mods-gb-install-21865"]');
-    expect(use?.textContent).toBe("Use in Sounds");
+    expect(use?.textContent).toBe("Open in Sounds");
     expect(use?.disabled).toBe(false);
-    expect(box.textContent).toContain("Use in Sounds");
 
     await act(async () => use?.click());
     await act(async () => Promise.resolve());
     expect(variants).toHaveBeenCalledWith(21865, "sound", "sound");
-    await act(async () => {
-      box.querySelector<HTMLInputElement>('input[value="111"]')?.click();
-    });
-    const download = box.querySelector<HTMLButtonElement>(
-      '[data-testid="mods-gb-install-selected"]',
-    );
-    expect(download?.textContent).toBe("Download and open in Sounds");
-    await act(async () => download?.click());
+    await act(async () => file("Main version").click());
     await act(async () => Promise.resolve());
     expect(onUseInSounds).toHaveBeenCalledWith(hitSound, 111);
     expect(onInstall).not.toHaveBeenCalled();
@@ -488,12 +503,7 @@ describe("GameBananaBrowser presentation", () => {
       box.querySelector<HTMLButtonElement>(`[data-testid="mods-gb-install-${id}"]`);
     await show(true);
     await act(async () => card(21)?.click());
-    await act(async () => document.querySelector<HTMLInputElement>('input[value="111"]')?.click());
-    await act(async () =>
-      document
-        .querySelector<HTMLButtonElement>('[data-testid="mods-gb-install-selected"]')
-        ?.click(),
-    );
+    await act(async () => file("Main version").click());
     expect(onUseInSounds).toHaveBeenCalledTimes(1);
     const label = card(21)?.textContent;
     expect(card(21)?.disabled).toBe(true);

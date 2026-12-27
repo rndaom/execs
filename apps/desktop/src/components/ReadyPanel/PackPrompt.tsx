@@ -1,8 +1,14 @@
 import { useState } from "react";
 import type { AbsorbDelta, PackAction, PackDecision } from "../../lib/bridge";
-import { CFG_FILES, packConsequence, packDecisions } from "../../lib/pack-prompt-ui";
+import {
+  CFG_FILES,
+  type PackAnswer,
+  packAnswers,
+  packConsequence,
+  packDecisions,
+} from "../../lib/pack-prompt-ui";
+import { PanelItem, PanelPick, PanelRows } from "../../scene/panel/Panel";
 import { Modal } from "../ui/Modal";
-import { Segmented } from "../ui/Segmented";
 
 export function PackPrompt({
   delta,
@@ -21,16 +27,17 @@ export function PackPrompt({
 }) {
   // Reset the local choices for each complete native snapshot, even when its
   // pack names happen to match a previous profile or deferred review.
-  const [draft, setDraft] = useState<{ delta: AbsorbDelta | null; decisions: PackDecision[] }>({
+  const [draft, setDraft] = useState<{ delta: AbsorbDelta | null; answers: PackAnswer[] }>({
     delta,
-    decisions: delta ? packDecisions(delta) : [],
+    answers: delta ? packAnswers(delta) : [],
   });
   if (draft.delta !== delta) {
-    setDraft({ delta, decisions: delta ? packDecisions(delta) : [] });
+    setDraft({ delta, answers: delta ? packAnswers(delta) : [] });
   }
-  const decisions = draft.delta === delta ? draft.decisions : delta ? packDecisions(delta) : [];
+  const answers = draft.delta === delta ? draft.answers : delta ? packAnswers(delta) : [];
+  const decisions = packDecisions(answers);
   const apply = () => {
-    if (!busy && delta) onChoice(decisions);
+    if (!busy && delta && decisions) onChoice(decisions);
   };
   return (
     <Modal
@@ -47,57 +54,60 @@ export function PackPrompt({
       }}
       onDefaultAction={apply}
     >
-      <div className="mt-4 max-h-[50dvh] space-y-4 overflow-y-auto pr-1">
-        {decisions.map(({ pack, choice }, index) => {
-          const added = delta?.packsAdded.includes(pack) ?? false;
-          const cfgs = pack === CFG_FILES ? delta?.cfgsMissing : undefined;
-          return (
-            <div key={pack} className="space-y-2 border-b border-edge pb-4 last:border-0">
-              <p className="t-row break-words">{pack}</p>
-              <p className="t-meta break-words text-ink-faint">
-                {added
-                  ? "Added to TF2"
-                  : cfgs
-                    ? `Missing from TF2: ${cfgs.map((path) => path.slice(CFG_FILES.length + 1)).join(", ")}`
-                    : "Missing from TF2"}
-              </p>
-              <Segmented<PackAction>
-                label={`What to do with ${pack}`}
-                size="sm"
-                value={choice}
-                disabled={busy}
-                testIdPrefix={`pack-choice-${index}`}
-                options={
+      <div className="max-h-[50dvh] overflow-y-auto pr-1">
+        <PanelRows>
+          {answers.map(({ pack, choice }, index) => {
+            const added = delta?.packsAdded.includes(pack) ?? false;
+            const cfgs = pack === CFG_FILES ? delta?.cfgsMissing : undefined;
+            return (
+              <PanelItem
+                key={pack}
+                testId={`pack-choice-${index}`}
+                name={pack}
+                note={
                   added
-                    ? [
-                        { id: "add", label: "Add to profile" },
-                        { id: "keep", label: "Leave in TF2" },
-                      ]
-                    : [
-                        { id: "remove", label: "Remove from profile" },
-                        { id: "restore", label: "Restore" },
-                        ...(cfgs ? [] : [{ id: "keep" as const, label: "Keep saved" }]),
-                      ]
+                    ? "Added to TF2"
+                    : cfgs
+                      ? `Missing from TF2: ${cfgs.map((path) => path.slice(CFG_FILES.length + 1)).join(", ")}`
+                      : "Missing from TF2"
                 }
-                onChange={(next) =>
-                  setDraft({
-                    delta,
-                    decisions: decisions.map((decision) =>
-                      decision.pack === pack ? { pack, choice: next } : decision,
-                    ),
-                  })
-                }
-              />
-              <p className="t-meta text-ink-faint">{packConsequence(choice, added)}</p>
-            </div>
-          );
-        })}
+              >
+                <PanelPick<PackAction>
+                  label={`What to do with ${pack}`}
+                  value={choice}
+                  disabled={busy}
+                  options={
+                    added
+                      ? [
+                          { id: "add", label: "Add to profile" },
+                          { id: "keep", label: "Leave in TF2" },
+                        ]
+                      : [
+                          { id: "restore", label: "Restore" },
+                          ...(cfgs ? [] : [{ id: "keep" as const, label: "Keep saved" }]),
+                          { id: "remove", label: "Delete saved copy", danger: true },
+                        ]
+                  }
+                  onPick={(next) =>
+                    setDraft({
+                      delta,
+                      answers: answers.map((answer) =>
+                        answer.pack === pack ? { pack, choice: next } : answer,
+                      ),
+                    })
+                  }
+                />
+                {choice ? <small>{packConsequence(choice, added)}</small> : null}
+              </PanelItem>
+            );
+          })}
+        </PanelRows>
       </div>
       <div className="mt-4 flex flex-wrap gap-2">
         <button
           type="button"
           data-testid="absorb-pack-update"
-          disabled={busy}
+          disabled={busy || decisions === null}
           onClick={apply}
           className="btn btn-primary"
         >
@@ -107,12 +117,9 @@ export function PackPrompt({
           Decide later
         </button>
         <button type="button" disabled={busy} onClick={onRefresh} className="btn btn-ghost">
-          Refresh review
+          Refresh
         </button>
       </div>
-      <p className="mt-3 t-meta text-ink-faint">
-        Decide later or Escape defers these choices until the next TF2 session or profile switch.
-      </p>
     </Modal>
   );
 }

@@ -102,6 +102,14 @@ fn classify(data_dir: &Path, path: &Path) -> StorageGroupId {
         "hud-catalog" => StorageGroupId::Downloads,
         // Valve's rendered inventory art and descriptions re-download on use.
         "inventory-art" => StorageGroupId::Downloads,
+        // A finished mod download waiting for a retry.
+        "mod-downloads" => StorageGroupId::Downloads,
+        // Catalog HUDs downloaded for a look; profiles have their own copies.
+        crate::hud_previews::PREVIEW_DIR => StorageGroupId::Downloads,
+        // Finished pictures for the live scene, drawn again on use.
+        "scene-cache" => StorageGroupId::Downloads,
+        // Small pictures of custom packs, kept again when they are next shown.
+        crate::pack_pictures::DIR => StorageGroupId::Downloads,
         // Retired Venom crosshair and Yttrium studio downloads; profiles keep
         // their own copies of anything they installed.
         "crosshair-cache" | "studio" => StorageGroupId::Retired,
@@ -311,6 +319,10 @@ mod tests {
         write(&dir, "maintenance/journal.json", 7);
         write(&dir, "hud-catalog/catalog-v4.json", 1000);
         write(&dir, "hud-catalog/schemas/flawhud.json", 300);
+        write(&dir, "scene-cache/0123", 50);
+        write(&dir, "pack-pictures/0123", 40);
+        write(&dir, "hud-previews/budhud-1/budhud/info.vdf", 90);
+        write(&dir, "mod-downloads/4567", 70);
         write(&dir, "crosshair-cache/abc-dot.vtf", 40);
         write(&dir, "studio/previews/scout.png", 60);
         write(&dir, "hitsound-cache/comfig-index-1.json", 20);
@@ -335,7 +347,7 @@ mod tests {
         let report = inspect_storage(&dir).unwrap();
         assert_eq!(group(&report, StorageGroupId::Profiles).bytes, 300);
         // The comfig.app index is a download again; the other two remain retired.
-        assert_eq!(group(&report, StorageGroupId::Downloads).bytes, 1400);
+        assert_eq!(group(&report, StorageGroupId::Downloads).bytes, 1650);
         assert_eq!(group(&report, StorageGroupId::Retired).bytes, 100);
         assert_eq!(group(&report, StorageGroupId::Logs).bytes, 5);
         assert_eq!(group(&report, StorageGroupId::RestorePoints).bytes, 11);
@@ -344,8 +356,8 @@ mod tests {
             7 + 30 + 500 + 3 + 4 + 9
         );
         assert_eq!(group(&report, StorageGroupId::Other).bytes, 12);
-        assert_eq!(report.clearable_bytes, 1500);
-        assert_eq!(report.total_bytes, 300 + 11 + 1400 + 100 + 5 + 553 + 12);
+        assert_eq!(report.clearable_bytes, 1750);
+        assert_eq!(report.total_bytes, 300 + 11 + 1650 + 100 + 5 + 553 + 12);
         assert!(!report.partial);
         fs::remove_dir_all(dir).unwrap();
     }
@@ -354,7 +366,7 @@ mod tests {
     fn clearing_keeps_profiles_recovery_picked_sounds_and_the_legacy_library() {
         let dir = fixture();
         let cleared = clear_download_caches(&dir).unwrap();
-        assert_eq!(cleared.freed_bytes, 1500);
+        assert_eq!(cleared.freed_bytes, 1750);
         assert!(cleared.failed.is_empty());
         for kept in [
             "settings.json",
@@ -373,6 +385,10 @@ mod tests {
         }
         for gone in [
             "hud-catalog",
+            "scene-cache",
+            "pack-pictures",
+            "hud-previews",
+            "mod-downloads",
             "crosshair-cache",
             "studio",
             "hitsound-cache/comfig-index-1.json",

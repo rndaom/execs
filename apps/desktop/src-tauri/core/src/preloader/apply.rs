@@ -349,7 +349,7 @@ fn live_file_exists(tf2_root: &Path, path: &Path, name: &str) -> Result<bool, St
 /// largest `particles/*.pcf` the stock archive holds. Decoding amplifies a
 /// crafted file many times over (a boolean array is a byte per item on disk
 /// and ~72 in memory), and the mod library and profile packs accept files up
-/// to 512 MiB; nothing bigger than every stock slot could fit one, shrink or
+/// to 1 GiB; nothing bigger than every stock slot could fit one, shrink or
 /// no shrink.
 fn largest_stock_particle(entries: &BTreeMap<String, VpkEntryLocation>) -> usize {
     entries
@@ -745,7 +745,7 @@ fn plan_with_particle_baseline(
         };
         if !entries.contains_key(&format!("particles/{}", item.target)) {
             skip(
-                "is a new particle file, not a replacement for one of TF2's own, so it can't load on Casual servers. The pack's own particles_manifest.txt doesn't change that".into(),
+                "isn't one of TF2's own particle files, so it can't load on Casual".into(),
                 &mut skipped,
             );
             continue;
@@ -753,7 +753,7 @@ fn plan_with_particle_baseline(
         if item.bytes.len() > stock_ceiling {
             skip(
                 format!(
-                    "is {} bytes, larger than any stock particle file ({} bytes); not decoded",
+                    "is too big for TF2 ({} bytes, its largest is {})",
                     item.bytes.len(),
                     stock_ceiling
                 ),
@@ -777,7 +777,7 @@ fn plan_with_particle_baseline(
             )
         } else if check_parents(&decoded, &disguise_parents) {
             skip(
-                "redefines spy disguise systems, which must stay stock".into(),
+                "changes spy disguises, which have to stay TF2's own".into(),
                 &mut skipped,
             );
             continue;
@@ -808,7 +808,7 @@ fn plan_with_particle_baseline(
         for target in targets {
             let Some(entry) = entries.get(&target) else {
                 skip(
-                    format!("{target} is not part of the stock game"),
+                    format!("{target} isn't one of TF2's own files"),
                     &mut skipped,
                 );
                 continue;
@@ -820,7 +820,7 @@ fn plan_with_particle_baseline(
             if encoded.len() > entry.length as usize {
                 skip(
                     format!(
-                        "{} is {} bytes over the stock budget even after shrinking",
+                        "{} is too big for TF2 ({} bytes over)",
                         target,
                         encoded.len() - entry.length as usize
                     ),
@@ -1306,7 +1306,7 @@ fn apply_preloader_selection_inner(
                 report.skipped.push(SkipNotice {
                     file: target_rel.clone(),
                     mod_name: String::new(),
-                    reason: "was already modified before execs first patched it (an earlier install or another tool); Restore stock files can only put those bytes back — verify game files in Steam for the true stock file".into(),
+                    reason: "was already changed before execs first touched it, so restoring brings back that version. For TF2's own file, verify the game files in Steam".into(),
                 });
             }
             state.patched.insert(
@@ -1500,7 +1500,7 @@ pub fn qualify_profile_particle_sources(
                 .collect();
             if !unsupported.is_empty() {
                 source.unavailable_reason = Some(format!(
-                    "{} is a new particle file, not a replacement for one of TF2's own, so it can't load on Casual servers. The pack's own particles_manifest.txt doesn't change that.",
+                    "Can't load on Casual: {} isn't among TF2's own particle files.",
                     unsupported.join(", ")
                 ));
                 continue;
@@ -1620,7 +1620,7 @@ fn revert_in_memo(
         }
         report.failures.extend(failures);
     }
-    // "Restore stock files" must not claim success over particle files it
+    // "Restore TF2's own files" must not claim success over particle files it
     // has no stock bytes for.
     for rel in untracked_modified_particles(&vpk_path, &entries, &state)? {
         report.failures.push(format!("{rel}: {UNTRACKED_REASON}"));

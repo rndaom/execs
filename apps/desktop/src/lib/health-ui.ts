@@ -48,20 +48,20 @@ function installItem(health: InstallHealth): HealthItem {
   if (!health.tf2Root)
     return {
       id: "install",
-      title: "TF2 installation",
+      title: "TF2 folder",
       status: "attention",
       lines: ["No TF2 folder is confirmed. Use Find TF2 above."],
     };
-  const lines = [`Team Fortress 2 (app 440) at ${health.tf2Root}.`];
+  const lines = [`${health.tf2Root}`];
   if (health.gameRunning) lines.push("TF2 is running. Changes to your setup wait until it closes.");
   if (health.rootMismatch)
     return {
       id: "install",
-      title: "TF2 installation",
+      title: "TF2 folder",
       status: "attention",
       lines: [...lines, "Your profile library belongs to a different TF2 folder."],
     };
-  return { id: "install", title: "TF2 installation", status: "ok", lines };
+  return { id: "install", title: "TF2 folder", status: "ok", lines };
 }
 
 function loaderItem(health: InstallHealth): HealthItem {
@@ -103,7 +103,7 @@ function recoveryItem(health: InstallHealth): HealthItem {
   if (recovery.profileUpdate)
     lines.push("A profile change was interrupted. execs finishes it before the next change.");
   if (recovery.casual)
-    lines.push("A Casual setup change was interrupted. Open Mods, Casual setup to recover it.");
+    lines.push("A Casual setup change was interrupted. Open Mods > Casual setup to finish it.");
   if (lines.length > 0) return { id: "recovery", title, status: "attention", lines };
   if (recovery.unknown || !health.tf2Root)
     return {
@@ -140,7 +140,7 @@ function profilesItem(health: InstallHealth): HealthItem {
     if (profile.needsLegacyLibrary && !health.legacyLibraryPresent) {
       status = "attention";
       lines.push(
-        `${profile.name} uses saved Casual library choices, but that library is missing and cannot be downloaded again.`,
+        `${profile.name} uses older Casual add-ons whose download is missing. Turn them off in Mods > Casual setup.`,
       );
     }
   }

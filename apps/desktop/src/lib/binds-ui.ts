@@ -1,4 +1,5 @@
 import { type Finding, lint, parseCommands } from "@execs/cfglint";
+import type { Parts, SettingRules } from "./setting";
 import { canWrite } from "./write-gate";
 
 export type BindsLayer = "comfig" | "vanilla";
@@ -912,6 +913,45 @@ function appendManagedLines(text: string, lines: string[]): string {
   const separator = /[\r\n]$/.test(prefix) ? "" : newline;
   return `${prefix}${separator}${lines.join(newline)}${newline}`;
 }
+
+const KEY = "key:";
+const ORDER = "order";
+
+/**
+ * The managed file as lines that change on their own: one key each, or a line
+ * of the player's own. Joined again they are the same file.
+ */
+export function bindParts(text: string): Parts {
+  const parts: Record<string, unknown> = {};
+  for (const line of fileLines(text)) {
+    const key = ownedBindLine(line)?.key ?? ownedUnbindLine(line) ?? ownedCustomBindLine(line)?.key;
+    const name = key ? KEY + key : `line:${withoutEnd(line)}`;
+    let free = name;
+    for (let count = 2; free in parts; count += 1) free = `${name}#${count}`;
+    parts[free] = line;
+  }
+  return { ...parts, [ORDER]: Object.keys(parts) };
+}
+
+/** Lines that no longer have a place come last, where a later line wins. */
+export function bindText(parts: Parts): string {
+  const known = ((parts[ORDER] ?? []) as string[]).filter((name) => name in parts);
+  const added = Object.keys(parts).filter((name) => name !== ORDER && !known.includes(name));
+  const lines = [...known, ...added].map((name) => parts[name] as string);
+  const newline = fileNewline(lines.join(""));
+  return lines
+    .map((line, index) =>
+      index < lines.length - 1 && !/[\r\n]$/.test(line) ? line + newline : line,
+    )
+    .join("");
+}
+
+export const BIND_RULES: SettingRules = {
+  key: (_name, value) => (typeof value === "string" ? withoutEnd(value) : value),
+  follows: (name) => !name.startsWith(KEY),
+};
+
+const withoutEnd = (line: string) => line.replace(/[\r\n]+$/, "");
 
 /** Rewrites pane-owned standalone lines while retaining every other line's bytes. */
 function replaceOwnedLines(text: string, lines: string[]): string {

@@ -12,9 +12,9 @@ import {
   restorePointTitle,
 } from "../lib/restore-points-ui";
 import type { ProfileComparison } from "../lib/switch-compare-ui";
+import { PanelGroup, PanelItem, PanelPick, PanelRows } from "../scene/panel/Panel";
 import { ComparisonTable } from "./ComparisonTable";
 import { Modal } from "./ui/Modal";
-import { Segmented } from "./ui/Segmented";
 import { Loading } from "./ui/Spinner";
 
 type RestoreApi = Pick<
@@ -189,7 +189,7 @@ export function RestorePointsDialog({
             maxLength={80}
             onChange={(event) => setLabel(event.target.value)}
             placeholder="Name (optional)"
-            className="field min-w-0 flex-1 px-3 py-2 text-[13.5px] text-ink placeholder:text-ink-faint focus:outline-none"
+            className="panel-field min-w-0 flex-1"
           />
           <button
             type="submit"
@@ -219,51 +219,42 @@ export function RestorePointsDialog({
 
       {list ? (
         <>
-          <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
-            <span className="t-row">Keep per profile</span>
-            <Segmented
+          <PanelGroup title="Kept per profile">
+            <PanelPick
               label="Restore points kept per profile"
-              options={[...KEEP_OPTIONS]}
+              options={KEEP_OPTIONS}
               value={
-                (KEEP_OPTIONS.find((option) => Number(option.id) === list.keepPerProfile)?.id ??
-                  "5") as (typeof KEEP_OPTIONS)[number]["id"]
+                KEEP_OPTIONS.find((option) => Number(option.id) === list.keepPerProfile)?.id ?? "5"
               }
               disabled={locked}
-              testIdPrefix="restore-points-keep"
-              onChange={(id) => void setKeep(Number(id))}
+              onPick={(id) => void setKeep(Number(id))}
             />
-          </div>
-          <p className="t-meta mt-1">
-            The oldest restore point is removed when a new one is saved.
-          </p>
+            <p className="panel-note">Saving a new one deletes the oldest.</p>
+          </PanelGroup>
           {groups.every((group) => group.points.length === 0) ? (
-            <p className="t-body mt-4 text-ink-muted">No restore points yet.</p>
+            <p className="panel-note">No restore points yet.</p>
           ) : null}
           {groups
             .filter((group) => group.points.length > 0)
             .map((group) => (
-              <section key={group.profileId} className="mt-5">
-                <h3 className="eyebrow mb-1">
-                  {group.profileName}
-                  {group.deleted ? " (deleted)" : ""}
-                </h3>
-                <ul className="divide-y divide-edge">
+              <PanelGroup
+                key={group.profileId}
+                title={`${group.profileName}${group.deleted ? " (deleted)" : ""}`}
+              >
+                <PanelRows>
                   {group.points.map((point) => {
                     const open = expanded?.id === point.id ? expanded : null;
                     return (
-                      <li key={point.id} className="py-2" data-testid={`restore-point-${point.id}`}>
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="min-w-0">
-                            <span className="t-row block truncate">{restorePointTitle(point)}</span>
-                            <span className="t-meta">
-                              {point.label ? `${restorePointTime(point)} · ` : ""}
-                              {formatModBytes(point.bytes)}
-                            </span>
-                          </span>
-                          <span className="flex flex-wrap gap-1">
+                      <PanelItem
+                        key={point.id}
+                        testId={`restore-point-${point.id}`}
+                        name={restorePointTitle(point)}
+                        note={`${point.label ? `${restorePointTime(point)} · ` : ""}${formatModBytes(point.bytes)}`}
+                        end={
+                          <span className="panel-actions">
                             <button
                               type="button"
-                              className="btn btn-ghost"
+                              className="panel-link"
                               aria-expanded={open?.kind === "compare"}
                               onClick={() => compare(point)}
                             >
@@ -271,7 +262,7 @@ export function RestorePointsDialog({
                             </button>
                             <button
                               type="button"
-                              className="btn btn-ghost"
+                              className="panel-link"
                               disabled={locked || running}
                               title={running ? "Close TF2 before restoring." : undefined}
                               onClick={() =>
@@ -286,14 +277,15 @@ export function RestorePointsDialog({
                             </button>
                             <button
                               type="button"
-                              className="btn btn-ghost"
+                              className="panel-link"
                               disabled={locked}
                               onClick={() => show({ id: point.id, kind: "delete" })}
                             >
                               Delete…
                             </button>
                           </span>
-                        </div>
+                        }
+                      >
                         {open?.kind === "compare" ? (
                           open.comparison ? (
                             <div data-testid="restore-point-compare">
@@ -331,7 +323,7 @@ export function RestorePointsDialog({
                               value={open.name}
                               maxLength={80}
                               onChange={(event) => show({ ...open, name: event.target.value })}
-                              className="field min-w-0 flex-1 px-3 py-2 text-[13.5px] text-ink focus:outline-none"
+                              className="panel-field min-w-0 flex-1"
                             />
                             <button
                               type="submit"
@@ -356,10 +348,10 @@ export function RestorePointsDialog({
                         ) : null}
                         {open?.kind === "delete" ? (
                           <div className="mt-2 flex flex-wrap items-center gap-2">
-                            <span className="t-meta">This restore point will be removed.</span>
+                            <span className="t-meta">This can&apos;t be undone.</span>
                             <button
                               type="button"
-                              className="btn btn-ghost"
+                              className="btn btn-danger"
                               data-testid="restore-point-delete"
                               disabled={locked}
                               onClick={() => void remove(point)}
@@ -375,11 +367,11 @@ export function RestorePointsDialog({
                             </button>
                           </div>
                         ) : null}
-                      </li>
+                      </PanelItem>
                     );
                   })}
-                </ul>
-              </section>
+                </PanelRows>
+              </PanelGroup>
             ))}
         </>
       ) : error ? null : (

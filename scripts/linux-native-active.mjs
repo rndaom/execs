@@ -84,6 +84,7 @@ export async function main() {
   }
 
   async function openHelper() {
+    await session.driver.click('[data-testid="all-settings"]');
     await session.driver.click('[data-testid="settings-tab-files"]');
     await waitUntil("native Files list loaded", () =>
       session.driver.read(
@@ -241,13 +242,15 @@ export async function main() {
     try {
       await session.capture("02-native-draft-before-navigation");
       retention.beforeNavigation = await readEditorState(session.driver);
+      await session.driver.click('[data-testid="all-settings"]');
       await session.driver.click('[data-testid="settings-tab-binds"]');
       await waitUntil("Files editor releases its active surface", () =>
         session.driver.read(
-          'return document.querySelector("[data-testid=settings-tab-binds]")?.getAttribute("aria-current") === "page" && !document.querySelector(".cm-content");',
+          'return document.querySelector("[data-testid=settings-pane-binds]") && !document.querySelector(".cm-content");',
         ),
       );
       preserve("away-pane-does-not-save-files");
+      await session.driver.click('[data-testid="all-settings"]');
       await session.driver.click('[data-testid="settings-tab-files"]');
       retention.firstRender = await waitUntil("Files editor restored", () =>
         readEditorState(session.driver),

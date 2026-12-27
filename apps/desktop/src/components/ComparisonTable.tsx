@@ -21,7 +21,7 @@ export function ComparisonTable({
     <>
       {sections.map((section) => (
         <section key={section.id} className="mt-5" data-testid={`${testIdPrefix}-${section.id}`}>
-          <h3 className="eyebrow mb-2">{section.title}</h3>
+          <h3 className="mb-1.5 text-[15px] font-semibold">{section.title}</h3>
           <table className="t-meta w-full table-fixed border-collapse">
             <thead className="sr-only">
               <tr>

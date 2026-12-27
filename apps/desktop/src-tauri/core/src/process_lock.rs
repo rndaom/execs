@@ -1,9 +1,10 @@
 //! Refuse live-surface / profile-library writes while the active game is running.
 
 use serde::Serialize;
-use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
+use sysinfo::System;
 
 use crate::game::GameId;
+use crate::process_names::UNREADABLE;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProcessOs {
@@ -47,6 +48,9 @@ pub fn current_process_os() -> ProcessOs {
 }
 
 pub fn process_name_is_tf2_for(os: ProcessOs, name: &str) -> bool {
+    if name == UNREADABLE {
+        return true;
+    }
     let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
     let lower = base.to_ascii_lowercase();
     match os {
@@ -62,6 +66,9 @@ pub fn process_name_is_tf2(name: &str) -> bool {
 }
 
 pub fn process_name_is_deadlock_for(os: ProcessOs, name: &str) -> bool {
+    if name == UNREADABLE {
+        return true;
+    }
     let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
     let lower = base.to_ascii_lowercase();
     match os {
@@ -91,6 +98,9 @@ pub fn process_name_is_game_for(game: GameId, os: ProcessOs, name: &str) -> bool
 
 /// Steam main client only. `steamwebhelper` is not enough to block `localconfig.vdf`.
 pub fn process_name_is_steam_for(os: ProcessOs, name: &str) -> bool {
+    if name == UNREADABLE {
+        return true;
+    }
     let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
     let lower = base.to_ascii_lowercase();
     match os {
@@ -158,16 +168,7 @@ where
 }
 
 pub fn live_process_names() -> Vec<String> {
-    // Only fails on platforms sysinfo does not support, never on Windows or Linux.
-    let mut sys = System::new().expect("sysinfo supports this platform");
-    // Only `name()` is read. The default refresh pulls cmdline, environment,
-    // cwd and per-process disk/user stats for every process on the machine, and
-    // this runs on the hot path of essentially every command.
-    sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
-    sys.processes()
-        .values()
-        .map(|process| process.name().to_string_lossy().into_owned())
-        .collect()
+    crate::process_names::names()
 }
 
 pub fn is_tf2_running() -> bool {
@@ -183,6 +184,20 @@ pub fn is_game_running(game: GameId) -> bool {
         GameId::Tf2 => is_tf2_running(),
         GameId::Deadlock => is_deadlock_running(),
     }
+}
+
+/// Whether the game was really seen, for waiting until it starts. A list that
+/// can't be read refuses writes but shows no game.
+pub fn game_seen_among(game: GameId, names: &[String]) -> bool {
+    !names.iter().any(|name| name == UNREADABLE)
+        && match game {
+            GameId::Tf2 => tf2_running_among(names),
+            GameId::Deadlock => deadlock_running_among(names),
+        }
+}
+
+pub fn is_game_seen(game: GameId) -> bool {
+    game_seen_among(game, &live_process_names())
 }
 
 /// "Windows 11 (10.0.26200) x86_64" style line for bug reports.
@@ -270,6 +285,16 @@ where
                 Ok(())
             }
         }
+    }
+}
+
+/// The game's own program on this system.
+#[cfg(test)]
+pub(crate) fn tf2_process() -> String {
+    if cfg!(windows) {
+        "tf_win64.exe".into()
+    } else {
+        "tf_linux64".into()
     }
 }
 

@@ -13,7 +13,7 @@ The **Profile** menu next to the game switcher holds your Deadlock setups:
 - **Import setup…** brings in a setup from another mod manager or a shared pack (see [Importing a setup](#importing-a-setup)).
 - **Rename…** and **Delete…** work on the profile you pick.
 
-If you have unsaved changes, execs asks before you switch profile or game, import over the active profile, change the install or close the window.
+A change you just made is saved before execs switches profile or game, imports over the active profile, launches Deadlock, changes the install or closes. It asks only when something can't be saved, or when Files has unsaved text.
 
 ## How changes work
 

@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Api } from "../lib/api";
 import type { ModImportReview } from "../lib/bridge";
-import { type ChosenModImport, useModImportReview } from "./useModImportReview";
+import { useModImportReview } from "./useModImportReview";
 
 const choice = (id: string, disabledReason: string | null = null) => ({
   id,
@@ -32,7 +32,7 @@ function Harness({ profile = "A", active = true }) {
   return null;
 }
 /** The pane's order: snapshot the context, prepare natively, then choose. */
-async function prepare(request: () => Promise<ModImportReview>): Promise<ChosenModImport | null> {
+async function prepare(request: () => Promise<ModImportReview>) {
   const started = hook.begin();
   const next = await request();
   return hook.choose(next, started);
@@ -54,7 +54,7 @@ afterEach(async () => {
 });
 
 it("never confirms cancellation and releases the waiting operation", async () => {
-  let result!: Promise<ChosenModImport | null>;
+  let result!: ReturnType<typeof prepare>;
   await act(async () => {
     result = prepare(async () => review);
   });
@@ -66,7 +66,7 @@ it("never confirms cancellation and releases the waiting operation", async () =>
 });
 
 it("confirms only the selected IDs and awaits native success", async () => {
-  let result!: Promise<ChosenModImport | null>;
+  let result!: ReturnType<typeof prepare>;
   await act(async () => {
     result = prepare(async () => review);
   });
@@ -78,7 +78,7 @@ it("confirms only the selected IDs and awaits native success", async () => {
 
 it("installs a single available pack without opening the chooser", async () => {
   const single = { ...review, choices: [choice("0")] };
-  let result!: Promise<ChosenModImport | null>;
+  let result!: ReturnType<typeof prepare>;
   await act(async () => {
     result = prepare(async () => single);
   });
@@ -88,7 +88,7 @@ it("installs a single available pack without opening the chooser", async () => {
 
 it("asks about a lone HUD and hands it to the HUD installer, never to packs", async () => {
   const hudOnly = { ...review, choices: [{ ...choice("0"), hud: "folder" as const }] };
-  let result!: Promise<ChosenModImport | null>;
+  let result!: ReturnType<typeof prepare>;
   await act(async () => {
     result = prepare(async () => hudOnly);
   });
@@ -111,7 +111,7 @@ it.each(["profile", "navigation", "unmount"])("cancels a late prepare after %s",
   const request = new Promise<ModImportReview>((resolve) => {
     deliver = resolve;
   });
-  let result!: Promise<ChosenModImport | null>;
+  let result!: ReturnType<typeof prepare>;
   await act(async () => {
     result = prepare(() => request);
   });
@@ -122,15 +122,27 @@ it.each(["profile", "navigation", "unmount"])("cancels a late prepare after %s",
       ),
     );
   });
-  if (change === "navigation") await act(async () => root.render(<Harness />));
   await act(async () => deliver(review));
-  await expect(result).resolves.toBeNull();
+  await expect(result).resolves.toBe("left");
   expect(cancel).toHaveBeenCalledExactlyOnceWith(review.token);
   expect(confirm).not.toHaveBeenCalled();
 });
 
+it("asks when the player is back, and installs a single pack either way", async () => {
+  const request = async () => review;
+  const started = hook.begin();
+  await act(async () => root.render(<Harness active={false} />));
+  const single = { ...review, choices: [choice("0")] };
+  await expect(hook.choose(single, started)).resolves.toEqual({ token: single.token, ids: ["0"] });
+  await act(async () => root.render(<Harness />));
+  await act(async () => {
+    void request().then((next) => hook.choose(next, started));
+  });
+  expect(hook.review).toEqual(review);
+});
+
 it("releases an open review when the profile changes", async () => {
-  let result!: Promise<ChosenModImport | null>;
+  let result!: ReturnType<typeof prepare>;
   await act(async () => {
     result = prepare(async () => review);
   });

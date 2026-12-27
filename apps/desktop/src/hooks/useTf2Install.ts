@@ -19,9 +19,9 @@ export type Tf2InstallState = {
   browse: () => Promise<void>;
   confirm: () => Promise<void>;
   change: () => void;
-  /** The install that was open when Change install was chosen, until another is confirmed. */
+  /** The install that was open when Change TF2 folder was chosen, until another is confirmed. */
   previous: Tf2Install | null;
-  /** Go back to the install Change install left, without writing anything. */
+  /** Go back to the install Change TF2 folder left, without writing anything. */
   keepCurrent: () => void;
 };
 
@@ -137,10 +137,7 @@ export function useTf2Install(
       setSelected(picked.path);
       setError(null, "install:browse");
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "That folder is not a TF2 install.",
-        "install:browse",
-      );
+      setError(err instanceof Error ? err.message : "That isn't the TF2 folder.", "install:browse");
     } finally {
       setBusy(false);
     }
@@ -161,7 +158,7 @@ export function useTf2Install(
       setError(null, "install:confirm");
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Could not remember that install.",
+        err instanceof Error ? err.message : "Could not save that folder.",
         "install:confirm",
       );
     } finally {

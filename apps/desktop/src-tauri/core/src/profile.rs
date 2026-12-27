@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -13,10 +14,12 @@ use crate::blob::{
 };
 use crate::finder::user_path_string;
 use crate::hash::{
-    copy_and_sha256_exact_within, copy_and_sha256_within, copy_verified_atomic_within,
-    move_dir_no_replace_within, move_file_within, read_small_text_bounded, remove_dir_within,
-    remove_file_force_within, sha256_file, sha256_file_exact, sha256_hex, validate_dir_within,
-    validate_file_within, validate_write_target_within, write_atomic_within,
+    at_once, copy_and_sha256_exact_within, copy_and_sha256_within, copy_verified_atomic_within,
+    move_dir_no_replace_within, move_entry_within, move_file_within, part_path,
+    read_small_text_bounded, remove_dir_unflushed_within, remove_dir_within,
+    remove_file_force_within, remove_file_unflushed_within, remove_link_within, sha256_file,
+    sha256_file_exact, sha256_hex, validate_dir_within, validate_file_within,
+    validate_write_target_within, write_atomic_within, Unflushed,
 };
 use crate::launch::{find_cloud_config, read_launch_options, sanitize_launch_options};
 use crate::process_lock::{live_process_names, refuse_if_running_among, WriteLockError};
@@ -30,6 +33,9 @@ pub use deletion::delete_profile_to;
 #[path = "profile_duplicate.rs"]
 mod duplication;
 pub use duplication::duplicate_profile_to;
+
+#[path = "profile_records.rs"]
+mod records;
 
 #[path = "profile_move.rs"]
 mod relocation;
@@ -52,6 +58,34 @@ const MAX_TRANSACTION_TREE_ENTRIES: usize = 200_000;
 const MAX_LIBRARY_PROFILES: usize = 20_000;
 const MAX_PROFILE_FILES: usize = 100_000;
 
+/// A look for the game that all writers of a test share.
+#[cfg(test)]
+pub(crate) type SharedLook = std::sync::Arc<dyn Fn() -> Vec<String> + Send + Sync>;
+
+#[cfg(test)]
+thread_local! {
+    static SHARED_LOOK: std::cell::RefCell<Option<SharedLook>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn shared_look() -> Option<SharedLook> {
+    SHARED_LOOK.with(|slot| slot.borrow().clone())
+}
+
+/// Run with as many writers as the app has.
+#[cfg(test)]
+pub(crate) fn with_shared_look<R>(look: &SharedLook, run: impl FnOnce() -> R) -> R {
+    struct Restore(Option<SharedLook>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            SHARED_LOOK.with(|slot| *slot.borrow_mut() = self.0.take());
+        }
+    }
+    let _restore = Restore(SHARED_LOOK.with(|slot| slot.replace(Some(look.clone()))));
+    run()
+}
+
 #[cfg(test)]
 type TestProcessSampler = Box<dyn FnMut() -> Vec<String>>;
 
@@ -67,6 +101,9 @@ thread_local! {
 pub(crate) fn profile_live_process_names() -> Vec<String> {
     #[cfg(test)]
     {
+        if let Some(look) = shared_look() {
+            return look();
+        }
         let sampled = TEST_PROFILE_PROCESS_SAMPLER.with(|slot| {
             let mut slot = slot.borrow_mut();
             slot.as_mut().map(|sampler| sampler())
@@ -123,10 +160,20 @@ pub enum ProfileError {
     HudImportRequired(String),
     /// A pack carries HUD metadata TF2 no longer accepts.
     OutdatedHud(String),
+    /// What a HUD change replaced can't be known or put back as it was.
+    ReplacedHudUnknown,
+    /// A kept HUD copy is neither where it was nor where Tidy up moves it.
+    HudCopyGone,
     KeptPackHandoff(Vec<String>),
     PendingLiveHandoff,
     /// A drive lacks room for a write; the message names the drive and sizes.
     NotEnoughSpace(String),
+    /// Moving to or from mastercomfig would lose or change something.
+    ComfigMoveRefused(String),
+    /// The profile is no longer the one that move left behind.
+    ComfigMoveChanged(String),
+    /// A save's journal is there: one is running, or one was cut off.
+    InterruptedUpdate,
     Io(String),
 }
 
@@ -143,7 +190,7 @@ impl ProfileError {
     pub fn code(&self) -> &'static str {
         match self {
             Self::FileConflict => "FileConflict",
-            Self::FilesProfileChanged => "ProfileChanged",
+            Self::FilesProfileChanged | Self::ComfigMoveChanged(_) => "ProfileChanged",
             Self::FilesRootChanged => "RootChanged",
             Self::CfgLayerChanged => "CfgLayerChanged",
             Self::GameRunning | Self::DeadlockRunning => "GameRunning",
@@ -161,9 +208,13 @@ impl ProfileError {
             Self::HudLiveReviewRequired => "HudLiveReviewRequired",
             Self::HudImportRequired(_) => "HudImportRequired",
             Self::OutdatedHud(_) => "OutdatedHud",
+            Self::ReplacedHudUnknown => "ReplacedHudUnknown",
+            Self::HudCopyGone => "HudCopyGone",
             Self::KeptPackHandoff(_) => "KeptPackHandoff",
             Self::PendingLiveHandoff => "PendingLiveHandoff",
             Self::NotEnoughSpace(_) => "NotEnoughSpace",
+            Self::ComfigMoveRefused(_) => "ComfigMoveRefused",
+            Self::InterruptedUpdate => "InterruptedUpdate",
             Self::Io(_) => "Io",
         }
     }
@@ -205,16 +256,21 @@ impl ProfileError {
             Self::InvalidName => "Give the profile a name.".into(),
             Self::NoConfirmedRoot => "Confirm a TF2 install first.".into(),
             Self::ParticleSourceSelected(name) => format!(
-                "{name} is still saved as a Casual particle source on this profile. Deselect it and choose Apply mods, or Restore stock files, before removing its source pack."
+                "{name} is still saved as a Casual particle source on this profile. Deselect it and choose Apply changes, or Restore TF2's own files, before removing its source pack."
             ),
+            Self::ReplacedHudUnknown => "Undo can't bring back the HUD you had.".into(),
+            Self::HudCopyGone => "This kept copy was deleted.".into(),
             Self::HudReviewRequired | Self::HudLiveReviewRequired => "This setup contains more than one HUD. Review which HUD to keep before continuing. Original files will be preserved outside mounted HUD folders.".into(),
             Self::HudImportRequired(message) | Self::OutdatedHud(message) => message.clone(),
             Self::KeptPackHandoff(packs) => format!(
-                "These kept packs are still installed: {}. Capture them in this profile before switching, or remove them from TF2 yourself.",
+                "These packs are in TF2 but not saved: {}. Add them to this profile before you switch, or take them out of TF2.",
                 packs.join(", ")
             ),
             Self::PendingLiveHandoff => "The deleted profile's setup is still installed. Use Save current as… to capture it before switching profiles.".into(),
-            Self::NotEnoughSpace(message) => message.clone(),
+            Self::NotEnoughSpace(message)
+            | Self::ComfigMoveRefused(message)
+            | Self::ComfigMoveChanged(message) => message.clone(),
+            Self::InterruptedUpdate => "Could not update the profile library: An interrupted profile update must be recovered before this profile is read.".into(),
             Self::Io(err) => format!("Could not update the profile library: {err}"),
         }
     }
@@ -310,6 +366,10 @@ pub struct HudRecord {
     pub source: HudSource,
     #[serde(default)]
     pub options: BTreeMap<String, String>,
+    /// Digest of the HUD's files as its install wrote them. Missing when the
+    /// app can't tell whether anything else is among them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files_sha256: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -530,6 +590,13 @@ pub struct ProfileManifest {
     /// Official package release and hashes, written with the package bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comfig_release: Option<crate::comfig::ComfigRelease>,
+    /// The player's settings from before this profile got mastercomfig.
+    #[serde(
+        default,
+        deserialize_with = "crate::comfig_move::BeforeComfig::read",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub before_comfig: Option<crate::comfig_move::BeforeComfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hud: Option<HudRecord>,
     /// Validated UI-version-3 roots. None is an older manifest awaiting local
@@ -591,6 +658,11 @@ struct ProfileMutationJournal {
     live_changes: Vec<ProfileLiveChange>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     live_renames: Vec<ProfileLiveRename>,
+    /// Live folders that did not exist before this transaction. Undoing it
+    /// removes these and no others, because an empty folder says nothing
+    /// about who made it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    created_dirs: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     old_index: Option<LibraryIndex>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -796,56 +868,59 @@ fn valid_transaction_id(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
+/// Nothing here waits for the drive: what comes back after a power cut is swept
+/// as an orphan.
 fn remove_transaction_tree(profile_root: &Path, dir: &Path) -> Result<(), ProfileError> {
-    validate_dir_within(profile_root, dir).map_err(|err| ProfileError::Io(err.to_string()))?;
-    let mut pending = vec![(dir.to_path_buf(), 0usize)];
-    let mut directories = Vec::new();
+    let io = |err: std::io::Error| ProfileError::Io(err.to_string());
+    let mut entries = Vec::new();
+    // Every folder is one level below the one it is in.
+    let mut levels = vec![vec![dir.to_path_buf()]];
     let mut visited = 0usize;
-    while let Some((current, depth)) = pending.pop() {
-        if depth > MAX_PROFILE_PATH_DEPTH + 8 {
+    for depth in 0.. {
+        let mut below = Vec::new();
+        for folder in &levels[depth] {
+            validate_dir_within(profile_root, folder).map_err(io)?;
+            for entry in fs::read_dir(folder).map_err(io)? {
+                visited = visited.saturating_add(1);
+                if visited > MAX_TRANSACTION_TREE_ENTRIES {
+                    return Err(ProfileError::Io(
+                        "Refusing to traverse oversized transaction data.".into(),
+                    ));
+                }
+                let path = entry.map_err(io)?.path();
+                let meta = fs::symlink_metadata(&path).map_err(io)?;
+                if meta.is_dir() && !crate::hash::metadata_is_link(&meta) {
+                    below.push(path);
+                } else {
+                    entries.push((path, meta.is_file()));
+                }
+            }
+        }
+        if below.is_empty() {
+            break;
+        }
+        if depth >= MAX_PROFILE_PATH_DEPTH + 8 {
             return Err(ProfileError::Io(
                 "Refusing to traverse excessively deep transaction data.".into(),
             ));
         }
-        validate_dir_within(profile_root, &current)
-            .map_err(|err| ProfileError::Io(err.to_string()))?;
-        directories.push(current.clone());
-        for entry in fs::read_dir(&current).map_err(|err| ProfileError::Io(err.to_string()))? {
-            visited = visited.saturating_add(1);
-            if visited > MAX_TRANSACTION_TREE_ENTRIES {
-                return Err(ProfileError::Io(
-                    "Refusing to traverse oversized transaction data.".into(),
-                ));
-            }
-            let path = entry
-                .map_err(|err| ProfileError::Io(err.to_string()))?
-                .path();
-            let meta =
-                fs::symlink_metadata(&path).map_err(|err| ProfileError::Io(err.to_string()))?;
-            if crate::hash::metadata_is_link(&meta) {
-                return Err(ProfileError::Io(format!(
-                    "Refusing to traverse linked transaction data: {}",
-                    path.display()
-                )));
-            }
-            if meta.is_dir() {
-                pending.push((path, depth + 1));
-            } else if meta.is_file() {
-                refuse_writes(profile_live_process_names())?;
-                remove_file_force_within(profile_root, &path)
-                    .map_err(|err| ProfileError::Io(err.to_string()))?;
-            } else {
-                return Err(ProfileError::Io(format!(
-                    "Refusing to remove special transaction data: {}",
-                    path.display()
-                )));
-            }
-        }
+        levels.push(below);
     }
-    for directory in directories.into_iter().rev() {
+    at_once(&entries, |(path, is_file)| {
         refuse_writes(profile_live_process_names())?;
-        remove_dir_within(profile_root, &directory)
-            .map_err(|err| ProfileError::Io(err.to_string()))?;
+        if *is_file {
+            remove_file_unflushed_within(profile_root, path)
+        } else {
+            // A link goes away itself. What it points at is not ours.
+            remove_link_within(profile_root, path)
+        }
+        .map_err(io)
+    })?;
+    for folders in levels.iter().rev() {
+        at_once(folders, |folder| {
+            refuse_writes(profile_live_process_names())?;
+            remove_dir_unflushed_within(profile_root, folder).map_err(io)
+        })?;
     }
     Ok(())
 }
@@ -1329,9 +1404,10 @@ where
             let (sha256, storage) = if is_shared_rel_path(&path) {
                 let hash = match source {
                     FileSource::Path(source) => put_blob_from_path(profiles_dir, source)?,
-                    FileSource::PathExact { path, expected_len } => {
-                        put_blob_from_path_exact(profiles_dir, path, *expected_len)?
-                    }
+                    FileSource::PathExact { path, expected_len }
+                    | FileSource::Saved {
+                        path, expected_len, ..
+                    } => put_blob_from_path_exact(profiles_dir, path, *expected_len)?,
                     FileSource::Bytes(bytes) => put_blob(profiles_dir, bytes)?,
                 };
                 (hash, FileStorage::Shared)
@@ -1342,7 +1418,10 @@ where
                         copy_and_sha256_within(profiles_dir, source, &destination)
                             .map_err(|err| ProfileError::Io(err.to_string()))?
                     }
-                    FileSource::PathExact { path, expected_len } => copy_and_sha256_exact_within(
+                    FileSource::PathExact { path, expected_len }
+                    | FileSource::Saved {
+                        path, expected_len, ..
+                    } => copy_and_sha256_exact_within(
                         profiles_dir,
                         path,
                         &destination,
@@ -1365,6 +1444,7 @@ where
                     sha256_file_exact(path, *expected_len)
                         .map_err(|err| ProfileError::Io(err.to_string()))?,
                 ),
+                FileSource::Saved { sha256, .. } => Some((*sha256).to_string()),
                 FileSource::Bytes(_) => None,
             };
             if let Some(current) = stable_hash {
@@ -1399,6 +1479,7 @@ where
             launch_sync_pending: false,
             files,
             comfig_release: None,
+            before_comfig: None,
             hud: None,
             hud_roots: None,
             hud_selected_root: None,
@@ -1567,6 +1648,23 @@ where
         })
         .collect();
     let captured_preloader = crate::preloader::selection_for_snapshot(profiles_dir)?;
+    let active = index
+        .active_profile_id
+        .as_deref()
+        .and_then(|id| load_manifest(profiles_dir, id).ok());
+    let sources: HashMap<&str, &PathBuf> = batch_paths
+        .iter()
+        .map(|(path, source, _)| (path.as_str(), source))
+        .collect();
+    let keep_records = |saved: &mut ProfileManifest| {
+        if let Some(active) = &active {
+            records::keep_records(active, saved);
+        }
+        crate::mods::record_unlisted_packs(saved, |file| {
+            let source = sources.get(file.path.as_str());
+            source.copied().cloned().ok_or(ProfileError::InvalidPath)
+        });
+    };
     if let Some(profile_id) = reusable_empty_profile(profiles_dir, &index) {
         let captured_name = name.clone();
         mutate_profile_files_impl(
@@ -1583,6 +1681,7 @@ where
                 manifest.name = captured_name;
                 manifest.preloader = captured_preloader;
                 manifest.launch_options = launch;
+                keep_records(manifest);
                 // Save-current reads these options from the Steam state it is
                 // capturing; no external projection is outstanding.
                 manifest.launch_sync_pending = false;
@@ -1604,6 +1703,7 @@ where
         move |manifest| {
             manifest.preloader = captured_preloader;
             manifest.launch_options = launch;
+            keep_records(manifest);
             manifest.launch_sync_pending = false;
             Ok(())
         },
@@ -1706,6 +1806,13 @@ pub enum FileSource<'a> {
     PathExact {
         path: &'a Path,
         expected_len: u64,
+    },
+    /// A file the library already knows the digest of. The copy is refused
+    /// unless it has that digest, so the source is read once, not again after.
+    Saved {
+        path: &'a Path,
+        expected_len: u64,
+        sha256: &'a str,
     },
     Bytes(&'a [u8]),
 }
@@ -1902,6 +2009,27 @@ struct ProfileMutationResult {
     hashes: Vec<String>,
 }
 
+fn require_unchanged_source(
+    source: &FileSource<'_>,
+    copied: &str,
+    path: &str,
+) -> Result<(), ProfileError> {
+    let now = match source {
+        FileSource::Path(source) => sha256_file(source),
+        FileSource::PathExact { path, expected_len } => sha256_file_exact(path, *expected_len),
+        // A copy with the known digest cannot be torn.
+        FileSource::Saved { sha256, .. } => Ok((*sha256).to_string()),
+        FileSource::Bytes(_) => return Ok(()),
+    }
+    .map_err(|err| ProfileError::Io(err.to_string()))?;
+    if now.eq_ignore_ascii_case(copied) {
+        return Ok(());
+    }
+    Err(ProfileError::Io(format!(
+        "Source changed while staging profile file: {path}"
+    )))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn mutate_profile_files_impl<I, S, F>(
     profiles_dir: &Path,
@@ -1982,60 +2110,83 @@ where
         }
     }
 
+    let recorded: HashMap<&str, &ProfileFile> = old_manifest
+        .files
+        .iter()
+        .map(|file| (file.path.as_str(), file))
+        .collect();
+    // Prepared copies and backups all have to be on the drive when the journal
+    // is, and not before.
+    let prepared = Unflushed::default();
     let staged = (|| -> Result<Vec<String>, ProfileError> {
-        let mut hashes = Vec::with_capacity(validated.len());
-        for (path, key, source) in &validated {
+        // The commit leaves a file with the recorded digest alone, so a staged
+        // copy would only be thrown away. A commit check needs every requested
+        // file, and the HUD check reads each staged info.vdf.
+        let unchanged: Vec<Option<&ProfileFile>> = validated
+            .iter()
+            .map(|(path, _, source)| match (source, precommit) {
+                (FileSource::Bytes(bytes), None) => {
+                    recorded.get(path.as_str()).copied().filter(|file| {
+                        file.storage == FileStorage::Exclusive
+                            && !path.to_ascii_lowercase().ends_with("/info.vdf")
+                            && file.sha256 == sha256_hex(bytes)
+                    })
+                }
+                _ => None,
+            })
+            .collect();
+        let exclusive: Vec<usize> = (0..validated.len())
+            .filter(|&at| unchanged[at].is_none() && !is_shared_rel_path(&validated[at].0))
+            .collect();
+        let digests: Vec<OnceLock<String>> = validated.iter().map(|_| OnceLock::new()).collect();
+        at_once(&exclusive, |&at| {
+            let (path, _, source) = &validated[at];
             refuse_writes(profile_live_process_names())?;
-            let (hash, storage) = if is_shared_rel_path(path) {
-                let hash = match source {
+            let dest = mutation_file_path(profiles_dir, profile_id, &transaction_id, "new", path);
+            let digest = match source {
+                FileSource::Path(from) => prepared.copy(profiles_dir, from, &dest, None),
+                FileSource::PathExact { path, expected_len }
+                | FileSource::Saved {
+                    path, expected_len, ..
+                } => prepared.copy(profiles_dir, path, &dest, Some(*expected_len)),
+                FileSource::Bytes(bytes) => prepared
+                    .write(profiles_dir, &dest, bytes)
+                    .map(|()| sha256_hex(bytes)),
+            }
+            .map_err(|err| ProfileError::Io(err.to_string()))?;
+            require_unchanged_source(source, &digest, path)?;
+            let _ = digests[at].set(digest);
+            Ok::<_, ProfileError>(())
+        })?;
+        let mut hashes = Vec::with_capacity(validated.len());
+        for (at, (path, key, source)) in validated.iter().enumerate() {
+            let entry = if let Some(same) = unchanged[at] {
+                requested.remove(key);
+                same.clone()
+            } else if let Some(digest) = digests[at].get() {
+                ProfileFile {
+                    path: path.clone(),
+                    sha256: digest.clone(),
+                    storage: FileStorage::Exclusive,
+                }
+            } else {
+                refuse_writes(profile_live_process_names())?;
+                let sha256 = match source {
                     FileSource::Path(from) => put_blob_from_path(profiles_dir, from)?,
-                    FileSource::PathExact { path, expected_len } => {
-                        put_blob_from_path_exact(profiles_dir, path, *expected_len)?
-                    }
+                    FileSource::PathExact { path, expected_len }
+                    | FileSource::Saved {
+                        path, expected_len, ..
+                    } => put_blob_from_path_exact(profiles_dir, path, *expected_len)?,
                     FileSource::Bytes(bytes) => put_blob(profiles_dir, bytes)?,
                 };
-                (hash, FileStorage::Shared)
-            } else {
-                let dest =
-                    mutation_file_path(profiles_dir, profile_id, &transaction_id, "new", path);
-                let hash = match source {
-                    FileSource::Path(from) => copy_and_sha256_within(profiles_dir, from, &dest)
-                        .map_err(|e| ProfileError::Io(e.to_string()))?,
-                    FileSource::PathExact { path, expected_len } => {
-                        copy_and_sha256_exact_within(profiles_dir, path, &dest, *expected_len)
-                            .map_err(|e| ProfileError::Io(e.to_string()))?
-                    }
-                    FileSource::Bytes(bytes) => {
-                        write_atomic_within(profiles_dir, &dest, bytes)
-                            .map_err(|e| ProfileError::Io(e.to_string()))?;
-                        sha256_hex(bytes)
-                    }
-                };
-                (hash, FileStorage::Exclusive)
-            };
-            let stable_hash = match source {
-                FileSource::Path(source) => {
-                    Some(sha256_file(source).map_err(|err| ProfileError::Io(err.to_string()))?)
+                require_unchanged_source(source, &sha256, path)?;
+                ProfileFile {
+                    path: path.clone(),
+                    sha256,
+                    storage: FileStorage::Shared,
                 }
-                FileSource::PathExact { path, expected_len } => Some(
-                    sha256_file_exact(path, *expected_len)
-                        .map_err(|err| ProfileError::Io(err.to_string()))?,
-                ),
-                FileSource::Bytes(_) => None,
             };
-            if let Some(current) = stable_hash {
-                if !current.eq_ignore_ascii_case(&hash) {
-                    return Err(ProfileError::Io(format!(
-                        "Source changed while staging profile file: {path}"
-                    )));
-                }
-            }
-            refuse_writes(profile_live_process_names())?;
-            let entry = ProfileFile {
-                path: path.clone(),
-                sha256: hash.clone(),
-                storage,
-            };
+            hashes.push(entry.sha256.clone());
             match positions.get(key) {
                 Some(&idx) => manifest.files[idx] = entry,
                 None => {
@@ -2043,7 +2194,6 @@ where
                     manifest.files.push(entry);
                 }
             }
-            hashes.push(hash);
         }
         Ok(hashes)
     })();
@@ -2136,10 +2286,19 @@ where
         })
         .collect();
 
+    // Staging has just read these whole and found the digest they should have.
+    let read_while_staging: HashSet<&Path> = validated
+        .iter()
+        .filter_map(|(_, _, source)| match source {
+            FileSource::Saved { path, .. } => Some(*path),
+            _ => None,
+        })
+        .collect();
     if let Err(err) = preflight_profile_file_changes(
         profiles_dir,
         profile_id,
         &transaction_id,
+        &read_while_staging,
         &old_manifest,
         &manifest,
         &file_changes,
@@ -2176,6 +2335,7 @@ where
             &manifest,
             &file_changes,
             &live_renames,
+            &prepared,
         ) {
             Ok(changes) => changes,
             Err(err) => {
@@ -2206,6 +2366,7 @@ where
         old_manifest: old_manifest.clone(),
         new_manifest: manifest.clone(),
         file_changes,
+        created_dirs: missing_live_dirs(tf2_root, &live_changes, &live_renames),
         live_changes,
         live_renames,
         old_index: Some(old_index),
@@ -2213,17 +2374,14 @@ where
         touched_paths: Vec::new(),
         committed: false,
     };
-    // Staging a large HUD can take minutes. Do not trust the process snapshot
-    // supplied at entry when the first durable library write finally begins.
-    if let Err(err) = refuse_writes(profile_live_process_names()) {
+    let ready = prepared
+        .flush()
+        .map_err(|err| ProfileError::Io(err.to_string()))
+        .and_then(|()| precommit.map_or(Ok(()), |precommit| precommit()))
+        .and_then(|()| refuse_writes(profile_live_process_names()));
+    if let Err(err) = ready {
         let _ = cleanup_transaction_root(profiles_dir, profile_id, &transaction_id);
         return Err(err);
-    }
-    if let Some(precommit) = precommit {
-        if let Err(err) = precommit() {
-            let _ = cleanup_transaction_root(profiles_dir, profile_id, &transaction_id);
-            return Err(err);
-        }
     }
     if let Err(err) = write_json_within(
         profiles_dir,
@@ -2277,21 +2435,36 @@ where
         };
     }
 
-    prune_committed_vpk_caches(tf2_root, &journal);
+    prune_committed_leftovers(tf2_root, &journal);
 
     // The committed marker makes leftover cleanup idempotent. Remove the
     // journal last; orphan transaction data is harmless and can be swept.
-    let cleaned = refuse_writes(profile_live_process_names()).is_ok()
+    let cleaned = return_strangers(profiles_dir, &journal).is_ok()
         && cleanup_transaction_root(profiles_dir, profile_id, &transaction_id);
     let journal_path = mutation_journal_file(profiles_dir, profile_id);
-    if cleaned && journal_path.is_file() {
+    if cleaned && refuse_writes(profile_live_process_names()).is_ok() && journal_path.is_file() {
         let _ = remove_file_force_within(profiles_dir, &journal_path);
     }
     Ok(ProfileMutationResult { manifest, hashes })
 }
 
-fn prune_committed_vpk_caches(tf2_root: &Path, journal: &ProfileMutationJournal) {
+fn prune_committed_leftovers(tf2_root: &Path, journal: &ProfileMutationJournal) {
+    let written: HashSet<String> = journal
+        .live_changes
+        .iter()
+        .filter(|change| change.new_sha256.is_some())
+        .filter_map(|change| portable_path_key(&change.path).ok())
+        .collect();
     for change in &journal.live_changes {
+        // A folder that changed its case is a new one on most Linux drives.
+        if change.new_sha256.is_none()
+            && portable_path_key(&change.path).is_ok_and(|key| written.contains(&key))
+        {
+            crate::switch::prune_empty_parents(
+                &profile_live_path(tf2_root, &change.path),
+                tf2_root,
+            );
+        }
         if change.old_sha256.is_some() && change.new_sha256.is_none() {
             crate::switch::prune_removed_vpk_cache(
                 &profile_live_path(tf2_root, &change.path),
@@ -2409,10 +2582,6 @@ fn profile_live_path(tf2_root: &Path, rel: &str) -> PathBuf {
     path
 }
 
-fn profile_live_candidates(rel: &str) -> Vec<String> {
-    vec![rel.to_string()]
-}
-
 fn profile_entry_source(profiles_dir: &Path, profile_id: &str, file: &ProfileFile) -> PathBuf {
     match file.storage {
         FileStorage::Exclusive => exclusive_file_path(profiles_dir, profile_id, &file.path),
@@ -2424,24 +2593,28 @@ fn preflight_profile_file_changes(
     profiles_dir: &Path,
     profile_id: &str,
     transaction_id: &str,
+    already_read: &HashSet<&Path>,
     old_manifest: &ProfileManifest,
     new_manifest: &ProfileManifest,
     changes: &[ProfileFileChange],
 ) -> Result<(), ProfileError> {
-    for change in changes {
+    let library = exclusive_files_dir(profiles_dir, profile_id);
+    at_once(changes, |change| {
         let old = manifest_entry(old_manifest, &change.old_path);
         let new = manifest_entry(new_manifest, &change.new_path);
         if let Some(old) = old.filter(|file| file.storage == FileStorage::Exclusive) {
             let path = exclusive_file_path(profiles_dir, profile_id, &old.path);
             validate_file_within(profiles_dir, &path)
                 .map_err(|err| ProfileError::Io(err.to_string()))?;
-            let actual =
-                crate::hash::sha256_file(&path).map_err(|err| ProfileError::Io(err.to_string()))?;
-            if !actual.eq_ignore_ascii_case(&old.sha256) {
-                return Err(ProfileError::Io(format!(
-                    "Profile file changed outside its manifest: {}",
-                    old.path
-                )));
+            if !already_read.contains(path.as_path()) {
+                let actual = crate::hash::sha256_file(&path)
+                    .map_err(|err| ProfileError::Io(err.to_string()))?;
+                if !actual.eq_ignore_ascii_case(&old.sha256) {
+                    return Err(ProfileError::Io(format!(
+                        "Profile file changed outside its manifest: {}",
+                        old.path
+                    )));
+                }
             }
         }
         if let Some(new) = new {
@@ -2464,10 +2637,7 @@ fn preflight_profile_file_changes(
                 let destination = exclusive_file_path(profiles_dir, profile_id, &new.path);
                 let aliases_old = old.is_some_and(|old| {
                     old.storage == FileStorage::Exclusive
-                        && (old.path == new.path
-                            || (cfg!(windows)
-                                && portable_path_key(&old.path).ok()
-                                    == portable_path_key(&new.path).ok()))
+                        && is_one_place(&library, &old.path, &new.path)
                 });
                 if !aliases_old && fs::symlink_metadata(&destination).is_ok() {
                     return Err(ProfileError::Io(format!(
@@ -2477,8 +2647,32 @@ fn preflight_profile_file_changes(
                 }
             }
         }
+        Ok(())
+    })
+}
+
+/// A live path the transaction is going to change.
+struct LiveTarget<'a> {
+    path: &'a str,
+    /// Leave a file with other contents alone. For files that only go away.
+    only_with_sha256: Option<&'a str>,
+    new_sha256: Option<&'a str>,
+    /// The file the library gives up in the same transaction. Its copy there is
+    /// a backup of the live one too while both have this digest.
+    library_sha256: Option<&'a str>,
+}
+
+impl<'a> LiveTarget<'a> {
+    fn new(old: Option<&'a ProfileFile>, new: Option<&'a ProfileFile>, path: &'a str) -> Self {
+        Self {
+            path,
+            only_with_sha256: old.filter(|_| new.is_none()).map(|old| &*old.sha256),
+            new_sha256: new.map(|new| &*new.sha256),
+            library_sha256: old
+                .filter(|old| old.storage == FileStorage::Exclusive)
+                .map(|old| &*old.sha256),
+        }
     }
-    Ok(())
 }
 
 fn snapshot_live_change(
@@ -2486,41 +2680,46 @@ fn snapshot_live_change(
     tf2_root: &Path,
     profile_id: &str,
     transaction_id: &str,
-    path: &str,
-    removal_expected_sha256: Option<&str>,
-    new_sha256: Option<String>,
+    target: &LiveTarget<'_>,
+    prepared: &Unflushed,
 ) -> Result<Option<ProfileLiveChange>, ProfileError> {
-    refuse_writes(profile_live_process_names())?;
-    let live = profile_live_path(tf2_root, path);
-    let old_sha256 = match fs::symlink_metadata(&live) {
-        Ok(_) => {
-            validate_file_within(tf2_root, &live)
-                .map_err(|err| ProfileError::Io(err.to_string()))?;
-            let backup =
-                mutation_file_path(profiles_dir, profile_id, transaction_id, "live-old", path);
-            let hash = copy_and_sha256_within(profiles_dir, &live, &backup)
-                .map_err(|err| ProfileError::Io(err.to_string()))?;
-            if removal_expected_sha256.is_some_and(|expected| !hash.eq_ignore_ascii_case(expected))
-            {
-                let _ = remove_file_force_within(profiles_dir, &backup);
+    let live = profile_live_path(tf2_root, target.path);
+    let mut old_sha256 = current_live_hash(tf2_root, &live)?;
+    let differs = |hash: &str, wanted: Option<&str>| {
+        wanted.is_some_and(|wanted| !hash.eq_ignore_ascii_case(wanted))
+    };
+    match &mut old_sha256 {
+        Some(hash) => {
+            if differs(hash, target.only_with_sha256) {
                 return Ok(None);
             }
-            Some(hash)
+            if target.library_sha256.is_none() || differs(hash, target.library_sha256) {
+                refuse_writes(profile_live_process_names())?;
+                let backup = mutation_file_path(
+                    profiles_dir,
+                    profile_id,
+                    transaction_id,
+                    "live-old",
+                    target.path,
+                );
+                *hash = prepared
+                    .copy(profiles_dir, &live, &backup, None)
+                    .map_err(|err| ProfileError::Io(err.to_string()))?;
+                if differs(hash, target.only_with_sha256) {
+                    return Ok(None);
+                }
+            }
         }
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            validate_write_target_within(tf2_root, &live)
-                .map_err(|err| ProfileError::Io(err.to_string()))?;
-            None
-        }
-        Err(err) => return Err(ProfileError::Io(err.to_string())),
-    };
-    if new_sha256.is_none() && old_sha256.is_none() {
+        None => validate_write_target_within(tf2_root, &live)
+            .map_err(|err| ProfileError::Io(err.to_string()))?,
+    }
+    if target.new_sha256.is_none() && old_sha256.is_none() {
         return Ok(None);
     }
     Ok(Some(ProfileLiveChange {
-        path: path.to_string(),
+        path: target.path.to_string(),
         old_sha256,
-        new_sha256,
+        new_sha256: target.new_sha256.map(str::to_string),
     }))
 }
 
@@ -2573,6 +2772,70 @@ fn prepare_live_renames(
     Ok(renames)
 }
 
+/// Whether two paths name one file below `root`. On a drive that ignores case,
+/// a file that only changes its case stays where it is.
+fn is_one_place(root: &Path, one: &str, other: &str) -> bool {
+    if one == other {
+        return true;
+    }
+    if portable_path_key(one).ok() != portable_path_key(other).ok() {
+        return false;
+    }
+    let mut parent = root.to_path_buf();
+    for (part, same) in one.split('/').zip(other.split('/')) {
+        if part != same {
+            break;
+        }
+        parent.push(part);
+    }
+    cfg!(windows) || crate::hash::folds_case(&parent)
+}
+
+/// The live changes of a journal, each for a place of its own. A name that only
+/// changed its case can come as a removal and a write; where the drive ignores
+/// case, both are about the same file.
+fn live_changes_by_place(
+    tf2_root: &Path,
+    changes: Vec<ProfileLiveChange>,
+) -> Result<Vec<ProfileLiveChange>, ProfileError> {
+    let mut by_place: Vec<ProfileLiveChange> = Vec::with_capacity(changes.len());
+    let mut first = HashMap::new();
+    let mut paired = HashSet::new();
+    for change in changes {
+        let key = portable_path_key(&checked_rel_path(&change.path)?)?;
+        let Some(&at) = first.get(&key) else {
+            first.insert(key, by_place.len());
+            by_place.push(change);
+            continue;
+        };
+        let other = &by_place[at];
+        let (write, gone) = if change.new_sha256.is_some() {
+            (&change, other)
+        } else {
+            (other, &change)
+        };
+        if write.path == gone.path
+            || write.new_sha256.is_none()
+            || gone.new_sha256.is_some()
+            || !paired.insert(key)
+        {
+            return Err(ProfileError::Io(
+                "Interrupted profile-update journal has duplicate live paths.".into(),
+            ));
+        }
+        if is_one_place(tf2_root, &write.path, &gone.path) {
+            by_place[at] = ProfileLiveChange {
+                path: write.path.clone(),
+                old_sha256: gone.old_sha256.clone(),
+                new_sha256: write.new_sha256.clone(),
+            };
+        } else {
+            by_place.push(change);
+        }
+    }
+    Ok(by_place)
+}
+
 fn path_is_below(path: &str, dir: &str) -> bool {
     let (Ok(path), Ok(dir)) = (portable_path_key(path), portable_path_key(dir)) else {
         return false;
@@ -2607,108 +2870,64 @@ fn prepare_live_changes(
     new_manifest: &ProfileManifest,
     changes: &[ProfileFileChange],
     live_renames: &[ProfileLiveRename],
+    prepared: &Unflushed,
 ) -> Result<Vec<ProfileLiveChange>, ProfileError> {
-    let mut live_changes = Vec::new();
+    let is_renamed = |file: &ProfileFile| {
+        live_renames
+            .iter()
+            .any(|rename| path_is_below(&file.path, &rename.from))
+    };
+    let mut targets = Vec::new();
     for change in changes {
         let old = manifest_entry(old_manifest, &change.old_path);
         let new = manifest_entry(new_manifest, &change.new_path);
-        let old_is_renamed = old.is_some_and(|old| {
-            live_renames
-                .iter()
-                .any(|rename| path_is_below(&old.path, &rename.from))
-        });
-        let new_is_renamed = new.is_some_and(|new| {
-            live_renames
-                .iter()
-                .any(|rename| path_is_below(&new.path, &rename.from))
-        });
-        if old_is_renamed || new_is_renamed {
-            if let Some(old) = old.filter(|_| !old_is_renamed) {
-                for candidate in profile_live_candidates(&old.path) {
-                    if let Some(change) = snapshot_live_change(
-                        profiles_dir,
-                        tf2_root,
-                        profile_id,
-                        transaction_id,
-                        &candidate,
-                        Some(&old.sha256),
-                        None,
-                    )? {
-                        live_changes.push(change);
-                    }
-                }
-            }
-            if let Some(new) = new {
-                if new_is_renamed {
-                    live_changes.push(ProfileLiveChange {
-                        path: new.path.clone(),
-                        old_sha256: None,
-                        new_sha256: Some(new.sha256.clone()),
-                    });
-                } else if let Some(change) = snapshot_live_change(
-                    profiles_dir,
-                    tf2_root,
-                    profile_id,
-                    transaction_id,
-                    &new.path,
-                    None,
-                    Some(new.sha256.clone()),
-                )? {
-                    live_changes.push(change);
-                }
-            }
-            continue;
-        }
+        // A folder that moves aside takes the old files along, and nothing is
+        // in the way of the new ones.
+        let old = old.filter(|old| !is_renamed(old));
         match (old, new) {
-            (Some(old), Some(new))
-                if old.path == new.path
-                    || (cfg!(windows)
-                        && portable_path_key(&old.path)? == portable_path_key(&new.path)?) =>
-            {
-                if let Some(change) = snapshot_live_change(
-                    profiles_dir,
-                    tf2_root,
-                    profile_id,
-                    transaction_id,
-                    &new.path,
-                    None,
-                    Some(new.sha256.clone()),
-                )? {
-                    live_changes.push(change);
-                }
+            (Some(old), Some(new)) if is_one_place(tf2_root, &old.path, &new.path) => {
+                targets.push(LiveTarget::new(Some(old), Some(new), &new.path));
             }
             (old, new) => {
                 if let Some(old) = old {
-                    for candidate in profile_live_candidates(&old.path) {
-                        if let Some(change) = snapshot_live_change(
-                            profiles_dir,
-                            tf2_root,
-                            profile_id,
-                            transaction_id,
-                            &candidate,
-                            Some(&old.sha256),
-                            None,
-                        )? {
-                            live_changes.push(change);
-                        }
-                    }
+                    targets.push(LiveTarget::new(Some(old), None, &old.path));
                 }
                 if let Some(new) = new {
-                    if let Some(change) = snapshot_live_change(
-                        profiles_dir,
-                        tf2_root,
-                        profile_id,
-                        transaction_id,
-                        &new.path,
-                        None,
-                        Some(new.sha256.clone()),
-                    )? {
-                        live_changes.push(change);
-                    }
+                    targets.push(LiveTarget::new(None, Some(new), &new.path));
                 }
             }
         }
     }
+    let found: Vec<OnceLock<ProfileLiveChange>> = targets.iter().map(|_| OnceLock::new()).collect();
+    let numbered: Vec<(&LiveTarget<'_>, &OnceLock<ProfileLiveChange>)> =
+        targets.iter().zip(&found).collect();
+    at_once(&numbered, |(target, found)| {
+        let moves_away = live_renames
+            .iter()
+            .any(|rename| path_is_below(target.path, &rename.from));
+        let change = if moves_away {
+            Some(ProfileLiveChange {
+                path: target.path.to_string(),
+                old_sha256: None,
+                new_sha256: target.new_sha256.map(str::to_string),
+            })
+        } else {
+            snapshot_live_change(
+                profiles_dir,
+                tf2_root,
+                profile_id,
+                transaction_id,
+                target,
+                prepared,
+            )?
+        };
+        if let Some(change) = change {
+            let _ = found.set(change);
+        }
+        Ok::<_, ProfileError>(())
+    })?;
+    drop(numbered);
+    let mut live_changes: Vec<_> = found.into_iter().filter_map(OnceLock::into_inner).collect();
     // A directory rename moves every old descendant aside in one operation.
     // Rebuild the enabled directory from the complete target manifest, not
     // merely `file_changes`: unchanged HUD files were otherwise stranded in
@@ -2724,10 +2943,7 @@ fn prepare_live_changes(
         {
             continue;
         }
-        if live_renames
-            .iter()
-            .any(|rename| path_is_below(&file.path, &rename.from))
-        {
+        if is_renamed(file) {
             let key = portable_path_key(&file.path)?;
             if projected.insert(key) {
                 live_changes.push(ProfileLiveChange {
@@ -2818,62 +3034,225 @@ fn rollback_live_renames(
     Ok(())
 }
 
+/// What is below `folder` besides the `known` files. Folders don't count, links
+/// do and are not followed.
+fn strangers(folder: PathBuf, known: &HashSet<PathBuf>) -> std::io::Result<Vec<PathBuf>> {
+    let folds = cfg!(windows) || crate::hash::folds_case(&folder);
+    strangers_if(folder, known, folds)
+}
+
+/// [`strangers`] on a drive that ignores case or doesn't. One that does keeps
+/// the first spelling of a folder, whatever the files in it are listed as.
+fn strangers_if(
+    folder: PathBuf,
+    known: &HashSet<PathBuf>,
+    folds: bool,
+) -> std::io::Result<Vec<PathBuf>> {
+    let key = |path: &Path| match folds {
+        true => PathBuf::from(path.to_string_lossy().to_lowercase()),
+        false => path.to_path_buf(),
+    };
+    let known: HashSet<PathBuf> = known.iter().map(|path| key(path)).collect();
+    let mut found = Vec::new();
+    let mut folders = vec![folder];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(folder)? {
+            let path = entry?.path();
+            let meta = fs::symlink_metadata(&path)?;
+            if meta.is_dir() && !crate::hash::metadata_is_link(&meta) {
+                folders.push(path);
+            } else if !known.contains(&key(&path)) {
+                found.push(path);
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// Put back what someone added to the library while its files moved aside, so
+/// that it doesn't go away with them.
+fn return_strangers(
+    profiles_dir: &Path,
+    journal: &ProfileMutationJournal,
+) -> Result<(), ProfileError> {
+    let io = |err: std::io::Error| ProfileError::Io(err.to_string());
+    let (id, transaction) = (&journal.profile_id, &journal.transaction_id);
+    let aside = mutation_root(profiles_dir, id, transaction).join("old");
+    if !aside.is_dir() {
+        return Ok(());
+    }
+    validate_dir_within(profiles_dir, &aside).map_err(io)?;
+    let known = journal
+        .file_changes
+        .iter()
+        .filter_map(|change| change.old_path.as_ref())
+        .map(|path| mutation_file_path(profiles_dir, id, transaction, "old", path))
+        .collect();
+    for path in strangers(aside.clone(), &known).map_err(io)? {
+        let Ok(name) = path.strip_prefix(&aside) else {
+            continue;
+        };
+        let mut home = exclusive_files_dir(profiles_dir, id).join(name);
+        while fs::symlink_metadata(&home).is_ok() {
+            home.as_mut_os_string().push(".kept");
+        }
+        refuse_writes(profile_live_process_names())?;
+        move_entry_within(profiles_dir, &path, &home).map_err(io)?;
+    }
+    Ok(())
+}
+
+/// The packs of `files` that hold nothing else below `place`.
+fn whole_packs<'a>(files: &[&'a ProfileFile], place: &dyn Fn(&str) -> PathBuf) -> Vec<&'a str> {
+    let mut packs: BTreeMap<&str, HashSet<PathBuf>> = BTreeMap::new();
+    for file in files {
+        if let Some((pack, _)) = split_pack(&file.path) {
+            packs.entry(pack).or_default().insert(place(&file.path));
+        }
+    }
+    packs.retain(|pack, files| {
+        strangers(place(pack), files).is_ok_and(|strangers| strangers.is_empty())
+    });
+    packs.into_keys().collect()
+}
+
+/// `tf/custom/pack` and the rest of a path in it.
+fn split_pack(path: &str) -> Option<(&str, &str)> {
+    let name = path.strip_prefix("tf/custom/")?.split_once('/')?.0;
+    path.split_at_checked("tf/custom/".len() + name.len())
+}
+
+/// Move files that are flushed within the library, a pack that goes completely
+/// as one folder. Returns what has changed in the folders they left.
+fn move_library_files(
+    profiles_dir: &Path,
+    files: &[&ProfileFile],
+    from: &(dyn Fn(&str) -> PathBuf + Sync),
+    to: &(dyn Fn(&str) -> PathBuf + Sync),
+    is_ready: &(dyn Fn(&ProfileFile) -> Result<(), ProfileError> + Sync),
+    there: &Unflushed,
+) -> Result<Unflushed, ProfileError> {
+    let io = |err: std::io::Error| ProfileError::Io(err.to_string());
+    let left = Unflushed::default();
+    let move_one = |file: &ProfileFile| -> Result<(), ProfileError> {
+        let source = from(&file.path);
+        refuse_writes(profile_live_process_names())?;
+        there
+            .rename(profiles_dir, &source, &to(&file.path))
+            .map_err(|err| ProfileError::Io(err.to_string()))?;
+        left.touch(&source);
+        Ok(())
+    };
+    let packs = whole_packs(files, from);
+    let pack_of = |file: &ProfileFile| {
+        let pack = split_pack(&file.path)?.0;
+        packs.iter().position(|whole| *whole == pack)
+    };
+    at_once(files, |file| -> Result<(), ProfileError> {
+        is_ready(file)?;
+        if pack_of(file).is_none() {
+            move_one(file)?;
+        }
+        Ok(())
+    })?;
+    for (at, pack) in packs.iter().enumerate() {
+        let source = from(pack);
+        let files: Vec<_> = files
+            .iter()
+            .filter(|file| pack_of(file) == Some(at))
+            .collect();
+        refuse_writes(profile_live_process_names())?;
+        let moved = to(pack);
+        if there.rename_dir(profiles_dir, &source, &moved).is_ok() {
+            left.touch(&source);
+            // Someone may have added a file since the look.
+            let known = files.iter().map(|file| to(&file.path)).collect();
+            for path in strangers(moved.clone(), &known).map_err(io)? {
+                let Ok(name) = path.strip_prefix(&moved) else {
+                    continue;
+                };
+                refuse_writes(profile_live_process_names())?;
+                move_entry_within(profiles_dir, &path, &source.join(name)).map_err(io)?;
+            }
+            continue;
+        }
+        // An empty folder is in the way, or on Windows a program has one of
+        // the files open.
+        at_once(&files, |file| move_one(file))?;
+    }
+    Ok(left)
+}
+
+/// Every old file moves to the backup folder, and only when all of those moves
+/// are on the drive do the new files take their places.
 fn apply_profile_file_changes(
     profiles_dir: &Path,
     profile_id: &str,
     journal: &ProfileMutationJournal,
 ) -> Result<(), ProfileError> {
-    for change in &journal.file_changes {
-        let old = manifest_entry(&journal.old_manifest, &change.old_path);
-        let new = manifest_entry(&journal.new_manifest, &change.new_path);
-        if let Some(old) = old.filter(|file| file.storage == FileStorage::Exclusive) {
-            let source = exclusive_file_path(profiles_dir, profile_id, &old.path);
-            validate_file_within(profiles_dir, &source)
-                .map_err(|err| ProfileError::Io(err.to_string()))?;
-            let actual = crate::hash::sha256_file(&source)
-                .map_err(|err| ProfileError::Io(err.to_string()))?;
-            if !actual.eq_ignore_ascii_case(&old.sha256) {
-                return Err(ProfileError::Io(format!(
-                    "Profile file changed during its transaction: {}",
-                    old.path
-                )));
-            }
-            let backup = mutation_file_path(
+    let io = |err: std::io::Error| ProfileError::Io(err.to_string());
+    let library = |path: &str| exclusive_file_path(profiles_dir, profile_id, path);
+    let aside = |kind: &'static str| {
+        move |path: &str| {
+            mutation_file_path(
                 profiles_dir,
                 profile_id,
                 &journal.transaction_id,
-                "old",
-                &old.path,
-            );
-            refuse_writes(profile_live_process_names())?;
-            move_file_within(profiles_dir, &source, &backup)
-                .map_err(|err| ProfileError::Io(err.to_string()))?;
+                kind,
+                path,
+            )
         }
-        if let Some(new) = new.filter(|file| file.storage == FileStorage::Exclusive) {
-            let staged = mutation_file_path(
-                profiles_dir,
-                profile_id,
-                &journal.transaction_id,
-                "new",
-                &new.path,
-            );
-            let destination = exclusive_file_path(profiles_dir, profile_id, &new.path);
-            match fs::symlink_metadata(&destination) {
-                Ok(_) => {
-                    return Err(ProfileError::Io(format!(
-                        "Profile destination appeared during its transaction: {}",
-                        new.path
-                    )))
-                }
-                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-                Err(err) => return Err(ProfileError::Io(err.to_string())),
-            }
-            refuse_writes(profile_live_process_names())?;
-            move_file_within(profiles_dir, &staged, &destination)
-                .map_err(|err| ProfileError::Io(err.to_string()))?;
+    };
+    let exclusive = |file: &&ProfileFile| file.storage == FileStorage::Exclusive;
+    let old: Vec<&ProfileFile> = journal
+        .file_changes
+        .iter()
+        .filter_map(|change| manifest_entry(&journal.old_manifest, &change.old_path))
+        .filter(exclusive)
+        .collect();
+    let new: Vec<&ProfileFile> = journal
+        .file_changes
+        .iter()
+        .filter_map(|change| manifest_entry(&journal.new_manifest, &change.new_path))
+        .filter(exclusive)
+        .collect();
+
+    let is_unchanged = |old: &ProfileFile| -> Result<(), ProfileError> {
+        let source = library(&old.path);
+        validate_file_within(profiles_dir, &source).map_err(io)?;
+        if !sha256_file(&source)
+            .map_err(io)?
+            .eq_ignore_ascii_case(&old.sha256)
+        {
+            return Err(ProfileError::Io(format!(
+                "Profile file changed during its transaction: {}",
+                old.path
+            )));
         }
-    }
-    Ok(())
+        Ok(())
+    };
+    let moved = Unflushed::default();
+    let left = move_library_files(
+        profiles_dir,
+        &old,
+        &library,
+        &aside("old"),
+        &is_unchanged,
+        &moved,
+    )?;
+    moved.flush().map_err(io)?;
+
+    let is_free = |new: &ProfileFile| match fs::symlink_metadata(library(&new.path)) {
+        Ok(_) => Err(ProfileError::Io(format!(
+            "Profile destination appeared during its transaction: {}",
+            new.path
+        ))),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(io(err)),
+    };
+    // Where the new files came from goes away with the transaction.
+    move_library_files(profiles_dir, &new, &aside("new"), &library, &is_free, &left)?;
+    left.flush().map_err(io)
 }
 
 fn current_live_hash(tf2_root: &Path, path: &Path) -> Result<Option<String>, ProfileError> {
@@ -2890,55 +3269,112 @@ fn current_live_hash(tf2_root: &Path, path: &Path) -> Result<Option<String>, Pro
     }
 }
 
+/// What one live path gets, or loses.
+struct LiveWrite<'a> {
+    path: &'a str,
+    /// What is there now, by digest.
+    now: Option<String>,
+    to: Option<(PathBuf, &'a str)>,
+}
+
+/// Every new file is complete on the drive beside its place before the first
+/// one is moved there.
+fn write_live(
+    profiles_dir: &Path,
+    tf2_root: &Path,
+    writes: &[LiveWrite<'_>],
+) -> Result<(), ProfileError> {
+    let io = |err: std::io::Error| ProfileError::Io(err.to_string());
+    let live = Unflushed::default();
+    at_once(writes, |write| {
+        let Some((source, sha256)) = &write.to else {
+            return Ok(());
+        };
+        validate_file_within(profiles_dir, source).map_err(io)?;
+        let part = part_path(&profile_live_path(tf2_root, write.path));
+        refuse_writes(profile_live_process_names())?;
+        let copied = live.copy(tf2_root, source, &part, None).map_err(io)?;
+        if !copied.eq_ignore_ascii_case(sha256) {
+            return Err(ProfileError::Io(format!(
+                "sha256 mismatch: expected {sha256}, got {copied}"
+            )));
+        }
+        Ok(())
+    })?;
+    live.flush_files().map_err(io)?;
+    at_once(writes, |write| {
+        let destination = profile_live_path(tf2_root, write.path);
+        let now = current_live_hash(tf2_root, &destination)?;
+        if !hashes_match(&now, &write.now) {
+            return Err(ProfileError::Io(format!(
+                "Live file changed while the profile transaction was prepared: {}",
+                write.path
+            )));
+        }
+        if write.to.is_none() && now.is_none() {
+            return Ok(());
+        }
+        refuse_writes(profile_live_process_names())?;
+        if write.to.is_some() {
+            live.rename(tf2_root, &part_path(&destination), &destination)
+        } else {
+            live.remove(tf2_root, &destination)
+        }
+        .map_err(io)
+    })?;
+    live.flush().map_err(io)
+}
+
+/// Where the library has the new contents of each changed live path.
+fn new_live_files(
+    profiles_dir: &Path,
+    journal: &ProfileMutationJournal,
+) -> Result<HashMap<String, PathBuf>, ProfileError> {
+    let mut sources = HashMap::new();
+    for file in &journal.new_manifest.files {
+        sources
+            .entry(portable_path_key(&file.path)?)
+            .or_insert_with(|| profile_entry_source(profiles_dir, &journal.profile_id, file));
+    }
+    Ok(sources)
+}
+
+fn new_live_file<'a>(
+    sources: &HashMap<String, PathBuf>,
+    change: &'a ProfileLiveChange,
+) -> Result<Option<(PathBuf, &'a str)>, ProfileError> {
+    let Some(sha256) = &change.new_sha256 else {
+        return Ok(None);
+    };
+    let source = sources
+        .get(&portable_path_key(&change.path)?)
+        .ok_or_else(|| {
+            ProfileError::Io(format!(
+                "Profile transaction has no source for live file: {}",
+                change.path
+            ))
+        })?;
+    Ok(Some((source.clone(), sha256)))
+}
+
 fn apply_live_changes(
     profiles_dir: &Path,
     tf2_root: &Path,
     journal: &ProfileMutationJournal,
 ) -> Result<(), ProfileError> {
-    for change in &journal.live_changes {
-        let destination = profile_live_path(tf2_root, &change.path);
-        let current = current_live_hash(tf2_root, &destination)?;
-        if current != change.old_sha256 {
-            return Err(ProfileError::Io(format!(
-                "Live file changed while the profile transaction was prepared: {}",
-                change.path
-            )));
-        }
-        refuse_writes(profile_live_process_names())?;
-        if let Some(expected) = &change.new_sha256 {
-            let file = journal
-                .new_manifest
-                .files
-                .iter()
-                .find(|file| {
-                    portable_path_key(&file.path).ok() == portable_path_key(&change.path).ok()
-                })
-                .ok_or_else(|| {
-                    ProfileError::Io(format!(
-                        "Profile transaction has no source for live file: {}",
-                        change.path
-                    ))
-                })?;
-            let source = profile_entry_source(profiles_dir, &journal.profile_id, file);
-            validate_file_within(profiles_dir, &source)
-                .map_err(|err| ProfileError::Io(err.to_string()))?;
-            copy_verified_atomic_within(tf2_root, &source, &destination, expected)
-                .map_err(|err| ProfileError::Io(err.to_string()))?;
-        } else if current.is_some() {
-            remove_file_force_within(tf2_root, &destination)
-                .map_err(|err| ProfileError::Io(err.to_string()))?;
-        }
-    }
-    for rename in &journal.live_renames {
-        checked_live_pack_dir(&rename.from)?;
-        checked_live_pack_dir(&rename.to)?;
-        if portable_path_key(&rename.from)? == portable_path_key(&rename.to)? {
-            return Err(ProfileError::Io(
-                "Invalid live rename in interrupted profile-update journal.".into(),
-            ));
-        }
-    }
-    Ok(())
+    let sources = new_live_files(profiles_dir, journal)?;
+    let writes: Vec<LiveWrite<'_>> = journal
+        .live_changes
+        .iter()
+        .map(|change| {
+            Ok(LiveWrite {
+                path: &change.path,
+                now: change.old_sha256.clone(),
+                to: new_live_file(&sources, change)?,
+            })
+        })
+        .collect::<Result<_, ProfileError>>()?;
+    write_live(profiles_dir, tf2_root, &writes)
 }
 
 fn hashes_match(left: &Option<String>, right: &Option<String>) -> bool {
@@ -2969,143 +3405,257 @@ fn is_in_unmoved_live_dir(
     Ok(false)
 }
 
+/// Every live path these changes write or move something to.
+fn live_destinations<'a>(
+    changes: &'a [ProfileLiveChange],
+    renames: &'a [ProfileLiveRename],
+) -> impl Iterator<Item = &'a str> {
+    changes
+        .iter()
+        .filter(|change| change.new_sha256.is_some())
+        .map(|change| change.path.as_str())
+        .chain(renames.iter().map(|rename| rename.to.as_str()))
+}
+
+/// The folders these changes have to create, as paths below `tf2_root`.
+fn missing_live_dirs(
+    tf2_root: &Path,
+    changes: &[ProfileLiveChange],
+    renames: &[ProfileLiveRename],
+) -> Vec<String> {
+    let mut missing = BTreeSet::new();
+    for path in live_destinations(changes, renames) {
+        for dir in parent_dirs(path) {
+            let absent = fs::symlink_metadata(profile_live_path(tf2_root, dir))
+                .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound);
+            if !absent || !missing.insert(dir.to_string()) {
+                break;
+            }
+        }
+    }
+    missing.into_iter().collect()
+}
+
+/// Every folder above `path`, the nearest first.
+fn parent_dirs(path: &str) -> impl Iterator<Item = &str> {
+    std::iter::successors(path.rsplit_once('/'), |(dir, _)| dir.rsplit_once('/'))
+        .map(|(dir, _)| dir)
+}
+
+/// Take away the folders an undone transaction made. One that holds anything
+/// by now stays.
+fn remove_created_live_dirs(
+    tf2_root: &Path,
+    journal: &ProfileMutationJournal,
+) -> Result<(), ProfileError> {
+    let created: HashSet<&str> = journal.created_dirs.iter().map(String::as_str).collect();
+    let dirs: BTreeSet<&str> = live_destinations(&journal.live_changes, &journal.live_renames)
+        .flat_map(parent_dirs)
+        .filter(|dir| created.contains(dir))
+        .collect();
+    let live = Unflushed::default();
+    // A folder sorts before what is inside it.
+    for dir in dirs.into_iter().rev() {
+        refuse_writes(profile_live_process_names())?;
+        let _ = live.remove_dir(tf2_root, &profile_live_path(tf2_root, dir));
+    }
+    live.flush()
+        .map_err(|err| ProfileError::Io(err.to_string()))
+}
+
+/// Remove what a copy that was cut off left beside its destination.
+fn remove_unfinished_copy(
+    live: &Unflushed,
+    tf2_root: &Path,
+    destination: &Path,
+) -> Result<(), ProfileError> {
+    let part = part_path(destination);
+    if fs::symlink_metadata(&part).is_ok_and(|meta| meta.is_file()) {
+        refuse_writes(profile_live_process_names())?;
+        live.remove(tf2_root, &part).map_err(|err| {
+            ProfileError::Io(format!(
+                "Could not remove an unfinished copy ({}): {err}",
+                part.display()
+            ))
+        })?;
+    }
+    Ok(())
+}
+
 fn rollback_live_changes(
     profiles_dir: &Path,
     tf2_root: &Path,
     journal: &ProfileMutationJournal,
 ) -> Result<(), ProfileError> {
-    if journal.live_changes.is_empty() {
-        return Ok(());
-    }
-    refuse_writes(profile_live_process_names())?;
-    for change in journal.live_changes.iter().rev() {
+    let unfinished = Unflushed::default();
+    let mut writes = Vec::new();
+    for change in &journal.live_changes {
         if is_in_unmoved_live_dir(tf2_root, &journal.live_renames, &change.path)? {
             continue;
         }
         let destination = profile_live_path(tf2_root, &change.path);
-        let current = current_live_hash(tf2_root, &destination)?;
-        if hashes_match(&current, &change.old_sha256) {
+        remove_unfinished_copy(&unfinished, tf2_root, &destination)?;
+        let now = current_live_hash(tf2_root, &destination)?;
+        if hashes_match(&now, &change.old_sha256) {
             continue;
         }
-        if !hashes_match(&current, &change.new_sha256) {
-            return Err(ProfileError::Io(format!(
-                "Cannot safely recover a live file changed by another process: {}",
-                change.path
-            )));
+        if now.is_some() && !hashes_match(&now, &change.new_sha256) {
+            return Err(changed_since(&profile_live_path(tf2_root, &change.path)));
         }
-        refuse_writes(profile_live_process_names())?;
-        if let Some(old_hash) = &change.old_sha256 {
-            let backup = mutation_file_path(
-                profiles_dir,
-                &journal.profile_id,
-                &journal.transaction_id,
-                "live-old",
-                &change.path,
-            );
-            validate_file_within(profiles_dir, &backup)
-                .map_err(|err| ProfileError::Io(err.to_string()))?;
-            copy_verified_atomic_within(tf2_root, &backup, &destination, old_hash)
-                .map_err(|err| ProfileError::Io(err.to_string()))?;
-        } else if current.is_some() {
-            remove_file_force_within(tf2_root, &destination)
-                .map_err(|err| ProfileError::Io(err.to_string()))?;
+        let to = match &change.old_sha256 {
+            Some(old) => Some((
+                old_copy(profiles_dir, tf2_root, journal, &change.path, old)?
+                    .ok_or_else(|| no_old_copy(profiles_dir, journal, &change.path))?,
+                old.as_str(),
+            )),
+            None => None,
+        };
+        writes.push(LiveWrite {
+            path: &change.path,
+            now,
+            to,
+        });
+    }
+    // Once the journal is gone nothing would look for them again.
+    unfinished
+        .flush()
+        .map_err(|err| ProfileError::Io(err.to_string()))?;
+    write_live(profiles_dir, tf2_root, &writes)
+}
+
+/// A complete copy of a file as it was before the transaction, wherever one is
+/// left: with the transaction, in the library, in TF2 or in a HUD backup.
+fn old_copy(
+    profiles_dir: &Path,
+    tf2_root: &Path,
+    journal: &ProfileMutationJournal,
+    path: &str,
+    sha256: &str,
+) -> Result<Option<PathBuf>, ProfileError> {
+    let id = &journal.profile_id;
+    let key = portable_path_key(path)?;
+    // The library can hold it under a name in another case.
+    let kept_as = journal
+        .old_manifest
+        .files
+        .iter()
+        .find(|file| portable_path_key(&file.path).is_ok_and(|other| other == key))
+        .map_or(path, |file| &file.path);
+    let moved = |kind| mutation_file_path(profiles_dir, id, &journal.transaction_id, kind, kept_as);
+    let is_it = |root: &Path, file: &Path| {
+        optional_regular_hash_within(root, file)
+            .map(|hash| hash.is_some_and(|hash| hash.eq_ignore_ascii_case(sha256)))
+    };
+    for file in [
+        mutation_file_path(profiles_dir, id, &journal.transaction_id, "live-old", path),
+        moved("old"),
+        exclusive_file_path(profiles_dir, id, kept_as),
+    ] {
+        if is_it(profiles_dir, &file)? {
+            return Ok(Some(file));
         }
     }
-    Ok(())
+    let live = profile_live_path(tf2_root, path);
+    if is_it(tf2_root, &live)? {
+        return Ok(Some(live));
+    }
+    let backups = profile_dir(profiles_dir, id).join("hud-backups");
+    for backup in fs::read_dir(backups).into_iter().flatten().flatten() {
+        let file = profile_live_path(&backup.path().join("files"), kept_as);
+        if is_it(profiles_dir, &file)? {
+            return Ok(Some(file));
+        }
+    }
+    Ok(None)
+}
+
+/// Neither version of the save. Once it is out of the way, recovery goes on.
+fn changed_since(file: &Path) -> ProfileError {
+    ProfileError::Io(format!(
+        "A save was interrupted, and {} has changed since. Move that file to another folder to \
+         keep it, then start execs again.",
+        file.display()
+    ))
+}
+
+fn no_old_copy(profiles_dir: &Path, journal: &ProfileMutationJournal, path: &str) -> ProfileError {
+    ProfileError::Io(format!(
+        "An interrupted save lost {path}. Put that file back at {} and start execs again.",
+        exclusive_file_path(profiles_dir, &journal.profile_id, path).display()
+    ))
 }
 
 fn rollback_profile_file_changes(
     profiles_dir: &Path,
+    tf2_root: &Path,
     journal: &ProfileMutationJournal,
 ) -> Result<(), ProfileError> {
-    for change in journal.file_changes.iter().rev() {
+    let io = |err: std::io::Error| ProfileError::Io(err.to_string());
+    let library = Unflushed::default();
+    let files = exclusive_files_dir(profiles_dir, &journal.profile_id);
+    at_once(&journal.file_changes, |change| {
         let old = manifest_entry(&journal.old_manifest, &change.old_path);
         let new = manifest_entry(&journal.new_manifest, &change.new_path);
-
-        if let Some(new) = new.filter(|file| file.storage == FileStorage::Exclusive) {
-            let destination = exclusive_file_path(profiles_dir, &journal.profile_id, &new.path);
-            match fs::symlink_metadata(&destination) {
-                Ok(_) => {
-                    validate_file_within(profiles_dir, &destination)
-                        .map_err(|err| ProfileError::Io(err.to_string()))?;
-                    let actual = crate::hash::sha256_file(&destination)
-                        .map_err(|err| ProfileError::Io(err.to_string()))?;
-                    let already_old = old.is_some_and(|old| {
-                        old.storage == FileStorage::Exclusive
-                            && portable_path_key(&old.path).ok()
-                                == portable_path_key(&new.path).ok()
-                            && actual.eq_ignore_ascii_case(&old.sha256)
-                    });
-                    if !already_old {
-                        if !actual.eq_ignore_ascii_case(&new.sha256) {
-                            return Err(ProfileError::Io(format!(
-                                "Cannot safely recover profile file: {}",
-                                new.path
-                            )));
-                        }
-                        remove_file_force_within(profiles_dir, &destination)
-                            .map_err(|err| ProfileError::Io(err.to_string()))?;
-                    }
-                }
-                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-                Err(err) => return Err(ProfileError::Io(err.to_string())),
-            }
+        let Some(new) = new.filter(|file| file.storage == FileStorage::Exclusive) else {
+            return Ok(());
+        };
+        let destination = exclusive_file_path(profiles_dir, &journal.profile_id, &new.path);
+        let Some(actual) = optional_regular_hash_within(profiles_dir, &destination)? else {
+            return Ok(());
+        };
+        let already_old = old.is_some_and(|old| {
+            old.storage == FileStorage::Exclusive
+                && is_one_place(&files, &old.path, &new.path)
+                && actual.eq_ignore_ascii_case(&old.sha256)
+        });
+        if already_old {
+            return Ok(());
         }
-
-        if let Some(old) = old.filter(|file| file.storage == FileStorage::Exclusive) {
-            let destination = exclusive_file_path(profiles_dir, &journal.profile_id, &old.path);
-            let backup = mutation_file_path(
+        if !actual.eq_ignore_ascii_case(&new.sha256) {
+            return Err(changed_since(&exclusive_file_path(
                 profiles_dir,
                 &journal.profile_id,
-                &journal.transaction_id,
-                "old",
-                &old.path,
-            );
-            if fs::symlink_metadata(&backup).is_ok() {
-                validate_file_within(profiles_dir, &backup)
-                    .map_err(|err| ProfileError::Io(err.to_string()))?;
-                let actual = crate::hash::sha256_file(&backup)
-                    .map_err(|err| ProfileError::Io(err.to_string()))?;
-                if !actual.eq_ignore_ascii_case(&old.sha256) {
-                    return Err(ProfileError::Io(format!(
-                        "Profile recovery backup has the wrong digest: {}",
-                        old.path
-                    )));
-                }
-                match fs::symlink_metadata(&destination) {
-                    Ok(_) => {
-                        validate_file_within(profiles_dir, &destination)
-                            .map_err(|err| ProfileError::Io(err.to_string()))?;
-                        let current = crate::hash::sha256_file(&destination)
-                            .map_err(|err| ProfileError::Io(err.to_string()))?;
-                        if !current.eq_ignore_ascii_case(&old.sha256) {
-                            return Err(ProfileError::Io(format!(
-                                "Cannot safely restore profile file: {}",
-                                old.path
-                            )));
-                        }
-                    }
-                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                        move_file_within(profiles_dir, &backup, &destination)
-                            .map_err(|err| ProfileError::Io(err.to_string()))?;
-                    }
-                    Err(err) => return Err(ProfileError::Io(err.to_string())),
-                }
-            } else {
-                validate_file_within(profiles_dir, &destination)
-                    .map_err(|err| ProfileError::Io(err.to_string()))?;
-                let actual = crate::hash::sha256_file(&destination)
-                    .map_err(|err| ProfileError::Io(err.to_string()))?;
-                if !actual.eq_ignore_ascii_case(&old.sha256) {
-                    return Err(ProfileError::Io(format!(
-                        "Cannot safely recover profile file: {}",
-                        old.path
-                    )));
-                }
+                &new.path,
+            )));
+        }
+        refuse_writes(profile_live_process_names())?;
+        library.remove(profiles_dir, &destination).map_err(io)
+    })?;
+    let place = |path: &str| exclusive_file_path(profiles_dir, &journal.profile_id, path);
+    let backup = |path: &str| {
+        let (id, transaction) = (&journal.profile_id, &journal.transaction_id);
+        mutation_file_path(profiles_dir, id, transaction, "old", path)
+    };
+    let mut aside = Vec::new();
+    let mut lost = Vec::new();
+    for change in &journal.file_changes {
+        let old = manifest_entry(&journal.old_manifest, &change.old_path);
+        let Some(old) = old.filter(|file| file.storage == FileStorage::Exclusive) else {
+            continue;
+        };
+        match optional_regular_hash_within(profiles_dir, &place(&old.path))? {
+            Some(current) if current.eq_ignore_ascii_case(&old.sha256) => {}
+            Some(_) => {
+                return Err(changed_since(&exclusive_file_path(
+                    profiles_dir,
+                    &journal.profile_id,
+                    &old.path,
+                )))
             }
+            None if fs::symlink_metadata(backup(&old.path)).is_ok() => aside.push(old),
+            None => lost.push(old),
         }
     }
-    Ok(())
+    // The transaction folder they leave goes away with the journal.
+    move_library_files(profiles_dir, &aside, &backup, &place, &|_| Ok(()), &library)?;
+    for old in lost {
+        let copy = old_copy(profiles_dir, tf2_root, journal, &old.path, &old.sha256)?
+            .ok_or_else(|| no_old_copy(profiles_dir, journal, &old.path))?;
+        refuse_writes(profile_live_process_names())?;
+        copy_verified_atomic_within(profiles_dir, &copy, &place(&old.path), &old.sha256)
+            .map_err(io)?;
+    }
+    library.flush().map_err(io)
 }
 
 fn roll_forward_committed_profile_mutation(
@@ -3113,23 +3663,15 @@ fn roll_forward_committed_profile_mutation(
     tf2_root: &Path,
     journal: &ProfileMutationJournal,
 ) -> Result<(), ProfileError> {
-    for change in &journal.file_changes {
+    let io = |err: std::io::Error| ProfileError::Io(err.to_string());
+    let library = Unflushed::default();
+    let files = exclusive_files_dir(profiles_dir, &journal.profile_id);
+    at_once(&journal.file_changes, |change| {
         let old = manifest_entry(&journal.old_manifest, &change.old_path);
         let new = manifest_entry(&journal.new_manifest, &change.new_path);
         if let Some(new) = new.filter(|file| file.storage == FileStorage::Exclusive) {
             let destination = exclusive_file_path(profiles_dir, &journal.profile_id, &new.path);
-            let current = match fs::symlink_metadata(&destination) {
-                Ok(_) => {
-                    validate_file_within(profiles_dir, &destination)
-                        .map_err(|err| ProfileError::Io(err.to_string()))?;
-                    Some(
-                        crate::hash::sha256_file(&destination)
-                            .map_err(|err| ProfileError::Io(err.to_string()))?,
-                    )
-                }
-                Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
-                Err(err) => return Err(ProfileError::Io(err.to_string())),
-            };
+            let current = optional_regular_hash_within(profiles_dir, &destination)?;
             if !current
                 .as_ref()
                 .is_some_and(|hash| hash.eq_ignore_ascii_case(&new.sha256))
@@ -3141,10 +3683,8 @@ fn roll_forward_committed_profile_mutation(
                     "new",
                     &new.path,
                 );
-                validate_file_within(profiles_dir, &staged)
-                    .map_err(|err| ProfileError::Io(err.to_string()))?;
-                let staged_hash = crate::hash::sha256_file(&staged)
-                    .map_err(|err| ProfileError::Io(err.to_string()))?;
+                validate_file_within(profiles_dir, &staged).map_err(io)?;
+                let staged_hash = sha256_file(&staged).map_err(io)?;
                 if !staged_hash.eq_ignore_ascii_case(&new.sha256) {
                     return Err(ProfileError::Io(format!(
                         "Committed profile staging has the wrong digest: {}",
@@ -3152,63 +3692,55 @@ fn roll_forward_committed_profile_mutation(
                     )));
                 }
                 if current.is_some() {
-                    return Err(ProfileError::Io(format!(
-                        "Cannot safely finish committed profile file: {}",
-                        new.path
+                    return Err(changed_since(&exclusive_file_path(
+                        profiles_dir,
+                        &journal.profile_id,
+                        &new.path,
                     )));
                 }
                 refuse_writes(profile_live_process_names())?;
-                move_file_within(profiles_dir, &staged, &destination)
-                    .map_err(|err| ProfileError::Io(err.to_string()))?;
+                library
+                    .rename(profiles_dir, &staged, &destination)
+                    .map_err(io)?;
             }
         }
-        if let Some(old) = old.filter(|file| file.storage == FileStorage::Exclusive) {
-            let still_final = new.is_some_and(|new| {
-                new.storage == FileStorage::Exclusive
-                    && (new.path == old.path
-                        || (cfg!(windows)
-                            && portable_path_key(&new.path).ok()
-                                == portable_path_key(&old.path).ok()))
-            });
-            if !still_final {
-                let old_destination =
-                    exclusive_file_path(profiles_dir, &journal.profile_id, &old.path);
-                match fs::symlink_metadata(&old_destination) {
-                    Ok(_) => {
-                        validate_file_within(profiles_dir, &old_destination)
-                            .map_err(|err| ProfileError::Io(err.to_string()))?;
-                        let actual = crate::hash::sha256_file(&old_destination)
-                            .map_err(|err| ProfileError::Io(err.to_string()))?;
-                        if !actual.eq_ignore_ascii_case(&old.sha256) {
-                            return Err(ProfileError::Io(format!(
-                                "Cannot safely finish removal of profile file: {}",
-                                old.path
-                            )));
-                        }
-                        refuse_writes(profile_live_process_names())?;
-                        remove_file_force_within(profiles_dir, &old_destination)
-                            .map_err(|err| ProfileError::Io(err.to_string()))?;
-                    }
-                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(err) => return Err(ProfileError::Io(err.to_string())),
-                }
-            }
+        let Some(old) = old.filter(|file| file.storage == FileStorage::Exclusive) else {
+            return Ok(());
+        };
+        let still_final = new.is_some_and(|new| {
+            new.storage == FileStorage::Exclusive && is_one_place(&files, &old.path, &new.path)
+        });
+        if still_final {
+            return Ok(());
         }
-    }
+        let old_destination = exclusive_file_path(profiles_dir, &journal.profile_id, &old.path);
+        let Some(actual) = optional_regular_hash_within(profiles_dir, &old_destination)? else {
+            return Ok(());
+        };
+        if !actual.eq_ignore_ascii_case(&old.sha256) {
+            return Err(changed_since(&exclusive_file_path(
+                profiles_dir,
+                &journal.profile_id,
+                &old.path,
+            )));
+        }
+        refuse_writes(profile_live_process_names())?;
+        library.remove(profiles_dir, &old_destination).map_err(io)
+    })?;
+    library.flush().map_err(io)?;
 
-    for file in &journal.new_manifest.files {
+    at_once(&journal.new_manifest.files, |file| {
         let source = profile_entry_source(profiles_dir, &journal.profile_id, file);
-        validate_file_within(profiles_dir, &source)
-            .map_err(|err| ProfileError::Io(err.to_string()))?;
-        let actual =
-            crate::hash::sha256_file(&source).map_err(|err| ProfileError::Io(err.to_string()))?;
+        validate_file_within(profiles_dir, &source).map_err(io)?;
+        let actual = sha256_file(&source).map_err(io)?;
         if !actual.eq_ignore_ascii_case(&file.sha256) {
             return Err(ProfileError::Io(format!(
                 "Committed profile file has the wrong digest: {}",
                 file.path
             )));
         }
-    }
+        Ok(())
+    })?;
 
     for rename in &journal.live_renames {
         let disabled = profile_live_path(tf2_root, &rename.to);
@@ -3220,43 +3752,23 @@ fn roll_forward_committed_profile_mutation(
         })?;
     }
 
-    if !journal.live_changes.is_empty() {
-        for change in &journal.live_changes {
-            let destination = profile_live_path(tf2_root, &change.path);
-            let current = current_live_hash(tf2_root, &destination)?;
-            if hashes_match(&current, &change.new_sha256) {
-                continue;
-            }
-            if current.is_some() && !hashes_match(&current, &change.old_sha256) {
-                return Err(ProfileError::Io(format!(
-                    "Cannot safely finish a committed live file changed by another process: {}",
-                    change.path
-                )));
-            }
-            refuse_writes(profile_live_process_names())?;
-            if let Some(new_hash) = &change.new_sha256 {
-                let file = journal
-                    .new_manifest
-                    .files
-                    .iter()
-                    .find(|file| {
-                        portable_path_key(&file.path).ok() == portable_path_key(&change.path).ok()
-                    })
-                    .ok_or_else(|| {
-                        ProfileError::Io(format!(
-                            "Committed transaction has no live source: {}",
-                            change.path
-                        ))
-                    })?;
-                let source = profile_entry_source(profiles_dir, &journal.profile_id, file);
-                copy_verified_atomic_within(tf2_root, &source, &destination, new_hash)
-                    .map_err(|err| ProfileError::Io(err.to_string()))?;
-            } else if current.is_some() {
-                remove_file_force_within(tf2_root, &destination)
-                    .map_err(|err| ProfileError::Io(err.to_string()))?;
-            }
+    let sources = new_live_files(profiles_dir, journal)?;
+    let mut writes = Vec::new();
+    for change in &journal.live_changes {
+        let now = current_live_hash(tf2_root, &profile_live_path(tf2_root, &change.path))?;
+        if hashes_match(&now, &change.new_sha256) {
+            continue;
         }
+        if now.is_some() && !hashes_match(&now, &change.old_sha256) {
+            return Err(changed_since(&profile_live_path(tf2_root, &change.path)));
+        }
+        writes.push(LiveWrite {
+            path: &change.path,
+            now,
+            to: new_live_file(&sources, change)?,
+        });
     }
+    write_live(profiles_dir, tf2_root, &writes)?;
 
     if let (Some(expected_index), Some(old_index)) = (&journal.new_index, &journal.old_index) {
         let mut current_index = load_index(profiles_dir)?.ok_or(ProfileError::NotInitialized)?;
@@ -3591,9 +4103,9 @@ where
         is_profile_ownable_rel_path(&file.path)
             && file.sha256.len() == 64
             && file.sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
-            && portable_path_key(&file.path)
-                .ok()
-                .is_some_and(|key| seen.insert((key, file.sha256.to_ascii_lowercase())))
+            // Two profiles can spell a name in another case. On most Linux
+            // drives those are two files.
+            && seen.insert((file.path.clone(), file.sha256.to_ascii_lowercase()))
     });
     cleanup_files.sort_by(|left, right| {
         portable_path_key(&left.path)
@@ -3651,9 +4163,7 @@ pub fn load_manifest(
     profile_id: &str,
 ) -> Result<ProfileManifest, ProfileError> {
     if checked_mutation_journal_path(profiles_dir, profile_id)?.is_some() {
-        return Err(ProfileError::Io(
-            "An interrupted profile update must be recovered before this profile is read.".into(),
-        ));
+        return Err(ProfileError::InterruptedUpdate);
     }
     let mut manifest = load_manifest_raw(profiles_dir, profile_id)?;
     manifest
@@ -3682,7 +4192,7 @@ pub(crate) fn protected_stock_cfg_entries(
         .collect())
 }
 
-fn load_manifest_raw(
+pub(crate) fn load_manifest_raw(
     profiles_dir: &Path,
     profile_id: &str,
 ) -> Result<ProfileManifest, ProfileError> {
@@ -3842,7 +4352,7 @@ fn read_validated_profile_mutation(
     };
     let text = read_small_text_bounded(&journal_path, MAX_MUTATION_JOURNAL_BYTES)
         .map_err(|e| ProfileError::Io(e.to_string()))?;
-    let journal: ProfileMutationJournal =
+    let mut journal: ProfileMutationJournal =
         serde_json::from_str(&text).map_err(|e| ProfileError::Io(e.to_string()))?;
     if !roots_match(&current_index.tf2_root, tf2_root) {
         return Err(ProfileError::RootMismatch {
@@ -3905,14 +4415,9 @@ fn read_validated_profile_mutation(
     validate_journal_file_delta(&journal)?;
     validate_live_rename_plan(&journal.live_renames)?;
 
-    let mut live_keys = HashSet::new();
+    journal.live_changes = live_changes_by_place(&confirmed_live_root, journal.live_changes)?;
     for change in &journal.live_changes {
         let path = checked_rel_path(&change.path)?;
-        if !live_keys.insert(portable_path_key(&path)?) {
-            return Err(ProfileError::Io(
-                "Interrupted profile-update journal has duplicate live paths.".into(),
-            ));
-        }
         for hash in [&change.old_sha256, &change.new_sha256]
             .into_iter()
             .flatten()
@@ -4140,11 +4645,15 @@ fn preflight_live_rename_recovery(
     live_changes: &[ProfileLiveChange],
     committed: bool,
 ) -> Result<(), ProfileError> {
-    let removable_files: HashSet<String> = live_changes
-        .iter()
-        .filter(|change| change.old_sha256.is_none())
-        .map(|change| portable_path_key(&change.path))
-        .collect::<Result<_, ProfileError>>()?;
+    let mut removable_files = HashSet::new();
+    for change in live_changes {
+        if change.old_sha256.is_none() {
+            removable_files.insert(portable_path_key(&change.path)?);
+            // Rollback also removes the copy that was cut off.
+            let unfinished = format!("{}{}", change.path, crate::hash::PART_SUFFIX);
+            removable_files.extend(portable_path_key(&unfinished));
+        }
+    }
     for rename in renames {
         let from = profile_live_path(tf2_root, &checked_live_pack_dir(&rename.from)?);
         let to = profile_live_path(tf2_root, &checked_live_pack_dir(&rename.to)?);
@@ -4236,35 +4745,17 @@ fn preflight_profile_mutation_recovery(
         }
         let destination = profile_live_path(tf2_root, &change.path);
         let current = optional_regular_hash_within(tf2_root, &destination)?;
-        if !hashes_match(&current, &change.old_sha256)
+        // Nothing is lost by putting back a file that is gone.
+        if current.is_some()
+            && !hashes_match(&current, &change.old_sha256)
             && !hashes_match(&current, &change.new_sha256)
         {
-            return Err(ProfileError::Io(format!(
-                "Cannot safely recover a live file changed by another process: {}",
-                change.path
-            )));
+            return Err(changed_since(&profile_live_path(tf2_root, &change.path)));
         }
-        if !journal.committed
-            && hashes_match(&current, &change.new_sha256)
-            && !hashes_match(&current, &change.old_sha256)
-        {
+        if !journal.committed && !hashes_match(&current, &change.old_sha256) {
             if let Some(old_hash) = &change.old_sha256 {
-                let backup = mutation_file_path(
-                    profiles_dir,
-                    &journal.profile_id,
-                    &journal.transaction_id,
-                    "live-old",
-                    &change.path,
-                );
-                let backup_hash = optional_regular_hash_within(profiles_dir, &backup)?;
-                if !backup_hash
-                    .as_ref()
-                    .is_some_and(|hash| hash.eq_ignore_ascii_case(old_hash))
-                {
-                    return Err(ProfileError::Io(format!(
-                        "Live recovery backup has the wrong digest: {}",
-                        change.path
-                    )));
+                if old_copy(profiles_dir, tf2_root, journal, &change.path, old_hash)?.is_none() {
+                    return Err(no_old_copy(profiles_dir, journal, &change.path));
                 }
             }
         }
@@ -4318,6 +4809,7 @@ fn preflight_profile_mutation_recovery(
         }
     }
 
+    let files = exclusive_files_dir(profiles_dir, &journal.profile_id);
     for change in recovery_file_changes(journal)? {
         let old = manifest_entry(&journal.old_manifest, &change.old_path);
         let new = manifest_entry(&journal.new_manifest, &change.new_path);
@@ -4326,7 +4818,7 @@ fn preflight_profile_mutation_recovery(
                 if old.storage == FileStorage::Exclusive
                     && new.storage == FileStorage::Exclusive =>
             {
-                portable_path_key(&old.path)? == portable_path_key(&new.path)?
+                is_one_place(&files, &old.path, &new.path)
             }
             _ => false,
         };
@@ -4354,9 +4846,10 @@ fn preflight_profile_mutation_recovery(
                         .is_some_and(|hash| hash.eq_ignore_ascii_case(&new.sha256))
                     {
                         if current.is_some() {
-                            return Err(ProfileError::Io(format!(
-                                "Cannot safely finish committed profile file: {}",
-                                new.path
+                            return Err(changed_since(&exclusive_file_path(
+                                profiles_dir,
+                                &journal.profile_id,
+                                &new.path,
                             )));
                         }
                         let staged = mutation_file_path(
@@ -4386,9 +4879,10 @@ fn preflight_profile_mutation_recovery(
                     if let Some(actual) = optional_regular_hash_within(profiles_dir, &destination)?
                     {
                         if !actual.eq_ignore_ascii_case(&old.sha256) {
-                            return Err(ProfileError::Io(format!(
-                                "Cannot safely finish removal of profile file: {}",
-                                old.path
+                            return Err(changed_since(&exclusive_file_path(
+                                profiles_dir,
+                                &journal.profile_id,
+                                &old.path,
                             )));
                         }
                     }
@@ -4401,9 +4895,10 @@ fn preflight_profile_mutation_recovery(
                     let already_old =
                         aliases && old.is_some_and(|old| actual.eq_ignore_ascii_case(&old.sha256));
                     if !already_old && !actual.eq_ignore_ascii_case(&new.sha256) {
-                        return Err(ProfileError::Io(format!(
-                            "Cannot safely recover profile file: {}",
-                            new.path
+                        return Err(changed_since(&exclusive_file_path(
+                            profiles_dir,
+                            &journal.profile_id,
+                            &new.path,
                         )));
                     }
                 }
@@ -4429,11 +4924,10 @@ fn preflight_profile_mutation_recovery(
                     if !current
                         .as_ref()
                         .is_some_and(|hash| hash.eq_ignore_ascii_case(&old.sha256))
+                        && old_copy(profiles_dir, tf2_root, journal, &old.path, &old.sha256)?
+                            .is_none()
                     {
-                        return Err(ProfileError::Io(format!(
-                            "Cannot safely recover profile file: {}",
-                            old.path
-                        )));
+                        return Err(no_old_copy(profiles_dir, journal, &old.path));
                     }
                 }
             }
@@ -4511,13 +5005,11 @@ pub(crate) fn recover_profile_mutation_to(
 
     if journal.committed {
         roll_forward_committed_profile_mutation(profiles_dir, &confirmed_live_root, &journal)?;
-        prune_committed_vpk_caches(&confirmed_live_root, &journal);
+        prune_committed_leftovers(&confirmed_live_root, &journal);
     } else {
-        // Recovery itself mutates the library and may restore live files. The
-        // original caller snapshot can be arbitrarily old after a restart.
-        refuse_writes(profile_live_process_names())?;
         rollback_live_changes(profiles_dir, &confirmed_live_root, &journal)?;
         rollback_live_renames(&confirmed_live_root, &journal.live_renames)?;
+        remove_created_live_dirs(&confirmed_live_root, &journal)?;
         if journal.file_changes.is_empty() {
             // Compatibility with journals from the first transaction build.
             for rel in &journal.touched_paths {
@@ -4573,7 +5065,7 @@ pub(crate) fn recover_profile_mutation_to(
                 }
             }
         } else {
-            rollback_profile_file_changes(profiles_dir, &journal)?;
+            rollback_profile_file_changes(profiles_dir, &confirmed_live_root, &journal)?;
         }
         if load_manifest_raw(profiles_dir, profile_id)? != journal.old_manifest {
             write_json_within(
@@ -4597,9 +5089,9 @@ pub(crate) fn recover_profile_mutation_to(
         }
     }
 
-    let cleaned = refuse_writes(profile_live_process_names()).is_ok()
+    let cleaned = return_strangers(profiles_dir, &journal).is_ok()
         && cleanup_transaction_root(profiles_dir, profile_id, &journal.transaction_id);
-    if cleaned && journal_path.is_file() {
+    if cleaned && refuse_writes(profile_live_process_names()).is_ok() && journal_path.is_file() {
         remove_file_force_within(profiles_dir, &journal_path)
             .map_err(|e| ProfileError::Io(e.to_string()))?;
     }
@@ -4648,7 +5140,9 @@ fn incoming_bytes(puts: &[(String, FileSource<'_>)]) -> u64 {
     puts.iter()
         .map(|(_, source)| match source {
             FileSource::Bytes(bytes) => bytes.len() as u64,
-            FileSource::PathExact { expected_len, .. } => *expected_len,
+            FileSource::PathExact { expected_len, .. } | FileSource::Saved { expected_len, .. } => {
+                *expected_len
+            }
             FileSource::Path(path) => fs::metadata(path).map_or(0, |meta| meta.len()),
         })
         .fold(0u64, u64::saturating_add)
@@ -5093,6 +5587,28 @@ mod tests {
                 }],
             }),
         }
+    }
+
+    #[test]
+    fn a_folder_in_another_case_makes_no_strangers_where_the_drive_ignores_it() {
+        let dir = crate::test_temp_dir();
+        // As a drive that ignores case keeps two files whose folder is spelled
+        // `Resource/UI` in one name and `resource/ui` in the other.
+        let ui = dir.join("Resource/UI");
+        fs::create_dir_all(&ui).unwrap();
+        for name in ["a.res", "b.res", "mine.res"] {
+            fs::write(ui.join(name), name).unwrap();
+        }
+        let known = ["Resource/UI/a.res", "resource/ui/b.res"];
+        let known = known.iter().map(|name| dir.join(name)).collect();
+        let found = |folds| {
+            let mut found = strangers_if(dir.clone(), &known, folds).unwrap();
+            found.sort();
+            found
+        };
+        assert_eq!(found(true), [ui.join("mine.res")]);
+        assert_eq!(found(false), [ui.join("b.res"), ui.join("mine.res")]);
+        cleanup(&dir);
     }
 
     #[test]
@@ -5868,6 +6384,7 @@ mod tests {
                 hash: Some("old-record".into()),
                 source: HudSource::Local,
                 options: BTreeMap::new(),
+                files_sha256: None,
             };
             mutate_profile_files_to(
                 &profiles,
@@ -5914,6 +6431,7 @@ mod tests {
                         hash: Some("new-record".into()),
                         source: HudSource::HudDb,
                         options: BTreeMap::new(),
+                        files_sha256: None,
                     });
                     Ok(())
                 },
@@ -6339,6 +6857,7 @@ mod tests {
             file_changes: Vec::new(),
             live_changes: Vec::new(),
             live_renames: Vec::new(),
+            created_dirs: Vec::new(),
             old_index: None,
             new_index: None,
             touched_paths: vec![rel.into()],
@@ -6389,6 +6908,7 @@ mod tests {
             file_changes: Vec::new(),
             live_changes: Vec::new(),
             live_renames: Vec::new(),
+            created_dirs: Vec::new(),
             old_index: None,
             new_index: None,
             touched_paths: vec![rel.into()],
@@ -6453,6 +6973,7 @@ mod tests {
                 file_changes: Vec::new(),
                 live_changes: Vec::new(),
                 live_renames: Vec::new(),
+                created_dirs: Vec::new(),
                 old_index: None,
                 new_index: None,
                 touched_paths: Vec::new(),
@@ -6504,6 +7025,7 @@ mod tests {
             file_changes: Vec::new(),
             live_changes: Vec::new(),
             live_renames: Vec::new(),
+            created_dirs: Vec::new(),
             old_index: None,
             new_index: None,
             touched_paths: Vec::new(),
@@ -6548,6 +7070,7 @@ mod tests {
             hash: None,
             source: HudSource::Local,
             options: BTreeMap::new(),
+            files_sha256: None,
         });
         let old_index = load_index(&profiles).unwrap().unwrap();
         let mut new_index = old_index.clone();
@@ -6560,6 +7083,7 @@ mod tests {
             file_changes: Vec::new(),
             live_changes: Vec::new(),
             live_renames: Vec::new(),
+            created_dirs: Vec::new(),
             old_index: Some(old_index),
             new_index: Some(new_index),
             touched_paths: Vec::new(),
@@ -6652,6 +7176,7 @@ mod tests {
                     new_sha256: Some(sha256_hex(b"new")),
                 }],
                 live_renames: Vec::new(),
+                created_dirs: Vec::new(),
                 old_index: Some(old_index),
                 new_index: Some(new_index),
                 touched_paths: Vec::new(),
@@ -6723,6 +7248,7 @@ mod tests {
                         new_sha256: None,
                     }],
                     live_renames: Vec::new(),
+                    created_dirs: Vec::new(),
                     old_index: Some(index.clone()),
                     new_index: Some(index),
                     touched_paths: Vec::new(),
@@ -6837,6 +7363,7 @@ mod tests {
                 file_changes: derived_profile_file_changes(&old_manifest, &new_manifest).unwrap(),
                 live_changes: Vec::new(),
                 live_renames: Vec::new(),
+                created_dirs: Vec::new(),
                 old_index: None,
                 new_index: None,
                 touched_paths: Vec::new(),
@@ -6897,6 +7424,7 @@ mod tests {
                 file_changes: derived_profile_file_changes(&old_manifest, &new_manifest).unwrap(),
                 live_changes: Vec::new(),
                 live_renames: Vec::new(),
+                created_dirs: Vec::new(),
                 old_index: None,
                 new_index: None,
                 touched_paths: Vec::new(),
@@ -6950,6 +7478,7 @@ mod tests {
                         .unwrap(),
                     live_changes: Vec::new(),
                     live_renames: Vec::new(),
+                    created_dirs: Vec::new(),
                     old_index: None,
                     new_index: None,
                     touched_paths: Vec::new(),
@@ -7004,6 +7533,7 @@ mod tests {
                     new_sha256: Some(sha256_hex(b"attacker bytes")),
                 }],
                 live_renames: Vec::new(),
+                created_dirs: Vec::new(),
                 old_index: None,
                 new_index: None,
                 touched_paths: Vec::new(),

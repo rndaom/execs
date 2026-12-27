@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use execs_core::{CrosshairAsset, ProfileDetail, StockCrosshairSprite};
 
-use super::shared::{active_manifest, blocking, with_profile, with_root};
+use super::shared::{active_manifest, blocking, read_profile, with_profile, with_root};
 use crate::error::CommandError;
 use crate::WriteGate;
 
@@ -52,8 +52,9 @@ pub async fn apply_crosshairs(
 /// Decode the active profile's installed library crosshairs for previews.
 #[tauri::command]
 pub async fn get_pack_crosshair_previews(
+    gate: tauri::State<'_, WriteGate>,
 ) -> Result<BTreeMap<String, StockCrosshairSprite>, CommandError> {
-    with_profile(|_root, profile_id| {
+    read_profile(&gate, |_root, profile_id| {
         let manifest = active_manifest(&profile_id)?;
         let mut out = BTreeMap::new();
         if let Some(record) = manifest.crosshair {
@@ -124,8 +125,9 @@ pub async fn get_crosshair_content_sources(
 
 #[tauri::command]
 pub async fn get_crosshair_source_status(
+    gate: tauri::State<'_, WriteGate>,
 ) -> Result<execs_core::crosshair::CrosshairSourceStatus, CommandError> {
-    with_profile(|root, profile_id| {
+    read_profile(&gate, |root, profile_id| {
         Ok(execs_core::crosshair::crosshair_source_status_to(
             &execs_core::profiles_dir(),
             &root,

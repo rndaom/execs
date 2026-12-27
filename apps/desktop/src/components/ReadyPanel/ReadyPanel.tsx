@@ -5,9 +5,12 @@ import type { SwitchProgressController } from "../../hooks/useSwitchProgress";
 import type { LibraryMoveReview, ProfileExportReview, TidyReport } from "../../lib/bridge";
 import { libraryStatusCopy } from "../../lib/library-ui";
 import type { ProfileComparison } from "../../lib/switch-compare-ui";
+import { Page } from "../../scene/panel/Page";
+import { PanelGroup, PanelItem, PanelRows } from "../../scene/panel/Panel";
 import { ProfileDeleteDialog } from "../ProfileDeleteDialog";
 import { ProfileImportDialog } from "../ProfileImportDialog";
 import { RestorePointsDialog } from "../RestorePointsDialog";
+import { SetupPage } from "../SetupFrame";
 import { SwitchCompareDialog } from "../SwitchCompareDialog";
 import { SwitchProgressList } from "../SwitchProgressList";
 import { TidyUpNotice } from "../TidyUpNotice";
@@ -23,7 +26,6 @@ import { ReadyHeader } from "./ReadyHeader";
 
 /** The main surface once a profile exists: chrome, prompts and the settings host. */
 export function ReadyPanel({
-  path,
   profiles,
   progress,
   draftName,
@@ -51,7 +53,6 @@ export function ReadyPanel({
   onDismissTidy,
   onVerifyTidy,
 }: {
-  path: string;
   profiles: ProfileLibraryState;
   progress: SwitchProgressController;
   draftName: string;
@@ -113,6 +114,8 @@ export function ReadyPanel({
       });
   };
   const controlsBusy = busy || progress.state.active;
+  // App knows which work Launch TF2 can wait for by itself.
+  const launchBusy = launchBlockReason === undefined && controlsBusy;
   const visibleExportPacks = exportReview?.customPacks.slice(0, 50) ?? [];
   const { library } = profiles;
   const hasInactiveLibrary =
@@ -132,18 +135,17 @@ export function ReadyPanel({
   return (
     <section className="flex min-h-0 w-full flex-1 flex-col overflow-hidden">
       <ReadyHeader
-        path={path}
         running={running}
         launching={launching}
         disabled={
-          controlsBusy ||
+          launchBusy ||
           !!launchBlockReason ||
           recoveryTargetId !== null ||
           unsafeActive !== undefined
         }
         blockedReason={
           launchBlockReason ??
-          (controlsBusy
+          (launchBusy
             ? "Wait for the current operation to finish."
             : recoveryTargetId
               ? "Finish the interrupted profile switch before launching TF2."
@@ -197,8 +199,7 @@ export function ReadyPanel({
           className="t-body flex items-center justify-between gap-4 border-b border-warn/50 bg-warn/10 px-5 py-2 text-ink"
         >
           <span>
-            TF2 cannot mount this profile’s custom folders:{" "}
-            {unsafeActive.unsafeCustomFolders?.join(", ")}.
+            TF2 can’t load this profile’s folders: {unsafeActive.unsafeCustomFolders?.join(", ")}.
           </span>
           <button
             type="button"
@@ -283,19 +284,10 @@ export function ReadyPanel({
       <Modal
         open={exportTargetId !== null}
         title="Export profile"
-        description="Review this profile before choosing a ZIP destination."
+        description="May contain server passwords. Check it before you share it."
         onClose={closeExport}
         className="max-h-[calc(100dvh-2rem)] overflow-y-auto"
       >
-        <p className="t-body text-ink-muted">
-          The ZIP includes this profile’s cfg files and launch options exactly as saved. These may
-          contain server passwords or remote-console settings. Review them before sharing the ZIP.
-        </p>
-        <p className="t-body mt-3 text-ink-muted">
-          The ZIP also copies the custom packs listed below. Export does not verify permission to
-          share their contents. Check the creators’ terms and Valve’s TF2 mod guidance before
-          sending the ZIP to someone else.
-        </p>
         {exportReview === null && !exportReviewError ? (
           <p className="t-meta mt-4" role="status">
             <Loading>Checking this profile’s files…</Loading>
@@ -307,51 +299,47 @@ export function ReadyPanel({
           </p>
         ) : null}
         {exportReview && exportReview.credentialLocations.length > 0 ? (
-          <div className="mt-4 rounded border border-warn/50 bg-warn/10 p-3">
-            <p className="t-meta text-ink">Possible saved credentials:</p>
-            <ul className="t-meta mt-2 list-disc space-y-1 pl-5 text-ink-muted">
+          <PanelGroup title="Possible passwords">
+            <PanelRows>
               {exportReview.credentialLocations.map((location) => (
-                <li key={location} className="break-all">
-                  {location}
-                </li>
+                <PanelItem key={location} name={<span className="text-warn">{location}</span>} />
               ))}
-            </ul>
-          </div>
+            </PanelRows>
+          </PanelGroup>
         ) : null}
         {exportReview ? (
-          <div className="mt-4 rounded border border-edge p-3">
-            <p className="t-meta text-ink">
-              Custom packs in this ZIP: {exportReview.customPacks.length}
-            </p>
+          <PanelGroup title={`Custom packs in this ZIP: ${exportReview.customPacks.length}`}>
             {visibleExportPacks.length > 0 ? (
-              <ul className="t-meta mt-2 list-disc space-y-2 pl-5 text-ink-muted">
+              <PanelRows>
                 {visibleExportPacks.map((pack) => (
-                  <li key={pack.path}>
-                    <span className="break-all text-ink">{pack.path}</span> ({pack.fileCount}{" "}
-                    {pack.fileCount === 1 ? "file" : "files"})
-                    {pack.kind === "crosshairScripts" ? (
-                      <span className="block">
-                        Weapon scripts in this pack may be modified copies of installed TF2 files.
-                      </span>
-                    ) : null}
-                    {pack.kind === "viewmodels" ? (
-                      <span className="block">
-                        This pack may contain TF2-derived models and another creator’s animations.
-                      </span>
-                    ) : null}
-                  </li>
+                  <PanelItem
+                    key={pack.path}
+                    name={pack.path}
+                    note={
+                      <>
+                        {pack.fileCount} {pack.fileCount === 1 ? "file" : "files"}
+                        {pack.kind === "crosshairScripts" ? (
+                          <span className="block">May hold changed copies of TF2’s own files.</span>
+                        ) : null}
+                        {pack.kind === "viewmodels" ? (
+                          <span className="block">
+                            May hold TF2’s models and another creator’s animations.
+                          </span>
+                        ) : null}
+                      </>
+                    }
+                  />
                 ))}
-              </ul>
+              </PanelRows>
             ) : (
-              <p className="t-meta mt-2 text-ink-muted">No custom packs are included.</p>
+              <p className="panel-note">None.</p>
             )}
             {exportReview.customPacks.length > visibleExportPacks.length ? (
-              <p className="t-meta mt-2 text-ink-muted">
-                {exportReview.customPacks.length - visibleExportPacks.length} more packs are
-                included but omitted from this list. Review the full ZIP before sharing it.
+              <p className="panel-note">
+                And {exportReview.customPacks.length - visibleExportPacks.length} more.
               </p>
             ) : null}
-          </div>
+          </PanelGroup>
         ) : null}
         <div className="mt-5 flex flex-wrap justify-end gap-2">
           <button type="button" className="btn btn-ghost" onClick={closeExport}>
@@ -367,7 +355,7 @@ export function ReadyPanel({
                 onReviewFiles();
               }}
             >
-              Review Files
+              Open Files
             </button>
           ) : null}
           <button
@@ -388,7 +376,7 @@ export function ReadyPanel({
       <PackPrompt
         profileName={
           library?.profiles.find((profile) => profile.id === library.activeProfileId)?.name ??
-          "Current profile"
+          "Active profile"
         }
         onRefresh={profiles.refreshPackPrompt}
         delta={
@@ -411,17 +399,12 @@ export function ReadyPanel({
         testId="switch-handoff-prompt"
         title={
           profiles.switchHandoff?.kind === "kept"
-            ? "Capture kept packs before switching"
-            : "Save the retained setup before switching"
+            ? "Add these packs to the profile?"
+            : "Save this setup first?"
         }
         description={profiles.switchHandoff?.message ?? ""}
         onClose={profiles.dismissSwitchHandoff}
       >
-        <p className="t-body text-ink-muted">
-          {profiles.switchHandoff?.kind === "kept"
-            ? "Capture copies these installed packs into the current profile. Choose the target profile again after the copy finishes."
-            : "The deleted profile no longer owns the installed files. Save current as… in Profiles to keep a copy, then choose the target profile."}
-        </p>
         <div className="mt-5 flex flex-wrap gap-2">
           {profiles.switchHandoff?.kind === "kept" ? (
             <button
@@ -430,7 +413,7 @@ export function ReadyPanel({
               disabled={busy || running}
               onClick={() => void profiles.captureKeptPacks()}
             >
-              Capture kept packs
+              Add to profile
             </button>
           ) : (
             <button
@@ -454,8 +437,8 @@ export function ReadyPanel({
         open={profiles.retiredCasualReview !== null}
         role="alertdialog"
         testId="retired-casual-review"
-        title="Review saved Casual choices"
-        description={`${profiles.retiredCasualReview?.name ?? "This profile"} uses a mod library that is no longer downloaded because its asset rights are unresolved.`}
+        title="Remove mods from this profile?"
+        description={`${profiles.retiredCasualReview?.name ?? "This profile"} uses mods that execs no longer downloads.`}
         onClose={() => {
           if (!profiles.retiredCasualInFlight) profiles.cancelRetiredCasualReview();
         }}
@@ -463,18 +446,17 @@ export function ReadyPanel({
       >
         {profiles.retiredCasualInFlight ? (
           <p className="t-body text-ink-muted" role="status">
-            Removing the reviewed choices from this profile. Please wait for the switch result.
+            Removing them from this profile. Please wait.
           </p>
         ) : (
           <p className="t-body text-ink-muted">
-            The verified library cache is unavailable on this device. Removing the choices below
-            changes this profile’s saved selection; Cancel keeps it exactly as it is. You can also
-            restore the original cache and choose the profile again.
+            They aren’t on this computer either. Remove them from the profile to switch to it, or
+            cancel to keep it as it is.
           </p>
         )}
         {profiles.retiredCasualReview?.addonsToRemove.length ? (
           <div className="mt-4">
-            <p className="t-row">Addons to remove</p>
+            <p className="t-row">Add-ons to remove</p>
             <ul className="t-meta mt-2 list-disc pl-5">
               {profiles.retiredCasualReview.addonsToRemove.map((name) => (
                 <li key={name}>{name}</li>
@@ -493,11 +475,9 @@ export function ReadyPanel({
           </div>
         ) : null}
         <p className="t-meta mt-4">
-          Direct-author addons ({profiles.retiredCasualReview?.directAddonsKept.length ?? 0}),
-          particles from this profile’s installed mods (
-          {profiles.retiredCasualReview?.profileParticleModsKept.length ?? 0}), and the profile’s
-          other files stay saved. After this library-only change, execs will try switching to the
-          profile again.
+          Everything else stays, also its other add-ons (
+          {profiles.retiredCasualReview?.directAddonsKept.length ?? 0}) and the particles of its
+          installed mods ({profiles.retiredCasualReview?.profileParticleModsKept.length ?? 0}).
         </p>
         {profiles.retiredCasualReview?.error ? (
           <p className="t-meta mt-3 text-error" role="alert">
@@ -519,61 +499,61 @@ export function ReadyPanel({
             disabled={controlsBusy || running || profiles.retiredCasualInFlight}
             onClick={() => void profiles.confirmRetiredCasualReview()}
           >
-            {profiles.retiredCasualInFlight ? (
-              <Loading>Removing saved choices…</Loading>
-            ) : (
-              "Remove saved choices and switch"
-            )}
+            {profiles.retiredCasualInFlight ? <Loading>Removing…</Loading> : "Remove and switch"}
           </button>
         </div>
       </Modal>
 
-      {settings ?? (
-        <div className="flex flex-1 flex-col items-center justify-center p-6 text-center">
-          {hasInactiveLibrary ? (
-            <>
-              <p className="eyebrow">No active profile</p>
-              <h1 className="t-pane mt-3">Choose a profile</h1>
-              <p className="t-body mt-3 max-w-md text-ink-muted">
-                {running
-                  ? "Close TF2 before switching to a saved profile."
-                  : "Switching profiles replaces your installed TF2 setup."}
-              </p>
+      {settings ??
+        (hasInactiveLibrary ? (
+          <SetupPage
+            actions={
               <button
                 type="button"
                 onClick={() => setProfileMenuRequest((request) => request + 1)}
                 disabled={controlsBusy}
-                className="btn btn-primary mt-6"
+                className="btn btn-primary"
               >
                 Choose profile
               </button>
-            </>
-          ) : library?.rootMismatch && onReviewLibraryMove && onMoveLibrary ? (
-            <LibraryMove
-              running={running}
-              busy={controlsBusy}
-              onReview={onReviewLibraryMove}
-              onMove={onMoveLibrary}
-              onChangeInstall={onChangeInstall}
-            />
-          ) : (
-            <>
-              <p className="eyebrow">Profile library</p>
-              <p className="t-body mt-3 max-w-md text-ink-muted">
-                {library ? libraryStatusCopy(library) : <Loading>Loading profiles…</Loading>}
+            }
+          >
+            <Page title="Choose a profile">
+              <p className="mt-5 text-ink-muted">
+                {running
+                  ? "Close TF2 before switching to a saved profile."
+                  : "Switching profiles replaces your installed TF2 setup."}
               </p>
+            </Page>
+          </SetupPage>
+        ) : library?.rootMismatch && onReviewLibraryMove && onMoveLibrary ? (
+          <LibraryMove
+            running={running}
+            busy={controlsBusy}
+            onReview={onReviewLibraryMove}
+            onMove={onMoveLibrary}
+            onChangeInstall={onChangeInstall}
+          />
+        ) : (
+          <SetupPage
+            actions={
               <button
                 type="button"
                 onClick={onChangeInstall}
                 disabled={controlsBusy}
-                className="btn btn-ghost mt-5"
+                className="btn btn-ghost"
               >
-                Change install
+                Change TF2 folder
               </button>
-            </>
-          )}
-        </div>
-      )}
+            }
+          >
+            <Page title="Profiles">
+              <p className="mt-5 text-ink-muted">
+                {library ? libraryStatusCopy(library) : <Loading>Loading profiles…</Loading>}
+              </p>
+            </Page>
+          </SetupPage>
+        ))}
 
       <SwitchProgressList
         switchStep={progress.state.visibleStep}

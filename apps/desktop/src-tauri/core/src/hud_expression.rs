@@ -39,7 +39,7 @@ impl Budget {
     }
 }
 
-fn current_value(control: &HudControl, options: &BTreeMap<String, String>) -> String {
+pub(super) fn current_value(control: &HudControl, options: &BTreeMap<String, String>) -> String {
     let value = clamp_to_bounds(
         control,
         options.get(&control.name).unwrap_or(&control.value).clone(),
@@ -232,7 +232,7 @@ fn lookup<'a>(
     Ok(value)
 }
 
-fn reference_len(text: &str) -> usize {
+pub(super) fn reference_len(text: &str) -> usize {
     text.bytes()
         .take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
         .count()

@@ -9,6 +9,7 @@ import {
   gameBananaPageScopeNote,
   gameBananaQueryError,
   gameBananaRequestKey,
+  gameBananaSortFact,
   gameBananaTotalLabel,
   gameBananaVariantFacts,
   normalizeGameBananaQuery,
@@ -128,15 +129,31 @@ describe("GameBanana browser UI model", () => {
       updatedAt: days(8),
       modifiedAt: days(1),
     });
-    expect(gameBananaMetaLine(fresh, "new", now)).toBe("Added 2 days ago · ▲ 12");
-    expect(gameBananaMetaLine(fresh, "updated", now)).toBe("Updated a week ago · ▲ 12");
-    expect(gameBananaMetaLine(mod(), "new", now)).toBe("Details unavailable");
+    expect(gameBananaSortFact(fresh, "new", now)).toBe("2 days ago");
+    expect(gameBananaSortFact(fresh, "updated", now)).toBe("a week ago");
+    expect(gameBananaSortFact(mod(), "new", now)).toBeNull();
 
     const authorUpdated = { ...fresh, addedAt: days(20), updatedAt: days(1) };
-    expect(gameBananaMetaLine(authorUpdated, "new", now)).toContain("Added 2 weeks ago");
-    expect(gameBananaMetaLine(mod({ downloads: 0 }), "downloads", now)).toBe("0 downloads");
-    expect(gameBananaMetaLine(mod({ views: 1_500 }), "views", now)).toBe("1.5k views");
+    expect(gameBananaSortFact(authorUpdated, "new", now)).toBe("2 weeks ago");
+    expect(gameBananaSortFact(mod({ downloads: 0 }), "downloads", now)).toBe("0 downloads");
+    expect(gameBananaSortFact(mod({ views: 1_500 }), "views", now)).toBe("1.5k views");
+    expect(gameBananaSortFact(mod({ likes: 1 }), "likes", now)).toBe("1 like");
     expect(relativeDate(days(-2), now)).toBe("today");
+  });
+
+  it.each(["downloads", "likes", "views"] as const)("has no fact for unknown %s", (sort) => {
+    expect(gameBananaSortFact(mod(), sort)).toBeNull();
+    const without: Partial<GameBananaMod> = mod();
+    delete without[sort];
+    expect(gameBananaSortFact(without as GameBananaMod, sort)).toBeNull();
+  });
+
+  it("keeps the likes and downloads beside the order's fact on Deadlock's cards", () => {
+    const now = 2_000_000_000_000;
+    const fresh = mod({ addedAt: now / 1000 - 2 * 86_400, likes: 12, downloads: 1_500 });
+    expect(gameBananaMetaLine(fresh, "new", now)).toBe("Added 2 days ago · ▲ 12 · 1.5k downloads");
+    expect(gameBananaMetaLine(fresh, "likes", now)).toBe("12 likes · 1.5k downloads");
+    expect(gameBananaMetaLine(mod(), "new", now)).toBe("Details unavailable");
   });
 
   it("expires, briefly retains, and finally drops a cached page", () => {
@@ -196,7 +213,7 @@ describe("GameBanana file chooser facts", () => {
       "Not supported for Mods",
     );
     const large = file({ supported: false, sizeBytes: 1.4 * 1024 ** 3, addedAt: null });
-    expect(gameBananaVariantFacts(large, utc)).toBe("1.4 GB · Over execs' 512 MB mod limit");
+    expect(gameBananaVariantFacts(large, utc)).toBe("1.4 GB · Over execs' 1 GB mod limit");
     expect(
       gameBananaVariantFacts(
         file({ sizeBytes: 710.8 * 1024 * 1024, addedAt: null }),

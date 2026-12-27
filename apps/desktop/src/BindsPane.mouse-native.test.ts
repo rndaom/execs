@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { BindsPane } from "./BindsPane";
 import { AutosaveActivity } from "./hooks/useAutosave";
+import { savesText } from "./lib/binds-test-helpers";
 
 const native = vi.hoisted(() => ({
   capture: vi.fn(async (_enabled: boolean, _sequence: number) => {}),
@@ -44,7 +45,7 @@ function render(profileId = "a", active = true) {
         layer: "vanilla",
         effectiveBinds: {},
         managedText: "",
-        onSave: save,
+        onSave: savesText(save),
       }),
     ),
   );

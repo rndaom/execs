@@ -102,7 +102,7 @@ fn refuse_pending(steam_id: &str) -> Result<(), CommandError> {
     {
         return Err(CommandError::new(
             "InventoryOperationPending",
-            "An earlier operation is unconfirmed. Reconcile it before making another change.",
+            "An earlier operation is unconfirmed. Refresh before making another change.",
         ));
     }
     Ok(())
@@ -446,7 +446,7 @@ fn finish(
         .map_err(|error| error.to_string())
         .and_then(|data| inventory_journal::save(&data, journal))
     {
-        return Ok(Response {operation_id:journal.operation_id.clone(),kind:journal.kind.clone(),status:"unknown".into(),snapshot:None,message:format!("The operation outcome could not be saved ({error}). Reconcile before another change."),consumed_ids:vec![],acquired_ids:vec![],deleted_ids:vec![]});
+        return Ok(Response {operation_id:journal.operation_id.clone(),kind:journal.kind.clone(),status:"unknown".into(),snapshot:None,message:format!("The operation outcome could not be saved ({error}). Refresh before another change."),consumed_ids:vec![],acquired_ids:vec![],deleted_ids:vec![]});
     }
     let deleted_ids = if confirmed && journal.kind == "delete" {
         result.consumed_ids.clone()
@@ -541,7 +541,7 @@ pub async fn execute_inventory_operation(
         inventory_journal::save(&data()?, &journal).map_err(error)?;
         let result: OperationResult = child::request(&root, Some(&bytes)).unwrap_or_else(|error| {
             unknown(format!(
-                "The helper outcome is unconfirmed: {error}. Reconcile before another change."
+                "The helper outcome is unconfirmed: {error}. Refresh before another change."
             ))
         });
         let result = if matches!(result.status, OperationStatus::Confirmed) {

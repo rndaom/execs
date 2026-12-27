@@ -107,6 +107,7 @@ fn profile_detail() -> ProfileDetail {
             hash: Some(SHA.into()),
             source: HudSource::HudDb,
             options: BTreeMap::from([("crosshair".into(), "true".into())]),
+            files_sha256: Some(SHA.into()),
         }),
         crosshair: Some(CrosshairRecord {
             id: "execs-crosshairs".into(),

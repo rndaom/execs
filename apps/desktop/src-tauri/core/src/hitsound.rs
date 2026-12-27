@@ -22,6 +22,7 @@ use crate::profile::{
     exclusive_file_path, load_library_from, load_manifest, mutate_profile_files_to, profiles_dir,
     FileSource, ProfileError, ProfileLiveProjection, ProfileManifest,
 };
+use crate::switch::{live_path, prune_empty_parents};
 use crate::vpk::read_vpk_dir_file_filtered;
 use crate::ManagedCfgScope;
 
@@ -1138,6 +1139,13 @@ where
             Ok(())
         },
     )?;
+    let active = load_library_from(profiles_dir, Some(tf2_root))
+        .is_ok_and(|library| library.active_profile_id.as_deref() == Some(profile_id));
+    if active {
+        for path in &removes {
+            prune_empty_parents(&live_path(tf2_root, path), tf2_root);
+        }
+    }
     detail_from_manifest(profiles_dir, &manifest)
 }
 
@@ -1569,6 +1577,7 @@ mod tests {
         assert!(stored_hitsound(&profiles, &id, HitsoundKind::Kill).is_none());
 
         let detail = remove_hitsounds_to_for_test(&profiles, &tf2, &id);
+        assert!(!tf2.join("tf/custom").join(EXECS_HITSOUNDS_PACK).exists());
         assert!(detail.hitsound.is_none());
         assert!(!tf2.join(HITSOUND_REL).exists());
         assert!(load_manifest(&profiles, &id)

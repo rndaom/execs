@@ -11,7 +11,10 @@ import { useFilesExitGuard } from "./useFilesExitGuard";
 import { useSeededDraft } from "./useSeededDraft";
 
 const native = vi.hoisted(() => ({ listen: vi.fn(), destroy: vi.fn() }));
-vi.mock("../lib/bridge", () => ({ isTauri: () => true }));
+vi.mock("../lib/bridge", async (load) => ({
+  ...(await load<typeof import("../lib/bridge")>()),
+  isTauri: () => true,
+}));
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({ onCloseRequested: native.listen, destroy: native.destroy }),
 }));
@@ -109,6 +112,7 @@ async function requestClose() {
   await act(async () => close(event));
   expect(event.preventDefault).toHaveBeenCalledOnce();
 }
+const question = () => box.querySelector('[data-testid="files-exit-guard"]');
 function button(label: string) {
   const result = [...box.querySelectorAll("button")].find((item) => item.textContent === label);
   if (!result) throw Error(`Missing ${label}`);
@@ -132,7 +136,7 @@ it("flushes and awaits every debounced settings pane before native destruction",
   await requestClose();
   expect(save.mock.calls).toEqual([["hud", "edited"]]);
   expect(native.destroy).not.toHaveBeenCalled();
-  expect(button("Discard and continue").disabled).toBe(true);
+  expect(question()).toBeNull();
   await act(async () => finish(true));
   expect(save.mock.calls).toEqual([
     ["hud", "edited"],
@@ -198,7 +202,7 @@ it("preserves Files' explicit decision with mixed settings and file drafts", asy
   expect(native.destroy).toHaveBeenCalledOnce();
 });
 
-it("refuses close when a newer edit arrives during the awaited save", async () => {
+it("also saves an edit that arrives during the awaited save, without a question", async () => {
   let finish!: (saved: boolean) => void;
   save.mockImplementationOnce(
     () =>
@@ -209,11 +213,10 @@ it("refuses close when a newer edit arrives during the awaited save", async () =
   await edit("hud", "first");
   await requestClose();
   await edit("hud", "newer");
-  await act(async () => finish(true));
   expect(native.destroy).not.toHaveBeenCalled();
-  expect(values.get("hud")).toBe("newer");
-  expect(settings.getSnapshot()).toHaveLength(1);
-  await click("Save and continue");
+  expect(question()).toBeNull();
+  await act(async () => finish(true));
+  expect(question()).toBeNull();
   expect(save.mock.calls).toEqual([
     ["hud", "first"],
     ["hud", "newer"],
@@ -254,7 +257,7 @@ it("refuses a transition whose source profile changes during save", async () => 
   await act(async () => finish(true));
   expect(native.destroy).not.toHaveBeenCalled();
   expect(settings.getSnapshot()).toEqual([]);
-  expect(box.textContent).toContain("Settings drafts kept");
+  expect(box.textContent).toContain("Your changes are kept");
 });
 
 it("does not bypass another active operation when settings are discarded", async () => {
@@ -269,4 +272,127 @@ it("does not bypass another active operation when settings are discarded", async
   await render();
   await click("Discard and continue");
   expect(native.destroy).toHaveBeenCalledOnce();
+});
+
+/** A save that ends when told. */
+function heldSave() {
+  let finish!: (saved: boolean) => void;
+  save.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  return (saved: boolean) => act(async () => finish(saved));
+}
+async function leave(next: () => void, onCancel?: () => void) {
+  await act(async () => guard.request(next, false, onCancel));
+}
+
+it("saves what waits before any other way out, without a question", async () => {
+  const finish = heldSave();
+  const next = vi.fn();
+  await edit("hud");
+  await edit("sounds");
+  await leave(next);
+  expect(question()).toBeNull();
+  expect(next).not.toHaveBeenCalled();
+  await finish(true);
+  expect(save).toHaveBeenCalledTimes(2);
+  expect(settings.getSnapshot()).toEqual([]);
+  expect(next).toHaveBeenCalledOnce();
+  expect(question()).toBeNull();
+});
+
+it("asks when that save fails, and goes on once it worked", async () => {
+  save.mockResolvedValueOnce(false);
+  const next = vi.fn();
+  await edit("hud");
+  await leave(next);
+  expect(question()?.textContent).toContain("HUD: Save failed");
+  expect(next).not.toHaveBeenCalled();
+  await click("Save and continue");
+  expect(next).toHaveBeenCalledOnce();
+  expect(question()).toBeNull();
+});
+
+it.each([
+  [
+    "TF2 runs",
+    () => {
+      running = true;
+    },
+  ],
+  [
+    "another operation runs",
+    () => {
+      busy = true;
+    },
+  ],
+  [
+    "Files has unsaved text",
+    () => {
+      files.read("a", "tf/cfg/config.cfg", "old");
+      files.edit("a", "tf/cfg/config.cfg", "new bytes");
+    },
+  ],
+  [
+    "a page has changes to apply by hand",
+    () => {
+      settings.register("mods", () => settings.removeOwner("mods"));
+      settings.report({ id: "mods", owner: "mods", profile: "a", tab: "mods" }, true);
+    },
+  ],
+] as const)("asks and saves nothing while %s", async (_, block) => {
+  const next = vi.fn();
+  const cancelled = vi.fn();
+  await edit("hud");
+  await act(async () => block());
+  await render();
+  await leave(next, cancelled);
+  expect(question()).not.toBeNull();
+  expect(save).not.toHaveBeenCalled();
+  await click("Cancel");
+  expect(cancelled).toHaveBeenCalledOnce();
+  expect(next).not.toHaveBeenCalled();
+  expect(values.get("hud")).toBe("edited");
+});
+
+it("asks when TF2 starts during the save and it is refused", async () => {
+  const finish = heldSave();
+  const next = vi.fn();
+  await edit("hud");
+  await leave(next);
+  running = true;
+  await render();
+  await finish(false);
+  expect(question()?.textContent).toContain("Close TF2 to save");
+  expect(next).not.toHaveBeenCalled();
+});
+
+it("shows that another operation runs while a change waits behind it, then goes on", async () => {
+  const finish = heldSave();
+  let writing = true;
+  settings.registerWriteGuard(() => writing);
+  const next = vi.fn();
+  await edit("hud");
+  await leave(next);
+  expect(question()).not.toBeNull();
+  writing = false;
+  await finish(true);
+  expect(next).toHaveBeenCalledOnce();
+  expect(question()).toBeNull();
+});
+
+it("closes the window instead when that is asked during the save", async () => {
+  const finish = heldSave();
+  const next = vi.fn();
+  const cancelled = vi.fn();
+  await edit("hud");
+  await leave(next, cancelled);
+  await requestClose();
+  expect(cancelled).toHaveBeenCalledOnce();
+  await finish(true);
+  expect(native.destroy).toHaveBeenCalledOnce();
+  expect(next).not.toHaveBeenCalled();
 });

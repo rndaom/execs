@@ -14,20 +14,20 @@ import { BootSplash } from "./components/BootSplash";
 import { DeadlockWorkspace } from "./components/DeadlockWorkspace";
 import { DotBackdrop } from "./components/DotBackdrop";
 import { FinderPanel } from "./components/FinderPanel";
+import { FindTf2 } from "./components/FindTf2";
 import { GameContext } from "./components/GameContext";
 import { GameSwitcher } from "./components/GameSwitcher";
 import { GameSwitchOverlay } from "./components/GameSwitchOverlay";
 import { HudOwnershipDialog } from "./components/HudOwnershipDialog";
 import { ReadyPanel } from "./components/ReadyPanel/ReadyPanel";
 import { ReleaseNotes } from "./components/ReleaseNotes";
+import { SetupFrame, SetupLinks } from "./components/SetupFrame";
 import { SwitchProgressList } from "./components/SwitchProgressList";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { ClassIconProvider } from "./components/ui/ClassIcon";
 import { Modal } from "./components/ui/Modal";
-import { OperationError } from "./components/ui/OperationError";
 import { Loading } from "./components/ui/Spinner";
 import { ToastProvider } from "./components/ui/Toast";
-import { Wordmark } from "./components/ui/Wordmark";
 import { WelcomeTour } from "./components/WelcomeTour";
 import { WriteLockBanner } from "./components/WriteLockBanner";
 import { FirstRunExisting } from "./FirstRunExisting";
@@ -38,6 +38,7 @@ import { useDeadlockInstall } from "./hooks/useDeadlockInstall";
 import { useDeadlockWriteLock } from "./hooks/useDeadlockWriteLock";
 import { useFilesExitGuard } from "./hooks/useFilesExitGuard";
 import { useFirstRun } from "./hooks/useFirstRun";
+import { useLeaveOnEscape } from "./hooks/useLeaveOnEscape";
 import { useLifecycleStatus } from "./hooks/useLifecycleStatus";
 import { useOperationErrors } from "./hooks/useOperationErrors";
 import { useProfileLibrary } from "./hooks/useProfileLibrary";
@@ -54,7 +55,7 @@ import {
   CONFIRM_HOLD_MS,
   CONFIRM_MAX_MS,
 } from "./lib/boot-ui";
-import { invokeErrorMessage, isTauri, type LaunchSyncStatus, openExternal } from "./lib/bridge";
+import { invokeErrorMessage, type LaunchSyncStatus, openExternal } from "./lib/bridge";
 import { motionHold, revealPane, revealScreen } from "./lib/entrance";
 import { createFilesDraftStore } from "./lib/files-drafts";
 import { confirmEnabled } from "./lib/finder-ui";
@@ -76,17 +77,17 @@ import {
 } from "./lib/preview";
 import { createSettingsDraftStore } from "./lib/settings-drafts";
 import {
-  browserStorage,
-  readLastPane,
+  homePanel,
   SETTINGS_TAB_LABELS,
   type SettingsTab,
   showSettingsChrome,
-  writeLastPane,
 } from "./lib/settings-ui";
 import type { WelcomeOrigin } from "./lib/welcome-tour";
 import { SettingsHost } from "./SettingsHost";
 import { SettingsLayout } from "./SettingsLayout";
 import { SetupWizard } from "./SetupWizard";
+import { Page } from "./scene/panel/Page";
+import type { View } from "./scene/stage";
 
 export function App({
   api,
@@ -142,13 +143,14 @@ export function App({
     settingsDraftStore.subscribe,
     settingsDraftStore.getSnapshot,
   );
-  const settingsPending = settingsDrafts.length > 0;
   const [preloaderRecovery, setPreloaderRecovery] = useState(false);
   const [hudReviewId, setHudReviewId] = useState<string | null>(null);
   const [hudReviewBusy, setHudReviewBusy] = useState(false);
   const [hudReviewRevision, setHudReviewRevision] = useState(0);
   const [tidyRevision, setTidyRevision] = useState(0);
   const [launching, setLaunching] = useState(false);
+  /** Launch TF2 was pressed and waits for a save. */
+  const [launchWaits, setLaunchWaits] = useState(false);
   const [draftName, setDraftName] = useState("");
   const [appSettingsOpen, setAppSettingsOpen] = useState(false);
   const [launchSync, setLaunchSync] = useState<LaunchSyncStatus | null>(null);
@@ -158,18 +160,22 @@ export function App({
   const profileSettings = useRef<HTMLDivElement>(null);
   const [settingsReviewRequest, setSettingsReviewRequest] = useState(0);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>(
-    // Fixture previews choose their own pane; the installed app reopens the last one.
-    () =>
-      previewSettingsTab(preview) ??
-      (isTauri() ? readLastPane(browserStorage()) : null) ??
-      "comfig",
+    // Fixture previews choose their own pane; the installed app opens on Home.
+    () => previewSettingsTab(preview) ?? "home",
   );
-  useEffect(() => {
-    if (isTauri()) writeLastPane(browserStorage(), settingsTab);
-  }, [settingsTab]);
+  const [homeView, setHomeView] = useState<View>(() => ({
+    at: homePanel(settingsTab) ? "eye" : "team",
+  }));
   const navigateSettings = useCallback((tab: SettingsTab) => {
     setAppSettingsOpen(false);
     setSettingsTab(tab);
+    // A panel is beside your own view.
+    if (homePanel(tab)) setHomeView((view) => (view.at === "eye" ? view : { at: "eye" }));
+  }, []);
+  const showHome = useCallback((view: View) => {
+    setAppSettingsOpen(false);
+    setSettingsTab((tab) => (view.at === "eye" && homePanel(tab) ? tab : "home"));
+    setHomeView(view);
   }, []);
   const reviewSettings = useCallback(
     (tab: SettingsTab) => {
@@ -196,21 +202,7 @@ export function App({
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setAppSettingsOpen(true);
   }, []);
-  useEffect(() => {
-    if (!appSettingsOpen) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (
-        event.key !== "Escape" ||
-        event.defaultPrevented ||
-        document.querySelector('[aria-modal="true"]')
-      )
-        return;
-      event.preventDefault();
-      closeAppSettings();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [appSettingsOpen, closeAppSettings]);
+  useLeaveOnEscape(appSettingsOpen, closeAppSettings);
 
   const lock = useWriteLock(api);
   const deadlockLock = useDeadlockWriteLock(api);
@@ -411,7 +403,9 @@ export function App({
     return tabs;
   }, [tf2SettingsDrafts, filesVersion, filesDraftStore, changedProfileId]);
   const filesPending = filesVersion >= 0 && filesDraftStore.hasDirty(changedProfileId);
-  const draftsPending = settingsPending || filesPending;
+  // Settings that only wait for their moment are saved by whatever comes next.
+  const draftsPending = filesPending || settingsDrafts.some(({ save }) => !save || save.failed);
+  const savingItself = settingsDrafts.some(({ save }) => save?.saving);
   const pendingPanes = [
     ...new Set([
       ...tf2SettingsDrafts.map((entry) => SETTINGS_TAB_LABELS[entry.tab]),
@@ -438,9 +432,9 @@ export function App({
               ? "Wait for the update installation to finish."
               : !lifecycle.available
                 ? "Waiting for the maintenance state before launching TF2."
-                : settingsWriting
-                  ? "Wait for the current settings write to finish."
-                  : busy || settingsBusy
+                : launchWaits || (settingsWriting && !savingItself)
+                  ? "Saving…"
+                  : busy || hudReviewBusy || (settingsBusy && !settingsWriting)
                     ? "Wait for the current operation to finish."
                     : draftsPending
                       ? `${failedPanes || pendingPanes}: ${failedPanes ? "save failed" : "unsaved changes"}. Review changes before launching TF2.`
@@ -482,13 +476,10 @@ export function App({
     };
   }, [api, welcome]);
 
-  // From Comfig or the welcome tour: a new profile from the current setup,
-  // named for what it is for. The player's own profile is never converted.
   const tryComfig = useCallback(() => {
     setWelcome(null);
-    setDraftName((name) => name || "Trying mastercomfig");
-    filesExit.request(firstRun.openCreate);
-  }, [filesExit, firstRun.openCreate]);
+    navigateSettings("comfig");
+  }, [navigateSettings]);
 
   const onSaveCurrent = useCallback(async () => {
     if (await profiles.saveCurrent(draftName)) {
@@ -562,21 +553,12 @@ export function App({
     install.screen === "ready" && install.confirmed !== null && handoffSince === null;
   const settingsOpen =
     installReady && surface === "ready" && !creating && showSettingsChrome(profiles.library);
-  // The ready shell (header + library status) fills the window even before a
-  // profile is active, so the empty library view is not an inset card.
-  const readyShellOpen =
-    settingsOpen || (installReady && surface === "ready" && !creating && !appSettingsOpen);
-  // The sidebar holds App settings. Without it (first run, or a ready shell
-  // with no active profile) the footer is the way there.
-  const sidebarShown = readyShellOpen && showSettingsChrome(profiles.library);
   const deadlockReady =
     activeGame === "deadlock" &&
     deadlockInstall.screen === "ready" &&
     deadlockInstall.confirmed !== null;
-  const deadlockWorkspaceOpen = deadlockReady;
-  const fullBleedShell = activeGame === "deadlock" ? deadlockWorkspaceOpen : readyShellOpen;
-  const hideChromeBackdropAndFooter =
-    activeGame === "deadlock" ? deadlockWorkspaceOpen : sidebarShown;
+  // Deadlock's finder is a centered block; every other screen fills the window.
+  const fillsWindow = activeGame === "tf2" || deadlockReady;
 
   // Startup and a confirmed install each wait for the first screen's reads.
   const stageInput = {
@@ -586,9 +568,10 @@ export function App({
     libraryLoaded: profiles.library !== null,
     surface,
     settingsOpen,
-    settingsSettled,
+    // The banner that frees the settings is under the splash.
+    settingsSettled: settingsSettled || maintenanceCopy !== null,
     paneLabel: SETTINGS_TAB_LABELS[settingsTab],
-    failed: error !== null,
+    failed: error !== null || firstRun.problem !== null,
   };
   const boot =
     activeGame === "deadlock"
@@ -790,12 +773,6 @@ export function App({
         ready={filesExit.ready}
         update={update}
         confirmedRoot={install.confirmed?.path ?? null}
-        backAction={
-          <button type="button" className="btn btn-ghost" onClick={closeAppSettings}>
-            <ArrowLeft size={15} aria-hidden="true" />
-            {settingsOpen ? `Back to ${SETTINGS_TAB_LABELS[settingsTab]}` : "Back to setup"}
-          </button>
-        }
         onChangeInstall={() =>
           filesExit.request(() => {
             setAppSettingsOpen(false);
@@ -855,6 +832,58 @@ export function App({
     );
   }
 
+  /** Version, updates, help and App settings where no App settings page holds them. */
+  function appFooter(pinned: boolean) {
+    return (
+      <AppFooter
+        api={api}
+        game={activeGame}
+        update={{
+          ...update,
+          install: async () => {
+            filesExit.request(update.install);
+          },
+        }}
+        pinned={pinned}
+        onSettings={openAppSettings}
+      />
+    );
+  }
+
+  function renderTf2() {
+    if (appSettingsOpen && !settingsOpen) {
+      return (
+        <SetupFrame gameSwitcher={gameSwitcher} onBack={closeAppSettings} back="Back to setup">
+          {renderAppPreferences()}
+        </SetupFrame>
+      );
+    }
+    if (installReady && install.confirmed) {
+      return (
+        <ClassIconProvider api={api} installPath={install.confirmed.path}>
+          {renderReady(install.confirmed.path)}
+        </ClassIconProvider>
+      );
+    }
+    return (
+      <FindTf2
+        gameSwitcher={gameSwitcher}
+        scanning={install.scanning}
+        installs={install.installs}
+        selected={install.selected}
+        busy={busy}
+        confirmed={handoffSince !== null}
+        waitingFor={handoffSettled ? null : handoff.status}
+        missing={install.missing}
+        onSelect={install.select}
+        onBrowse={() => void install.browse()}
+        onConfirm={() => void install.confirm()}
+        onRetryMissing={() => void install.retryMissing()}
+        onKeepCurrent={install.previous ? install.keepCurrent : undefined}
+      />
+    );
+  }
+
   function renderReady(path: string) {
     if (surface === "first-existing") {
       return (
@@ -862,7 +891,7 @@ export function App({
           path={path}
           draftName={draftName}
           reasons={firstRun.reasons}
-          gameSwitcher={onboardingGameSwitcher}
+          gameSwitcher={gameSwitcher}
           onDraftName={setDraftName}
           onSave={() => filesExit.request(onSaveCurrent)}
           onChange={() => filesExit.request(install.change)}
@@ -879,7 +908,7 @@ export function App({
             addons={firstRun.addons}
             creating={isCreate}
             startFrom={showStartFromChoice(profiles.library, isCreate) ? firstRun.startFrom : null}
-            gameSwitcher={isCreate ? undefined : onboardingGameSwitcher}
+            gameSwitcher={gameSwitcher}
             onDraftName={setDraftName}
             onPreset={firstRun.setPreset}
             onToggleAddon={firstRun.toggleAddon}
@@ -887,6 +916,7 @@ export function App({
             onApply={() => void onApplyWizard()}
             onCreateOnly={isCreate ? onCreateOnly : undefined}
             onCancel={isCreate ? firstRun.cancelCreate : undefined}
+            onChangeFolder={isCreate ? undefined : () => filesExit.request(install.change)}
           />
           <SwitchProgressList
             switchStep={progress.state.visibleStep}
@@ -894,53 +924,49 @@ export function App({
             visible={progress.state.visible}
             detail={progress.state.completionDetail}
           />
-          {isCreate ? null : (
-            <button
-              type="button"
-              onClick={() => filesExit.request(install.change)}
-              disabled={busy || progress.state.active}
-              className="btn btn-ghost mt-6"
-            >
-              Change install
-            </button>
-          )}
         </>
       );
     }
     if (surface === "loading") {
       return (
-        <section
-          data-reveal="group"
-          className="flex w-full max-w-[640px] flex-col items-center text-center"
-        >
-          <Wordmark target />
-          {firstRun.problem ? (
-            <OperationError message={firstRun.problem} className="mt-8 w-full text-left" />
-          ) : (
-            <p className="t-body mt-8 text-ink-muted">
-              <Loading size={16}>Checking this install…</Loading>
-            </p>
-          )}
-          <div className="mt-6 flex gap-3">
-            {firstRun.problem ? (
+        <SetupFrame
+          gameSwitcher={gameSwitcher}
+          actions={
+            firstRun.problem ? (
               <button type="button" onClick={firstRun.retry} className="btn btn-primary">
                 Try again
               </button>
-            ) : null}
-            <button
-              type="button"
-              onClick={() => filesExit.request(install.change)}
-              className="btn btn-ghost"
-            >
-              Change install
-            </button>
-          </div>
-        </section>
+            ) : null
+          }
+        >
+          <Page
+            title={firstRun.problem ? "Your setup couldn't be checked" : "Checking your setup"}
+            note={path}
+            actions={
+              <button
+                type="button"
+                className="panel-link"
+                onClick={() => filesExit.request(install.change)}
+              >
+                Change TF2 folder
+              </button>
+            }
+          >
+            {firstRun.problem ? (
+              <p role="alert" className="mt-5 max-w-[62ch] [overflow-wrap:anywhere]">
+                {firstRun.problem}
+              </p>
+            ) : (
+              <p className="panel-note">
+                <Loading>Looking at what is in TF2…</Loading>
+              </p>
+            )}
+          </Page>
+        </SetupFrame>
       );
     }
     return (
       <ReadyPanel
-        path={path}
         profiles={{
           ...profiles,
           switchProfile: async (id) => {
@@ -978,16 +1004,21 @@ export function App({
         gameSwitcher={gameSwitcher}
         launchWarning={launchSyncWarning(launchSync)}
         onLaunch={() => {
-          setLaunching(true);
-          void refreshLaunchSync().then((status) => {
-            const action = launchSyncAction(status);
-            if (action === "ask") {
-              setLaunching(false);
-              setLaunchSyncPrompt(status);
-              return;
-            }
-            startLaunch(action === "write-then-launch");
-          });
+          setLaunchWaits(true);
+          const launch = () => {
+            setLaunchWaits(false);
+            setLaunching(true);
+            void refreshLaunchSync().then((status) => {
+              const action = launchSyncAction(status);
+              if (action === "ask") {
+                setLaunching(false);
+                setLaunchSyncPrompt(status);
+                return;
+              }
+              startLaunch(action === "write-then-launch");
+            });
+          };
+          filesExit.request(launch, false, () => setLaunchWaits(false));
         }}
         onCancelLaunch={() => {
           void api
@@ -1014,6 +1045,10 @@ export function App({
               tab={settingsTab}
               changed={changedTabs}
               page={appSettingsOpen ? "app" : null}
+              view={homeView}
+              onView={showHome}
+              onBack={closeAppSettings}
+              onAppSettings={openAppSettings}
               onTab={navigateSettings}
               scrollIdentity={`${path}:${profiles.library?.activeProfileId ?? "none"}`}
               utility={
@@ -1054,7 +1089,7 @@ export function App({
                 </>
               }
             >
-              <div ref={profileSettings} hidden={appSettingsOpen}>
+              <div ref={profileSettings} className="settings-profile" hidden={appSettingsOpen}>
                 <SettingsHost
                   api={api}
                   visible={!appSettingsOpen}
@@ -1070,7 +1105,8 @@ export function App({
                     )?.name ?? null
                   }
                   onNavigate={navigateSettings}
-                  onTryComfig={tryComfig}
+                  homeView={homeView}
+                  onHomeView={showHome}
                   running={lock.running}
                   externalBusy={
                     busy ||
@@ -1167,10 +1203,9 @@ export function App({
                 onClose={() => setLaunchSyncPrompt(null)}
               >
                 <p className="t-body mt-2 text-ink-muted">
-                  Steam has different launch options than this profile. Keep them for this launch,
-                  save them to this profile, or replace them with the profile's options.
+                  Steam has different launch options than this profile.
                   {launchSyncPrompt?.steamRunning
-                    ? " Replacing them restarts Steam; downloads and chat pause."
+                    ? " Using the profile's restarts Steam; downloads and chat pause."
                     : ""}
                 </p>
                 <dl className="t-meta mt-4 grid gap-2">
@@ -1292,7 +1327,6 @@ export function App({
                 busy ||
                 deadlockWorkspaceBusy ||
                 settingsBusy ||
-                settingsPending ||
                 progress.state.active ||
                 launchPending ||
                 deadlockLaunchPending ||
@@ -1302,14 +1336,12 @@ export function App({
               }
             />
 
-            {/* Pages without the sidebar keep the dot field anchored to the
-                window while their content scrolls; the sidebar's workspace
-                holds its own. */}
+            {/* The dot field stays anchored to the window while the finder scrolls. */}
             <div className="relative flex min-h-0 w-full flex-1 flex-col">
-              {hideChromeBackdropAndFooter ? null : <DotBackdrop game={activeGame} />}
+              {fillsWindow ? null : <DotBackdrop game={activeGame} />}
               <main
                 className={`relative flex min-h-0 w-full flex-1 flex-col ${
-                  fullBleedShell
+                  fillsWindow
                     ? "items-stretch overflow-hidden"
                     : "mx-auto items-center justify-start overflow-y-auto px-10 py-14"
                 }`}
@@ -1339,7 +1371,7 @@ export function App({
                       requestExit={filesExit.request}
                       onBusyChange={setDeadlockWorkspaceBusy}
                       launching={deadlockLaunchPending}
-                      onLaunch={onLaunchDeadlock}
+                      onLaunch={() => filesExit.request(onLaunchDeadlock)}
                       onCancelLaunch={onCancelDeadlockLaunch}
                       onChangeInstall={deadlockInstall.change}
                       onOpenAppSettings={openAppSettings}
@@ -1349,7 +1381,6 @@ export function App({
                     <section className="w-full max-w-[960px]">{renderAppPreferences()}</section>
                   ) : (
                     <FinderPanel
-                      game="deadlock"
                       gameSwitcher={onboardingGameSwitcher}
                       scanning={deadlockInstall.scanning}
                       installs={deadlockInstall.installs}
@@ -1371,51 +1402,13 @@ export function App({
                       }
                     />
                   )
-                ) : appSettingsOpen && !settingsOpen ? (
-                  <section className="w-full max-w-[960px]">{renderAppPreferences()}</section>
-                ) : installReady && install.confirmed ? (
-                  <ClassIconProvider api={api} installPath={install.confirmed.path}>
-                    {renderReady(install.confirmed.path)}
-                  </ClassIconProvider>
                 ) : (
-                  <FinderPanel
-                    game="tf2"
-                    gameSwitcher={onboardingGameSwitcher}
-                    scanning={install.scanning}
-                    installs={install.installs}
-                    selected={install.selected}
-                    error={error}
-                    onDismissError={dismissError}
-                    canConfirm={confirmEnabled(install.selected, install.scanning || busy)}
-                    busy={busy}
-                    onSelect={install.select}
-                    onBrowse={() => void install.browse()}
-                    onConfirm={() => void install.confirm()}
-                    confirmed={handoffSince !== null}
-                    waitingFor={handoffSettled ? null : handoff.status}
-                    missing={install.missing}
-                    onRetryMissing={() => void install.retryMissing()}
-                    onKeepCurrent={install.previous ? install.keepCurrent : undefined}
-                  />
+                  <SetupLinks.Provider value={appSettingsOpen ? null : appFooter(true)}>
+                    {renderTf2()}
+                  </SetupLinks.Provider>
                 )}
 
-                {/* The ready shell has App settings in its sidebar, which holds the
-                    version, update check, support and notices. First-run screens
-                    keep this footer as their way there. */}
-                {hideChromeBackdropAndFooter ? null : (
-                  <AppFooter
-                    api={api}
-                    game={activeGame}
-                    update={{
-                      ...update,
-                      install: async () => {
-                        filesExit.request(update.install);
-                      },
-                    }}
-                    pinned={fullBleedShell}
-                    onSettings={activeGame === "tf2" && settingsOpen ? undefined : openAppSettings}
-                  />
-                )}
+                {fillsWindow ? null : appFooter(false)}
               </main>
             </div>
           </div>

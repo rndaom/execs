@@ -10,6 +10,8 @@
 //! existing TS `invokeErrorMessage` already reads a `message` field off an
 //! object, so the UI keeps working unchanged while `code` becomes available.
 
+use std::cell::Cell;
+
 use execs_core::{DeadlockRootError, ProfileError, Tf2RootError, WriteLockError};
 use serde::Serialize;
 
@@ -27,14 +29,25 @@ impl CommandError {
             code: code.into(),
             message: message.into(),
         };
-        // The log keeps the original wording, including the path involved.
-        crate::activity::record("error", &format!("{}: {}", error.code, error.message));
+        if !(error.is_interrupted_update() && HOLDING.get()) {
+            error.record();
+        }
         // The operating system's out-of-space error reads the same everywhere.
         if execs_core::disk_space::is_disk_full_error(&error.message) {
             error.code = "DiskFull".into();
             error.message = execs_core::disk_space::disk_full_message(&error.message);
         }
         error
+    }
+
+    /// The log keeps the original wording, including the path involved.
+    fn record(&self) {
+        let (kind, line) = activity_line(self);
+        crate::activity::record(kind, &line);
+    }
+
+    fn is_interrupted_update(&self) -> bool {
+        self.code == ProfileError::InterruptedUpdate.code()
     }
 
     /// For failures with no richer classification available (a fetch error, a
@@ -50,6 +63,50 @@ impl CommandError {
         } else {
             Self::unknown(message)
         }
+    }
+}
+
+thread_local! {
+    static HOLDING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// A read refused because of a save's journal. It isn't in the log yet, for
+/// the save may still be running.
+pub struct Refused(CommandError);
+
+impl Refused {
+    /// Runs `read` on this thread and catches that refusal.
+    pub fn catch<T>(
+        read: impl FnOnce() -> Result<T, CommandError>,
+    ) -> Result<Result<T, Refused>, CommandError> {
+        struct Release;
+        impl Drop for Release {
+            fn drop(&mut self) {
+                HOLDING.set(false);
+            }
+        }
+        HOLDING.set(true);
+        let _release = Release;
+        match read() {
+            Ok(value) => Ok(Ok(value)),
+            Err(error) if error.is_interrupted_update() => Ok(Err(Refused(error))),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// No save to wait for: the error it always was.
+    pub fn into_error(self) -> CommandError {
+        self.0.record();
+        self.0
+    }
+}
+
+/// A download the player cancelled ended the way they asked, so it is no error.
+fn activity_line(error: &CommandError) -> (&'static str, String) {
+    if error.code == crate::downloads::CANCELLED_CODE {
+        ("cancelled", error.message.clone())
+    } else {
+        ("error", format!("{}: {}", error.code, error.message))
     }
 }
 
@@ -100,6 +157,40 @@ impl From<&str> for CommandError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cancelled_download_is_not_logged_as_an_error() {
+        let error = |code: &str| CommandError {
+            code: code.into(),
+            message: crate::net::CANCELLED.into(),
+        };
+        assert_eq!(
+            activity_line(&error("DownloadCancelled")),
+            ("cancelled", crate::net::CANCELLED.to_string())
+        );
+        assert_eq!(activity_line(&error("DownloadFailed")).0, "error");
+    }
+
+    #[test]
+    fn a_refused_read_is_logged_once_and_only_as_an_error() {
+        let refuse = || Err::<(), CommandError>(ProfileError::InterruptedUpdate.into());
+        crate::activity::take_recorded();
+        let Ok(Err(refused)) = Refused::catch(refuse) else {
+            panic!("the refusal was not caught");
+        };
+        assert!(crate::activity::take_recorded().is_empty());
+        let error = refused.into_error();
+        assert_eq!(
+            error.message,
+            "Could not update the profile library: An interrupted profile update must be recovered before this profile is read."
+        );
+        assert_eq!(crate::activity::take_recorded().len(), 1);
+        // Everything else is logged as it happens, also inside such a read.
+        let other = Refused::catch(|| Err::<(), _>(CommandError::unknown("no")));
+        assert_eq!(other.err().unwrap().message, "no");
+        assert!(refuse().is_err());
+        assert_eq!(crate::activity::take_recorded().len(), 2);
+    }
 
     #[test]
     fn write_lock_error_carries_the_game_running_code() {

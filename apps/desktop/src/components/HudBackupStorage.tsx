@@ -1,178 +1,140 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
+import { type HudBackupApi, type HudBackups, useHudBackups } from "../hooks/useHudBackups";
 import type { Api } from "../lib/api";
 import { formatStorageBytes } from "../lib/app-settings-ui";
-import { type HudBackup, type HudBackupReport, invokeErrorMessage } from "../lib/bridge";
+import type { HudBackup, HudCatalogEntry } from "../lib/bridge";
+import { PanelGroup, PanelItem, PanelRows } from "../scene/panel/Panel";
 import { ContextMenu, ContextMenuItem, type ContextMenuPosition } from "./ui/ContextMenu";
 import { Modal } from "./ui/Modal";
 import { Loading } from "./ui/Spinner";
 
-export type HudBackupApi = Pick<Api, "getHudBackups" | "restoreHudBackup" | "deleteHudBackup">;
+export type { HudBackupApi } from "../hooks/useHudBackups";
 
 export function HudBackupStorage({
   api,
   ready,
   onChanged,
 }: {
-  api: HudBackupApi;
+  api: HudBackupApi & Partial<Pick<Api, "getHudCatalog">>;
   ready: boolean;
   onChanged: () => void;
 }) {
-  const [report, setReport] = useState<HudBackupReport | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<string | null>(null);
-  const [menu, setMenu] = useState<(ContextMenuPosition & { backup: HudBackup }) | null>(null);
-  const [review, setReview] = useState<{ backup: HudBackup; action: "restore" | "delete" } | null>(
-    null,
-  );
-  const request = useRef(0);
-  const load = useCallback(async () => {
-    const revision = ++request.current;
-    setLoading(true);
-    try {
-      const next = await api.getHudBackups();
-      if (request.current !== revision) return;
-      setReport(next);
-      setError(null);
-    } catch (error) {
-      if (request.current === revision) setError(invokeErrorMessage(error));
-    } finally {
-      if (request.current === revision) setLoading(false);
-    }
+  const [catalog, setCatalog] = useState<HudCatalogEntry[]>([]);
+  // Only for the names: without it the copies go by their folder.
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .getHudCatalog?.()
+      .then(({ entries }) => {
+        if (!cancelled) setCatalog(entries);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [api]);
+  const backups = useHudBackups(api, ready, catalog, onChanged);
+  const { loading, busy, load } = backups;
   useEffect(() => {
     void load();
-    return () => {
-      request.current += 1;
-    };
   }, [load]);
 
-  async function perform() {
-    if (!review || !ready || busy) return;
-    const { backup, action } = review;
-    setReview(null);
-    setBusy(true);
-    setResult(null);
-    try {
-      if (action === "delete") {
-        await api.deleteHudBackup(backup.id, backup.revision);
-        setResult(`Deleted the ${backup.name} backup.`);
-        await load();
-        onChanged();
-      } else {
-        const path = await api.restoreHudBackup(backup.id, backup.revision);
-        if (path !== null) setResult(`Recovered files to ${path}. The backup was kept.`);
-      }
-      setError(null);
-    } catch (error) {
-      // A held file can leave a partly cleared backup. Re-read the remaining
-      // bytes before offering another revision-bound action.
-      if (action === "delete") {
-        await load();
-        onChanged();
-      }
-      setError(invokeErrorMessage(error));
-    } finally {
-      setBusy(false);
-    }
-  }
-
   return (
-    <div
-      className="mt-5 border-t border-edge pt-4"
-      aria-busy={busy || loading}
-      data-testid="hud-backup-storage"
-    >
-      <div className="flex items-center justify-between gap-3">
-        <h3 className="t-row">HUD backups</h3>
-        <button
-          type="button"
-          className="btn btn-ghost"
-          disabled={busy || loading}
-          onClick={() => void load()}
-        >
-          Refresh
-        </button>
-      </div>
-      <p className="t-meta mt-1">Older HUD files execs kept as backups.</p>
-      {loading ? (
-        <p className="t-meta mt-2">
-          <Loading>Reading HUD backups…</Loading>
-        </p>
-      ) : null}
+    <div aria-busy={busy || loading} data-testid="hud-backup-storage">
+      <PanelGroup
+        title="Kept HUDs"
+        action={
+          <button
+            type="button"
+            className="panel-link"
+            disabled={busy || loading}
+            onClick={() => void load()}
+          >
+            Refresh
+          </button>
+        }
+      >
+        {loading ? (
+          <p className="panel-note">
+            <Loading>Reading kept HUDs…</Loading>
+          </p>
+        ) : null}
+        <HudBackupList backups={backups} />
+      </PanelGroup>
+      <HudBackupReview backups={backups} onConfirm={() => void backups.perform()} />
+    </div>
+  );
+}
+
+/** Every kept copy with its actions, and what came of the last one. */
+function HudBackupList({ backups }: { backups: HudBackups }) {
+  const { report, nameOf, loading, busy, ready, result, setReview } = backups;
+  const error = backups.error ?? backups.unread;
+  const [menu, setMenu] = useState<(ContextMenuPosition & { backup: HudBackup }) | null>(null);
+  return (
+    <>
       {report ? (
         <>
-          <ul className="mt-2 divide-y divide-edge">
+          <PanelRows>
             {report.backups.map((backup) => (
-              <li
+              <PanelItem
                 key={backup.id}
-                className="flex min-w-0 flex-wrap items-center justify-between gap-3 py-3"
+                name={nameOf(backup)}
+                note={`${backup.location} · ${
+                  backup.modifiedAt === null
+                    ? "Date unavailable"
+                    : new Date(backup.modifiedAt * 1000).toLocaleDateString()
+                } · ${formatStorageBytes(backup.bytes)}`}
                 onContextMenu={(event) => {
                   event.preventDefault();
                   setMenu({ x: event.clientX, y: event.clientY, backup });
                 }}
               >
-                <div className="min-w-0 flex-1">
-                  <p className="t-row break-words">{backup.name}</p>
-                  <p className="t-meta">
-                    {backup.location} ·{" "}
-                    {backup.modifiedAt === null
-                      ? "Date unavailable"
-                      : new Date(backup.modifiedAt * 1000).toLocaleDateString()}{" "}
-                    · {formatStorageBytes(backup.bytes)}
-                  </p>
-                </div>
-                <div className="flex gap-2">
+                <div className="panel-actions">
                   <button
                     type="button"
-                    className="btn btn-ghost"
+                    className="panel-link"
                     disabled={!ready || busy || loading}
                     onClick={() => setReview({ backup, action: "restore" })}
-                    aria-label={`Restore ${backup.name} files`}
+                    aria-label={`Save the files of ${nameOf(backup)}`}
                   >
-                    Restore files…
+                    Save its files…
                   </button>
                   <button
                     type="button"
-                    className="btn btn-ghost"
+                    className="panel-link"
                     disabled={!ready || busy || loading}
                     onClick={() => setReview({ backup, action: "delete" })}
-                    aria-label={`Delete ${backup.name} backup`}
+                    aria-label={`Delete ${nameOf(backup)}`}
                   >
                     Delete…
                   </button>
                 </div>
-              </li>
+              </PanelItem>
             ))}
-          </ul>
+          </PanelRows>
           {!loading && report.backups.length === 0 ? (
-            <p className="t-meta mt-2">No HUD backups.</p>
+            <p className="panel-note">No kept HUDs.</p>
           ) : null}
           {report.unreadable.length ? (
-            <p className="t-meta mt-2 text-error">
-              Some backups could not be read and were kept: {report.unreadable.join(", ")}. Refresh
-              after resolving access to those folders.
+            <p className="panel-note text-error">
+              Could not be read: {report.unreadable.join(", ")}.
             </p>
           ) : null}
         </>
       ) : null}
       {error ? (
-        <p role="alert" className="t-meta mt-2 text-error">
+        <p role="alert" className="panel-note text-error">
           {error}
         </p>
       ) : null}
       {result ? (
-        <p className="t-meta mt-2 break-words" role="status">
+        <p className="panel-note break-words" role="status">
           {result}
         </p>
       ) : null}
       {menu ? (
-        <ContextMenu
-          label={`${menu.backup.name} backup actions`}
-          position={menu}
-          onClose={() => setMenu(null)}
-        >
+        <ContextMenu label={nameOf(menu.backup)} position={menu} onClose={() => setMenu(null)}>
           <ContextMenuItem
             disabled={!ready || busy || loading}
             onSelect={() => {
@@ -180,7 +142,7 @@ export function HudBackupStorage({
               setMenu(null);
             }}
           >
-            Restore files…
+            Save its files…
           </ContextMenuItem>
           <ContextMenuItem
             disabled={!ready || busy || loading}
@@ -193,32 +155,46 @@ export function HudBackupStorage({
           </ContextMenuItem>
         </ContextMenu>
       ) : null}
-      <Modal
-        open={review !== null}
-        title={review?.action === "delete" ? "Delete HUD backup?" : "Restore HUD files?"}
-        onClose={() => setReview(null)}
-        testId="hud-backup-review"
-      >
-        <p className="t-body text-ink-muted">
-          {review?.action === "delete"
-            ? `Permanently delete the ${review.backup.name} backup (${formatStorageBytes(review.backup.bytes)})? This cannot be undone. Your installed HUD and saved profiles stay unchanged.`
-            : `Copy every file from ${review?.backup.name ?? "this backup"} to a new folder in a location you choose. The backup stays. To use the recovered HUD, import its HUD folder from the HUD pane.`}
-        </p>
-        <div className="mt-6 flex justify-end gap-2">
-          <button type="button" className="btn btn-ghost" onClick={() => setReview(null)}>
-            Cancel
-          </button>
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={!ready || busy}
-            onClick={() => void perform()}
-            data-testid="hud-backup-confirm"
-          >
-            {review?.action === "delete" ? "Delete backup" : "Choose recovery folder"}
-          </button>
-        </div>
-      </Modal>
-    </div>
+    </>
+  );
+}
+
+/** The question before a copy is deleted or written somewhere else. */
+export function HudBackupReview({
+  backups,
+  onConfirm,
+}: {
+  backups: HudBackups;
+  onConfirm: () => void;
+}) {
+  const { review, nameOf, setReview, ready, busy } = backups;
+  const name = review ? nameOf(review.backup) : "";
+  return (
+    <Modal
+      open={review !== null}
+      title={review?.action === "delete" ? `Delete ${name}?` : "Save its files?"}
+      onClose={() => setReview(null)}
+      testId="hud-backup-review"
+    >
+      <p className="t-body text-ink-muted">
+        {review?.action === "delete"
+          ? `This cannot be undone. It frees ${formatStorageBytes(review.backup.bytes)}; your HUD and profiles stay.`
+          : `${name} is copied to a new folder in a place you choose.`}
+      </p>
+      <div className="mt-6 flex justify-end gap-2">
+        <button type="button" className="btn btn-ghost" onClick={() => setReview(null)}>
+          Cancel
+        </button>
+        <button
+          type="button"
+          className={review?.action === "delete" ? "btn btn-danger" : "btn btn-primary"}
+          disabled={!ready || busy}
+          onClick={onConfirm}
+          data-testid="hud-backup-confirm"
+        >
+          {review?.action === "delete" ? "Delete" : "Choose a folder"}
+        </button>
+      </div>
+    </Modal>
   );
 }

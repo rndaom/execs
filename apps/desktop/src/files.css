@@ -1,0 +1,437 @@
+/* The cfg editor: the list of files beside one text that takes the rest of the window. */
+.files {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: clamp(200px, 19vw, 280px) minmax(0, 1fr);
+  gap: 0 28px;
+}
+
+.files-side {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.files-side > .panel-find {
+  margin: 0;
+}
+
+/* ---- the list ---- */
+
+.files-list,
+.files-form {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+  scrollbar-width: thin;
+}
+
+.files-list .panel-group {
+  margin-top: 18px;
+}
+
+.files-list .panel-group > header {
+  margin-bottom: 4px;
+}
+
+.files-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  padding-right: 6px;
+  color: var(--color-ink-muted);
+  font-size: 14px;
+  text-align: left;
+  transition: color var(--motion) ease;
+}
+
+.files-row > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.files-row > small {
+  flex: none;
+  max-width: 50%;
+  overflow: hidden;
+  color: var(--color-ink-faint);
+  font-size: 12px;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.files-row:is(:hover, [aria-current]) {
+  color: var(--color-ink);
+}
+
+/* Bold is the open file. A dot would mean an unsaved change. */
+.files-row[aria-current] {
+  font-weight: 600;
+}
+
+/* ---- a new file ---- */
+
+.files-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 36px;
+}
+
+.files-form .panel-titled {
+  display: block;
+}
+
+.files-form .panel-field {
+  margin-top: 6px;
+}
+
+.files-form > .btn {
+  width: 100%;
+  margin-top: 14px;
+}
+
+.files-close {
+  display: grid;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  color: var(--color-ink-muted);
+}
+
+.files-close:hover {
+  background: var(--color-panel-raised);
+  color: var(--color-ink);
+}
+
+/* ---- the open file ---- */
+
+.files-editor {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.files-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 18px;
+  height: 36px;
+  margin-bottom: 8px;
+}
+
+.files-open {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+.files-open h2 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.files-open small {
+  flex: none;
+  color: var(--color-ink-faint);
+  font-size: 12.5px;
+}
+
+.files-bar .btn {
+  min-width: 76px;
+}
+
+.files-bar .btn:disabled {
+  background: var(--color-panel-raised);
+  color: var(--color-ink-faint);
+  opacity: 1;
+}
+
+.files-text {
+  flex: 1;
+  min-height: 120px;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+}
+
+.files-text .cm-editor,
+.files-text .cm-editor .cm-gutters {
+  background: var(--color-bg);
+}
+
+.files-text .cm-editor .cm-gutters {
+  border-right: 0;
+  color: var(--color-ink-faint);
+}
+
+.files-text .cm-editor .cm-content {
+  min-height: 0;
+}
+
+.files-text .cm-editor .cm-lineNumbers .cm-gutterElement {
+  padding: 0 14px 0 12px;
+}
+
+/* Find and replace, with the look of a page's own fields and choices. */
+.files-text .cm-editor .cm-panels {
+  background: var(--color-bg);
+}
+
+.files-text .cm-editor .cm-panel.cm-search {
+  padding: 10px 12px;
+  background: none;
+}
+
+.files-text .cm-editor .cm-search :is(.cm-textfield, .cm-button, label) {
+  min-height: 30px;
+  border-radius: var(--radius-sm);
+  background: none;
+  font-size: 12.5px;
+}
+
+.files-text .cm-editor .cm-search .cm-textfield {
+  border-color: transparent;
+  background: rgb(242 235 228 / 0.05);
+}
+
+.files-text .cm-editor .cm-search .cm-button {
+  color: var(--color-ink-muted);
+  text-transform: none;
+}
+
+.files-text .cm-editor .cm-search :is(.cm-button, label)::first-letter {
+  text-transform: uppercase;
+}
+
+.files-text .cm-editor .cm-search label {
+  justify-self: start;
+  line-height: 18px;
+}
+
+.files-text .cm-editor .cm-search label:has(input:checked) {
+  border-color: var(--color-brand);
+}
+
+.files-text .cm-editor .cm-search :is(.cm-button, label):hover {
+  border-color: var(--color-ink-faint);
+  color: var(--color-ink);
+}
+
+.files-status {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  height: 36px;
+  color: var(--color-ink-faint);
+  font-size: 12.5px;
+}
+
+.files-tools {
+  display: flex;
+  align-items: baseline;
+  gap: 18px;
+  min-width: 0;
+}
+
+/* ---- below the text: what went wrong, problems and help ---- */
+
+.files-notice {
+  display: flex;
+  flex: none;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 18px;
+  margin-top: 10px;
+  color: var(--color-warn);
+  font-size: 13.5px;
+}
+
+.files-notice small {
+  color: var(--color-ink-faint);
+  font-size: 12.5px;
+}
+
+.files-notice .panel-link {
+  flex: none;
+}
+
+.files-compare {
+  display: grid;
+  flex: 0 1 45%;
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  min-height: 130px;
+  margin-top: 8px;
+}
+
+.files-compare > div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.files-compare h3 {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.files-compare pre {
+  flex: 1;
+  min-height: 0;
+  padding: 8px 12px;
+  overflow: auto;
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  font-size: 12.5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.files-tool {
+  position: relative;
+  flex: none;
+  height: clamp(170px, 38%, 380px);
+  margin-top: 6px;
+  overflow: hidden auto;
+  scrollbar-width: thin;
+}
+
+.files-tool > .files-close {
+  position: sticky;
+  z-index: 1;
+  top: 4px;
+  float: right;
+  background: var(--color-panel);
+}
+
+.files-tool .panel-tabs {
+  margin: 0;
+}
+
+.files-scope {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 36px;
+}
+
+.files-tool .panel-rows {
+  margin-top: 4px;
+}
+
+.files-finding {
+  display: grid;
+  grid-template-columns: minmax(110px, auto) minmax(0, 1fr) auto;
+  gap: 4px 20px;
+  width: 100%;
+  padding: 9px 6px 9px 0;
+  font-size: 13.5px;
+  text-align: left;
+}
+
+.files-finding > :not(:nth-child(2)) {
+  color: var(--color-ink-faint);
+  font-size: 12.5px;
+  line-height: 20px;
+}
+
+.files-finding small {
+  display: block;
+  color: var(--color-ink-faint);
+}
+
+[data-tier="block"] .files-finding > :last-child {
+  color: var(--color-error);
+}
+
+[data-tier="warn"] .files-finding > :last-child {
+  color: var(--color-warn);
+}
+
+.files-finding:hover > :first-child {
+  color: var(--color-ink);
+}
+
+.files-reference .panel-find {
+  max-width: 360px;
+  margin: 2px 0 10px;
+}
+
+.files-command {
+  display: flex;
+  gap: 16px;
+  width: 100%;
+  padding: 7px 0;
+  font-size: 13.5px;
+  text-align: left;
+}
+
+.files-command > span {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-ink-faint);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.files-command:hover code {
+  color: var(--color-brand-hover);
+}
+
+.files-reference article {
+  font-size: 13.5px;
+}
+
+.files-reference h3 {
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.files-reference h3 small {
+  margin-left: 6px;
+  color: var(--color-ink-faint);
+  font-size: 12.5px;
+  font-weight: 400;
+}
+
+.files-reference article > p {
+  margin-top: 4px;
+  color: var(--color-ink-muted);
+}
+
+.files-reference dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px 28px;
+  margin-top: 14px;
+}
+
+.files-reference dt {
+  color: var(--color-ink-faint);
+  font-size: 12.5px;
+}
+
+.files-reference dd {
+  margin-top: 2px;
+  color: var(--color-ink-muted);
+  overflow-wrap: anywhere;
+}

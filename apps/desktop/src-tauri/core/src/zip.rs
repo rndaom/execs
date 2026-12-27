@@ -104,6 +104,12 @@ struct ProfileZipManifest {
     files: Vec<ProfileFile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     comfig_release: Option<crate::comfig::ComfigRelease>,
+    #[serde(
+        default,
+        deserialize_with = "crate::comfig_move::BeforeComfig::read",
+        skip_serializing_if = "Option::is_none"
+    )]
+    before_comfig: Option<crate::comfig_move::BeforeComfig>,
     /// Accepted for schema-1 compatibility, but never emitted: neither value
     /// is meaningful on the recipient's machine.
     #[serde(default, skip_serializing)]
@@ -589,6 +595,7 @@ where
                 hash: None,
                 source: crate::profile::HudSource::Local,
                 options: std::collections::BTreeMap::new(),
+                files_sha256: None,
             });
         }
     }
@@ -640,6 +647,10 @@ where
                 .comfig_release
                 .clone()
                 .filter(|record| record.matches_files(&manifest.files));
+            manifest.before_comfig = recipe_manifest
+                .before_comfig
+                .clone()
+                .filter(|before| before.is_plain());
             manifest.hud = hud;
             manifest.hud_roots = Some(hud_roots);
             manifest.hud_selected_root = selected_hud;
@@ -655,26 +666,82 @@ where
     )
 }
 
+fn open_native_zip(
+    zip_path: &Path,
+) -> Result<(ZipArchive<fs::File>, ProfileZipManifest), ProfileError> {
+    let file = fs::File::open(zip_path).map_err(io_err)?;
+    let mut archive = ZipArchive::new(file).map_err(zip_invalid)?;
+    let entry = archive.by_name(ZIP_MANIFEST_NAME).map_err(zip_invalid)?;
+    if entry.size() > MAX_MANIFEST_BYTES {
+        return Err(invalid_zip("execs-profile.json is implausibly large"));
+    }
+    let mut bytes = Vec::new();
+    entry
+        .take(MAX_MANIFEST_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(io_err)?;
+    let manifest = serde_json::from_slice(&bytes).map_err(json_err)?;
+    Ok((archive, manifest))
+}
+
+/// Part of a native export, read into memory.
+pub(crate) struct NativeFiles {
+    /// Every file the export lists, read or not.
+    pub paths: HashSet<String>,
+    pub files: Vec<(String, Vec<u8>)>,
+    pub launch_options: String,
+    pub comfig_release: Option<crate::comfig::ComfigRelease>,
+    pub before_comfig: Option<crate::comfig_move::BeforeComfig>,
+}
+
+/// Read the `wanted` files of a native export, checked against its manifest.
+pub(crate) fn read_native_files(
+    zip_path: &Path,
+    wanted: &dyn Fn(&ProfileFile) -> bool,
+) -> Result<NativeFiles, ProfileError> {
+    const MAX_READ_BYTES: u64 = 512 * 1024 * 1024;
+    let (mut archive, manifest) = open_native_zip(zip_path)?;
+    let mut files = Vec::new();
+    let mut left = MAX_READ_BYTES;
+    for file in manifest.files.iter().filter(|file| wanted(file)) {
+        let name = match file.storage {
+            FileStorage::Exclusive => format!("files/{}", file.path),
+            FileStorage::Shared => format!("blobs/{}", file.sha256),
+        };
+        let entry = archive.by_name(&name).map_err(zip_invalid)?;
+        let mut bytes = Vec::new();
+        entry
+            .take(left + 1)
+            .read_to_end(&mut bytes)
+            .map_err(io_err)?;
+        left = left
+            .checked_sub(bytes.len() as u64)
+            .ok_or_else(|| invalid_zip("this profile zip is too large"))?;
+        if !sha256_hex(&bytes).eq_ignore_ascii_case(&file.sha256) {
+            return Err(invalid_zip(format!("{} doesn't match its hash", file.path)));
+        }
+        files.push((normalize_rel_path(&file.path)?, bytes));
+    }
+    Ok(NativeFiles {
+        paths: manifest
+            .files
+            .iter()
+            .map(|file| file.path.clone())
+            .collect(),
+        files,
+        launch_options: manifest.launch_options,
+        comfig_release: manifest.comfig_release,
+        before_comfig: manifest.before_comfig,
+    })
+}
+
 /// Read what a comparison needs from a native export without extracting its
 /// payload: the manifest and the small managed Gameplay/Binds cfgs.
 pub(crate) fn native_zip_compare_side(
     zip_path: &Path,
 ) -> Result<crate::profile_compare::CompareSide, ProfileError> {
     const MAX_COMPARED_CFG_BYTES: u64 = 1024 * 1024;
-    let file = fs::File::open(zip_path).map_err(io_err)?;
-    let mut archive = ZipArchive::new(file).map_err(zip_invalid)?;
-    let manifest: ProfileZipManifest = {
-        let entry = archive.by_name(ZIP_MANIFEST_NAME).map_err(zip_invalid)?;
-        if entry.size() > MAX_MANIFEST_BYTES {
-            return Err(invalid_zip("execs-profile.json is implausibly large"));
-        }
-        let mut bytes = Vec::new();
-        entry
-            .take(MAX_MANIFEST_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(io_err)?;
-        serde_json::from_slice(&bytes).map_err(json_err)?
-    };
+    let (mut archive, manifest) = open_native_zip(zip_path)?;
     let mut managed_text = String::new();
     for path in crate::profile_compare::MANAGED_COMPARE_PATHS {
         let Some(file) = manifest
@@ -745,6 +812,7 @@ fn write_profile_zip(
             .comfig_release
             .clone()
             .filter(|record| record.matches_files(&export_files)),
+        before_comfig: manifest.before_comfig.clone(),
         id: None,
         tf2_root: None,
         hud: manifest.hud.clone(),
@@ -3821,6 +3889,7 @@ mod tests {
             preloader: None,
             ignored_packs: Vec::new(),
             comfig_release: None,
+            before_comfig: None,
         };
         let json = serde_json::to_vec(&manifest).unwrap();
         let zip_path = dir.join("atomic.zip");
@@ -4751,6 +4820,7 @@ mod tests {
         .unwrap();
         let source_id = saved.profiles[0].id.clone();
         let mut manifest = load_manifest(&profiles, &source_id).unwrap();
+        manifest.mods.clear();
         manifest.mods.push(ModRecord {
             id: "my-mod".into(),
             name: "My mod".into(),
@@ -4817,6 +4887,38 @@ mod tests {
                 .and_then(|entry| entry.token.as_deref()),
             None
         );
+        cleanup(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn mods_with_unusual_folder_names_survive_export_import() {
+        let dir = crate::test_temp_dir();
+        let profiles = dir.join("execs").join("profiles");
+        let root = dir.join("Team Fortress 2");
+        seed_live(&root);
+        for path in [
+            "my\u{7f} \u{85}skins/materials/a.vmt",
+            "\u{9f}/materials/b.vmt",
+            "\u{c4}rger/materials/c.vmt",
+            "\u{e4}rger/materials/d.vmt",
+        ] {
+            write_live(&root.join("tf/custom").join(path), "vmt");
+        }
+        let options = SaveCurrentOptions::default();
+        let saved = save_current_as_to(&profiles, &root, "Names", unlocked(), options).unwrap();
+        let source_id = saved.profiles[0].id.clone();
+        let mods = load_manifest(&profiles, &source_id).unwrap().mods;
+        let names: Vec<_> = mods.iter().map(|record| record.name.as_str()).collect();
+        // Folders that differ only in case are left out.
+        assert_eq!(names, ["my skins", mods[1].id.as_str()]);
+
+        let destination = dir.join("names.zip");
+        export_profile_to(&profiles, &root, &source_id, &destination).unwrap();
+        let library = import_profile_from(&profiles, &root, &destination, unlocked()).unwrap();
+        let imported = library.profiles.iter().find(|p| p.id != source_id).unwrap();
+        let imported = load_manifest(&profiles, &imported.id).unwrap();
+        assert_eq!(imported.mods, mods);
         cleanup(&dir);
     }
 
@@ -5077,6 +5179,7 @@ mod tests {
                 preloader: None,
                 ignored_packs: Vec::new(),
                 comfig_release: None,
+                before_comfig: None,
             },
             exclusive: HashMap::new(),
             blobs: HashMap::new(),

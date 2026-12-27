@@ -130,25 +130,19 @@ fn config_cfg_reason(tf2_root: &Path, source: &Path) -> Result<Option<String>, P
     // screen, so compare a lossy command stream but preserve every command and
     // its execution order.
     let Some(live) = read_lossy_bounded(source) else {
-        return Ok(Some(
-            "Could not compare config.cfg to Valve defaults".into(),
-        ));
+        return Ok(Some("Could not compare config.cfg with TF2's own".into()));
     };
     let default_path = tf2_root.join("tf").join("cfg").join("config_default.cfg");
     if !default_path.is_file() {
-        return Ok(Some(
-            "Could not compare config.cfg to Valve defaults".into(),
-        ));
+        return Ok(Some("Could not compare config.cfg with TF2's own".into()));
     }
     let Some(default) = read_lossy_bounded(&default_path) else {
-        return Ok(Some(
-            "Could not compare config.cfg to Valve defaults".into(),
-        ));
+        return Ok(Some("Could not compare config.cfg with TF2's own".into()));
     };
     if gameplay_script_signature(&live).eq(gameplay_script_signature(&default)) {
         Ok(None)
     } else {
-        Ok(Some("config.cfg differs from Valve defaults".into()))
+        Ok(Some("config.cfg differs from TF2's own".into()))
     }
 }
 

@@ -12,8 +12,8 @@ pin is not a rights grant.
 
 | Project | How execs uses it | License or permission evidence |
 |---|---|---|
-| [mastercomfig](https://github.com/mastercomfig/mastercomfig) by mastercoms · [comfig.app](https://comfig.app) | Official release VPKs are downloaded at install time. Preset and module semantics come from its documentation. The Comfig pane opens comfig.app pages in an in-app window. | MIT |
-| [comfig-app](https://github.com/mastercomfig/comfig-app) | Preset and module documentation informs the Comfig controls. The hits index (pinned commit) lists comfig.app's hosted hit and kill sounds, which Sounds downloads from hits.comfig.app when a player previews or uses one. Its former preset screenshots have been removed from the current app. | MIT for the repository; that notice does not establish the rights in each uploaded sound or former screenshot. Users should review sharing rights before exporting a profile containing those sounds. |
+| [mastercomfig](https://github.com/mastercomfig/mastercomfig) by mastercoms · [comfig.app](https://comfig.app) | Official release VPKs are downloaded at install time. Preset and module semantics come from its documentation. Graphics opens comfig.app pages in an in-app window. | MIT |
+| [comfig-app](https://github.com/mastercomfig/comfig-app) | Preset and module documentation informs the Graphics settings. The hits index (pinned commit) lists comfig.app's hosted hit and kill sounds, which Sounds downloads from hits.comfig.app when a player previews or uses one. Its former preset screenshots have been removed from the current app. | MIT for the repository; that notice does not establish the rights in each uploaded sound or former screenshot. Users should review sharing rights before exporting a profile containing those sounds. |
 | [hud-db](https://github.com/mastercomfig/hud-db) | The HUD catalog, banners and screenshots are loaded for browsing; the app shows the catalog's author information. README and promo media do not embed HUD artwork. | MIT for the repository; HUD authors supply catalog images. |
 | [TF2HUD.Editor](https://github.com/CriticalFlaw/TF2HUD.Editor) by CriticalFlaw | HUD option schemas are consumed as data. The apply logic is first-party. | MIT |
 | [CompVMInstaller](https://github.com/Yttrium-tYcLief/CompVMInstaller) by Yttrium, previews by Oblique | Earlier development builds fetched `animations.zip` and per-option JPEGs to build Viewmodels packs. The current app no longer fetches those files, compiles new packs from them, or ships their option mapping. Existing profile-owned VPKs remain usable and exportable. | The pinned [About box](https://github.com/Yttrium-tYcLief/CompVMInstaller/blob/b215a5cdfcd809ec3c2d71529e7a1eb22a72a39e/Project/CompVMInstaller/AboutBox1.Designer.vb) identifies the program as GPL-3.0. No separate rights file identifies terms for the animation ZIP or Oblique previews. The [public permission request](https://github.com/Yttrium-tYcLief/CompVMInstaller/issues/5) is open without a reply. |
@@ -28,7 +28,7 @@ pin is not a rights grant.
 | ICE cipher by Matthew Kwan | `core/src/ice.rs` is a port of the reference implementation, used to read weapon scripts from the user's own game files. | Public domain |
 | [unrar-ng-sys](https://github.com/ttys3/unrar.rs) and [UnRAR](https://www.rarlab.com/rar_add.htm) by Alexander Roshal | Pinned `unrar-ng-sys` 0.7.7, used as a local copy with RARLAB's stable UnRAR 7.23 in place of its bundled beta (`apps/desktop/src-tauri/vendor/unrar-ng-sys/EXECS-VENDOR.md`), for RAR extraction only. It never creates RAR archives. | The Rust binding is MIT OR Apache-2.0; the native decoder uses the separate, non-OSI UnRAR license, including its restriction on recreating RAR compression. The full vendored license is hash-verified into packaged `DEPENDENCIES.txt`; this dependency is not relicensed as MIT. |
 
-The Mods and Sounds panes browse and download from [GameBanana](https://gamebanana.com) through its public API; each mod or sound
+The Mods and Sounds pages browse and download from [GameBanana](https://gamebanana.com) through its public API; each mod or sound
 belongs to its author. The app also talks to GameBanana, teamfortress.tv and Dropbox to resolve HUD
 downloads linked from hud-db, links out to authors' imgur albums, and reads download and view
 counts from [tf2huds.dev](https://tf2huds.dev). The app package does not
@@ -37,7 +37,7 @@ contain an installed HUD or mod; its sharing rights remain the user's to check.
 
 ## Design inspiration
 
-The Inventory pane is inspired by
+The Inventory page is inspired by
 [Jengerer's Item Manager (JIM)](https://www.jengerer.com/item_manager/), by
 Jengerer and its contributors. No JIM code or assets are copied or distributed.
 No reuse license was identified in its public repository. The Inventory's
@@ -67,9 +67,9 @@ Steam helper is documented in
 - [Symphonia](https://github.com/pdeljanov/Symphonia) decodes MP3 and Ogg Vorbis
   clips chosen in Sounds before they are prepared as hit or kill sound WAVs.
   MPL-2.0, used unmodified; its notices are in the dependency inventory.
-- [Three.js](https://threejs.org/) renders the lazy-loaded interactive 3D Source
-  model viewer in Viewmodels and the custom pack inspector in Mods. MIT license;
-  its notice is included in the dependency inventory.
+- [Three.js](https://threejs.org/) draws Home for Team Fortress 2 and the HP Bars
+  preview for Deadlock. MIT license; its notice is included in the dependency
+  inventory.
 - [tauri-gstreamer-plugin](https://github.com/tauri-apps/tauri-gstreamer-plugin)
   `gst-plugin-tauri-v0.0.2` (`libgsttauriasset.so`, SHA-256
   `7e94585bd146e20022df4fee574f10967840bae9ded3b5099a13b182cdb0d2f8`) is added
@@ -86,7 +86,7 @@ crates). Linux builds use GTK and WebKitGTK under their upstream terms; AppImage
 
 Team Fortress 2, Deadlock, Steam and their file formats belong to Valve Corporation.
 The repository and installers do not package Valve's game archive files.
-execs reads sprites, textures, models, styles, sounds and weapon scripts from the player's own Team Fortress 2 and Deadlock installs to
+execs reads sprites, textures, models, maps, styles, sounds and weapon scripts from the player's own Team Fortress 2 and Deadlock installs to
 build profile content. A user-initiated profile ZIP export copies the profile's
 packs, which may contain game-derived bytes or third-party content. The player
 controls whether to share that ZIP. Inventory shows Valve's own

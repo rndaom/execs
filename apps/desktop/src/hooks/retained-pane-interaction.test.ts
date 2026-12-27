@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BindsPane } from "../BindsPane";
 import { Modal } from "../components/ui/Modal";
 import type { Api } from "../lib/api";
+import { savesText } from "../lib/binds-test-helpers";
 import { AutosaveActivity } from "./useAutosave";
 import { type SoundPlayer, useSoundPlayer } from "./useSoundPlayer";
 
@@ -43,7 +44,7 @@ describe("retained pane interactions", () => {
             layer: "comfig",
             effectiveBinds: {},
             managedText: "",
-            onSave: async (text: string) => save(text),
+            onSave: savesText(save),
           }),
         ),
       );
@@ -96,7 +97,7 @@ describe("retained pane interactions", () => {
             layer: "comfig",
             effectiveBinds: {},
             managedText: "",
-            onSave: save,
+            onSave: savesText(save),
           }),
         ),
       );

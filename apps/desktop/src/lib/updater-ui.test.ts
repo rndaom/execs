@@ -43,7 +43,7 @@ describe("updater UI helpers", () => {
     expect(updateCheckCopy("error")).toBe("Could not check for updates.");
     expect(appVersionCopy("0.1.0")).toBe("v0.1.0");
     expect(INSTALL_LABEL).toBe("Install");
-    expect(LATER_LABEL).toBe("Later");
+    expect(LATER_LABEL).toBe("Dismiss");
     expect(CHECK_LABEL).toBe("Check for updates");
     expect(updateCheckButtonLabel(null)).toBe(CHECK_LABEL);
     expect(updateCheckButtonLabel(updateCheckCopy("latest"))).toBe("You're on the latest version.");

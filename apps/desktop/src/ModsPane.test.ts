@@ -73,6 +73,13 @@ function button(id: string): HTMLButtonElement {
   return found as HTMLButtonElement;
 }
 
+function task(name: string): HTMLButtonElement {
+  const words = document.querySelectorAll<HTMLButtonElement>(".panel-tabs button");
+  const found = [...words].find((entry) => entry.textContent?.startsWith(name));
+  expect(found).toBeDefined();
+  return found as HTMLButtonElement;
+}
+
 describe("ModsPane profile particle containment", () => {
   it("surfaces lost bypass intent and reapplies only on explicit action", async () => {
     const onToggleBypass = vi.fn();
@@ -88,7 +95,7 @@ describe("ModsPane profile particle containment", () => {
     await act(async () => root.render(createElement(ModsPane, props({ payload, onToggleBypass }))));
     expect(document.body.textContent).toContain("Material bypass is off");
     expect(onToggleBypass).not.toHaveBeenCalled();
-    await act(async () => document.getElementById("mods-task-casual")?.click());
+    await act(async () => task("Casual setup").click());
     const restore = [...document.querySelectorAll<HTMLButtonElement>("button")].find(
       (entry) => entry.textContent === "Turn it back on",
     );
@@ -110,7 +117,7 @@ describe("ModsPane profile particle containment", () => {
     await act(async () =>
       root.render(createElement(ModsPane, props({ payload, mods: [mod], onApply }))),
     );
-    await act(async () => document.getElementById("mods-task-casual")?.click());
+    await act(async () => task("Casual setup").click());
     expect(button("mods-profile-particle-gory-gibbing").disabled).toBe(true);
     expect(document.body.textContent).toContain(unavailableReason);
     const savedPayload = {
@@ -134,7 +141,7 @@ describe("ModsPane profile particle containment", () => {
       onApply,
     });
     await act(async () => root.render(createElement(ModsPane, initial)));
-    await act(async () => document.getElementById("mods-task-casual")?.click());
+    await act(async () => task("Casual setup").click());
 
     expect(document.querySelector('[data-testid="mods-particle-tf2-classic"]')).toBeNull();
     expect(
@@ -142,9 +149,7 @@ describe("ModsPane profile particle containment", () => {
     ).toBeNull();
     const saved = button("mods-particle-square-series");
     expect(saved.getAttribute("aria-checked")).toBe("true");
-    expect(document.body.textContent).toContain(
-      "Saved cueki choices reapply only while their download",
-    );
+    expect(document.body.textContent).toContain("Once off, it can't be turned on again");
 
     await act(async () => saved.click());
     expect(saved.getAttribute("aria-checked")).toBe("false");
@@ -208,30 +213,30 @@ describe("ModsPane profile particle containment", () => {
     };
     await act(async () => root.render(createElement(ModsPane, props({ payload }))));
 
-    const browse = document.getElementById("mods-task-browse") as HTMLButtonElement;
-    const installed = document.getElementById("mods-task-installed") as HTMLButtonElement;
+    const browse = task("Browse");
+    const installed = task("Custom packs");
     expect(installed.textContent).toContain("Custom packs");
-    const casual = document.getElementById("mods-task-casual") as HTMLButtonElement;
-    expect(browse.getAttribute("aria-selected")).toBe("true");
+    const casual = task("Casual setup");
+    expect(browse.getAttribute("aria-pressed")).toBe("true");
     expect(document.querySelector('[data-testid="mods-yours-list"]')).not.toBeNull();
     expect(document.querySelector('[data-testid="mods-stale"]')).not.toBeNull();
     expect(document.querySelector('[data-testid="mods-apply"]')).not.toBeNull();
 
     await act(async () => installed.click());
-    expect(installed.getAttribute("aria-selected")).toBe("true");
+    expect(installed.getAttribute("aria-pressed")).toBe("true");
     await act(async () => casual.click());
-    expect(casual.getAttribute("aria-selected")).toBe("true");
+    expect(casual.getAttribute("aria-pressed")).toBe("true");
     expect(button("mods-apply").disabled).toBe(false);
   });
 
   it("opens the shared Casual preload setting from Viewmodels", async () => {
     const initial = props({ casualOpenRequest: 0 });
     await act(async () => root.render(createElement(ModsPane, initial)));
-    expect(document.getElementById("mods-task-browse")?.getAttribute("aria-selected")).toBe("true");
+    expect(task("Browse").getAttribute("aria-pressed")).toBe("true");
     await act(async () =>
       root.render(createElement(ModsPane, { ...initial, casualOpenRequest: 1 })),
     );
-    expect(document.getElementById("mods-task-casual")?.getAttribute("aria-selected")).toBe("true");
+    expect(task("Casual setup").getAttribute("aria-pressed")).toBe("true");
   });
 
   it("never applies a previous profile's hidden particle ID even with stale status", async () => {
@@ -284,7 +289,7 @@ describe("ModsPane profile particle containment", () => {
     await act(async () =>
       root.render(createElement(ModsPane, props({ payload, mods: [], onCompleteRepair }))),
     );
-    await act(async () => document.getElementById("mods-task-casual")?.click());
+    await act(async () => task("Casual setup").click());
     const confirm = [...document.querySelectorAll<HTMLButtonElement>("button")].find((item) =>
       item.textContent?.includes("Steam says it’s finished"),
     );
@@ -327,10 +332,10 @@ describe("ModsPane profile particle containment", () => {
     await act(async () =>
       root.render(createElement(ModsPane, props({ payload, onTogglePreload }))),
     );
-    await act(async () => document.getElementById("mods-task-casual")?.click());
+    await act(async () => task("Casual setup").click());
     expect(document.querySelector('[data-testid="mods-apply"]')).toBeNull();
     const retry = [...document.querySelectorAll<HTMLButtonElement>("button")].find(
-      (item) => item.textContent === "Retry launch setup",
+      (item) => item.textContent === "Try again",
     );
     expect(retry).toBeDefined();
     await act(async () => retry?.click());
@@ -341,7 +346,7 @@ describe("ModsPane profile particle containment", () => {
     appState.running = true;
     const onApply = vi.fn();
     await act(async () => root.render(createElement(ModsPane, props({ onApply }))));
-    await act(async () => document.getElementById("mods-task-casual")?.click());
+    await act(async () => task("Casual setup").click());
     const choice = button("mods-particle-square-series");
     expect(choice.disabled).toBe(false);
     await act(async () => choice.click());
@@ -355,7 +360,7 @@ describe("ModsPane profile particle containment", () => {
     const onRevert = vi.fn();
     const initial = props({ onRevert, active: true });
     await act(async () => root.render(createElement(ModsPane, initial)));
-    await act(async () => document.getElementById("mods-task-casual")?.click());
+    await act(async () => task("Casual setup").click());
     await act(async () => button("mods-revert").click());
     expect(document.activeElement?.textContent).toBe("Cancel");
     appState.running = true;
@@ -386,7 +391,7 @@ describe("ModsPane particle overlaps", () => {
     await act(async () =>
       root.render(createElement(ModsPane, props({ payload, mods: [first, second], onApply }))),
     );
-    await act(async () => document.getElementById("mods-task-casual")?.click());
+    await act(async () => task("Casual setup").click());
 
     const conflict = () =>
       document.querySelector('[data-testid="mods-particle-conflict-rockettrail.pcf"]');

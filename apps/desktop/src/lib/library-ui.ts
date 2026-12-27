@@ -14,7 +14,7 @@ export function emptyLibrary(tf2Root: string, initialized: boolean): ProfileLibr
 
 export function libraryStatusCopy(library: ProfileLibrary): string {
   if (library.rootMismatch) {
-    return "Profiles belong to another TF2 install.";
+    return "Profiles belong to another TF2 folder.";
   }
   if (library.pendingSwitchProfileId) {
     const target = library.profiles.find(

@@ -1,31 +1,21 @@
 import { describe, expect, it } from "vitest";
 import type { ViewmodelSourceCatalog } from "./bridge";
 import {
-  conflictingViewmodelGroupIds,
   legacyViewmodelSelectionCount,
   previewViewmodelRecord,
   selectedViewmodelChoices,
-  viewmodelCatalogRevision,
-  viewmodelChoiceChanges,
+  viewmodelChosen,
   viewmodelClasses,
-  viewmodelClassLayout,
-  viewmodelClassSummary,
   viewmodelDraftBuildRequest,
-  viewmodelExceptions,
   viewmodelGroupItemNames,
   viewmodelGroupLabel,
-  viewmodelGroupsForClass,
-  viewmodelInspectChoice,
   viewmodelItemName,
   viewmodelPartlyShownRows,
-  viewmodelPresetChoices,
-  viewmodelRowItemNames,
   viewmodelRowLabel,
+  viewmodelRowsAlong,
   viewmodelRowsForClass,
-  viewmodelSectionsForClass,
-  viewmodelSlotChoice,
-  viewmodelWithRows,
-  viewmodelWithSlot,
+  viewmodelRowsForItem,
+  viewmodelRowsOf,
 } from "./viewmodel-ui";
 
 const catalog: ViewmodelSourceCatalog = {
@@ -79,35 +69,8 @@ describe("saved viewmodel builder choice compatibility", () => {
 });
 
 describe("installed Viewmodels catalog planning", () => {
-  it("orders classes and searches installed item names and IDs", () => {
+  it("sorts the choices it asks to build", () => {
     expect(viewmodelClasses(catalog)).toEqual(["scout", "soldier"]);
-    expect(viewmodelGroupsForClass(catalog, "scout", "short").map((group) => group.id)).toEqual([
-      "scout/two",
-    ]);
-    expect(viewmodelGroupsForClass(catalog, "scout", "13").map((group) => group.id)).toEqual([
-      "scout/one",
-    ]);
-  });
-
-  it("clears a draft on a source fingerprint change even if group membership is unchanged", () => {
-    expect(viewmodelCatalogRevision(catalog)).not.toBe(
-      viewmodelCatalogRevision({
-        ...catalog,
-        sourceFingerprints: [{ id: "source", sha256: "two" }],
-      }),
-    );
-  });
-
-  it("reports different modes on shared animations and sorts request choices", () => {
-    expect(
-      [
-        ...conflictingViewmodelGroupIds(catalog, {
-          "scout/one": "full",
-          "scout/two": "weapon",
-        }),
-      ].sort(),
-    ).toEqual(["scout/one", "scout/two"]);
-    expect(conflictingViewmodelGroupIds(catalog, { "scout/one": "full" }).size).toBe(0);
     expect(selectedViewmodelChoices({ "scout/two": "weapon", "scout/one": "full" })).toEqual([
       { groupId: "scout/one", mode: "full" },
       { groupId: "scout/two", mode: "weapon" },
@@ -182,33 +145,36 @@ describe("loadout sections and readable names", () => {
     expect(viewmodelGroupLabel(sectioned.groups[3])).toBe("Scattergun inspect");
   });
 
-  it("orders sections like the loadout, with shared action items not deciding a slot", () => {
-    const scout = viewmodelSectionsForClass(sectioned, "scout", "");
-    expect(scout.map((section) => [section.id, section.rows.map((row) => row.id)])).toEqual([
-      ["primary", ["scout/scattergun"]],
-      ["secondary", ["scout/milk"]],
-      ["melee", ["scout/bat"]],
-      ["inspect", ["scout/scattergun-inspect"]],
-    ]);
-    expect(
-      viewmodelSectionsForClass(sectioned, "spy", "").map((section) => [
-        section.id,
-        section.rows.length,
-      ]),
-    ).toEqual([
-      ["primary", 1],
-      ["secondary", 1],
-    ]);
-    expect(viewmodelSectionsForClass(sectioned, "engineer", "")[0].label).toBe("PDA and buildings");
-  });
-
-  it("searches readable names as well as schema identifiers", () => {
-    expect(viewmodelGroupsForClass(sectioned, "scout", "sandman").map((g) => g.id)).toEqual([
+  it("orders rows like the loadout, with shared action items not deciding a slot", () => {
+    const ids = (cls: string) => viewmodelRowsForClass(sectioned, cls).map(({ id }) => id);
+    expect(ids("scout")).toEqual([
+      "scout/scattergun",
+      "scout/scattergun-inspect",
+      "scout/milk",
       "scout/bat",
     ]);
-    expect(viewmodelGroupsForClass(sectioned, "scout", "bonk").map((g) => g.id)).toEqual([
-      "scout/milk",
+    // The Revolver fills TF2's secondary slot, but the loadout lists it first.
+    expect(ids("spy")).toEqual(["spy/revolver", "spy/sapper"]);
+    expect(viewmodelRowsOf(sectioned, "spy", "primary").map(({ id }) => id)).toEqual([
+      "spy/revolver",
     ]);
+  });
+
+  it("finds the rows of a weapon, a slot, a class or everybody", () => {
+    const ids = (rows: { id: string }[]) => rows.map(({ id }) => id);
+    expect(ids(viewmodelRowsForItem(sectioned, "scout", 13))).toEqual([
+      "scout/scattergun",
+      "scout/scattergun-inspect",
+    ]);
+    expect(viewmodelRowsForItem(sectioned, "spy", 13)).toEqual([]);
+    expect(ids(viewmodelRowsOf(sectioned, "scout", "melee"))).toEqual(["scout/bat"]);
+    expect(viewmodelRowsOf(sectioned, "scout", null)).toHaveLength(4);
+    expect(ids(viewmodelRowsOf(sectioned, null, "primary"))).toEqual([
+      "scout/scattergun",
+      "scout/scattergun-inspect",
+      "spy/revolver",
+    ]);
+    expect(viewmodelRowsOf(sectioned, null, null)).toHaveLength(sectioned.groups.length);
   });
 
   it("folds a bread reskin into its base weapon's row, including inspect", () => {
@@ -290,149 +256,13 @@ describe("loadout sections and readable names", () => {
       ],
     };
     const rows = viewmodelRowsForClass(bread, "scout");
-    // Inspect rows sort with their weapon; sections separate them for display.
     expect(rows.map((row) => [row.id, row.groups.map((member) => member.id)])).toEqual([
       ["scout/drink", ["scout/drink", "scout/bm"]],
       ["scout/drink-inspect", ["scout/drink-inspect", "scout/bm-inspect"]],
       ["scout/cleaver", ["scout/cleaver"]],
     ]);
     expect(viewmodelRowLabel(rows[0])).toBe("Bonk! Atomic Punch");
-    expect(viewmodelRowItemNames(rows[0])).toEqual([
-      "Bonk! Atomic Punch",
-      "Mad Milk",
-      "Mutated Milk",
-    ]);
     expect(viewmodelRowLabel(rows[1])).toBe("Bonk! Atomic Punch inspect");
-  });
-});
-
-describe("whole-profile viewmodel presets", () => {
-  const withMelee: ViewmodelSourceCatalog = {
-    ...catalog,
-    groups: [
-      ...catalog.groups,
-      {
-        id: "scout/bat",
-        class: "scout",
-        items: [{ id: 0, schemaName: "Bat", slot: "melee" }],
-        animations: ["m"],
-        overlaps: [],
-        teamVariantsDiffer: false,
-      },
-      {
-        id: "scout/bat-inspect",
-        class: "scout",
-        items: [{ id: 0, schemaName: "Bat", slot: "melee" }],
-        animations: ["mi"],
-        overlaps: [],
-        teamVariantsDiffer: false,
-        inspect: true,
-      },
-    ],
-  };
-
-  it("hides every row in every class, or all but melee, in the chosen mode", () => {
-    expect(viewmodelPresetChoices(withMelee, "show-all", "full")).toEqual({});
-    expect(viewmodelPresetChoices(withMelee, "hide-all", "weapon")).toEqual({
-      "scout/one": "weapon",
-      "scout/two": "weapon",
-      "scout/bat": "weapon",
-      // Inspect animations are only ever shown or hidden.
-      "scout/bat-inspect": "full",
-      "soldier/one": "weapon",
-    });
-    expect(viewmodelPresetChoices(withMelee, "keep-melee", "full")).toEqual({
-      "scout/one": "full",
-      "scout/two": "full",
-      "soldier/one": "full",
-    });
-  });
-
-  it("lists exactly the rows that change, in class and loadout order", () => {
-    const before = { "scout/one": "weapon" as const, "scout/bat": "full" as const };
-    const after = viewmodelPresetChoices(withMelee, "keep-melee", "full");
-    const changes = viewmodelChoiceChanges(withMelee, before, after).map((change) => [
-      change.row.id,
-      change.from,
-      change.to,
-    ]);
-    // The fixture's other weapons have no slot, so they sort after Melee.
-    expect(changes).toEqual([
-      ["scout/bat", "full", "shown"],
-      ["scout/one", "weapon", "full"],
-      ["scout/two", "shown", "full"],
-      ["soldier/one", "shown", "full"],
-    ]);
-    expect(viewmodelChoiceChanges(withMelee, after, after)).toEqual([]);
-  });
-});
-
-describe("slot-level viewmodel choices", () => {
-  const group = (
-    id: string,
-    schemaName: string,
-    slot: string,
-    extra: Partial<ViewmodelSourceCatalog["groups"][number]> = {},
-  ) => ({
-    id,
-    class: "scout",
-    items: [{ id: Number(id.replace(/\D/g, "")) || 1, schemaName, slot }],
-    animations: [id],
-    overlaps: [],
-    teamVariantsDiffer: false,
-    ...extra,
-  });
-  const scout: ViewmodelSourceCatalog = {
-    ...catalog,
-    groups: [
-      group("scout/1", "TF_WEAPON_SCATTERGUN", "primary"),
-      group("scout/2", "The Force-a-Nature", "primary"),
-      group("scout/3", "The Shortstop", "primary"),
-      group("scout/4", "TF_WEAPON_BAT", "melee"),
-      group("scout/5", "TF_WEAPON_SPELLBOOK", "action"),
-      group("scout/6", "TF_WEAPON_SCATTERGUN", "primary", { inspect: true }),
-      group("scout/7", "TF_WEAPON_BAT", "melee", { inspect: true }),
-    ],
-  };
-  const layout = viewmodelClassLayout(scout, "scout");
-  const primary = layout.slots[0].rows;
-
-  it("lays a class out as slots, extras and one inspect line", () => {
-    expect(layout.slots.map((slot) => [slot.id, slot.rows.length])).toEqual([
-      ["primary", 3],
-      ["melee", 1],
-    ]);
-    expect(layout.other.map((row) => row.id)).toEqual(["scout/5"]);
-    expect(layout.inspect.map((row) => row.id)).toEqual(["scout/6", "scout/7"]);
-  });
-
-  it("reads a slot from most of its weapons and moves only the weapons that follow it", () => {
-    expect(viewmodelSlotChoice({}, primary)).toBe("shown");
-    let choices = viewmodelWithSlot({}, primary, "full");
-    expect(choices).toEqual({ "scout/1": "full", "scout/2": "full", "scout/3": "full" });
-    choices = viewmodelWithRows(choices, [primary[2]], "shown");
-    expect(viewmodelSlotChoice(choices, primary)).toBe("full");
-    expect(viewmodelExceptions(choices, layout).map((row) => row.id)).toEqual(["scout/3"]);
-    // The Shortstop set on its own stays shown when Primary changes.
-    choices = viewmodelWithSlot(choices, primary, "weapon");
-    expect(choices).toEqual({ "scout/1": "weapon", "scout/2": "weapon" });
-    // A tie goes to the stock weapon.
-    expect(viewmodelSlotChoice({ "scout/1": "full" }, primary.slice(0, 2))).toBe("full");
-  });
-
-  it("treats inspect as one shown or hidden line and summarizes each class", () => {
-    expect(viewmodelInspectChoice({}, layout.inspect)).toBe("shown");
-    expect(viewmodelInspectChoice({ "scout/6": "full" }, layout.inspect)).toBe("mixed");
-    const choices = viewmodelWithRows(
-      viewmodelWithSlot({}, primary, "full"),
-      layout.inspect,
-      "full",
-    );
-    expect(viewmodelInspectChoice(choices, layout.inspect)).toBe("full");
-    expect(viewmodelClassSummary({}, layout)).toBeNull();
-    expect(viewmodelClassSummary(viewmodelWithRows(choices, [primary[2]], "shown"), layout)).toBe(
-      "Primary hidden, Inspect hidden, Shortstop shown",
-    );
   });
 });
 
@@ -446,5 +276,13 @@ describe("animations shared with a shown weapon", () => {
     expect(
       viewmodelPartlyShownRows(catalog, { "scout/one": "full", "scout/two": "full" }, "scout"),
     ).toEqual([]);
+  });
+
+  it("hides everything that plays the animations, and shows only what was asked for", () => {
+    const rows = (id: number) => viewmodelRowsForItem(catalog, "scout", id);
+    expect(viewmodelRowsAlong(catalog, rows(13)).map(({ id }) => id)).toEqual(["scout/two"]);
+    const hidden = viewmodelChosen(catalog, { "scout/two": "weapon" }, rows(13), "full");
+    expect(hidden).toEqual({ "scout/one": "full", "scout/two": "full" });
+    expect(viewmodelChosen(catalog, hidden, rows(13), "shown")).toEqual({ "scout/two": "full" });
   });
 });

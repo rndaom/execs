@@ -1,5 +1,6 @@
 import { useRef, useState, useSyncExternalStore } from "react";
 import { Modal } from "../components/ui/Modal";
+import { invokeErrorMessage } from "../lib/bridge";
 import type { DirtyFileDraft, FilesDraftStore } from "../lib/files-drafts";
 import { saveFileDrafts } from "../lib/files-exit";
 import type { GameId } from "../lib/game";
@@ -7,6 +8,13 @@ import { createSettingsDraftStore, type SettingsDraftStore } from "../lib/settin
 import { SETTINGS_TAB_LABELS, type SettingsTab } from "../lib/settings-ui";
 import { useNativeCloseGuard } from "./useNativeCloseGuard";
 
+const NOT_SAVED =
+  "Could not save. Your changes are kept. Try again, open their page, or discard them.";
+
+/**
+ * Every way out of a profile, a game or the window. Settings that still wait
+ * are saved first; it asks only about what can't be saved by itself.
+ */
 export function useFilesExitGuard(
   store: FilesDraftStore,
   gameRunning: boolean,
@@ -27,46 +35,80 @@ export function useFilesExitGuard(
   const action = useRef<(() => void | Promise<void>) | null>(null);
   const cancelled = useRef<(() => void) | undefined>(undefined);
   const saving = useRef(false);
+  /** Settings are being saved without a question; closing the window may still take over. */
+  const quiet = useRef(false);
   const [open, setOpen] = useState(false);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
   function request(next: () => void | Promise<void>, native = false, onCancel?: () => void) {
+    if (quiet.current && native) {
+      cancelled.current?.();
+      action.current = next;
+      cancelled.current = onCancel;
+      return;
+    }
     if (action.current || saving.current) {
       onCancel?.();
       return;
     }
     const current = latest.current;
-    const pendingSettings = settings.getSnapshot();
+    const pending = settings.getSnapshot();
     if (
       store.dirty().length === 0 &&
-      pendingSettings.length === 0 &&
+      pending.length === 0 &&
       !current.busy &&
       !settings.isWriting()
     ) {
-      void Promise.resolve()
-        .then(next)
-        .catch((err) => {
-          setError(err instanceof Error ? err.message : String(err));
-        });
+      run(next);
       return;
     }
     action.current = next;
     cancelled.current = onCancel;
     setError(null);
-    setOpen(true);
-    // Native close saves ordinary unlocked autosaves immediately. Files retain
-    // their explicit Save / Discard / Cancel decision.
-    if (
-      native &&
-      store.dirty().length === 0 &&
-      !current.running &&
-      !current.busy &&
-      pendingSettings.length > 0 &&
-      pendingSettings.every((entry) => entry.save && !entry.save.locked)
-    ) {
-      void finish(true, true);
+    // Settings save themselves, so there is nothing to ask unless that is not possible.
+    // Unsaved files wait for Save / Discard / Cancel, and nothing is saved before that.
+    if (!current.busy && !current.running && store.dirty().length === 0 && savable(pending)) {
+      // Another operation may take long: its message shows until it is done.
+      if (settings.isWriting() && !pending.some(({ save }) => save?.saving)) setOpen(true);
+      void saveAndGo();
+    } else setOpen(true);
+  }
+  function run(next: () => void | Promise<void>) {
+    void Promise.resolve()
+      .then(next)
+      .catch((err) => {
+        setError(invokeErrorMessage(err));
+      });
+  }
+  /** Everything that waits saves by itself and can be saved now. */
+  function savable(pending: typeof settingsDrafts) {
+    return pending.length > 0 && pending.every(({ save }) => save && !save.locked);
+  }
+  async function saveSettings(): Promise<boolean> {
+    if (await settings.flush()) return true;
+    // Once more for what was changed while it saved.
+    const left = settings.getSnapshot();
+    return savable(left) && !left.some(({ save }) => save?.failed) && settings.flush();
+  }
+  async function saveAndGo() {
+    saving.current = true;
+    quiet.current = true;
+    setWorking(true);
+    const saved = await saveSettings().catch(() => false);
+    saving.current = false;
+    quiet.current = false;
+    setWorking(false);
+    const next = action.current;
+    if (saved && next && !latest.current.busy && !settings.isWriting()) {
+      action.current = null;
+      cancelled.current = undefined;
+      setOpen(false);
+      run(next);
+      return;
     }
+    if (!saved) setError(NOT_SAVED);
+    setOpen(true);
   }
   function cancel() {
     if (saving.current) return;
@@ -75,17 +117,15 @@ export function useFilesExitGuard(
     cancelled.current?.();
     cancelled.current = undefined;
   }
-  async function finish(save: boolean, awaitSettings = false) {
-    if (saving.current || latest.current.busy || (settings.isWriting() && !awaitSettings)) return;
+  async function finish(save: boolean) {
+    if (saving.current || latest.current.busy || settings.isWriting()) return;
     saving.current = true;
     setWorking(true);
     setError(null);
     try {
       if (save && settings.getSnapshot().length > 0) {
-        if (latest.current.running || !(await settings.flush())) {
-          setError(
-            "Settings drafts kept. Retry the save, open the responsible pane, or discard the edits.",
-          );
+        if (latest.current.running || !(await saveSettings())) {
+          setError(NOT_SAVED);
           return;
         }
       }
@@ -124,7 +164,7 @@ export function useFilesExitGuard(
       action.current = null;
       setOpen(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(invokeErrorMessage(err));
     } finally {
       saving.current = false;
       setWorking(false);

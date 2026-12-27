@@ -8,7 +8,7 @@
 use execs_core::mods::ModSource;
 use execs_core::ProfileDetail;
 
-use super::shared::{blocking, with_profile};
+use super::shared::{blocking, read_profile, with_profile};
 use crate::error::CommandError;
 use crate::gamebanana::{
     self, FileUse, GameBananaCategory, GameBananaDownloadVariant, GameBananaPage, GameBananaSection,
@@ -23,6 +23,24 @@ pub async fn remove_mod(
     let _guard = gate.lock_for_write().await?;
     with_profile(move |root, profile_id| Ok(execs_core::mods::remove_mod(&root, &profile_id, &id)?))
         .await
+}
+
+/// Pictures of the installed packs from the app's own folder, `None` where
+/// none is kept.
+#[tauri::command]
+pub async fn pack_pictures(keys: Vec<String>) -> Result<Vec<Option<String>>, CommandError> {
+    let data_dir = execs_core::try_execs_data_dir().map_err(CommandError::unknown)?;
+    blocking(move || Ok(execs_core::pack_pictures::load(&data_dir, &keys))).await
+}
+
+/// App data only, so it may happen while the game runs.
+#[tauri::command]
+pub async fn save_pack_picture(key: String, picture: String) -> Result<(), CommandError> {
+    let data_dir = execs_core::try_execs_data_dir().map_err(CommandError::unknown)?;
+    blocking(move || {
+        execs_core::pack_pictures::save(&data_dir, &key, &picture).map_err(CommandError::unknown)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -71,8 +89,10 @@ pub struct ModUpdateStatus {
 }
 
 #[tauri::command]
-pub async fn check_mod_updates() -> Result<Vec<ModUpdateStatus>, CommandError> {
-    with_profile(move |_root, profile_id| {
+pub async fn check_mod_updates(
+    gate: tauri::State<'_, WriteGate>,
+) -> Result<Vec<ModUpdateStatus>, CommandError> {
+    read_profile(&gate, move |_root, profile_id| {
         let manifest =
             execs_core::profile::load_manifest(&execs_core::profiles_dir(), &profile_id)?;
         let records: Vec<_> = manifest

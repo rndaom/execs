@@ -7,32 +7,36 @@
 //! the record that names the pack, the way back out, and the list of particle
 //! files a mod offers the preloader.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use crate::absorb::pack_key;
 use crate::apply::{detail_from_manifest, ProfileDetail};
-use crate::archive::{read_regular_file_bounded_within, validate_imported_cfg, ArchiveLimits};
+use crate::archive::{
+    hash_regular_file_bounded_within, inspect_regular_file_within,
+    read_regular_file_bounded_within, validate_imported_cfg, ArchiveLimits,
+};
 use crate::content_index::normalize_virtual_path;
 use crate::pcf::MAX_PCF_BYTES;
 use crate::process_lock::{live_process_names, refuse_if_running_among};
 use crate::profile::{
     exclusive_file_path, is_profile_ownable_rel_path, load_library_from, load_manifest,
     mutate_profile_files_to, portable_path_key, profiles_dir, utc_rfc3339, FileSource,
-    ProfileError, ProfileLiveProjection, ProfileManifest,
+    ProfileError, ProfileFile, ProfileLiveProjection, ProfileManifest,
 };
 use crate::switch::{live_path, prune_empty_parents};
 use crate::vpk::{
     map_vpk_entries, read_vpk_dir_bytes_filtered, read_vpk_dir_file_filtered_bounded,
-    validate_vpk_dir_bytes_with_paths, VpkError,
+    validate_vpk_dir_bytes_with_paths, validate_vpk_file, validate_vpk_file_with_paths_hashed,
+    VpkError,
 };
 
 /// One pack's ceiling, and the ceiling on a whole archive: TF2 mods are held in
 /// memory while read and copied.
-pub const MAX_MOD_BYTES: u64 = 512 * 1024 * 1024;
+pub const MAX_MOD_BYTES: u64 = 1024 * 1024 * 1024;
 /// Deadlock addons stream through disk and hit VPK v1/v2's 4 GiB offset ceiling
 /// for a single archive. Multi-VPK archives may unpack up to 8 GiB combined.
 pub const DEADLOCK_MAX_MOD_BYTES: u64 = 4 * 1024 * 1024 * 1024;
@@ -177,8 +181,8 @@ impl ModBatchBudget {
         })?;
         if self.bytes > MAX_MOD_BYTES {
             return Err(ProfileError::Io(format!(
-                "The selected mods are larger than {} MiB in total; refusing to install them.",
-                MAX_MOD_BYTES / (1024 * 1024)
+                "The selected mods are larger than {} in total; refusing to install them.",
+                format_limit_size(MAX_MOD_BYTES)
             )));
         }
         Ok(())
@@ -231,7 +235,7 @@ fn has_extension(rel: &str, ext: &str) -> bool {
 
 /// What the UI shows: the name the user already knows, minus the container
 /// extension.
-fn display_name(name: &str) -> String {
+pub(crate) fn display_name(name: &str) -> String {
     let trimmed = name.trim();
     let lower = trimmed.to_ascii_lowercase();
     for ext in [".zip", ".7z", ".vpk", ".rar"] {
@@ -438,31 +442,54 @@ fn refuse_crosshair_script_collision(
     content: &ModContent,
     targets: &BTreeSet<String>,
 ) -> Result<(), ProfileError> {
-    let conflict = |member: &str| {
-        let key = normalize_virtual_path(member);
-        targets.contains(&key).then_some(key)
-    };
+    let mut check = |member: &str| refuse_crosshair_script(member, targets);
     match content {
-        ModContent::Vpk(bytes) => {
-            validate_vpk_dir_bytes_with_paths(bytes, &mut |member| {
-                if let Some(path) = conflict(member) {
-                    return Err(VpkError(format!(
-                        "This mod supplies {path}, which is also in the active execs-crosshairs pack. Remove or deactivate that pack before importing this mod."
-                    )));
-                }
-                Ok(())
-            })
-            .map_err(|err| ProfileError::Io(err.message()))?;
-        }
-        ModContent::Tree(entries) => {
-            if let Some(path) = entries.iter().find_map(|(member, _)| conflict(member)) {
-                return Err(ProfileError::Io(format!(
-                    "This mod supplies {path}, which is also in the active execs-crosshairs pack. Remove or deactivate that pack before importing this mod."
-                )));
-            }
-        }
+        ModContent::Vpk(bytes) => validate_vpk_dir_bytes_with_paths(bytes, &mut check).map(|_| ()),
+        ModContent::Tree(entries) => entries.iter().try_for_each(|(member, _)| check(member)),
+    }
+    .map_err(|err| ProfileError::Io(err.message()))
+}
+
+fn refuse_crosshair_script(member: &str, targets: &BTreeSet<String>) -> Result<(), VpkError> {
+    let path = normalize_virtual_path(member);
+    if targets.contains(&path) {
+        return Err(VpkError(format!(
+            "This mod supplies {path}, which is also in the active execs-crosshairs pack. Remove or deactivate that pack before importing this mod."
+        )));
     }
     Ok(())
+}
+
+/// [`refuse_crosshair_script_collision`] for a saved mod. A packed one is read
+/// once from disk, and what was checked must be what the profile saved.
+fn refuse_saved_crosshair_script_collision(
+    profiles: &Path,
+    root: &str,
+    files: &[SavedModFile],
+    targets: &BTreeSet<String>,
+) -> Result<(), ProfileError> {
+    let mut check = |member: &str| refuse_crosshair_script(member, targets);
+    if let [only] = files {
+        if only.path == root {
+            let found = inspect_regular_file_within(profiles, &only.source, |file| {
+                validate_vpk_file_with_paths_hashed(file, &mut check)
+                    .map_err(|err| ProfileError::Io(err.message()))
+            })?;
+            return if found.0 == only.len && found.1.eq_ignore_ascii_case(&only.sha256) {
+                Ok(())
+            } else {
+                Err(saved_mod_changed())
+            };
+        }
+    }
+    files
+        .iter()
+        .try_for_each(|file| check(&file.path[root.len() + 1..]))
+        .map_err(|err| ProfileError::Io(err.message()))
+}
+
+fn saved_mod_changed() -> ProfileError {
+    ProfileError::Io("The saved mod changed. Refresh the profile before retrying.".into())
 }
 
 /// Testable/custom-library form of [`install_mods`]. The aggregate ceiling is
@@ -774,6 +801,173 @@ fn pack_files(manifest: &ProfileManifest, pack: &str) -> Vec<crate::profile::Pro
         .collect()
 }
 
+/// The mods of `from` whose files `to` holds too, byte for byte.
+pub(crate) fn records_of_same_packs(
+    from: &ProfileManifest,
+    to: &ProfileManifest,
+) -> Vec<ModRecord> {
+    let files = |manifest: &ProfileManifest, pack: &str| -> BTreeSet<(String, String)> {
+        pack_files(manifest, pack)
+            .into_iter()
+            .map(|file| (file.path, file.sha256.to_ascii_lowercase()))
+            .collect()
+    };
+    from.mods
+        .iter()
+        .filter(|record| {
+            let recorded = files(from, &record.pack);
+            !recorded.is_empty() && recorded == files(to, &record.pack)
+        })
+        .cloned()
+        .collect()
+}
+
+/// The id of a pack that came from outside this app, from its [`pack_key`].
+pub(crate) fn external_mod_id(key: &str, records: &[ModRecord]) -> Option<String> {
+    let digest = crate::hash::sha256_hex(key.as_bytes());
+    [24, 32, 64]
+        .into_iter()
+        .map(|len| format!("external-{}", &digest[..len]))
+        .find(|id| records.iter().all(|record| record.id != *id))
+}
+
+/// Packs the profile holds without a record were in TF2's folder before this
+/// app, so nothing says they are mods. Records the ones that can be handled as
+/// one; `source_of` says where a file is now. Returns whether any were added.
+pub(crate) fn record_unlisted_packs(
+    manifest: &mut ProfileManifest,
+    source_of: impl Fn(&ProfileFile) -> Result<PathBuf, ProfileError>,
+) -> bool {
+    let ignored: BTreeSet<String> = manifest
+        .ignored_packs
+        .iter()
+        .filter_map(|pack| pack_key(&format!("tf/custom/{pack}")))
+        .collect();
+    let mut packs: BTreeMap<String, BTreeMap<&str, Vec<&ProfileFile>>> = BTreeMap::new();
+    for file in manifest
+        .files
+        .iter()
+        .filter(|f| pack_key(&f.path).is_some_and(|key| !ignored.contains(&key)))
+    {
+        let mut parts = file.path["tf/custom/".len()..].splitn(2, '/');
+        let name = parts.next().unwrap_or_default();
+        // A single file is only a pack when TF2 can open it.
+        if parts.next().is_some() || is_whole_vpk(name) {
+            let spellings = packs.entry(name.to_lowercase()).or_default();
+            spellings.entry(name).or_default().push(file);
+        }
+    }
+    let huds = [
+        crate::hud::manifest_hud_packs(manifest),
+        crate::hud::hud_packs(&manifest.files),
+    ]
+    .concat();
+    let mut added: Vec<ModRecord> = Vec::new();
+    for (key, spellings) in &packs {
+        let mut spellings = spellings.iter();
+        let (Some((name, files)), None) = (spellings.next(), spellings.next()) else {
+            continue;
+        };
+        let listed = manifest
+            .mods
+            .iter()
+            .any(|record| record.pack.to_lowercase() == *key);
+        if listed
+            || is_reserved_pack(key)
+            || key == "comfig-custom"
+            || huds.iter().any(|hud| hud.to_lowercase() == *key)
+            || !is_profile_ownable_rel_path(&format!("tf/custom/{name}"))
+        {
+            continue;
+        }
+        let mut sources = Vec::with_capacity(files.len());
+        let size = files.iter().try_fold(0u64, |total, file| {
+            let source = source_of(file)?;
+            let len = crate::profile::source_file_len(&source)?;
+            sources.push(source);
+            total.checked_add(len).ok_or(ProfileError::InvalidPath)
+        });
+        let Ok(bytes) = size else {
+            continue;
+        };
+        // A VPK that turning it on would refuse could be turned off for good.
+        if files[0].path == format!("tf/custom/{name}")
+            && (validate_vpk_file(&sources[0]).is_err()
+                || crate::hud::refuse_hud_vpk(&sources[0], &files[0].path, None).is_err())
+        {
+            continue;
+        }
+        let Some(id) = pack_key(&files[0].path).and_then(|k| external_mod_id(&k, &manifest.mods))
+        else {
+            continue;
+        };
+        // A profile with control characters in a mod's name can't be imported.
+        let shown = display_name(name).replace(char::is_control, "");
+        let shown = shown.trim();
+        added.push(ModRecord {
+            name: if shown.is_empty() { &id } else { shown }.to_string(),
+            id,
+            source: ModSource::External,
+            pack: name.to_string(),
+            files: files.len(),
+            bytes,
+            installed_at: utc_rfc3339(),
+            inactive_pack: None,
+        });
+    }
+    let any = !added.is_empty();
+    manifest.mods.extend(added);
+    any
+}
+
+/// A VPK that is complete on its own, not a part of a numbered set.
+fn is_whole_vpk(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.strip_suffix(".vpk").is_some_and(|stem| {
+        let part = stem.rsplit_once('_').map(|(_, part)| part);
+        !part.is_some_and(|part| {
+            part == "dir" || (part.len() == 3 && part.bytes().all(|b| b.is_ascii_digit()))
+        })
+    })
+}
+
+/// [`record_unlisted_packs`] for a saved profile. Only its list of mods
+/// changes, never a file.
+pub(crate) fn record_unlisted_packs_to(
+    profiles: &Path,
+    root: &Path,
+    profile_id: &str,
+    running: &[String],
+) -> Result<(), ProfileError> {
+    let mut manifest = load_manifest(profiles, profile_id)?;
+    let id = manifest.id.clone();
+    let source_of = |file: &ProfileFile| crate::apply::manifest_source_path(profiles, &id, file);
+    if record_unlisted_packs(&mut manifest, source_of) {
+        crate::profile::save_manifest(profiles, root, &manifest, running)?;
+    }
+    Ok(())
+}
+
+/// Whether a pack belongs to this app or to mastercomfig.
+pub(crate) fn is_reserved_pack(pack: &str) -> bool {
+    let pack = pack.to_ascii_lowercase();
+    RESERVED_PACK_PREFIXES
+        .iter()
+        .any(|prefix| pack.starts_with(prefix))
+}
+
+/// Whether [`set_mod_enabled`] can move this mod, as far as its record says.
+pub(crate) fn can_switch_mod(manifest: &ProfileManifest, record: &ModRecord) -> bool {
+    let files = pack_files(manifest, &record.pack).len();
+    let is_hud = crate::hud::manifest_hud_packs(manifest)
+        .iter()
+        .any(|pack| pack.eq_ignore_ascii_case(&record.pack));
+    !is_hud
+        && (1..=MAX_MOD_ENTRIES).contains(&files)
+        && record.bytes <= MAX_MOD_BYTES
+        && mod_payload_root(record).is_ok()
+}
+
 pub(crate) fn inactive_container(id: &str) -> String {
     format!("execs-inactive-{id}")
 }
@@ -854,11 +1048,21 @@ pub(crate) fn mod_payload_root(record: &ModRecord) -> Result<String, ProfileErro
     }
 }
 
-fn saved_mod_bytes(
+/// One stored file of a mod, with the digest its profile saved.
+struct SavedModFile {
+    path: String,
+    source: PathBuf,
+    len: u64,
+    sha256: String,
+}
+
+/// Which files a saved mod has and how large they are. Their bytes are read
+/// when they are used; [`saved_mod_files`] reads them now.
+fn list_saved_mod_files(
     profiles: &Path,
     manifest: &ProfileManifest,
     record: &ModRecord,
-) -> Result<Vec<(String, Vec<u8>)>, ProfileError> {
+) -> Result<Vec<SavedModFile>, ProfileError> {
     let root = mod_payload_root(record)?;
     let prefix = format!("{root}/");
     let files = pack_files(manifest, &record.pack);
@@ -873,21 +1077,126 @@ fn saved_mod_bytes(
     if vpk && files.len() != 1 {
         return Err(ProfileError::InvalidPath);
     }
-    files.into_iter().map(|file| {
-        if (vpk && file.path != root) || (!vpk && !file.path.starts_with(&prefix)) {
-            return Err(ProfileError::InvalidPath);
-        }
-        let source = crate::apply::manifest_source_path(profiles, &manifest.id, &file)?;
-        let bytes = read_regular_file_bounded_within(profiles, &source, MAX_MOD_BYTES)?
-            .ok_or_else(|| ProfileError::Io("The saved mod exceeds the size limit.".into()))?;
-        total = total.checked_add(bytes.len() as u64).ok_or(ProfileError::InvalidPath)?;
-        if total > MAX_MOD_BYTES || !crate::hash::sha256_hex(&bytes).eq_ignore_ascii_case(&file.sha256) {
-            return Err(ProfileError::Io("The saved mod changed or exceeds the size limit. Refresh the profile before retrying.".into()));
-        }
-        Ok((file.path, bytes))
-    }).collect()
+    files
+        .into_iter()
+        .map(|file| {
+            if (vpk && file.path != root) || (!vpk && !file.path.starts_with(&prefix)) {
+                return Err(ProfileError::InvalidPath);
+            }
+            let source = crate::apply::manifest_source_path(profiles, &manifest.id, &file)?;
+            let len = crate::profile::source_file_len(&source)?;
+            total = total.checked_add(len).ok_or(ProfileError::InvalidPath)?;
+            if total > MAX_MOD_BYTES {
+                return Err(ProfileError::Io(
+                    "The saved mod exceeds the size limit.".into(),
+                ));
+            }
+            Ok(SavedModFile {
+                path: file.path,
+                source,
+                len,
+                sha256: file.sha256,
+            })
+        })
+        .collect()
 }
 
+/// The same list, after reading every file and finding what the profile saved.
+fn saved_mod_files(
+    profiles: &Path,
+    manifest: &ProfileManifest,
+    record: &ModRecord,
+) -> Result<Vec<SavedModFile>, ProfileError> {
+    let files = list_saved_mod_files(profiles, manifest, record)?;
+    for file in &files {
+        let same = hash_regular_file_bounded_within(profiles, &file.source, MAX_MOD_BYTES)?
+            .is_some_and(|(len, sha256)| {
+                len == file.len && sha256.eq_ignore_ascii_case(&file.sha256)
+            });
+        if !same {
+            return Err(ProfileError::Io("The saved mod changed or exceeds the size limit. Refresh the profile before retrying.".into()));
+        }
+    }
+    Ok(files)
+}
+
+/// A saved mod's bytes as an install would hand them over, for the checks that
+/// look inside it. `root` is where its files are stored.
+fn saved_mod_content(
+    profiles: &Path,
+    root: &str,
+    files: &[SavedModFile],
+) -> Result<ModContent, ProfileError> {
+    let read = |file: &SavedModFile| {
+        read_regular_file_bounded_within(profiles, &file.source, file.len)?
+            .filter(|bytes| crate::hash::sha256_hex(bytes).eq_ignore_ascii_case(&file.sha256))
+            .ok_or_else(saved_mod_changed)
+    };
+    if let [only] = files {
+        if only.path == root {
+            return Ok(ModContent::Vpk(read(only)?));
+        }
+    }
+    let entries = files
+        .iter()
+        .map(|file| Ok((file.path[root.len() + 1..].to_string(), read(file)?)));
+    Ok(ModContent::Tree(
+        entries.collect::<Result<_, ProfileError>>()?,
+    ))
+}
+
+/// The same files below another root. Staging copies them from the library in
+/// pieces, so [`refuse_changed_copy`] has to check what arrived.
+fn moved_mod_files<'a>(
+    files: &'a [SavedModFile],
+    from: &str,
+    to: &str,
+) -> Vec<(String, FileSource<'a>)> {
+    files
+        .iter()
+        .map(|file| {
+            let source = FileSource::Saved {
+                path: &file.source,
+                expected_len: file.len,
+                sha256: &file.sha256,
+            };
+            (format!("{to}{}", &file.path[from.len()..]), source)
+        })
+        .collect()
+}
+
+fn refuse_changed_copy(
+    staged: &ProfileManifest,
+    files: &[SavedModFile],
+    from: &str,
+    to: &str,
+) -> Result<(), ProfileError> {
+    let hashes: BTreeMap<&str, &str> = staged
+        .files
+        .iter()
+        .map(|file| (file.path.as_str(), file.sha256.as_str()))
+        .collect();
+    let same = files.iter().all(|file| {
+        let path = format!("{to}{}", &file.path[from.len()..]);
+        hashes
+            .get(path.as_str())
+            .is_some_and(|hash| hash.eq_ignore_ascii_case(&file.sha256))
+    });
+    if same {
+        Ok(())
+    } else {
+        Err(ProfileError::Io(
+            "The saved mod changed while it was copied. Refresh the profile before retrying."
+                .into(),
+        ))
+    }
+}
+
+/// Refuse to move a mod whose saved or live copy is not what the profile says.
+/// `read` compares the bytes as well: staging a large mod first and reading
+/// both copies once, right before the save is published, finds the same drift
+/// as reading them at the start too.
+#[allow(clippy::too_many_arguments)]
 fn refuse_mod_move_drift(
     profiles: &Path,
     root: &Path,
@@ -895,29 +1204,52 @@ fn refuse_mod_move_drift(
     record: &ModRecord,
     destination_pack: &str,
     active: bool,
+    read: bool,
 ) -> Result<(), ProfileError> {
-    // Re-read hashes after staging, before transaction publication as well.
     if load_manifest(profiles, &manifest.id)? != *manifest {
         return Err(ProfileError::Io(
             "The profile changed while this action was prepared. Refresh and retry.".into(),
         ));
     }
-    saved_mod_bytes(profiles, manifest, record)?;
+    let live_files = || -> Result<(), ProfileError> {
+        if !active {
+            return Ok(());
+        }
+        for file in pack_files(manifest, &record.pack) {
+            let live = live_path(root, &file.path);
+            crate::hash::validate_file_within(root, &live)
+                .map_err(|e| ProfileError::Io(e.to_string()))?;
+            if read
+                && !crate::hash::sha256_file(&live)
+                    .map_err(|e| ProfileError::Io(e.to_string()))?
+                    .eq_ignore_ascii_case(&file.sha256)
+            {
+                return Err(ProfileError::Io(
+                    "This pack changed in TF2. Update the profile before turning it on or off."
+                        .into(),
+                ));
+            }
+        }
+        Ok(())
+    };
+    if read {
+        // The two copies usually sit on two drives; read them side by side.
+        let (saved, live) = std::thread::scope(|scope| {
+            let saved = scope.spawn(|| saved_mod_files(profiles, manifest, record).map(|_| ()));
+            let live = live_files();
+            let saved = saved
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+            (saved, live)
+        });
+        saved?;
+        live?;
+    } else {
+        list_saved_mod_files(profiles, manifest, record)?;
+        live_files()?;
+    }
     if !active {
         return Ok(());
-    }
-    for file in pack_files(manifest, &record.pack) {
-        let live = live_path(root, &file.path);
-        crate::hash::validate_file_within(root, &live)
-            .map_err(|e| ProfileError::Io(e.to_string()))?;
-        if !crate::hash::sha256_file(&live)
-            .map_err(|e| ProfileError::Io(e.to_string()))?
-            .eq_ignore_ascii_case(&file.sha256)
-        {
-            return Err(ProfileError::Io(
-                "This pack changed in TF2. Update the profile before turning it on or off.".into(),
-            ));
-        }
     }
     if !record.pack.to_ascii_lowercase().ends_with(".vpk") {
         let entries = crate::archive::read_dir_entries(
@@ -1001,10 +1333,10 @@ where
         .any(|p| p.eq_ignore_ascii_case(&record.pack))
     {
         return Err(ProfileError::Io(
-            "Manage this HUD from the HUD pane.".into(),
+            "Change this HUD in the HUD panel on Home.".into(),
         ));
     }
-    let bytes = saved_mod_bytes(profiles, &manifest, &record)?;
+    let files = list_saved_mod_files(profiles, &manifest, &record)?;
     let mut next = record.clone();
     if enabled {
         next.pack = next.inactive_pack.take().ok_or(ProfileError::InvalidPath)?;
@@ -1027,32 +1359,16 @@ where
         .active_profile_id
         .as_deref()
         == Some(profile_id);
-    let preflight =
-        || refuse_mod_move_drift(profiles, root, &manifest, &record, &next.pack, active);
-    preflight()?;
+    let refuse_drift =
+        |read| refuse_mod_move_drift(profiles, root, &manifest, &record, &next.pack, active, read);
+    refuse_drift(false)?;
     if enabled {
-        let content = if next.pack.to_ascii_lowercase().ends_with(".vpk") {
-            ModContent::Vpk(bytes[0].1.clone())
-        } else {
-            ModContent::Tree(
-                bytes
-                    .iter()
-                    .map(|(p, b)| (p[old_root.len() + 1..].to_string(), b.clone()))
-                    .collect(),
-            )
-        };
-        refuse_crosshair_script_collision(&content, &active_crosshair_script_targets(&manifest))?;
+        let targets = active_crosshair_script_targets(&manifest);
+        refuse_saved_crosshair_script_collision(profiles, &old_root, &files, &targets)?;
     }
-    let puts: Vec<_> = bytes
-        .iter()
-        .map(|(p, b)| {
-            (
-                format!("{new_root}{}", &p[old_root.len()..]),
-                FileSource::Bytes(b),
-            )
-        })
-        .collect();
-    let removes: Vec<_> = bytes.iter().map(|(p, _)| p.clone()).collect();
+    let preflight = || refuse_drift(true);
+    let puts = moved_mod_files(&files, &old_root, &new_root);
+    let removes: Vec<_> = files.iter().map(|file| file.path.clone()).collect();
     let new_record = next.clone();
     let result = crate::profile::mutate_profile_files_checked_to(
         profiles,
@@ -1063,6 +1379,7 @@ where
         ProfileLiveProjection::MirrorIfActive,
         &running,
         |m| {
+            refuse_changed_copy(m, &files, &old_root, &new_root)?;
             *m.mods
                 .iter_mut()
                 .find(|r| r.id == id)
@@ -1130,10 +1447,10 @@ where
         .any(|p| p.eq_ignore_ascii_case(&record.pack))
     {
         return Err(ProfileError::Io(
-            "Manage this HUD from the HUD pane.".into(),
+            "Change this HUD in the HUD panel on Home.".into(),
         ));
     }
-    let bytes = saved_mod_bytes(profiles, &source, record)?;
+    let files = saved_mod_files(profiles, &source, record)?;
     let mut next = record.clone();
     let original = record.inactive_pack.as_deref().unwrap_or(&record.pack);
     let is_vpk = original.to_ascii_lowercase().ends_with(".vpk");
@@ -1164,24 +1481,13 @@ where
             "The destination profile already owns that inactive container.".into(),
         ));
     }
-    let content = if is_vpk {
-        ModContent::Vpk(bytes[0].1.clone())
-    } else {
-        ModContent::Tree(
-            bytes
-                .iter()
-                .map(|(p, b)| (p[from.len() + 1..].to_string(), b.clone()))
-                .collect(),
-        )
-    };
+    let content = saved_mod_content(profiles, &from, &files)?;
     refuse_hud_mod(&content)?;
     if next.inactive_pack.is_none() {
         refuse_crosshair_script_collision(&content, &active_crosshair_script_targets(&target))?;
     }
-    let puts: Vec<_> = bytes
-        .iter()
-        .map(|(p, b)| (format!("{to}{}", &p[from.len()..]), FileSource::Bytes(b)))
-        .collect();
+    drop(content);
+    let puts = moved_mod_files(&files, &from, &to);
     let preflight = || {
         if load_manifest(profiles, source_id)? != source
             || load_manifest(profiles, target_id)? != target
@@ -1190,7 +1496,7 @@ where
                 "A profile changed while the copy was prepared. Refresh and retry.".into(),
             ));
         }
-        saved_mod_bytes(profiles, &source, record)?;
+        saved_mod_files(profiles, &source, record)?;
         Ok(())
     };
     let result = crate::profile::mutate_profile_files_checked_to(
@@ -1202,6 +1508,7 @@ where
         ProfileLiveProjection::LibraryOnly,
         &running,
         |m| {
+            refuse_changed_copy(m, &files, &from, &to)?;
             m.mods.push(next);
             Ok(())
         },
@@ -1227,6 +1534,9 @@ pub fn profile_particle_sources(
 /// The bytes are read from the profile's own copy rather than the live folder:
 /// they are the same bytes (drift absorbs back into the profile), and this way
 /// the list is correct for a profile that is not the active one.
+///
+/// A pack that can't be read is left out, unless Casual setup uses it: leaving
+/// that one out would report a chosen mod as unknown.
 pub fn profile_particle_sources_from(
     profiles_dir: &Path,
     profile_id: &str,
@@ -1234,7 +1544,17 @@ pub fn profile_particle_sources_from(
     let manifest = load_manifest(profiles_dir, profile_id)?;
     let mut sources = Vec::new();
     for record in &manifest.mods {
-        let pcf_files = pack_pcf_files(profiles_dir, &manifest, record)?;
+        let pcf_files = match pack_pcf_files(profiles_dir, &manifest, record) {
+            Ok(files) => files,
+            Err(err) => {
+                if crate::preloader::selected_profile_particle_mod_ids(profiles_dir, profile_id)?
+                    .contains(&record.id)
+                {
+                    return Err(err);
+                }
+                continue;
+            }
+        };
         if pcf_files.is_empty() {
             continue;
         }
@@ -1377,9 +1697,63 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_mod_that_changes_while_it_is_copied_is_refused() {
+        let file = |path: &str, sha256: &str| -> crate::profile::ProfileFile {
+            serde_json::from_value(serde_json::json!({
+                "path": path, "sha256": sha256, "storage": "exclusive",
+            }))
+            .unwrap()
+        };
+        let mut staged: ProfileManifest = serde_json::from_value(serde_json::json!({
+            "schema": 1, "id": "p", "name": "p", "tf2Root": "", "launchOptions": "",
+            "files": [],
+        }))
+        .unwrap();
+        let saved = [SavedModFile {
+            path: "tf/custom/a/x.txt".into(),
+            source: PathBuf::new(),
+            len: 1,
+            sha256: "aa".into(),
+        }];
+        let check = |staged: &ProfileManifest| {
+            refuse_changed_copy(staged, &saved, "tf/custom/a", "tf/custom/b")
+        };
+        assert!(check(&staged).is_err());
+        staged.files = vec![file("tf/custom/b/x.txt", "AA")];
+        assert!(check(&staged).is_ok());
+        staged.files = vec![file("tf/custom/b/x.txt", "bb")];
+        assert!(check(&staged).is_err());
+    }
+
+    #[test]
+    fn a_saved_mod_is_read_whichever_case_its_digests_are_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("x.txt");
+        fs::write(&source, b"saved").unwrap();
+        let digest = crate::hash::sha256_hex(b"saved");
+        let read = |sha256: String| {
+            let path = "tf/custom/a/x.txt".into();
+            let source = source.clone();
+            let len = 5;
+            let file = SavedModFile {
+                path,
+                source,
+                len,
+                sha256,
+            };
+            saved_mod_content(dir.path(), "tf/custom/a", &[file])
+        };
+        for digest in [digest.clone(), digest.to_ascii_uppercase()] {
+            let content = read(digest).unwrap();
+            assert!(matches!(content, ModContent::Tree(files) if files[0].1 == b"saved"));
+        }
+        assert!(read(digest.replace(digest.as_bytes()[0] as char, "g")).is_err());
+    }
+
+    #[test]
     fn oversized_mods_name_their_size_the_limit_and_the_manual_route() {
         let message = oversized_mod_message(Some(1_503_238_554));
-        assert!(message.starts_with("This file is 1.4 GB; execs installs mods up to 512 MB."));
+        assert!(message.starts_with("This file is 1.4 GB; execs installs mods up to 1 GB."));
         assert!(message.contains("extract the mod into tf/custom"));
         assert!(oversized_mod_message(Some(600 * 1024 * 1024)).contains("600 MB"));
         assert!(oversized_mod_message(None).contains("larger than that"));
@@ -1422,6 +1796,251 @@ mod tests {
             .clone();
         set_active_profile_to(&profiles, &tf2, &id, unlocked()).unwrap();
         (root, profiles, tf2, id)
+    }
+
+    fn put_by_hand(tf2: &Path) {
+        let custom = tf2.join("tf/custom");
+        for (path, bytes) in [
+            ("My Skins/materials/a.vmt", "a"),
+            ("My Skins/materials/b.vmt", "bb"),
+            ("broken.vpk", "vpk"),
+            ("split_dir.vpk", "part"),
+            ("split_000.vpk", "part"),
+            ("notes.txt", "text"),
+            ("comfig-custom/cfg/user.cfg", "echo 1"),
+            ("execs-crosshairs/scripts/a.txt", "a"),
+            ("mastercomfig-base.vpk", "comfig"),
+            ("rayshud/info.vdf", "\"hud\" { \"ui_version\" \"3\" }"),
+            ("oldhud/info.vdf", "\"hud\" { \"ui_version\" \"2\" }"),
+        ] {
+            fs::create_dir_all(custom.join(path).parent().unwrap()).unwrap();
+            fs::write(custom.join(path), bytes).unwrap();
+        }
+        fs::write(custom.join("Loose.vpk"), loose_vpk()).unwrap();
+    }
+
+    fn loose_vpk() -> Vec<u8> {
+        let file = ("materials/c.vmt".to_string(), b"c".to_vec());
+        crate::vpk::write_vpk_v2(&[file].into_iter().collect())
+    }
+
+    fn listed(manifest: &ProfileManifest) -> Vec<(&str, &str, usize, u64)> {
+        let mut listed: Vec<_> = manifest
+            .mods
+            .iter()
+            .inspect(|record| assert_eq!(record.source, ModSource::External))
+            .map(|r| (r.name.as_str(), r.pack.as_str(), r.files, r.bytes))
+            .collect();
+        listed.sort();
+        listed
+    }
+
+    fn listed_packs(records: &[ModRecord]) -> Vec<&str> {
+        assert!(records.iter().all(|r| r.source == ModSource::External));
+        records.iter().map(|record| record.pack.as_str()).collect()
+    }
+
+    fn by_hand() -> [(&'static str, &'static str, usize, u64); 2] {
+        let len = loose_vpk().len() as u64;
+        [
+            ("Loose", "Loose.vpk", 1, len),
+            ("My Skins", "My Skins", 2, 3),
+        ]
+    }
+
+    #[test]
+    fn the_first_save_lists_mods_added_by_hand_and_they_turn_off_and_on() {
+        let (root, profiles, tf2, _) = setup();
+        put_by_hand(&tf2);
+        let options = crate::profile::SaveCurrentOptions {
+            launch_options: Some(""),
+            cloud_config: None,
+        };
+        let library =
+            crate::profile::save_current_as_to(&profiles, &tf2, "Mine", unlocked(), options)
+                .unwrap();
+        let id = library.profiles.last().unwrap().id.clone();
+        let manifest = load_manifest(&profiles, &id).unwrap();
+        assert_eq!(listed(&manifest), by_hand());
+
+        set_active_profile_to(&profiles, &tf2, &id, unlocked()).unwrap();
+        let skins = tf2.join("tf/custom/My Skins");
+        fs::create_dir_all(skins.join("sound")).unwrap();
+        fs::write(skins.join("sound/sound.cache"), b"cache").unwrap();
+        for record in manifest.mods {
+            let live = tf2.join("tf/custom").join(&record.pack);
+            set_mod_enabled_to(&profiles, &tf2, &id, &record.id, false, unlocked()).unwrap();
+            assert!(!live.exists(), "{}", record.pack);
+            set_mod_enabled_to(&profiles, &tf2, &id, &record.id, true, unlocked()).unwrap();
+            assert!(live.exists(), "{}", record.pack);
+        }
+        assert_eq!(fs::read(skins.join("materials/b.vmt")).unwrap(), b"bb");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn the_automatic_save_lists_mods_an_older_profile_only_holds_as_files() {
+        let (root, profiles, tf2, _) = setup();
+        put_by_hand(&tf2);
+        let save = |name: &str| {
+            let options = crate::profile::SaveCurrentOptions {
+                launch_options: Some(""),
+                cloud_config: None,
+            };
+            crate::profile::save_current_as_to(&profiles, &tf2, name, unlocked(), options).unwrap()
+        };
+        let id = save("Mine").profiles.last().unwrap().id.clone();
+        set_active_profile_to(&profiles, &tf2, &id, unlocked()).unwrap();
+        let mut old = load_manifest(&profiles, &id).unwrap();
+        let ids: Vec<_> = old.mods.drain(..).map(|record| record.id).collect();
+        crate::profile::save_manifest(&profiles, &tf2, &old, unlocked()).unwrap();
+
+        let absorb = |names: &[&str]| {
+            let options = crate::absorb::AbsorbOptions {
+                cloud_config: None,
+                steam_roots: Some(&[]),
+            };
+            crate::absorb::absorb_owned_to(&profiles, &tf2, names.iter().copied(), options)
+        };
+        assert!(absorb(&[&crate::process_lock::tf2_process()]).is_err());
+        assert!(load_manifest(&profiles, &id).unwrap().mods.is_empty());
+        absorb(&[]).unwrap();
+        let first = load_manifest(&profiles, &id).unwrap();
+        assert_eq!(listed(&first), by_hand());
+        assert!(first.mods.iter().all(|record| ids.contains(&record.id)));
+        assert_eq!(first.files, old.files);
+        absorb(&[]).unwrap();
+        assert_eq!(load_manifest(&profiles, &id).unwrap(), first);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// A saved and active profile with the packs of [`put_by_hand`], none of
+    /// them listed, as an older version left it.
+    fn unlisted_setup() -> (PathBuf, PathBuf, PathBuf, String) {
+        let (root, profiles, tf2, _) = setup();
+        put_by_hand(&tf2);
+        let options = crate::profile::SaveCurrentOptions {
+            launch_options: Some(""),
+            cloud_config: None,
+        };
+        let library =
+            crate::profile::save_current_as_to(&profiles, &tf2, "Mine", unlocked(), options)
+                .unwrap();
+        let id = library.profiles.last().unwrap().id.clone();
+        set_active_profile_to(&profiles, &tf2, &id, unlocked()).unwrap();
+        let mut old = load_manifest(&profiles, &id).unwrap();
+        old.mods.clear();
+        crate::profile::save_manifest(&profiles, &tf2, &old, unlocked()).unwrap();
+        (root, profiles, tf2, id)
+    }
+
+    #[test]
+    fn a_mod_with_a_missing_saved_file_does_not_stop_the_automatic_save() {
+        let (root, profiles, tf2, id) = unlisted_setup();
+        let missing = "tf/custom/My Skins/materials/a.vmt";
+        fs::remove_file(exclusive_file_path(&profiles, &id, missing)).unwrap();
+        fs::write(tf2.join("tf/cfg/config.cfg"), b"bind q quit\n").unwrap();
+        let steam = root.join("steam");
+        let account = steam.join("userdata/111");
+        fs::create_dir_all(account.join("440")).unwrap();
+        fs::create_dir_all(account.join("config")).unwrap();
+        fs::write(account.join("config/localconfig.vdf"), b"").unwrap();
+
+        let options = crate::absorb::AbsorbOptions {
+            cloud_config: None,
+            steam_roots: Some(std::slice::from_ref(&steam)),
+        };
+        let saved = crate::absorb::absorb_owned_to(&profiles, &tf2, unlocked(), options).unwrap();
+        assert!(saved.config_cfg_absorbed);
+        assert_eq!(
+            fs::read(account.join("440/remote/cfg/config.cfg")).unwrap(),
+            b"bind q quit\n"
+        );
+        let manifest = load_manifest(&profiles, &id).unwrap();
+        assert!(!manifest.cloud_sync_pending);
+        assert_eq!(listed(&manifest), by_hand()[..1]);
+        cleanup(&root);
+    }
+
+    #[test]
+    fn a_deleted_pack_answered_with_keep_is_not_listed() {
+        let (root, profiles, tf2, id) = unlisted_setup();
+        fs::remove_dir_all(tf2.join("tf/custom/My Skins")).unwrap();
+        let options = || crate::absorb::AbsorbOptions {
+            cloud_config: None,
+            steam_roots: Some(&[]),
+        };
+        let keep = crate::absorb::PackChoice::Keep;
+        crate::absorb::absorb_packs_to(&profiles, &tf2, keep, unlocked(), options()).unwrap();
+        crate::absorb::absorb_owned_to(&profiles, &tf2, unlocked(), options()).unwrap();
+        let manifest = load_manifest(&profiles, &id).unwrap();
+        assert!(manifest
+            .files
+            .iter()
+            .any(|file| file.path.contains("/My Skins/")));
+        assert_eq!(listed(&manifest), by_hand()[..1]);
+        cleanup(&root);
+    }
+
+    #[test]
+    fn a_vpk_that_could_not_be_turned_on_again_is_not_listed() {
+        let (root, _, tf2, _) = setup();
+        let custom = tf2.join("tf/custom");
+        fs::write(custom.join("good.vpk"), loose_vpk()).unwrap();
+        // Its one entry says its bytes are in archive 0 instead of this file.
+        let mut split = loose_vpk();
+        let own = split
+            .windows(2)
+            .position(|pair| pair == [0xff, 0x7f])
+            .unwrap();
+        split[own..own + 2].fill(0);
+        fs::write(custom.join("part.vpk"), split).unwrap();
+        let info = b"\"hud\" { \"ui_version\" \"3\" }".to_vec();
+        let hud = write_vpk_v1(&BTreeMap::from([("info.vdf".to_string(), info)]));
+        fs::write(custom.join("hud.vpk"), hud).unwrap();
+
+        let files: Vec<_> = ["good.vpk", "part.vpk", "hud.vpk"]
+            .iter()
+            .map(|name| {
+                serde_json::json!({
+                    "path": format!("tf/custom/{name}"), "sha256": "", "storage": "exclusive",
+                })
+            })
+            .collect();
+        let mut manifest: ProfileManifest = serde_json::from_value(serde_json::json!({
+            "schema": 1, "id": "p", "name": "p", "tf2Root": "", "launchOptions": "",
+            "files": files,
+        }))
+        .unwrap();
+        assert!(record_unlisted_packs(&mut manifest, |file| {
+            Ok(tf2.join(&file.path))
+        }));
+        assert_eq!(listed_packs(&manifest.mods), ["good.vpk"]);
+        cleanup(&root);
+    }
+
+    #[test]
+    fn a_pack_that_cannot_be_read_only_hides_its_own_particles() {
+        let (root, profiles, tf2, id) = setup();
+        install_particle_mod(&profiles, &tf2, &id, "Fine", "explosion.pcf");
+        let vpk = write_vpk_v1(&BTreeMap::from([(
+            "particles/burningplayer.pcf".to_string(),
+            b"pcf".to_vec(),
+        )]));
+        let content = ModContent::Vpk(vpk);
+        let source = ModSource::Local;
+        install_mod_to(&profiles, &tf2, &id, "Bad", content, source, unlocked()).unwrap();
+        let saved = exclusive_file_path(&profiles, &id, "tf/custom/bad.vpk");
+        fs::write(saved, b"not a vpk").unwrap();
+        let sources = profile_particle_sources_from(&profiles, &id).unwrap();
+        let ids: Vec<_> = sources.iter().map(|s| s.mod_id.as_str()).collect();
+        assert_eq!(ids, ["fine"]);
+
+        save_selected_profile_mods(&profiles, &tf2, &id, &["fine"]);
+        assert!(profile_particle_sources_from(&profiles, &id).is_ok());
+        save_selected_profile_mods(&profiles, &tf2, &id, &["bad"]);
+        assert!(profile_particle_sources_from(&profiles, &id).is_err());
+        cleanup(&root);
     }
 
     #[test]
@@ -1585,7 +2204,11 @@ mod tests {
             .unwrap();
             let record = installed.mods[0].clone();
             let before = load_manifest(&profiles, &id).unwrap();
-            let original = saved_mod_bytes(&profiles, &before, &record).unwrap();
+            let original: Vec<(String, Vec<u8>)> = saved_mod_files(&profiles, &before, &record)
+                .unwrap()
+                .into_iter()
+                .map(|file| (file.path, fs::read(file.source).unwrap()))
+                .collect();
             let disabled =
                 set_mod_enabled_to(&profiles, &root, &id, &record.id, false, unlocked()).unwrap();
             let off = disabled.mods[0].clone();
@@ -1596,9 +2219,13 @@ mod tests {
                 .unwrap()
                 .is_empty());
             let after = load_manifest(&profiles, &id).unwrap();
-            for (path, bytes) in saved_mod_bytes(&profiles, &after, &off).unwrap() {
-                assert!(path.starts_with(&format!("tf/custom/{}/content/", off.pack)));
-                assert_eq!(fs::read(root.join(path)).unwrap(), bytes);
+            let moved = saved_mod_files(&profiles, &after, &off).unwrap();
+            assert_eq!(moved.len(), original.len());
+            for (file, (_, bytes)) in moved.iter().zip(&original) {
+                let prefix = format!("tf/custom/{}/content/", off.pack);
+                assert!(file.path.starts_with(&prefix));
+                assert_eq!(fs::read(root.join(&file.path)).unwrap(), *bytes);
+                assert_eq!(file.len, bytes.len() as u64);
             }
             let opts = || crate::absorb::AbsorbOptions {
                 cloud_config: None,
@@ -1691,6 +2318,49 @@ mod tests {
         assert_eq!(fs::read(collision.join("keep")).unwrap(), b"unowned");
         assert_eq!(load_manifest(&profiles, &id).unwrap(), before);
         assert!(set_mod_enabled_to(&profiles, &root, &id, &record.id, false, ["tf.exe"]).is_err());
+        cleanup(&area);
+    }
+
+    /// Both copies are read again after staging, so an edit that keeps the
+    /// size is found before anything moves, whichever way the mod is switched.
+    #[test]
+    fn mod_toggle_refuses_same_size_edits_and_leaves_no_staged_copy() {
+        let (area, profiles, root, id) = setup();
+        let vpk = crate::vpk::write_vpk_v2(&BTreeMap::from([(
+            "materials/a.vmt".to_string(),
+            b"\"UnlitGeneric\"{}".to_vec(),
+        )]));
+        let installed = install_mod_to(
+            &profiles,
+            &root,
+            &id,
+            "Pack.vpk",
+            ModContent::Vpk(vpk.clone()),
+            ModSource::Local,
+            unlocked(),
+        )
+        .unwrap();
+        let record = installed.mods[0].clone();
+        let mut edited = vpk.clone();
+        *edited.last_mut().unwrap() ^= 1;
+        for enabled in [false, true] {
+            let before = load_manifest(&profiles, &id).unwrap();
+            let path = mod_payload_root(&before.mods[0]).unwrap();
+            let saved = exclusive_file_path(&profiles, &id, &path);
+            for file in [&saved, &root.join(&path)] {
+                fs::write(file, &edited).unwrap();
+                assert!(
+                    set_mod_enabled_to(&profiles, &root, &id, &record.id, enabled, unlocked())
+                        .is_err()
+                );
+                assert_eq!(fs::read(file).unwrap(), edited);
+                assert_eq!(load_manifest(&profiles, &id).unwrap(), before);
+                let staged = profiles.join(&id).join(".mutation-data");
+                assert!(fs::read_dir(staged).map_or(true, |mut left| left.next().is_none()));
+                fs::write(file, &vpk).unwrap();
+            }
+            set_mod_enabled_to(&profiles, &root, &id, &record.id, enabled, unlocked()).unwrap();
+        }
         cleanup(&area);
     }
 
@@ -1909,6 +2579,64 @@ mod tests {
     }
 
     #[test]
+    fn saving_the_current_setup_keeps_the_records_of_unchanged_mods() {
+        let (root, profiles, tf2, id) = setup();
+        let vmt = |bytes: &[u8]| ModContent::Tree(vec![("materials/a.vmt".into(), bytes.into())]);
+        let packs = vec![
+            ("Kept".to_string(), vmt(b"kept")),
+            ("Off".to_string(), vmt(b"off")),
+            ("Edited".to_string(), vmt(b"edited")),
+            ("Gone".to_string(), vmt(b"gone")),
+        ];
+        let source = ModSource::Gamebanana {
+            id: 7,
+            url: "https://gamebanana.com/mods/7".into(),
+        };
+        install_mods_to(&profiles, &tf2, &id, packs, source, unlocked()).unwrap();
+        set_mod_enabled_to(&profiles, &tf2, &id, "off", false, unlocked()).unwrap();
+        let custom = tf2.join("tf/custom");
+        fs::write(custom.join("edited/materials/a.vmt"), b"by hand").unwrap();
+        fs::remove_dir_all(custom.join("gone")).unwrap();
+        fs::create_dir_all(custom.join("by-hand/materials")).unwrap();
+        fs::write(custom.join("by-hand/materials/b.vmt"), b"loose").unwrap();
+        let recorded = load_manifest(&profiles, &id).unwrap().mods;
+
+        let library = crate::profile::save_current_as_to(
+            &profiles,
+            &tf2,
+            "Copy",
+            unlocked(),
+            crate::profile::SaveCurrentOptions {
+                launch_options: Some(""),
+                cloud_config: None,
+            },
+        )
+        .unwrap();
+        let copy = library.profiles.last().unwrap().id.clone();
+        assert_ne!(copy, id);
+        let saved = load_manifest(&profiles, &copy).unwrap();
+        let same: Vec<_> = recorded
+            .iter()
+            .filter(|record| ["kept", "off"].contains(&record.id.as_str()))
+            .cloned()
+            .collect();
+        assert_eq!(same.len(), 2);
+        assert_eq!(saved.mods[..2], same);
+        // What was added or changed by hand no longer claims a download.
+        assert_eq!(listed_packs(&saved.mods[2..]), ["by-hand", "edited"]);
+
+        // They work in the new profile like in the first.
+        crate::profile::set_active_profile_to(&profiles, &tf2, &copy, unlocked()).unwrap();
+        set_mod_enabled_to(&profiles, &tf2, &copy, "off", true, unlocked()).unwrap();
+        assert!(custom.join("off/materials/a.vmt").is_file());
+        let detail = remove_mod_to(&profiles, &tf2, &copy, "kept", unlocked()).unwrap();
+        let left: Vec<_> = detail.mods.iter().map(|r| r.pack.as_str()).collect();
+        assert_eq!(left, ["off", "by-hand", "edited"]);
+        assert!(!custom.join("kept").exists());
+        cleanup(&root);
+    }
+
+    #[test]
     fn installing_a_folder_pack_lands_in_the_profile_and_the_live_tree() {
         let (root, profiles, tf2, id) = setup();
         let content = ModContent::Tree(vec![
@@ -1968,6 +2696,7 @@ mod tests {
                 hash: None,
                 source: crate::profile::HudSource::Local,
                 options: BTreeMap::new(),
+                files_sha256: None,
             };
             mutate_profile_files_to(
                 &profiles,

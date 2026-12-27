@@ -12,7 +12,7 @@ export type SoundSourceId = "own" | "stock" | "comfig";
 
 export const SOUND_SOURCE_LABELS: Record<SoundSourceId, string> = {
   own: "Your file",
-  stock: "Built into TF2",
+  stock: "TF2's own",
   comfig: "comfig.app",
 };
 
@@ -52,7 +52,7 @@ export type SoundFilter = "all" | "favorites" | "stock" | "comfig";
 export const SOUND_FILTERS: { id: SoundFilter; label: string }[] = [
   { id: "all", label: "All" },
   { id: "favorites", label: "Favorites" },
-  { id: "stock", label: "Built into TF2" },
+  { id: "stock", label: "TF2's own" },
   { id: "comfig", label: "comfig.app" },
 ];
 
@@ -109,7 +109,7 @@ export function writeSoundFavorites(favorites: ReadonlySet<string>) {
   }
 }
 
-export const SOUND_LIBRARY_PAGE_SIZE = 24;
+export const SOUND_LIBRARY_PAGE_SIZE = 48;
 
 export function pageSoundLibrary(entries: SoundLibraryEntry[], requestedPage: number) {
   const pageCount = Math.ceil(entries.length / SOUND_LIBRARY_PAGE_SIZE);

@@ -2,7 +2,7 @@
 
 Inventory shows your signed-in Steam backpack. It belongs to your Steam account, not to a profile: favorites, saved searches, layouts and history follow the account.
 
-It loads when you open the pane, after TF2 closes, and when you press **Refresh**. Each read briefly shows you as in TF2 on Steam, so execs never reads it on a timer. TF2 must be closed.
+It loads when you open the page, after TF2 closes, and when you press **Refresh**. Each read briefly shows you as in TF2 on Steam, so execs never reads it on a timer. TF2 must be closed.
 
 ## Arranging
 
@@ -17,7 +17,7 @@ Both change your Steam backpack permanently, and neither can be undone.
 - **Craft** combines, smelts or crafts a random hat from plain metal, one recipe at a time, and shows exactly which items it uses. Random hats need a premium TF2 account; Steam picks the hat.
 - **Delete** removes one item after a confirmation.
 
-If Steam's answer is unclear, execs keeps the operation pending and asks you to **Reconcile**, which reads your backpack again instead of repeating it. Once execs has read your current backpack you can make changes again, even if the operation never went through or other items changed in the meantime.
+If Steam doesn't confirm a change, execs keeps it pending and offers **Refresh and drop the old plan**, which reads your backpack again and never repeats the change. Once execs has read your current backpack you can make changes again, even if the operation never went through or other items changed in the meantime.
 
 **History** lists operations made from this PC; it isn't Steam's transaction history.
 

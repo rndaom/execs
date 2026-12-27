@@ -100,7 +100,7 @@ describe("mods ui", () => {
         synthesizedVmts: 1,
         relocatedModelMaterials: 12,
       }),
-    ).toBe("1 addon packed, 12 model materials relocated, 1 missing material generated");
+    ).toBe("1 add-on added");
   });
 
   it("summarizes an apply report", () => {
@@ -116,7 +116,7 @@ describe("mods ui", () => {
         synthesizedVmts: 0,
         relocatedModelMaterials: 0,
       }),
-    ).toBe("2 particle files patched, 1 addon packed, 1 skipped");
+    ).toBe("2 particle files changed, 1 add-on added, 1 file skipped");
     expect(
       summarizeReport({
         patchedFiles: [],
@@ -129,7 +129,7 @@ describe("mods ui", () => {
         relocatedModelMaterials: 0,
         baselineReset: true,
       }),
-    ).toBe("nothing selected — stock files restored, game update detected, snapshots refreshed");
+    ).toBe("TF2's own files are back, TF2 had been updated");
   });
 });
 
@@ -222,7 +222,7 @@ describe("mods apply gating", () => {
     const recovering = { ...status, recoveryRequired: true };
     expect(modsApplyEnabled(recovering, { ...INSTALLED, addons: [] })).toBe(false);
     expect(modsStatusLine(recovering, INSTALLED)).toBe(
-      "Finish the interrupted recovery before applying.",
+      "Finish the interrupted change before applying.",
     );
   });
 
@@ -263,7 +263,7 @@ describe("mods apply gating", () => {
     ).toBe(false);
     expect(modsApplyEnabled(uncached, INSTALLED)).toBe(false);
     expect(modsApplyEnabled(null, selection())).toBe(false);
-    expect(modsStatusLine(uncached, INSTALLED)).toContain("needs its original download");
+    expect(modsStatusLine(uncached, INSTALLED)).toContain("Turn that add-on off");
     expect(modsStatusLine(uncached, selection())).toBe(
       "Your Casual setup changes aren't in TF2 yet.",
     );
@@ -453,14 +453,27 @@ describe("particle file overlaps", () => {
   it("explains each kind of skipped file", () => {
     expect(
       particleSkipAdvice("particles/x.pcf is 223 bytes over the stock budget even after shrinking"),
-    ).toContain("too large");
+    ).toContain("Too big");
+    expect(particleSkipAdvice("particles/x.pcf is too big for TF2 (223 bytes over)")).toBe(
+      "Too big for TF2. A lighter version of the mod may fit.",
+    );
     expect(particleSkipAdvice("overridden by Clean Rocket Trails")).toBe(
       "Clean Rocket Trails supplies this file instead.",
     );
-    expect(particleSkipAdvice("redefines spy disguise systems, which must stay stock")).toContain(
+    expect(particleSkipAdvice("changes spy disguises, which have to stay TF2's own")).toContain(
       "disguises",
     );
     expect(particleSkipAdvice("could not parse: bad header")).toContain("damaged");
+    expect(particleSkipAdvice("uses an unsupported layout")).toBe(
+      "Uses an unsupported layout. TF2's own file stays.",
+    );
+    expect(
+      particleSkipAdvice("isn't one of TF2's own particle files, so it can't load on Casual"),
+    ).toBe("Isn't one of TF2's own particle files, so it can't load on Casual.");
+    // It is patched all the same, so nothing of TF2's stays.
+    expect(particleSkipAdvice("was already modified before execs first patched it")).toContain(
+      "verify the game files in Steam",
+    );
   });
 });
 

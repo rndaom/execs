@@ -215,7 +215,7 @@ where
             .map_err(ProfileError::Io)?
             .is_some()
         {
-            return Err(ProfileError::Io("Turn off profile-sourced particles in Mods and choose Apply mods, or Restore stock files, before repairing these folder names.".into()));
+            return Err(ProfileError::Io("Turn off profile-sourced particles in Mods and choose Apply changes, or Restore TF2's own files, before repairing these folder names.".into()));
         }
     } else if crate::preloader::selection_for_export(profiles_dir, id)?.is_some_and(|selection| {
         selection
@@ -225,7 +225,7 @@ where
     }) {
         // A prior owner can still hold the shared projection after interrupted
         // work. A library-only repair cannot rename that projection's sources.
-        return Err(ProfileError::Io("Restore stock files in Mods before repairing this profile's folder names; its particle sources are still installed.".into()));
+        return Err(ProfileError::Io("Restore TF2's own files in Mods before repairing this profile's folder names; its particle sources are still installed.".into()));
     }
     let mut sources = Vec::new();
     let mut remove = Vec::new();
@@ -563,7 +563,7 @@ mod tests {
         let before = snapshot(&area);
         let error = repair_custom_folders_to(&profiles, &root, &id, &plan, Vec::<String>::new())
             .unwrap_err();
-        assert!(error.message().contains("Restore stock files"));
+        assert!(error.message().contains("Restore TF2's own files"));
         assert_eq!(snapshot(&area), before);
         fs::remove_dir_all(area).unwrap();
     }
@@ -574,6 +574,7 @@ mod tests {
         let vpk_cache = root.join("tf/custom/materials.vpk.sound.cache");
         fs::write(&vpk_cache, b"surviving VPK cache").unwrap();
         let mut manifest = load_manifest(&profiles, &id).unwrap();
+        manifest.mods.clear();
         manifest.mods.push(crate::mods::ModRecord {
             id: "materials".into(),
             name: "Author materials".into(),
@@ -737,7 +738,7 @@ mod tests {
         let before = snapshot(&area);
         let error = repair_custom_folders_to(&profiles, &root, &id, &plan, Vec::<String>::new())
             .unwrap_err();
-        assert!(error.message().contains("Apply mods"), "{error:?}");
+        assert!(error.message().contains("Apply changes"), "{error:?}");
         assert_eq!(snapshot(&area), before);
         fs::remove_dir_all(area).unwrap();
     }

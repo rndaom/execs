@@ -51,7 +51,9 @@ const bat: Item[] = [
 
 /**
  * A small browser-preview catalog shaped like a real install's Scout, Soldier
- * and Spy groups. The Concheror reuses the Shovel's swings, as it does in TF2. Real catalogs are derived from the player's own TF2 files.
+ * and Spy groups. The Concheror reuses the Shovel's swings
+ * and the Black Box the Rocket Launcher's idle, as in TF2. Real catalogs are
+ * derived from the player's own TF2 files.
  */
 export const PREVIEW_VIEWMODEL_CATALOG: ViewmodelSourceCatalog = {
   status: "provisional",
@@ -80,10 +82,17 @@ export const PREVIEW_VIEWMODEL_CATALOG: ViewmodelSourceCatalog = {
       true,
     ),
     group("b-inspect", "scout", bat, true),
-    group("rl", "soldier", [
-      [18, "TF_WEAPON_ROCKETLAUNCHER", "primary"],
-      [127, "The Direct Hit", "primary"],
-    ]),
+    group(
+      "rl",
+      "soldier",
+      [
+        [18, "TF_WEAPON_ROCKETLAUNCHER", "primary"],
+        [127, "The Direct Hit", "primary"],
+      ],
+      false,
+      ["soldier/bb"],
+    ),
+    group("bb", "soldier", [[228, "The Black Box", "primary"]], false, ["soldier/rl"]),
     group("sh", "soldier", [
       [10, "TF_WEAPON_SHOTGUN_SOLDIER", "secondary"],
       [415, "The Reserve Shooter", "secondary"],

@@ -25,7 +25,7 @@ export type ProfileComparison = {
 const PACK_LABELS: Record<string, string> = {
   "execs-crosshairs": "Custom crosshairs",
   "execs-hitsounds": "Hit and kill sounds",
-  "execs-viewmodels.vpk": "Viewmodels",
+  "execs-viewmodels.vpk": "Weapon",
   "execs-hud-backups": "HUD backups",
   "mastercomfig-base.vpk": "mastercomfig",
   "comfig-custom": "comfig custom files",

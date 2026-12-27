@@ -47,7 +47,7 @@ describe("library UI helpers", () => {
       }),
     ).toBe("2 profiles");
     expect(libraryStatusCopy({ ...ready, rootMismatch: true, usable: false })).toBe(
-      "Profiles belong to another TF2 install.",
+      "Profiles belong to another TF2 folder.",
     );
     expect(
       libraryStatusCopy({

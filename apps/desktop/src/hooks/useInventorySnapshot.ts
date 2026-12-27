@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Api } from "../lib/api";
-import type { InventorySnapshot } from "../lib/bridge";
+import { type InventorySnapshot, invokeErrorMessage } from "../lib/bridge";
 
 const MIN_RECONNECT_MS = 30_000;
 
@@ -81,7 +81,7 @@ export function useInventorySnapshot(
       failures.current++;
       nextDue.current =
         Date.now() + Math.min(300_000, MIN_RECONNECT_MS * 2 ** Math.min(failures.current - 1, 4));
-      setError(String(reason));
+      setError(invokeErrorMessage(reason));
     } finally {
       inFlight.current = false;
       if (mounted.current) {

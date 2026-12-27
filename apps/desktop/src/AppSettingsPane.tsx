@@ -1,13 +1,21 @@
 import { ArrowSquareOut, Copy, FolderOpen, Info } from "@phosphor-icons/react";
 import { type ReactNode, useState } from "react";
+import {
+  AppSettingsPage,
+  SettingsAction,
+  SettingsActions,
+  SettingsChoice,
+  SettingsGroup,
+  SettingsNote,
+  SettingsSwitch,
+  SettingsText,
+} from "./components/AppSettingsParts";
 import { InstallHealthPanel } from "./components/InstallHealth";
 import { StorageUsage } from "./components/StorageUsage";
 import { UninstallSection } from "./components/UninstallSection";
 import { Alert } from "./components/ui/Alert";
 import { PaneHeader } from "./components/ui/PaneHeader";
-import { Segmented } from "./components/ui/Segmented";
 import { Loading, Spinner } from "./components/ui/Spinner";
-import { Switch } from "./components/ui/Switch";
 import { useToast } from "./components/ui/Toast";
 import type { AppPreferencesState } from "./hooks/useAppPreferences";
 import type { AppUpdateState } from "./hooks/useAppUpdate";
@@ -24,6 +32,7 @@ import { invokeErrorMessage } from "./lib/bridge";
 import { copyButtonLabel } from "./lib/copy-ui";
 import { GAME_LABELS, type GameId } from "./lib/game";
 import { releaseVersionCopy, updateProgressCopy } from "./lib/updater-ui";
+import { Page, PageColumn, PageColumns } from "./scene/panel/Page";
 
 export type AppSettingsPaneProps = {
   api: Api;
@@ -45,33 +54,6 @@ export type AppSettingsPaneProps = {
   tidyBlockedReason?: string | null;
   onTidyUp?: (run: () => Promise<void>) => void;
 };
-
-function SettingsSection({
-  id,
-  title,
-  description,
-  children,
-}: {
-  id: string;
-  title: string;
-  description?: string;
-  children: ReactNode;
-}) {
-  return (
-    <section
-      aria-labelledby={id}
-      className="grid min-w-0 gap-3 border-edge border-t pt-5 pb-2 first:border-t-0 first:pt-0 md:grid-cols-[minmax(160px,0.5fr)_minmax(0,1fr)] md:gap-5"
-    >
-      <div>
-        <h2 id={id} className="t-section">
-          {title}
-        </h2>
-        {description ? <p className="t-meta mt-1.5 max-w-[28ch]">{description}</p> : null}
-      </div>
-      <div className="min-w-0">{children}</div>
-    </section>
-  );
-}
 
 /** App-wide controls stay outside profile/gameplay settings and their write lock. */
 export function AppSettingsPane({
@@ -140,23 +122,11 @@ export function AppSettingsPane({
     }
   }
 
-  return (
-    <div data-testid="app-settings" className="min-w-0 text-left">
-      <PaneHeader
-        title="App settings"
-        actions={
-          <>
-            <span className="t-meta mr-2 flex items-center gap-2">
-              <Info size={16} aria-hidden="true" />
-              {update.version ? `execs ${releaseVersionCopy(update.version)}` : "execs"}
-            </span>
-            {backAction}
-          </>
-        }
-      />
-
+  const version = update.version ? `execs ${releaseVersionCopy(update.version)}` : "execs";
+  const problems = (
+    <>
       {settings.error ? (
-        <Alert className="mb-6" testId="app-settings-error">
+        <Alert className={game === "tf2" ? "mt-4" : "mb-6"} testId="app-settings-error">
           <span className="flex flex-wrap items-center justify-between gap-3">
             <span>{settings.error}</span>
             <button
@@ -167,212 +137,254 @@ export function AppSettingsPane({
               }
               disabled={settings.loading || settings.saving || (!ready && !!settings.data)}
             >
-              Retry app settings
+              {game === "tf2" ? "Try again" : "Retry app settings"}
             </button>
           </span>
         </Alert>
       ) : null}
-      {actionError ? <Alert className="mb-6">{actionError}</Alert> : null}
+      {actionError ? (
+        <Alert className={game === "tf2" ? "mt-4" : "mb-6"}>{actionError}</Alert>
+      ) : null}
+    </>
+  );
 
-      <div className="space-y-5" aria-busy={settings.loading || settings.saving}>
-        <SettingsSection id="app-appearance" title="Appearance">
-          <div className="flex min-h-11 flex-wrap items-center justify-between gap-3">
-            <span className="t-row">Motion</span>
-            <Segmented
-              label="Motion"
-              options={MOTION_OPTIONS}
-              value={preferences?.motion ?? "system"}
-              disabled={preferencesDisabled}
-              testIdPrefix="app-motion"
-              onChange={(motion) => savePreferences({ motion })}
-            />
-          </div>
-        </SettingsSection>
-
-        <SettingsSection id="app-updates" title="Updates">
-          <div className="flex min-h-8 items-center justify-between gap-4">
-            <span className="t-row">Check for updates on startup</span>
-            <Switch
-              label="Check for updates on startup"
-              checked={preferences?.checkForUpdatesOnStartup ?? true}
-              disabled={preferencesDisabled}
-              testId="app-startup-updates"
-              onChange={(checkForUpdatesOnStartup) => savePreferences({ checkForUpdatesOnStartup })}
-            />
-          </div>
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              className="btn btn-ghost"
-              data-testid="app-settings-update-check"
-              disabled={update.checking || update.progress !== null}
-              onClick={() => void update.check()}
-            >
-              {update.checking ? <Loading>Checking for updates…</Loading> : "Check for updates"}
-            </button>
-            <button
-              type="button"
-              className="btn btn-ghost"
-              onClick={() => void openLink(APP_RELEASES_URL)}
-            >
-              Release notes <ArrowSquareOut size={15} aria-hidden="true" />
-            </button>
-          </div>
-          <p className="t-meta mt-2" aria-live="polite" data-testid="app-settings-update-status">
-            {update.progress
-              ? `${updateProgressCopy(update.progress)} update…`
-              : update.checkMessage ||
-                (update.available
-                  ? `execs ${releaseVersionCopy(update.available.version)} is available. Install when you’re ready.`
-                  : null)}
-          </p>
-        </SettingsSection>
-
-        <SettingsSection id="app-installation" title={gameLabels.installSection}>
-          <p className="t-body break-all text-ink-muted" data-testid="app-install-location">
-            {confirmedRoot ?? gameLabels.noInstall}
-          </p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <button
-              type="button"
-              className="btn btn-ghost"
-              data-testid="app-change-install"
-              disabled={changeInstallDisabled}
-              aria-describedby={changeInstallReason ? "app-change-install-reason" : undefined}
-              onClick={onChangeInstall}
-            >
-              <FolderOpen size={16} aria-hidden="true" />
-              {confirmedRoot ? "Change install" : gameLabels.findAction}
-            </button>
-            <button
-              type="button"
-              className="btn btn-ghost"
-              disabled={!confirmedRoot}
-              onClick={() => confirmedRoot && void installation.copy(confirmedRoot)}
-            >
-              <Copy size={15} aria-hidden="true" />
-              <span aria-live="polite">
-                {copyButtonLabel(installation.feedback, "Copy install location")}
-              </span>
-            </button>
-          </div>
-          {changeInstallReason ? (
-            <p className="t-meta mt-2" id="app-change-install-reason">
-              {changeInstallReason}
-            </p>
-          ) : null}
-        </SettingsSection>
-
-        <SettingsSection id="app-storage" title="App data">
-          <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
-            <p className="t-body min-w-0 break-all text-ink-muted" data-testid="app-data-location">
-              {settings.data?.dataDirectory ??
-                (settings.loading ? (
-                  <Loading>Reading app data location…</Loading>
-                ) : (
-                  "App data location unavailable."
-                ))}
-            </p>
-            <button
-              type="button"
-              className="btn btn-ghost"
-              disabled={!settings.data?.dataDirectory}
-              onClick={() => settings.data && void storage.copy(settings.data.dataDirectory)}
-            >
-              <Copy size={15} aria-hidden="true" />
-              <span aria-live="polite">
-                {copyButtonLabel(storage.feedback, "Copy data location")}
-              </span>
-            </button>
-          </div>
-          <StorageUsage
-            key={`${game}:${confirmedRoot}`}
-            api={api}
-            ready={ready}
-            backupsEnabled={game === "tf2" && Boolean(confirmedRoot)}
-            tidyBlockedReason={tidyBlockedReason}
-            onTidyUp={onTidyUp}
-          />
-        </SettingsSection>
-
-        {game === "tf2" ? (
-          <SettingsSection id="app-health" title="Health">
-            <InstallHealthPanel api={api} />
-          </SettingsSection>
-        ) : null}
-
-        <SettingsSection id="app-support" title="Support">
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              className="btn btn-ghost"
-              disabled={readingDiagnostics}
-              onClick={() => void copyDiagnostics()}
-            >
-              {readingDiagnostics ? <Spinner size={15} /> : <Copy size={15} aria-hidden="true" />}
-              <span aria-live="polite">
-                {readingDiagnostics
-                  ? "Reading diagnostics…"
-                  : copyButtonLabel(diagnostics.feedback, "Copy diagnostics")}
-              </span>
-            </button>
-            <button
-              type="button"
-              className="btn btn-ghost"
-              onClick={() => void openLink(APP_SUPPORT_URL)}
-            >
-              Report a bug <ArrowSquareOut size={15} aria-hidden="true" />
-            </button>
-            {onShowWelcome ? (
-              <button
-                type="button"
-                data-testid="app-show-welcome"
-                className="btn btn-ghost"
-                onClick={onShowWelcome}
-              >
-                Show the welcome tour
-              </button>
-            ) : null}
-          </div>
-          <p className="t-meta mt-2">Diagnostics include your install path and profile name.</p>
-        </SettingsSection>
-
-        <SettingsSection id="app-credits" title="Credits">
-          <div className="space-y-3">
-            <p className="t-meta">
-              {game === "deadlock"
-                ? "Built with the Deadlock modding community, GameBanana, and comfig.app."
-                : "Built with the TF2 community: mastercomfig, hud-db, TF2HUD.Editor, casual-pre-loader and GameBanana. Previously built viewmodel packs used CompVMInstaller; previously installed Venom Crosshairs, TF2Hitsounds and comfig.app sounds remain credited."}
-            </p>
-            <p className="t-meta">
-              Inter by Rasmus Andersson. Icons by Phosphor. execs is a fan project and is not
-              affiliated with Valve or Steam.
-            </p>
-            <button
-              type="button"
-              className="btn btn-ghost"
-              onClick={() => void openLink(APP_NOTICES_URL)}
-            >
-              Read full notices <ArrowSquareOut size={15} aria-hidden="true" />
-            </button>
-          </div>
-        </SettingsSection>
-
-        {onUninstall ? (
-          <SettingsSection id="app-uninstall" title="Uninstall">
-            <UninstallSection
-              api={api}
-              game={game}
-              blockedReason={!ready ? "Wait for execs to finish starting." : uninstallBlockedReason}
-              onUninstall={onUninstall}
-            />
-          </SettingsSection>
-        ) : null}
+  const appearance = (
+    <SettingsGroup title="Appearance">
+      <SettingsChoice
+        label="Motion"
+        options={MOTION_OPTIONS}
+        value={preferences?.motion ?? "system"}
+        disabled={preferencesDisabled}
+        testIdPrefix="app-motion"
+        onChange={(motion) => savePreferences({ motion })}
+      />
+    </SettingsGroup>
+  );
+  const updateStatus = update.progress
+    ? `${updateProgressCopy(update.progress)} update…`
+    : update.checkMessage ||
+      (update.available
+        ? `execs ${releaseVersionCopy(update.available.version)} is available. Install when you’re ready.`
+        : null);
+  const updates = (
+    <SettingsGroup title="Updates">
+      <SettingsSwitch
+        label="Check for updates on startup"
+        checked={preferences?.checkForUpdatesOnStartup ?? true}
+        disabled={preferencesDisabled}
+        testId="app-startup-updates"
+        onChange={(checkForUpdatesOnStartup) => savePreferences({ checkForUpdatesOnStartup })}
+      />
+      <SettingsActions>
+        <SettingsAction
+          data-testid="app-settings-update-check"
+          disabled={update.checking || update.progress !== null}
+          onClick={() => void update.check()}
+        >
+          {update.checking ? <Loading>Checking for updates…</Loading> : "Check for updates"}
+        </SettingsAction>
+        <SettingsAction
+          trail={<ArrowSquareOut size={15} aria-hidden="true" />}
+          onClick={() => void openLink(APP_RELEASES_URL)}
+        >
+          Release notes
+        </SettingsAction>
+      </SettingsActions>
+      <SettingsNote aria-live="polite" data-testid="app-settings-update-status">
+        {updateStatus}
+      </SettingsNote>
+    </SettingsGroup>
+  );
+  const install = (
+    <SettingsGroup title={gameLabels.installSection}>
+      <SettingsText data-testid="app-install-location">
+        {confirmedRoot ?? gameLabels.noInstall}
+      </SettingsText>
+      <SettingsActions>
+        <SettingsAction
+          icon={<FolderOpen size={16} aria-hidden="true" />}
+          data-testid="app-change-install"
+          disabled={changeInstallDisabled}
+          aria-describedby={changeInstallReason ? "app-change-install-reason" : undefined}
+          onClick={onChangeInstall}
+        >
+          {!confirmedRoot
+            ? gameLabels.findAction
+            : game === "tf2"
+              ? "Change TF2 folder"
+              : "Change install"}
+        </SettingsAction>
+        <SettingsAction
+          icon={<Copy size={15} aria-hidden="true" />}
+          disabled={!confirmedRoot}
+          onClick={() => confirmedRoot && void installation.copy(confirmedRoot)}
+        >
+          <span aria-live="polite">
+            {copyButtonLabel(
+              installation.feedback,
+              game === "tf2" ? "Copy TF2 folder path" : "Copy install location",
+            )}
+          </span>
+        </SettingsAction>
+      </SettingsActions>
+      {changeInstallReason ? (
+        <SettingsNote id="app-change-install-reason">{changeInstallReason}</SettingsNote>
+      ) : null}
+    </SettingsGroup>
+  );
+  const appData = (
+    <SettingsGroup title="App data">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2">
+        <SettingsText data-testid="app-data-location">
+          {settings.data?.dataDirectory ??
+            (settings.loading ? (
+              <Loading>Reading app data location…</Loading>
+            ) : (
+              "App data location unavailable."
+            ))}
+        </SettingsText>
+        <SettingsAction
+          icon={<Copy size={15} aria-hidden="true" />}
+          disabled={!settings.data?.dataDirectory}
+          onClick={() => settings.data && void storage.copy(settings.data.dataDirectory)}
+        >
+          <span aria-live="polite">{copyButtonLabel(storage.feedback, "Copy data location")}</span>
+        </SettingsAction>
       </div>
-      <p className="t-meta mt-6">
-        Not affiliated with Valve. {game === "deadlock" ? "Deadlock" : "Team Fortress"} and Steam
-        are trademarks of Valve Corporation.
-      </p>
+      <StorageUsage
+        key={`${game}:${confirmedRoot}`}
+        api={api}
+        ready={ready}
+        backupsEnabled={game === "tf2" && Boolean(confirmedRoot)}
+        tidyBlockedReason={tidyBlockedReason}
+        onTidyUp={onTidyUp}
+      />
+    </SettingsGroup>
+  );
+  const support = (
+    <SettingsGroup title="Support">
+      <SettingsActions first>
+        <SettingsAction
+          icon={readingDiagnostics ? <Spinner size={15} /> : <Copy size={15} aria-hidden="true" />}
+          disabled={readingDiagnostics}
+          onClick={() => void copyDiagnostics()}
+        >
+          <span aria-live="polite">
+            {readingDiagnostics
+              ? "Reading diagnostics…"
+              : copyButtonLabel(diagnostics.feedback, "Copy diagnostics")}
+          </span>
+        </SettingsAction>
+        <SettingsAction
+          trail={<ArrowSquareOut size={15} aria-hidden="true" />}
+          onClick={() => void openLink(APP_SUPPORT_URL)}
+        >
+          Report a bug
+        </SettingsAction>
+        {onShowWelcome ? (
+          <SettingsAction data-testid="app-show-welcome" onClick={onShowWelcome}>
+            Show the welcome tour
+          </SettingsAction>
+        ) : null}
+      </SettingsActions>
+      <SettingsNote>
+        Diagnostics include your {game === "tf2" ? "TF2 folder's path" : "install path"} and profile
+        name.
+      </SettingsNote>
+    </SettingsGroup>
+  );
+  const credits = (
+    <SettingsGroup title="Credits">
+      <SettingsNote className="">
+        {game === "deadlock"
+          ? "Built with the Deadlock modding community, GameBanana, and comfig.app."
+          : "Built with the TF2 community: mastercomfig, hud-db, TF2HUD.Editor, casual-pre-loader by cueki, GameBanana and comfig.app. Previously built viewmodel packs used CompVMInstaller; previously installed Venom Crosshairs and TF2Hitsounds remain credited."}
+      </SettingsNote>
+      {game === "tf2" ? (
+        <SettingsNote className="mt-3">
+          Casual setup's add-ons: Flat Textures by flewvar, with textures by JarateKing. Developer
+          Textures Overhaul by FPS_Engineer, from ayrtonSilna's reupload. Square Series by ghytd.
+        </SettingsNote>
+      ) : null}
+      <SettingsNote className="mt-3">
+        Inter by Rasmus Andersson. Icons by Phosphor. execs is a fan project and is not affiliated
+        with Valve or Steam.
+      </SettingsNote>
+      <SettingsActions>
+        <SettingsAction
+          trail={<ArrowSquareOut size={15} aria-hidden="true" />}
+          onClick={() => void openLink(APP_NOTICES_URL)}
+        >
+          Read full notices
+        </SettingsAction>
+      </SettingsActions>
+    </SettingsGroup>
+  );
+  const uninstall = onUninstall ? (
+    <SettingsGroup title="Uninstall">
+      <UninstallSection
+        api={api}
+        game={game}
+        blockedReason={!ready ? "Wait for execs to finish starting." : uninstallBlockedReason}
+        onUninstall={onUninstall}
+      />
+    </SettingsGroup>
+  ) : null;
+  const trademarks = `Not affiliated with Valve. ${
+    game === "deadlock" ? "Deadlock" : "Team Fortress"
+  } and Steam are trademarks of Valve Corporation.`;
+
+  if (game === "tf2") {
+    return (
+      <AppSettingsPage.Provider value={true}>
+        <Page title="App settings" note={version} actions={backAction} testId="app-settings">
+          {problems}
+          <PageColumns>
+            <PageColumn>
+              {appearance}
+              {updates}
+              {install}
+              {support}
+              {credits}
+              <p className="panel-note">{trademarks}</p>
+            </PageColumn>
+            <PageColumn>{appData}</PageColumn>
+            <PageColumn>
+              <SettingsGroup title="Health">
+                <InstallHealthPanel api={api} />
+              </SettingsGroup>
+              {uninstall}
+            </PageColumn>
+          </PageColumns>
+        </Page>
+      </AppSettingsPage.Provider>
+    );
+  }
+  return (
+    <div data-testid="app-settings" className="min-w-0 text-left">
+      <PaneHeader
+        title="App settings"
+        actions={
+          <>
+            <span className="t-meta mr-2 flex items-center gap-2">
+              <Info size={16} aria-hidden="true" />
+              {version}
+            </span>
+            {backAction}
+          </>
+        }
+      />
+      {problems}
+      <div className="space-y-5" aria-busy={settings.loading || settings.saving}>
+        {appearance}
+        {updates}
+        {install}
+        {appData}
+        {support}
+        {credits}
+        {uninstall}
+      </div>
+      <p className="t-meta mt-6">{trademarks}</p>
     </div>
   );
 }

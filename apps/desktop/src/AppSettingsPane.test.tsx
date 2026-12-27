@@ -101,7 +101,7 @@ it("waits for close protection before editing preferences while copy and checks 
   vi.stubGlobal("navigator", { clipboard: { writeText: copy } });
   const { update, setReady } = await renderSettings({ api, ready: false });
   const startup = container.querySelector<HTMLButtonElement>('[data-testid="app-startup-updates"]');
-  const motion = container.querySelector<HTMLInputElement>('[data-testid="app-motion-reduce"]');
+  const motion = button("Reduce");
   expect(startup?.disabled).toBe(true);
   expect(motion?.disabled).toBe(true);
   await act(async () => {
@@ -127,7 +127,7 @@ it("waits for close protection before editing preferences while copy and checks 
 it("offers global preferences and manual update checks before a profile exists", async () => {
   const { api, update, changeInstall } = await renderSettings();
   expect(container.textContent).toContain("No TF2 folder confirmed yet.");
-  expect(button("Copy install location").disabled).toBe(true);
+  expect(button("Copy TF2 folder path").disabled).toBe(true);
   await act(async () => button("Find TF2").click());
   expect(changeInstall).toHaveBeenCalledOnce();
   const startup = container.querySelector<HTMLButtonElement>('[data-testid="app-startup-updates"]');
@@ -144,9 +144,9 @@ it("keeps global preferences usable when changing installs is blocked", async ()
     confirmedRoot: "D:\\Games\\Team Fortress 2",
     changeInstallDisabled: true,
   });
-  expect(button("Change install").disabled).toBe(true);
+  expect(button("Change TF2 folder").disabled).toBe(true);
   expect(container.textContent).toContain("Finish the profile switch first.");
-  const motion = container.querySelector<HTMLInputElement>('[data-testid="app-motion-reduce"]');
+  const motion = button("Reduce");
   expect(motion?.disabled).toBe(false);
   await act(async () => motion?.click());
   expect((await api.getAppSettings()).preferences.motion).toBe("reduce");
@@ -173,7 +173,7 @@ it.each([
   const copy = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal("navigator", { clipboard: { writeText: copy } });
   await renderSettings({ api, confirmedRoot: rootPath });
-  await act(async () => button("Copy install location").click());
+  await act(async () => button("Copy TF2 folder path").click());
   expect(copy).toHaveBeenLastCalledWith(rootPath);
   await act(async () => button("Copy data location").click());
   expect(copy).toHaveBeenLastCalledWith(dataPath);
@@ -188,7 +188,7 @@ it("surfaces a failed preference write and retries it without losing the prior s
   await act(async () => startup?.click());
   expect(container.textContent).toContain("Could not write settings: disk full");
   expect(startup?.getAttribute("aria-checked")).toBe("true");
-  await act(async () => button("Retry app settings").click());
+  await act(async () => button("Try again").click());
   expect(startup?.getAttribute("aria-checked")).toBe("false");
   expect(container.querySelector('[data-testid="app-settings-error"]')).toBeNull();
   expect(container.textContent).toContain("App settings saved");

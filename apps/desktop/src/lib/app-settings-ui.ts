@@ -50,7 +50,7 @@ export type ClearReport = { freedBytes: number; failed: string[] };
 
 export const STORAGE_GROUP_COPY: Record<StorageGroupId, { label: string; detail: string }> = {
   profiles: { label: "Profiles", detail: "" },
-  restorePoints: { label: "Restore points", detail: "Kept until you delete them." },
+  restorePoints: { label: "Restore points", detail: "Saving a new one removes your oldest." },
   downloads: { label: "Downloads", detail: "Downloaded again when needed." },
   retired: { label: "Retired downloads", detail: "Safe to clear." },
   logs: { label: "Logs", detail: "For bug reports." },

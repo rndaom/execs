@@ -25,6 +25,12 @@ async function render(busy = false, current = delta, name = "Tournament") {
     ),
   );
 }
+function choice(index: number, label: string): HTMLButtonElement | undefined {
+  return [
+    ...box.querySelectorAll<HTMLButtonElement>(`[data-testid="pack-choice-${index}"] button`),
+  ].find((entry) => entry.textContent === label);
+}
+const apply = () => box.querySelector<HTMLButtonElement>('[data-testid="absorb-pack-update"]');
 beforeEach(() => {
   vi.clearAllMocks();
   box = document.createElement("div");
@@ -38,9 +44,8 @@ afterEach(async () => {
 it("names the profile and submits independent mixed pack choices", async () => {
   await render();
   expect(box.textContent).toContain("Tournament");
-  await act(async () =>
-    box.querySelector<HTMLInputElement>('[data-testid="pack-choice-1-restore"]')?.click(),
-  );
+  expect(apply()?.disabled).toBe(true);
+  await act(async () => choice(1, "Restore")?.click());
   await act(async () =>
     box.querySelector<HTMLButtonElement>('[data-testid="absorb-pack-update"]')?.click(),
   );
@@ -49,13 +54,35 @@ it("names the profile and submits independent mixed pack choices", async () => {
     { pack: "missing.vpk", choice: "restore" },
   ]);
 });
+it("never deletes a saved copy with Enter alone", async () => {
+  await render();
+  const enter = () =>
+    act(async () => {
+      document.activeElement?.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+      );
+      document.body.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+      );
+    });
+  await enter();
+  expect(onChoice).not.toHaveBeenCalled();
+  expect(box.querySelector('[data-danger][aria-pressed="true"]')).toBeNull();
+  await act(async () => choice(1, "Delete saved copy")?.click());
+  expect(choice(1, "Delete saved copy")?.dataset.danger).toBe("true");
+  await act(async () => apply()?.click());
+  expect(onChoice).toHaveBeenCalledExactlyOnceWith([
+    { pack: "new.vpk", choice: "add" },
+    { pack: "missing.vpk", choice: "remove" },
+  ]);
+});
 it("lists missing cfgs once and restores them unless told otherwise", async () => {
   await render(false, {
     ...emptyAbsorbDelta(),
     cfgsMissing: ["tf/cfg/autoexec.cfg", "tf/cfg/overrides/scout.cfg"],
   });
   expect(box.textContent).toContain("Missing from TF2: autoexec.cfg, overrides/scout.cfg");
-  expect(box.querySelector('[data-testid="pack-choice-0-keep"]')).toBeNull();
+  expect(choice(0, "Keep saved")).toBeUndefined();
   await act(async () =>
     box.querySelector<HTMLButtonElement>('[data-testid="absorb-pack-update"]')?.click(),
   );
@@ -63,28 +90,18 @@ it("lists missing cfgs once and restores them unless told otherwise", async () =
 });
 it("explains both Keep choices and the next-switch restriction", async () => {
   await render();
-  await act(async () =>
-    box.querySelector<HTMLInputElement>('[data-testid="pack-choice-0-keep"]')?.click(),
-  );
-  await act(async () =>
-    box.querySelector<HTMLInputElement>('[data-testid="pack-choice-1-keep"]')?.click(),
-  );
-  expect(box.textContent).toContain("Switching profiles is blocked");
+  await act(async () => choice(0, "Leave in TF2")?.click());
+  await act(async () => choice(1, "Keep saved")?.click());
+  expect(box.textContent).toContain("You can't switch profiles until you add it");
   expect(box.textContent).toContain("Switching away and back restores it");
 });
-it("resets choices for a new complete snapshot and wraps long pack names", async () => {
+it("resets choices for a new complete snapshot", async () => {
   await render();
-  await act(async () =>
-    box.querySelector<HTMLInputElement>('[data-testid="pack-choice-0-keep"]')?.click(),
-  );
+  await act(async () => choice(0, "Leave in TF2")?.click());
   const long = "a-very-long-custom-pack-name".repeat(8);
   await render(false, { ...delta, packsAdded: [long] }, "Practice");
-  expect(box.querySelector<HTMLInputElement>('[data-testid="pack-choice-0-add"]')?.checked).toBe(
-    true,
-  );
-  expect([...box.querySelectorAll("p")].find((p) => p.textContent === long)?.className).toContain(
-    "break-words",
-  );
+  expect(choice(0, "Add to profile")?.getAttribute("aria-pressed")).toBe("true");
+  expect(box.querySelector(".panel-item b")?.textContent).toBe(long);
   expect(box.textContent).toContain("Practice");
 });
 it("blocks submission, deferral and editing while applying", async () => {

@@ -168,8 +168,6 @@ export type LaunchPresetValues = {
   displayIndex?: string;
 };
 
-export const LAUNCH_PRESET_PAGE_SIZE = 8;
-
 /**
  * Options TF2 saves into its own settings (the video mode in the registry or
  * `videoconfig`, `con_enable` in config.cfg), so they keep applying after the

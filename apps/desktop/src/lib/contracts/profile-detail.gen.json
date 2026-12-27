@@ -26,7 +26,8 @@
     "source": "hudDb",
     "options": {
       "crosshair": "true"
-    }
+    },
+    "filesSha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
   },
   "crosshair": {
     "id": "execs-crosshairs",

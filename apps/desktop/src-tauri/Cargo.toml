@@ -46,6 +46,9 @@ rfd = { version = "0.18", default-features = false, features = ["gtk3"] }
 # poisoning.
 tokio = { version = "1", features = ["rt", "sync"] }
 
+[dev-dependencies]
+zip = { version = "9.0.5", default-features = false, features = ["deflate", "deflate64"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19"
 # Already in the tree through tauri-plugin-opener; used directly to start the

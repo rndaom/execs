@@ -16,11 +16,14 @@ use crate::hash::{
     random_token, read_small_file_bounded, remove_file_force_within, validate_file_within,
     write_atomic_within,
 };
-use crate::profile::{load_library_from, ProfileError, ProfileLibrary};
+use crate::profile::{load_library_from, ProfileError, ProfileFile, ProfileLibrary};
 use crate::profile_compare::{
     compare_sides, manifest_revision, saved_profile_side, ProfileComparison,
 };
-use crate::zip::{export_profile_to, import_profile_named_from, native_zip_compare_side};
+use crate::zip::{
+    export_profile_to, import_profile_named_from, native_zip_compare_side, read_native_files,
+    NativeFiles,
+};
 
 pub const DEFAULT_KEEP_PER_PROFILE: u32 = 5;
 pub const MAX_KEEP_PER_PROFILE: u32 = 20;
@@ -41,6 +44,9 @@ pub struct RestorePoint {
     /// Milliseconds since the Unix epoch, strictly increasing across points.
     pub created_at: u64,
     pub bytes: u64,
+    /// Saved by execs before a change, not by the player.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub automatic: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -133,7 +139,7 @@ pub fn list_restore_points(data_dir: &Path) -> Result<RestorePointList, ProfileE
     })
 }
 
-fn remove_point_files(data_dir: &Path, id: &str) -> Result<(), ProfileError> {
+pub(crate) fn remove_point_files(data_dir: &Path, id: &str) -> Result<(), ProfileError> {
     // Metadata first: a point without metadata is no longer listed.
     for path in [metadata_path(data_dir, id), zip_path(data_dir, id)] {
         match remove_file_force_within(data_dir, &path) {
@@ -145,9 +151,8 @@ fn remove_point_files(data_dir: &Path, id: &str) -> Result<(), ProfileError> {
     Ok(())
 }
 
-/// Remove unlisted leftovers and the oldest points beyond the bound for one
-/// profile. Failures leave files in place for the next attempt.
-fn prune(data_dir: &Path, profile_id: &str, keep: u32) {
+/// Remove what interrupted saves left behind.
+fn remove_leftovers(data_dir: &Path) {
     if let Ok(entries) = fs::read_dir(points_dir(data_dir)) {
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().to_string();
@@ -161,15 +166,38 @@ fn prune(data_dir: &Path, profile_id: &str, keep: u32) {
             }
         }
     }
+}
+
+/// Remove the player's oldest points beyond the bound for one profile.
+/// Automatic points don't count. Failures leave files in place for the next
+/// attempt.
+fn prune(data_dir: &Path, profile_id: &str, keep: u32) {
+    remove_leftovers(data_dir);
     let Ok(list) = list_restore_points(data_dir) else {
         return;
     };
     for point in list
         .points
         .iter()
-        .filter(|point| point.profile_id == profile_id)
+        .filter(|point| point.profile_id == profile_id && !point.automatic)
         .skip(keep as usize)
     {
+        let _ = remove_point_files(data_dir, &point.id);
+    }
+}
+
+/// Drop the older automatic points of the same profile and name, once the change
+/// that `newest` was saved for is done.
+pub(crate) fn replace_automatic_points(data_dir: &Path, newest: &RestorePoint) {
+    let Ok(list) = list_restore_points(data_dir) else {
+        return;
+    };
+    for point in list.points.iter().filter(|point| {
+        point.automatic
+            && point.profile_id == newest.profile_id
+            && point.label == newest.label
+            && point.created_at < newest.created_at
+    }) {
         let _ = remove_point_files(data_dir, &point.id);
     }
 }
@@ -195,6 +223,40 @@ pub fn create_restore_point(
     profile_id: &str,
     label: Option<&str>,
 ) -> Result<RestorePoint, ProfileError> {
+    let point = save_point(profiles_dir, data_dir, tf2_root, profile_id, label, false)?;
+    prune(data_dir, profile_id, keep_per_profile(data_dir));
+    Ok(point)
+}
+
+/// Save a restore point before a change execs is about to make. It never
+/// removes another point; see `replace_automatic_points`.
+pub(crate) fn create_automatic_restore_point(
+    profiles_dir: &Path,
+    data_dir: &Path,
+    tf2_root: &Path,
+    profile_id: &str,
+    label: &str,
+) -> Result<RestorePoint, ProfileError> {
+    let point = save_point(
+        profiles_dir,
+        data_dir,
+        tf2_root,
+        profile_id,
+        Some(label),
+        true,
+    )?;
+    remove_leftovers(data_dir);
+    Ok(point)
+}
+
+fn save_point(
+    profiles_dir: &Path,
+    data_dir: &Path,
+    tf2_root: &Path,
+    profile_id: &str,
+    label: Option<&str>,
+    automatic: bool,
+) -> Result<RestorePoint, ProfileError> {
     let label = clean_label(label)?;
     let library = load_library_from(profiles_dir, Some(tf2_root))?;
     let profile = library
@@ -218,13 +280,13 @@ pub fn create_restore_point(
         label,
         created_at: now_ms().max(latest + 1),
         bytes: fs::metadata(&zip).map_err(io)?.len(),
+        automatic,
     };
     let json = serde_json::to_vec_pretty(&point).map_err(io)?;
     if let Err(err) = write_atomic_within(data_dir, &metadata_path(data_dir, &id), &json) {
         let _ = remove_file_force_within(data_dir, &zip);
         return Err(io(err));
     }
-    prune(data_dir, profile_id, keep_per_profile(data_dir));
     Ok(point)
 }
 
@@ -257,6 +319,18 @@ fn require_point(data_dir: &Path, id: &str) -> Result<RestorePoint, ProfileError
     }
     read_point(data_dir, id)
         .ok_or_else(|| ProfileError::Io("That restore point no longer exists.".into()))
+}
+
+/// A restore point with the bytes of the files `wanted` names, each checked
+/// against its saved hash.
+pub(crate) fn point_files(
+    data_dir: &Path,
+    id: &str,
+    wanted: &dyn Fn(&ProfileFile) -> bool,
+) -> Result<(RestorePoint, NativeFiles), ProfileError> {
+    let point = require_point(data_dir, id)?;
+    let files = read_native_files(&zip_path(data_dir, id), wanted)?;
+    Ok((point, files))
 }
 
 pub fn delete_restore_point(data_dir: &Path, id: &str) -> Result<RestorePointList, ProfileError> {
@@ -482,6 +556,45 @@ mod tests {
             .unwrap(),
             b"alias kill \"explode\"\n"
         );
+        fs::remove_dir_all(data.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn points_from_before_automatic_ones_belong_to_the_player() {
+        let (data, profiles, root, id) = fixture();
+        let point = create_restore_point(&profiles, &data, &root, &id, None).unwrap();
+        let read = |id: &str| -> serde_json::Value {
+            serde_json::from_slice(&fs::read(metadata_path(&data, id)).unwrap()).unwrap()
+        };
+        assert!(read(&point.id).get("automatic").is_none());
+        let automatic =
+            create_automatic_restore_point(&profiles, &data, &root, &id, "Before").unwrap();
+        assert_eq!(read(&automatic.id)["automatic"], true);
+        let points = list_restore_points(&data).unwrap().points;
+        assert_eq!(points, [automatic, point]);
+
+        // Unknown metadata must never hide a point, whichever version wrote it.
+        let mut json = read(&points[1].id);
+        json["later"] = true.into();
+        fs::write(metadata_path(&data, &points[1].id), json.to_string()).unwrap();
+        assert_eq!(list_restore_points(&data).unwrap().points, points);
+        fs::remove_dir_all(data.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn automatic_points_stay_out_of_the_limit() {
+        let (data, profiles, root, id) = fixture();
+        let automatic =
+            create_automatic_restore_point(&profiles, &data, &root, &id, "Before").unwrap();
+        let mut saved = Vec::new();
+        for _ in 0..5 {
+            let point = create_restore_point(&profiles, &data, &root, &id, None).unwrap();
+            saved.insert(0, point);
+        }
+        let list = set_keep_per_profile(&data, 3).unwrap();
+        saved.truncate(3);
+        saved.push(automatic);
+        assert_eq!(list.points, saved);
         fs::remove_dir_all(data.parent().unwrap()).unwrap();
     }
 

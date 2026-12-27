@@ -2,10 +2,12 @@ import { useId, useState } from "react";
 import { hexToRgb, rgbToHex } from "../lib/color";
 import { hsvToRgb, rgbToHsv } from "../lib/crosshair-color";
 import type { CrosshairColor } from "../lib/crosshair-ui";
+import { PanelLine } from "../scene/panel/Panel";
+import "./crosshair.css";
 
 /** Colours players commonly pick for a crosshair; TF2's default first. */
-export const CROSSHAIR_SWATCHES: readonly { name: string; rgb: CrosshairColor }[] = [
-  { name: "TF2 default", rgb: [200, 200, 200] },
+const CROSSHAIR_SWATCHES: readonly { name: string; rgb: CrosshairColor }[] = [
+  { name: "TF2's own", rgb: [200, 200, 200] },
   { name: "White", rgb: [255, 255, 255] },
   { name: "Green", rgb: [0, 255, 0] },
   { name: "Cyan", rgb: [0, 255, 255] },
@@ -16,31 +18,27 @@ export const CROSSHAIR_SWATCHES: readonly { name: string; rgb: CrosshairColor }[
 ];
 
 /**
- * Crosshair colour: common swatches, a custom swatch that opens a colour
- * field, and an exact hex field. RGB stays authoritative: merely opening the
- * field never quantizes a saved colour.
+ * Common colours in one line, and any other behind the last one. RGB stays
+ * authoritative: merely opening the field never quantizes a saved colour.
  */
 export function ColorPicker({
   color,
+  disabled = false,
   onChange,
-  compact = false,
 }: {
   color: CrosshairColor;
+  disabled?: boolean;
   onChange: (color: CrosshairColor) => void;
-  /** Start with the colour field closed. */
-  compact?: boolean;
 }) {
   const id = useId();
+  const [open, setOpen] = useState(false);
   const [lastHue, setLastHue] = useState(0);
   const [entry, setEntry] = useState<string | null>(null);
   const hsv = rgbToHsv(color);
   const hue = hsv.s === 0 ? lastHue : hsv.h;
   const hex = rgbToHex(...color);
-  const invalid = entry !== null && hexToRgb(entry) === null;
-  const [expanded, setExpanded] = useState(!compact);
-  const preset = CROSSHAIR_SWATCHES.some((swatch) =>
-    swatch.rgb.every((channel, index) => channel === color[index]),
-  );
+  const same = (rgb: CrosshairColor) => rgb.join() === color.join();
+  const common = CROSSHAIR_SWATCHES.some(({ rgb }) => same(rgb));
   function change(h: number, s: number, v: number) {
     setLastHue(h);
     setEntry(null);
@@ -55,84 +53,45 @@ export function ColorPicker({
     );
   }
   return (
-    <fieldset className="min-w-0">
-      <legend className="t-row mb-3">Color</legend>
-      <div className="crosshair-swatches">
-        {CROSSHAIR_SWATCHES.map((swatch) => {
-          const selected = swatch.rgb.every((channel, index) => channel === color[index]);
-          return (
-            <button
-              key={swatch.name}
-              type="button"
-              title={swatch.name}
-              aria-label={swatch.name}
-              aria-pressed={selected}
-              data-testid={`crosshair-swatch-${swatch.name.toLowerCase().replaceAll(" ", "-")}`}
-              className="crosshair-swatch"
-              style={{ background: rgbToHex(...swatch.rgb) }}
-              onClick={() => {
-                setEntry(null);
-                onChange(swatch.rgb);
-              }}
-            />
-          );
-        })}
-        <button
-          type="button"
-          aria-label="Color picker"
-          title={expanded ? "Close the colour field" : "Pick any colour"}
-          aria-expanded={expanded}
-          aria-controls={`${id}-picker`}
-          data-testid="crosshair-swatch-custom"
-          data-custom={!preset}
-          className="crosshair-swatch crosshair-swatch-custom"
-          onClick={() => setExpanded((current) => !current)}
-        >
-          {preset ? null : (
-            <span className="crosshair-swatch-custom-dot" style={{ background: hex }} />
-          )}
-        </button>
-      </div>
-
-      <div className="mt-3 flex items-center gap-3">
-        <label className="crosshair-hex">
-          <span className="crosshair-hex-chip" style={{ background: hex }} aria-hidden="true" />
-          <span className="sr-only">Hex color</span>
-          <input
-            id={`${id}-hex`}
-            aria-invalid={invalid}
-            aria-describedby={invalid ? `${id}-error` : undefined}
-            className="w-full min-w-0 bg-transparent tnum outline-none"
-            value={entry ?? hex}
-            spellCheck={false}
-            maxLength={7}
-            onChange={(e) => {
-              const value = e.target.value;
-              setEntry(value);
-              const rgb = hexToRgb(value);
-              if (rgb) onChange([rgb.r, rgb.g, rgb.b]);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") setEntry(null);
+    <>
+      <fieldset className="crosshair-colors" aria-label="Color" data-setting="Color">
+        {CROSSHAIR_SWATCHES.map(({ name, rgb }) => (
+          <button
+            key={name}
+            type="button"
+            title={name}
+            aria-label={name}
+            aria-pressed={same(rgb)}
+            disabled={disabled}
+            style={{ background: rgbToHex(...rgb) }}
+            onClick={() => {
+              setEntry(null);
+              onChange(rgb);
             }}
           />
-        </label>
-        <span className="tnum text-[12px] text-ink-faint">RGB {color.join(" ")}</span>
-      </div>
-      {invalid ? (
-        <p id={`${id}-error`} className="t-meta mt-2">
-          Enter six hex digits, for example #00ff80.
-        </p>
-      ) : null}
-
-      <div id={`${id}-picker`} hidden={!expanded} className="mt-3">
-        <fieldset
-          aria-label="Color field"
-          className="relative h-28 touch-none rounded-md border border-edge-strong"
+        ))}
+        <button
+          type="button"
+          className="crosshair-any"
+          title="Any color"
+          aria-label="Any color"
+          aria-expanded={open}
+          aria-controls={`${id}-any`}
+          data-on={common ? undefined : "true"}
+          disabled={disabled}
+          onClick={() => setOpen((current) => !current)}
+        >
+          {common ? null : <span style={{ background: hex }} />}
+        </button>
+      </fieldset>
+      <div id={`${id}-any`} hidden={!open}>
+        <div
+          className="crosshair-field"
           style={{
             background: `linear-gradient(to top, black, transparent), linear-gradient(to right, white, transparent), hsl(${hue} 100% 50%)`,
           }}
           onPointerDown={(event) => {
+            if (disabled) return;
             event.currentTarget.setPointerCapture(event.pointerId);
             fromPointer(event);
           }}
@@ -142,23 +101,38 @@ export function ColorPicker({
         >
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute size-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow"
             style={{ left: `${hsv.s * 100}%`, top: `${(1 - hsv.v) * 100}%`, background: hex }}
           />
-        </fieldset>
-        <label className="sr-only" htmlFor={`${id}-h`}>
-          Hue
-        </label>
+        </div>
         <input
-          id={`${id}-h`}
           type="range"
+          className="range crosshair-hue"
+          aria-label="Hue"
           min={0}
           max={359}
           value={Math.round(hue)}
-          onChange={(e) => change(Number(e.target.value), hsv.s || 1, hsv.v || 1)}
-          className="range crosshair-hue mt-3 w-full"
+          disabled={disabled}
+          onChange={(event) => change(Number(event.target.value), hsv.s || 1, hsv.v || 1)}
         />
+        <PanelLine label="Hex">
+          <input
+            aria-invalid={(entry !== null && hexToRgb(entry) === null) || undefined}
+            className="panel-number crosshair-hex tnum"
+            value={entry ?? hex}
+            spellCheck={false}
+            maxLength={7}
+            disabled={disabled}
+            onChange={(event) => {
+              const value = event.target.value;
+              setEntry(value);
+              const rgb = hexToRgb(value);
+              if (rgb) onChange([rgb.r, rgb.g, rgb.b]);
+            }}
+            // What was kept shows again once the field is left.
+            onBlur={() => setEntry(null)}
+          />
+        </PanelLine>
       </div>
-    </fieldset>
+    </>
   );
 }

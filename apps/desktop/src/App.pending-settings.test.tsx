@@ -79,6 +79,15 @@ async function click(label: string) {
 async function clickId(id: string) {
   await act(async () => element(`[data-testid="${id}"]`).click());
 }
+/** An option of the installed HUD. */
+const minimal = () => element('[data-testid="hud-options"] [role="switch"]');
+/** The switch that plays the hit sound. */
+const hitSound = () => element('[data-testid="sounds-hit"] [role="switch"]');
+const clickHitSound = () => act(async () => hitSound().click());
+async function clickMinimal() {
+  if (!box.querySelector('[data-testid="hud-options"]')) await click("Options");
+  await act(async () => minimal().click());
+}
 async function debounce() {
   await act(async () => vi.advanceTimersByTimeAsync(701));
 }
@@ -91,7 +100,7 @@ function reason() {
 
 it("identifies a failed HUD save after navigating to Sounds and retries the retained edit", async () => {
   const apply = vi.spyOn(api, "applyHudOptions").mockRejectedValue(Error("expected VDF string"));
-  await clickId("hud-opt-minmode");
+  await clickMinimal();
   await debounce();
   await clickId("settings-tab-sounds");
   expect(launch().disabled).toBe(true);
@@ -100,7 +109,7 @@ it("identifies a failed HUD save after navigating to Sounds and retries the reta
   await click("Review changes");
   await click("Open HUD");
   expect(element('[data-testid="settings-tab-hud"]').getAttribute("aria-current")).toBe("page");
-  expect(element('[data-testid="hud-opt-minmode"]').getAttribute("aria-checked")).toBe("true");
+  expect(minimal().getAttribute("aria-checked")).toBe("true");
   await click("Review changes");
   const attempts = apply.mock.calls.length;
   await click("Save and continue");
@@ -116,14 +125,13 @@ it("identifies a failed HUD save after navigating to Sounds and retries the reta
 it("focuses the reviewed pane while Cancel restores the original control and retains drafts", async () => {
   vi.spyOn(api, "applyHudOptions").mockRejectedValue(Error("HUD refused"));
   vi.spyOn(api, "writeManagedCfg").mockRejectedValue(Error("sounds refused"));
-  await act(async () => element("#hud-surface-installed").click());
-  await clickId("hud-opt-minmode");
+  await clickMinimal();
   await debounce();
   await clickId("settings-tab-sounds");
-  await clickId("sounds-hit-enabled");
+  await clickHitSound();
   await debounce();
   await clickId("settings-tab-hud");
-  const opener = element('[data-testid="hud-opt-minmode"]');
+  const opener = minimal();
   expect(opener.closest("[hidden], [inert]")).toBeNull();
   opener.focus();
 
@@ -137,42 +145,40 @@ it("focuses the reviewed pane while Cancel restores the original control and ret
   expect(document.activeElement === heading).toBe(true);
   expect(heading.closest("[hidden], [inert]")).toBeNull();
   expect(box.querySelector('[data-testid="files-exit-guard"]')).toBeNull();
-  expect(element('[data-testid="sounds-hit-enabled"]').getAttribute("aria-checked")).toBe("true");
+  expect(hitSound().getAttribute("aria-checked")).toBe("true");
   expect(opener.getAttribute("aria-checked")).toBe("true");
   expect(reason()).toContain("HUD");
   expect(reason()).toContain("Sounds");
   expect(native.destroy).not.toHaveBeenCalled();
 
-  const nav = element('[data-testid="settings-tab-hud"]');
-  nav.focus();
   await clickId("settings-tab-hud");
-  expect(document.activeElement).toBe(nav);
+  expect(document.activeElement).toBe(element('[data-panel="hud"]'));
 });
 
 it("keeps multiple panes protected until each resolves, and explicit discard restores persisted controls", async () => {
   vi.spyOn(api, "applyHudOptions").mockRejectedValue(Error("HUD refused"));
   const write = vi.spyOn(api, "writeManagedCfg").mockRejectedValue(Error("sound refused"));
-  await clickId("hud-opt-minmode");
+  await clickMinimal();
   await debounce();
   await clickId("settings-tab-sounds");
-  await clickId("sounds-hit-enabled");
+  await clickHitSound();
   await debounce();
   expect(reason()).toContain("HUD, Sounds");
   await clickId("settings-tab-hud");
-  await clickId("hud-opt-minmode");
+  await clickMinimal();
   expect(reason()).toContain("Sounds");
   expect(reason()).not.toContain("HUD");
   await click("Review changes");
   await click("Discard and continue");
   expect(launch().disabled).toBe(false);
   await clickId("settings-tab-sounds");
-  expect(element('[data-testid="sounds-hit-enabled"]').getAttribute("aria-checked")).toBe("false");
+  expect(hitSound().getAttribute("aria-checked")).toBe("false");
   const count = write.mock.calls.length;
   await debounce();
   expect(write).toHaveBeenCalledTimes(count);
 });
 
-it("keeps launch and discard blocked during the actual write, then releases both after completion", async () => {
+it("offers no review during a save", async () => {
   let finish!: () => void;
   vi.spyOn(api, "applyHudOptions").mockImplementation(async (...args) => {
     await new Promise<void>((resolve) => {
@@ -180,22 +186,155 @@ it("keeps launch and discard blocked during the actual write, then releases both
     });
     return applyHud(...args);
   });
-  await clickId("hud-opt-minmode");
+  await clickMinimal();
   await debounce();
-  expect(reason()).toContain("current settings write");
-  expect(launch().disabled).toBe(true);
-  await click("Review changes");
-  expect(button("Discard and continue").disabled).toBe(true);
+  expect(launch().disabled).toBe(false);
+  expect(box.textContent).not.toContain("Review changes");
   expect(api.launchTf2).not.toHaveBeenCalled();
   await act(async () => finish());
-  await click("Continue");
+  expect(launch().disabled).toBe(false);
+});
+
+/** An option of the HUD whose save ends when told. */
+async function heldOption() {
+  let finish!: () => void;
+  const saved = vi.fn();
+  vi.spyOn(api, "applyHudOptions").mockImplementation(async (...args) => {
+    await new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const result = await applyHud(...args);
+    saved();
+    return result;
+  });
+  await clickMinimal();
+  return { finish: () => act(async () => finish()), saved };
+}
+
+it("switches the profile right after a click only once that is saved, without a question", async () => {
+  const change = vi.spyOn(api, "switchProfile");
+  const option = await heldOption();
+  const target = [...box.querySelectorAll<HTMLButtonElement>('[data-testid="profile-name"]')].find(
+    (item) => item.textContent?.includes("Second"),
+  );
+  await act(async () => target?.click());
+  expect(box.querySelector('[data-testid="files-exit-guard"]')).toBeNull();
+  expect(api.applyHudOptions).toHaveBeenCalledOnce();
+  expect(change).not.toHaveBeenCalled();
+  await option.finish();
+  expect(change).toHaveBeenCalledExactlyOnceWith("second");
+  expect(option.saved.mock.invocationCallOrder[0]).toBeLessThan(change.mock.invocationCallOrder[0]);
+  await debounce();
+  expect(api.applyHudOptions).toHaveBeenCalledOnce();
+  expect(box.querySelector('[data-testid="files-exit-guard"]')).toBeNull();
+});
+
+it("launches right after a click once that is saved", async () => {
+  const option = await heldOption();
+  expect(launch().disabled).toBe(false);
+  await click("Launch TF2");
+  expect(api.launchTf2).not.toHaveBeenCalled();
+  await option.finish();
+  expect(option.saved).toHaveBeenCalledOnce();
+  expect(api.launchTf2).toHaveBeenCalledOnce();
+  expect(box.querySelector('[data-testid="files-exit-guard"]')).toBeNull();
+});
+
+const seconds = (work: () => unknown) => async () => {
+  await new Promise((done) => setTimeout(done, 4000));
+  return work();
+};
+const line = () => box.querySelector(".save-status")?.textContent ?? "";
+
+it.each([
+  [
+    "a HUD option",
+    async () => {
+      vi.spyOn(api, "applyHudOptions").mockImplementation(
+        (...args) => seconds(() => applyHud(...args))() as ReturnType<typeof applyHud>,
+      );
+      await clickMinimal();
+    },
+  ],
+  [
+    "a hidden weapon",
+    async () => {
+      const build = api.buildSelectedViewmodelPack;
+      vi.spyOn(api, "buildSelectedViewmodelPack").mockImplementation(
+        (...args) => seconds(() => build(...args))() as ReturnType<typeof build>,
+      );
+      await clickId("settings-tab-viewmodels");
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      await click("Hidden");
+    },
+  ],
+  [
+    "a sound",
+    async () => {
+      const managed = api.writeManagedCfg;
+      vi.spyOn(api, "writeManagedCfg").mockImplementation(
+        (...args) => seconds(() => managed(...args))() as ReturnType<typeof managed>,
+      );
+      await clickId("settings-tab-sounds");
+      await clickHitSound();
+    },
+  ],
+])("says Saving… while %s takes long to save, and Launch TF2 waits for it", async (_, change) => {
+  await change();
+  expect(launch().disabled).toBe(false);
+  expect(box.textContent).not.toContain("Review changes");
+  await debounce();
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(line()).toBe("Saving…");
+  expect(launch().disabled).toBe(false);
+  expect(box.textContent).not.toContain("Review changes");
+  await click("Launch TF2");
+  expect(api.launchTf2).not.toHaveBeenCalled();
+  expect(launch().disabled).toBe(true);
+  expect(reason()).toBe("Saving…");
+  expect(box.querySelector('[data-testid="files-exit-guard"]')).toBeNull();
+  await act(async () => vi.advanceTimersByTimeAsync(4000));
+  expect(api.launchTf2).toHaveBeenCalledOnce();
+  expect(line()).not.toContain("Saving…");
+  expect(box.querySelector('[data-testid="files-exit-guard"]')).toBeNull();
+});
+
+it("frees Launch TF2 when the save it waited for fails", async () => {
+  vi.spyOn(api, "applyHudOptions").mockRejectedValue(Error("HUD refused"));
+  await clickMinimal();
+  await click("Launch TF2");
+  expect(api.launchTf2).not.toHaveBeenCalled();
+  expect(box.querySelector('[data-testid="files-exit-guard"]')).not.toBeNull();
+  await click("Cancel");
+  expect(reason()).toContain("HUD: save failed");
+  expect(button("Review changes").disabled).toBe(false);
+});
+
+it("only says Saving… while something that is no setting is written", async () => {
+  const preload = api.setProfilePreload;
+  vi.spyOn(api, "setProfilePreload").mockImplementation(
+    (...args) => seconds(() => preload(...args))() as ReturnType<typeof preload>,
+  );
+  await clickId("settings-tab-mods");
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  await click("Casual setup");
+  const preloads = [...box.querySelectorAll<HTMLElement>('[role="switch"]')].find((item) =>
+    item.textContent?.includes("Preload on launch"),
+  );
+  await act(async () => preloads?.click());
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(api.setProfilePreload).toHaveBeenCalledOnce();
+  expect(launch().disabled).toBe(true);
+  expect(reason()).toBe("Saving…");
+  expect(box.textContent).not.toContain("Review changes");
+  await act(async () => vi.advanceTimersByTimeAsync(4000));
   expect(launch().disabled).toBe(false);
 });
 
 it("releases failed draft gating for a later profile change only after explicit discard", async () => {
   vi.spyOn(api, "applyHudOptions").mockRejectedValue(Error("HUD refused"));
   const change = vi.spyOn(api, "switchProfile");
-  await clickId("hud-opt-minmode");
+  await clickMinimal();
   await debounce();
   const target = [...box.querySelectorAll<HTMLButtonElement>('[data-testid="profile-name"]')].find(
     (item) => item.textContent?.includes("Second"),
@@ -223,9 +362,23 @@ it("explains Steam verification separately and opens its recovery pane", async (
   expect(api.launchTf2).not.toHaveBeenCalled();
 });
 
+it("keeps a failed HUD option while its panel is closed, and nothing once it is saved", async () => {
+  const apply = vi.spyOn(api, "applyHudOptions").mockRejectedValue(Error("HUD refused"));
+  await clickMinimal();
+  await act(async () => element('[data-panel="hud"]').click());
+  await debounce();
+  expect(apply).toHaveBeenCalled();
+  expect(box.querySelector('[data-testid="hud-options"]')).toBeNull();
+  expect(reason()).toContain("HUD: save failed");
+  apply.mockImplementation(applyHud);
+  await click("Review changes");
+  expect(launch().disabled).toBe(false);
+  expect((await api.getHudState()).installed?.options).toMatchObject({ minmode: "true" });
+});
+
 it("wires native close through the actual App settings registry before debounce expires", async () => {
   const apply = vi.spyOn(api, "applyHudOptions");
-  await clickId("hud-opt-minmode");
+  await clickMinimal();
   expect(apply).not.toHaveBeenCalled();
   const event = { preventDefault: vi.fn() };
   await act(async () => close(event));
@@ -238,44 +391,28 @@ it("saves two retained pane drafts through the native write queue before releasi
   const apply = vi.spyOn(api, "applyHudOptions").mockRejectedValue(Error("HUD refused"));
   const managed = api.writeManagedCfg;
   const write = vi.spyOn(api, "writeManagedCfg").mockRejectedValue(Error("sounds refused"));
-  await clickId("hud-opt-minmode");
+  await clickMinimal();
   await debounce();
   await clickId("settings-tab-sounds");
-  await clickId("sounds-hit-enabled");
+  await clickHitSound();
   await debounce();
   expect(reason()).toContain("HUD, Sounds");
   apply.mockImplementation(applyHud);
   write.mockImplementation(managed);
   await click("Review changes");
-  await click("Save and continue");
   expect(launch().disabled).toBe(false);
   expect(box.querySelector('[data-testid="files-exit-guard"]')).toBeNull();
-});
-
-it("keeps manual crosshair changes explicit when closing and discards only after a decision", async () => {
-  const build = vi.spyOn(api, "applyCrosshairs");
-  await clickId("settings-tab-crosshair");
-  await clickId("crosshair-shape-shape-dot");
-  const event = { preventDefault: vi.fn() };
-  await act(async () => close(event));
-  expect(event.preventDefault).toHaveBeenCalledOnce();
-  expect(native.destroy).not.toHaveBeenCalled();
-  expect(build).not.toHaveBeenCalled();
-  expect(box.textContent).toContain("Crosshair: Apply from this pane");
-  await click("Discard and continue");
-  expect(native.destroy).toHaveBeenCalledOnce();
-  expect(build).not.toHaveBeenCalled();
 });
 
 it("clears a discarded draft's failure while preserving an unrelated pane's failure", async () => {
   vi.spyOn(api, "applyHudOptions").mockRejectedValue(Error("HUD refused"));
   vi.spyOn(api, "writeManagedCfg").mockRejectedValue(Error("sounds refused"));
-  await clickId("hud-opt-minmode");
+  await clickMinimal();
   await debounce();
   await clickId("settings-tab-sounds");
-  await clickId("sounds-hit-enabled");
+  await clickHitSound();
   await debounce();
-  await clickId("sounds-hit-enabled");
+  await clickHitSound();
   expect(reason()).toContain("HUD: save failed");
   await click("Review changes");
   await click("Discard and continue");
@@ -294,13 +431,13 @@ it("joins an actual in-flight autosave on native close and waits for its queue r
     });
     return applyHud(...args);
   });
-  await clickId("hud-opt-minmode");
+  await clickMinimal();
   await debounce();
   const event = { preventDefault: vi.fn() };
   await act(async () => close(event));
   expect(event.preventDefault).toHaveBeenCalledOnce();
   expect(native.destroy).not.toHaveBeenCalled();
-  expect(button("Discard and continue").disabled).toBe(true);
+  expect(box.querySelector('[data-testid="files-exit-guard"]')).toBeNull();
   await act(async () => finish());
   expect(apply).toHaveBeenCalledOnce();
   expect(native.destroy).toHaveBeenCalledOnce();
@@ -384,8 +521,8 @@ it("keeps execs open while an update installs or TF2 is being launched", async (
 
 it("frees the uninstall controls when the pending changes review is cancelled", async () => {
   const uninstall = vi.spyOn(api, "uninstallExecs");
-  await clickId("settings-tab-crosshair");
-  await clickId("crosshair-shape-shape-dot");
+  vi.spyOn(api, "applyHudOptions").mockRejectedValue(Error("HUD refused"));
+  await clickMinimal();
   await clickId("app-settings-open");
   await clickId("uninstall-start");
   await clickId("uninstall-confirm");
@@ -398,8 +535,8 @@ it("frees the uninstall controls when the pending changes review is cancelled", 
 
 it("asks about unsaved changes before tidying up again, then reloads the profiles", async () => {
   const tidyUp = vi.spyOn(api, "tidyUpAgain");
-  await clickId("settings-tab-crosshair");
-  await clickId("crosshair-shape-shape-dot");
+  vi.spyOn(api, "applyHudOptions").mockRejectedValue(Error("HUD refused"));
+  await clickMinimal();
   await clickId("app-settings-open");
   await clickId("storage-tidy-up");
   expect(tidyUp).not.toHaveBeenCalled();

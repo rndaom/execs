@@ -106,6 +106,22 @@ function makeApi() {
     confirmModImport: vi.fn(async () => ({ id: profileId })),
   };
 }
+const singlePack: ModImportReview = {
+  token: "one",
+  readmes: [],
+  choices: [
+    {
+      id: "0:0",
+      name: "Pack",
+      path: "pack.vpk",
+      files: 1,
+      bytes: 20,
+      contentRoots: [],
+      disabledReason: null,
+      soundSlots: [],
+    },
+  ],
+};
 async function render() {
   await act(async () => {
     root.render(
@@ -144,10 +160,6 @@ async function click(id: string) {
 }
 async function chooseGameBananaFile() {
   await click("mods-gb-install-700000");
-  await act(async () => {
-    box.querySelector<HTMLInputElement>('input[name="gamebanana-file"]')?.click();
-  });
-  await click("mods-gb-install-selected");
 }
 async function importMod(kind: "archive" | "folder") {
   await click("mods-import");
@@ -190,7 +202,7 @@ describe("Mods HUD recovery through the real settings host", () => {
     expect(element("mods-addon-no-sentry-shield-overlay")).toBeTruthy();
     expect(element("mods-particle-square-series")).toBeTruthy();
     expect(box.querySelector('[data-testid="mods-download"]')).toBeNull();
-    expect(box.textContent).toContain("Saved cueki choices reapply only while their download");
+    expect(box.textContent).toContain("Once off, it can't be turned on again");
   });
 
   it.each(["archive", "folder"] as const)(
@@ -218,7 +230,8 @@ describe("Mods HUD recovery through the real settings host", () => {
     await chooseGameBananaFile();
     expect(element("mods-gb-install-700000").textContent).toBe("Installing…");
     await act(async () => vi.advanceTimersByTimeAsync(450));
-    expect(element("toast").textContent).toBe("Installing mod…");
+    // Only the install itself is a save.
+    expect(box.querySelector('[data-testid="toast"]')).toBeNull();
     await act(async () => install.reject(new BridgeError(hudMessage, "HudImportRequired")));
     expectOnlyHudRecovery();
     expect(box.textContent).not.toContain("Retry this mod");
@@ -314,6 +327,40 @@ describe("Mods HUD recovery through the real settings host", () => {
     expect(element("mods-gb-install-700000").getAttribute("aria-label")).toBe(
       "Install Preview mod 01",
     );
+  });
+
+  it("holds nothing else back while a mod downloads", async () => {
+    const download = deferred<Awaited<ReturnType<typeof api.prepareGameBananaMod>>>();
+    api.prepareGameBananaMod.mockReturnValueOnce(download.promise);
+    await render();
+    onBusyChange.mockClear();
+    await chooseGameBananaFile();
+    expect(onBusyChange).not.toHaveBeenCalledWith(true);
+    await act(async () => download.resolve(singlePack));
+    expect(api.confirmModImport).toHaveBeenCalledWith(singlePack.token, ["0:0"]);
+  });
+
+  it("says nothing about a cancelled download", async () => {
+    api.prepareGameBananaMod.mockRejectedValueOnce(
+      new BridgeError("The download was cancelled.", "DownloadCancelled"),
+    );
+    await render();
+    await chooseGameBananaFile();
+    expect(box.querySelector('[role="alert"]')).toBeNull();
+    expect(element("mods-gb-install-700000").textContent).toBe("Install");
+  });
+
+  it("installs a kept download from its card", async () => {
+    api.prepareGameBananaMod.mockResolvedValueOnce(singlePack);
+    api.confirmModImport.mockRejectedValueOnce(new BridgeError("Close TF2.", "DownloadKept"));
+    await render();
+    await chooseGameBananaFile();
+    expect(element("mods-gb-card-700000").textContent).toContain("Close TF2.");
+    expect(element("mods-gb-install-700000").textContent).toBe("Install");
+    api.prepareGameBananaMod.mockResolvedValueOnce(singlePack);
+    await click("mods-gb-install-700000");
+    expect(api.confirmModImport).toHaveBeenCalledTimes(2);
+    expect(box.querySelector('[data-testid="mods-gb-install-selected"]')).toBeNull();
   });
 
   it("keeps a cancelled GameBanana review quiet", async () => {

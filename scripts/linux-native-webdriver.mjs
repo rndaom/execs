@@ -213,7 +213,7 @@ export function assertMenuGeometry(state, focused = false) {
     "Menu target clips the native viewport",
   );
   if (focused) {
-    assert.equal(state.focusText, "Change install");
+    assert.equal(state.focusText, "Change TF2 folder");
     assert.ok(state.focusHit, "A clipping ancestor or overlay obscures the final action");
   } else {
     assert.ok(state.lastActionHit, "A clipping ancestor or overlay obscures the final action");

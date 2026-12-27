@@ -3,7 +3,6 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { LibraryMoveReview } from "../../lib/bridge";
-import { FinderPanel } from "../FinderPanel";
 import { LibraryMove } from "./LibraryMove";
 
 let root: Root;
@@ -55,7 +54,7 @@ it("offers to move profiles whose TF2 folder is gone", async () => {
   expect(onMove).toHaveBeenCalledOnce();
 });
 
-it("explains a refused move and keeps Change install", async () => {
+it("explains a refused move and keeps Change TF2 folder", async () => {
   const { onChangeInstall } = await renderMove({
     libraryRoot: oldRoot,
     profileCount: 1,
@@ -64,37 +63,11 @@ it("explains a refused move and keeps Change install", async () => {
   expect(box.textContent).toContain("1 profile was saved");
   expect(box.textContent).toContain("still installed");
   expect(button("Move profiles here")).toBeUndefined();
-  await act(async () => button("Change install")?.click());
+  await act(async () => button("Change TF2 folder")?.click());
   expect(onChangeInstall).toHaveBeenCalledOnce();
 });
 
 it("waits for TF2 to close before moving", async () => {
   await renderMove({ libraryRoot: oldRoot, profileCount: 1, blockedReason: null }, true);
   expect(button("Move profiles here")?.disabled).toBe(true);
-});
-
-it("names a saved TF2 folder that is missing and offers Retry", async () => {
-  const onRetry = vi.fn();
-  await act(async () =>
-    root.render(
-      <FinderPanel
-        scanning={false}
-        installs={[]}
-        selected={null}
-        error={null}
-        canConfirm={false}
-        busy={false}
-        onSelect={vi.fn()}
-        onBrowse={vi.fn()}
-        onConfirm={vi.fn()}
-        missing="H:/SteamLibrary/steamapps/common/Team Fortress 2"
-        onRetryMissing={onRetry}
-      />,
-    ),
-  );
-  expect(box.querySelector('[data-testid="finder-missing"]')?.textContent).toContain(
-    "execs can't find TF2 at H:/SteamLibrary/steamapps/common/Team Fortress 2",
-  );
-  await act(async () => button("Retry")?.click());
-  expect(onRetry).toHaveBeenCalledOnce();
 });

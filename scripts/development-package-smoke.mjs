@@ -374,11 +374,12 @@ export async function main() {
       };
       const application =
         kind === "appimage" ? join(fixture.scratch, "installed.AppImage") : "/usr/bin/execs";
-      const launch = async (inspection, name) => {
+      const launch = async (inspection, name, settingsList = "all-settings") => {
         session = new DevelopmentPackageSession({
           application,
           binarySha256: inspection.binarySha256,
           kind,
+          settingsList,
           fixture,
           childEnv,
           evidence: caseEvidence,
@@ -421,7 +422,8 @@ export async function main() {
             chmodSync(application, 0o755);
           } else install(old.path, versions.publicVersion);
           preserve("after-previous-install");
-          await launch(old, "previous-launch");
+          // The public version still lists its settings in a sidebar.
+          await launch(old, "previous-launch", "sidebar");
           await session.readProfile(
             fixture.expectedConfigText,
             fixture.activeProfileName,

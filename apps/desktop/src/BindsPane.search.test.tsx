@@ -30,7 +30,7 @@ function rows(): string[] {
 }
 
 async function search(value: string) {
-  const input = box.querySelector<HTMLInputElement>('[data-testid="bind-search"]');
+  const input = box.querySelector<HTMLInputElement>('input[type="search"]');
   if (!input) throw new Error("Missing search");
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value);
@@ -70,11 +70,14 @@ describe("Binds search", () => {
     await search("no such action");
     expect(rows()).toEqual([]);
     expect(box.querySelector('[data-testid="bind-search-empty"]')?.textContent).toContain(
-      "No actions match",
+      "Nothing found for",
     );
 
-    await act(async () => document.getElementById("bind-category-menus")?.click());
-    expect(box.querySelector<HTMLInputElement>('[data-testid="bind-search"]')?.value).toBe("");
+    const menus = [...box.querySelectorAll<HTMLButtonElement>(".panel-tabs button")].find(
+      (tab) => tab.textContent === "Menus",
+    );
+    await act(async () => menus?.click());
+    expect(box.querySelector<HTMLInputElement>('input[type="search"]')?.value).toBe("");
     expect(rows()).toContain("showscores");
     expect(rows()).not.toContain("forward");
   });

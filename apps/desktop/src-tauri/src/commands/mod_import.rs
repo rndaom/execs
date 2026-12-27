@@ -7,7 +7,10 @@ use execs_core::ProfileDetail;
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_dialog::DialogExt;
 
-use super::shared::{blocking, with_profile, ActiveContext};
+use super::shared::{
+    active_profile_id, blocking, confirmed_root, data_dir, with_profile, ActiveContext,
+};
+use crate::downloads::{gamebanana_key, DownloadSlot, Downloads, RunningDownload};
 use crate::error::CommandError;
 use crate::gamebanana::{FileUse, GameBananaSection};
 use crate::{gamebanana, WriteGate};
@@ -30,6 +33,12 @@ struct RemoteFile {
     id: u64,
     file_id: u64,
     title: String,
+}
+
+impl RemoteFile {
+    fn key(&self) -> String {
+        gamebanana_key(gamebanana::section_key(self.section), self.id, self.file_id)
+    }
 }
 
 struct ImportInput {
@@ -182,20 +191,26 @@ pub async fn prepare_import_mod_folder(
     prepare_local(&pending, app, true).await
 }
 
+/// Download a mod and review it. The profile is not locked meanwhile: other
+/// changes may be saved, so the revision the review is bound to is read after
+/// the download, once the same profile is confirmed to be active still.
 #[tauri::command]
 pub async fn prepare_gamebanana_mod(
     app: AppHandle,
     pending: tauri::State<'_, PendingModImport>,
+    downloads: tauri::State<'_, Downloads>,
     id: u64,
     file_id: u64,
     section: Option<String>,
 ) -> Result<ModImportReview, CommandError> {
     let section = GameBananaSection::parse(section.as_deref())?;
-    let mut slot = pending.0.lock().await;
-    *slot = None;
+    let key = gamebanana_key(gamebanana::section_key(section), id, file_id);
+    let slot = downloads.gamebanana.clone();
+    let job = slot.start(key.clone()).await?;
+    *pending.0.lock().await = None;
     let prepared = with_profile(move |root, profile_id| {
         execs_core::refuse_if_running()?;
-        let baseline = revision(&profile_id)?;
+        let context = ActiveContext::capture(&root, &profile_id);
         let profile = gamebanana::submission_profile(section, id)?;
         profile.require_pack()?;
         let pick = gamebanana::download_file_in(section, id, file_id, FileUse::Pack)?;
@@ -212,27 +227,22 @@ pub async fn prepare_gamebanana_mod(
                 },
             );
         };
-        emit("downloading", 0, pick.size_bytes);
-        let mut last_total = pick.size_bytes;
-        let bytes = gamebanana::download_pick_with_progress(&pick, |progress| {
-            let total = progress.total.or(pick.size_bytes);
-            last_total = total;
-            emit("downloading", progress.downloaded, total);
-        })?;
-        emit(
-            "extracting",
-            last_total.unwrap_or(bytes.len() as u64),
-            last_total,
-        );
-        let mut prepared = if gamebanana::is_bare_vpk(&pick.file_name, &bytes) {
-            PreparedModImport::from_vpk(&format!("{}.vpk", profile.name), bytes)?
+        let bytes = fetch_pick(&slot, &job, &pick, emit)?;
+        let size = bytes.len() as u64;
+        emit("extracting", size, Some(size));
+        let prepared = if gamebanana::is_bare_vpk(&pick.file_name, &bytes) {
+            PreparedModImport::from_vpk(&format!("{}.vpk", profile.name), bytes)
         } else {
-            PreparedModImport::from_archive(&profile.name, &bytes)?
+            PreparedModImport::from_archive(&profile.name, &bytes)
         };
+        let mut prepared = prepared.inspect_err(|_| slot.discard())?;
         prepared.name_single_choice(&profile.name);
+        let root = confirmed_root()?;
+        context.ensure_current(&root, &active_profile_id(&root)?)?;
+        execs_core::refuse_if_running().map_err(|err| slot.explain_kept(&key, err.into()))?;
         Ok(PendingImport {
-            context: ActiveContext::capture(&root, &profile_id),
-            revision: baseline,
+            context,
+            revision: revision(&profile_id)?,
             inputs: vec![ImportInput {
                 local: None,
                 prepared,
@@ -252,8 +262,44 @@ pub async fn prepare_gamebanana_mod(
     .await?;
     let token = execs_core::hash::random_token();
     let review = response(token.clone(), &prepared)?;
-    *slot = Some((token, prepared));
+    open_review(&mut *pending.0.lock().await, token, prepared)?;
     Ok(review)
+}
+
+/// Another import may have been opened while this one downloaded. Its review
+/// stays; the finished download waits.
+fn open_review<T>(
+    slot: &mut Option<(String, T)>,
+    token: String,
+    prepared: T,
+) -> Result<(), CommandError> {
+    if slot.is_some() {
+        return Err(CommandError::new(
+            "DownloadKept",
+            "The download is ready. Finish the other import, then install this one again.",
+        ));
+    }
+    *slot = Some((token, prepared));
+    Ok(())
+}
+
+/// The chosen GameBanana file, reporting `downloading` until it is complete.
+pub(super) fn fetch_pick(
+    slot: &DownloadSlot,
+    job: &RunningDownload,
+    pick: &gamebanana::DownloadPick,
+    emit: impl Fn(&'static str, u64, Option<u64>),
+) -> Result<Vec<u8>, CommandError> {
+    slot.fetch(job, &data_dir()?, pick.size_bytes, |path, cancel| {
+        emit("downloading", 0, pick.size_bytes);
+        gamebanana::download_pick_cancellable(pick, path, cancel, |progress| {
+            emit(
+                "downloading",
+                progress.downloaded,
+                progress.total.or(pick.size_bytes),
+            );
+        })
+    })
 }
 
 fn take_review<T>(slot: &mut Option<(String, T)>, token: &str) -> Result<T, CommandError> {
@@ -309,10 +355,14 @@ fn selected_packs(
     let mut packs = Vec::new();
     let mut budget = ModBatchBudget::default();
     for (index, input) in pending.inputs.into_iter().enumerate() {
+        let mut prepared = input.prepared;
         // Re-read every local source, including unselected choices, before installing anything.
         if let Some((path, folder)) = &input.local {
-            let current = read_local(path, *folder)?;
-            ensure_reviewed(&current.fingerprint, &input.prepared.fingerprint)?;
+            let reviewed = std::mem::take(&mut prepared.fingerprint);
+            // A mod can be a gigabyte, so never hold two copies.
+            drop(prepared);
+            prepared = read_local(path, *folder)?;
+            ensure_reviewed(&prepared.fingerprint, &reviewed)?;
         }
         let prefix = format!("{index}:");
         let selected: Vec<_> = ids
@@ -322,7 +372,7 @@ fn selected_packs(
         if selected.is_empty() {
             continue;
         }
-        for pack in input.prepared.select(&selected)? {
+        for pack in prepared.select(&selected)? {
             budget.add(&pack.1)?;
             packs.push(pack);
         }
@@ -334,53 +384,99 @@ fn selected_packs(
 pub async fn confirm_mod_import(
     gate: tauri::State<'_, WriteGate>,
     pending: tauri::State<'_, PendingModImport>,
+    downloads: tauri::State<'_, Downloads>,
     token: String,
     choices: Vec<String>,
 ) -> Result<ProfileDetail, CommandError> {
     let prepared = take_review(&mut *pending.0.lock().await, &token)?;
+    let key = prepared.remote.as_ref().map(RemoteFile::key);
+    let result = install_reviewed(&gate, prepared, choices).await;
+    super::shared::logged(
+        "Installed mod packs",
+        settle(&downloads.gamebanana, key, result),
+    )
+}
+
+fn settle<T>(
+    slot: &DownloadSlot,
+    key: Option<String>,
+    result: Result<T, CommandError>,
+) -> Result<T, CommandError> {
+    match key {
+        Some(key) => slot.settle(&key, result),
+        None => result,
+    }
+}
+
+async fn install_reviewed(
+    gate: &WriteGate,
+    prepared: PendingImport,
+    choices: Vec<String>,
+) -> Result<ProfileDetail, CommandError> {
     let _guard = gate.lock_for_write().await?;
-    let result = with_profile(move |root, id| {
+    with_profile(move |root, id| {
         execs_core::refuse_if_running()?;
         ensure_review_current(&prepared, &root, &id, &revision(&id)?)?;
         let source = prepared.source.clone();
         let packs = selected_packs(prepared, &choices)?;
         Ok(execs_core::mods::install_mods(&root, &id, packs, source)?)
     })
-    .await;
-    super::shared::logged("Installed mod packs", result)
+    .await
 }
 
 /// Install a reviewed choice that is a HUD as the profile's HUD. The source is
 /// read again by the HUD importer, so the result matches Import HUD exactly: a
 /// picked archive or folder from disk (unchanged since review), a GameBanana
-/// file from a fresh, rechecked download. A source holding more than one HUD
+/// file from the kept download, or a new one when that is gone. A source holding more than one HUD
 /// gets the importer's own guidance.
 #[tauri::command]
 pub async fn confirm_mod_import_as_hud(
     gate: tauri::State<'_, WriteGate>,
     pending: tauri::State<'_, PendingModImport>,
+    downloads: tauri::State<'_, Downloads>,
     token: String,
     choice: String,
 ) -> Result<ProfileDetail, CommandError> {
     let prepared = take_review(&mut *pending.0.lock().await, &token)?;
+    let slot = downloads.gamebanana.clone();
+    let key = prepared.remote.as_ref().map(RemoteFile::key);
+    let job = match &key {
+        Some(key) if !slot.has_kept(key) => Some(slot.start(key.clone()).await?),
+        _ => None,
+    };
+    let from = slot.clone();
     let (prepared, name, tree) = blocking(move || {
-        let (name, tree) = hud_from_review(&prepared, &choice)?;
+        let (name, tree) = hud_from_review(&prepared, &choice, &from, job.as_ref())?;
         Ok((prepared, name, tree))
     })
     .await?;
+    let result = install_reviewed_hud(&gate, prepared, name, tree).await;
+    super::shared::logged(
+        "Installed a HUD from a mod review",
+        settle(&slot, key, result),
+    )
+}
+
+async fn install_reviewed_hud(
+    gate: &WriteGate,
+    prepared: PendingImport,
+    name: String,
+    tree: execs_core::HudTree,
+) -> Result<ProfileDetail, CommandError> {
     let _guard = gate.lock_for_write().await?;
-    let result = with_profile(move |root, id| {
+    with_profile(move |root, id| {
         execs_core::refuse_if_running()?;
         ensure_review_current(&prepared, &root, &id, &revision(&id)?)?;
         super::hud::install_local_hud(&root, &id, &name, tree)
     })
-    .await;
-    super::shared::logged("Installed a HUD from a mod review", result)
+    .await
 }
 
 fn hud_from_review(
     pending: &PendingImport,
     choice: &str,
+    slot: &DownloadSlot,
+    job: Option<&RunningDownload>,
 ) -> Result<(String, execs_core::HudTree), CommandError> {
     let reviewed = response(String::new(), pending)?
         .choices
@@ -430,7 +526,12 @@ fn hud_from_review(
         .ok_or_else(|| CommandError::unknown("That mod choice is no longer available."))?;
     let pick =
         gamebanana::download_file_in(remote.section, remote.id, remote.file_id, FileUse::Hud)?;
-    let bytes = gamebanana::download_pick(&pick)?;
+    let bytes = match job {
+        Some(job) => fetch_pick(slot, job, &pick, |_, _, _| {})?,
+        None => slot
+            .kept(&remote.key(), pick.size_bytes)
+            .ok_or_else(|| ensure_reviewed("", reviewed).unwrap_err())?,
+    };
     let extracted = extract_reviewed_hud(&bytes, reviewed)?;
     Ok((remote.title.clone(), extracted.tree))
 }
@@ -522,6 +623,16 @@ mod tests {
         assert!(take_review(&mut slot, "review-b").is_err());
         let packs = selected_packs(prepared, &["0:0".into()]).unwrap();
         assert_eq!(packs[0].1, execs_core::mods::ModContent::Vpk(original));
+    }
+
+    #[test]
+    fn a_finished_download_never_replaces_a_review_opened_meanwhile() {
+        let mut slot = Some(("local".to_string(), 1));
+        let error = open_review(&mut slot, "downloaded".into(), 2).unwrap_err();
+        assert_eq!(error.code, "DownloadKept");
+        assert_eq!(take_review(&mut slot, "local").unwrap(), 1);
+        open_review(&mut slot, "downloaded".into(), 2).unwrap();
+        assert_eq!(take_review(&mut slot, "downloaded").unwrap(), 2);
     }
 
     #[test]

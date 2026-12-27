@@ -1,18 +1,16 @@
-import { CheckCircle, WarningCircle } from "@phosphor-icons/react";
+import { WarningCircle } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
 import type { Tf2Install } from "../lib/bridge";
 import { formatInstallLabel } from "../lib/finder-ui";
-import { GAME_LABELS, type GameId } from "../lib/game";
 import { OnboardingFrame } from "./OnboardingFrame";
 import { OperationError } from "./ui/OperationError";
 import { Loading } from "./ui/Spinner";
 
 /**
- * Find the active game install. Flat rows separated by hairlines — the install
+ * Find Deadlock's install. Flat rows separated by hairlines — the install
  * list is a list, not a card — inside the shared onboarding frame.
  */
 export function FinderPanel({
-  game = "tf2",
   gameSwitcher,
   scanning,
   installs,
@@ -24,13 +22,10 @@ export function FinderPanel({
   onSelect,
   onBrowse,
   onConfirm,
-  confirmed = false,
-  waitingFor = null,
   missing = null,
   onRetryMissing,
   onKeepCurrent,
 }: {
-  game?: GameId;
   gameSwitcher?: ReactNode;
   scanning: boolean;
   installs: Tf2Install[];
@@ -42,35 +37,23 @@ export function FinderPanel({
   onSelect: (path: string) => void;
   onBrowse: () => void;
   onConfirm: () => void;
-  /** The selected install is saved; setup continues after a short beat. */
-  confirmed?: boolean;
-  /** The read setup is still waiting for once that beat has passed. */
-  waitingFor?: string | null;
   /** The saved folder when it no longer holds the game, such as a disconnected drive. */
   missing?: string | null;
   onRetryMissing?: () => void;
   /** Set while Change install is open: goes back to the install it left. */
   onKeepCurrent?: () => void;
 }) {
-  const labels = GAME_LABELS[game];
   return (
     <OnboardingFrame
-      title={labels.finderTitle}
-      width="wide"
+      title="Find your Deadlock install"
       headerRight={gameSwitcher}
       steps={[
-        { label: labels.finderStep, state: selected ? "complete" : "current" },
-        {
-          label: "Confirm folder",
-          state: confirmed ? "complete" : selected ? "current" : "upcoming",
-        },
-        {
-          label: game === "deadlock" ? "Ready" : "Set up profile",
-          state: confirmed ? "current" : "upcoming",
-        },
+        { label: "Find Deadlock", state: selected ? "complete" : "current" },
+        { label: "Confirm folder", state: selected ? "current" : "upcoming" },
+        { label: "Ready", state: "upcoming" },
       ]}
     >
-      {missing && !confirmed ? (
+      {missing ? (
         <div
           data-testid="finder-missing"
           className="surface mb-4 flex flex-wrap items-start justify-between gap-3 px-5 py-4"
@@ -83,9 +66,8 @@ export function FinderPanel({
               className="mt-1 shrink-0 text-warn"
             />
             <span className="min-w-0">
-              execs can't find {labels.shortName} at{" "}
-              <span className="break-all text-ink">{missing}</span>. Connect the drive and retry, or
-              choose where {labels.shortName} is now.
+              execs can't find Deadlock at <span className="break-all text-ink">{missing}</span>.
+              Connect the drive and retry, or choose where Deadlock is now.
             </span>
           </p>
           <button type="button" onClick={onRetryMissing} disabled={busy} className="btn btn-ghost">
@@ -95,17 +77,15 @@ export function FinderPanel({
       ) : null}
       <div className="surface px-5">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-edge py-4">
-          <h2 className="t-section">{labels.finderSection}</h2>
-          {confirmed ? null : <p className="t-meta">Nothing is written until you confirm.</p>}
+          <h2 className="t-section">Deadlock location</h2>
+          <p className="t-meta">Nothing is written until you confirm.</p>
         </div>
         {scanning ? (
           <p role="status" className="t-meta py-5">
             <Loading>Scanning Steam libraries…</Loading>
           </p>
         ) : installs.length === 0 ? (
-          <p className="t-meta py-5">
-            No install found. Use Browse to choose the {labels.shortName} folder.
-          </p>
+          <p className="t-meta py-5">No install found. Use Browse to choose the Deadlock folder.</p>
         ) : (
           <ul className="flex flex-col">
             {installs.map((install, index) => {
@@ -119,20 +99,13 @@ export function FinderPanel({
                   <button
                     type="button"
                     onClick={() => onSelect(install.path)}
-                    disabled={busy || confirmed}
+                    disabled={busy}
                     aria-pressed={active}
                     data-selected={active ? "true" : "false"}
-                    className={`flex min-h-11 w-full items-start gap-3 py-4 text-left transition-[background-color,opacity] duration-150 disabled:cursor-not-allowed ${
-                      confirmed
-                        ? active
-                          ? ""
-                          : "opacity-40"
-                        : "hover:bg-panel-raised disabled:opacity-50"
-                    }`}
+                    className="flex min-h-11 w-full items-start gap-3 py-4 text-left transition-[background-color,opacity] duration-150 hover:bg-panel-raised disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <span
                       aria-hidden="true"
-                      data-pop={confirmed && active ? "true" : undefined}
                       className={`brand-dot mt-1.5 size-2 shrink-0 rounded-full ${
                         active ? "bg-brand" : "bg-edge-strong"
                       }`}
@@ -149,44 +122,30 @@ export function FinderPanel({
             })}
           </ul>
         )}
-        {confirmed ? (
-          <div className="flex min-h-[4.25rem] flex-wrap items-center justify-between gap-3 border-t border-edge py-4">
-            <p role="status" className="finder-confirmed">
-              <CheckCircle size={18} weight="fill" className="text-ok" aria-hidden="true" />
-              Install confirmed
-            </p>
-            {waitingFor ? (
-              <p className="t-meta enter-fade">
-                <Loading>{waitingFor}</Loading>
-              </p>
-            ) : null}
-          </div>
-        ) : (
-          <div className="flex flex-wrap items-center justify-end gap-3 border-t border-edge py-4">
-            {onKeepCurrent ? (
-              <button
-                type="button"
-                data-testid="finder-keep-current"
-                onClick={onKeepCurrent}
-                disabled={busy}
-                className="btn btn-ghost mr-auto"
-              >
-                Keep current install
-              </button>
-            ) : null}
-            <button type="button" onClick={onBrowse} disabled={busy} className="btn btn-ghost">
-              Browse…
-            </button>
+        <div className="flex flex-wrap items-center justify-end gap-3 border-t border-edge py-4">
+          {onKeepCurrent ? (
             <button
               type="button"
-              onClick={onConfirm}
-              disabled={!canConfirm || busy || scanning}
-              className="btn btn-primary"
+              data-testid="finder-keep-current"
+              onClick={onKeepCurrent}
+              disabled={busy}
+              className="btn btn-ghost mr-auto"
             >
-              Confirm install
+              Keep current install
             </button>
-          </div>
-        )}
+          ) : null}
+          <button type="button" onClick={onBrowse} disabled={busy} className="btn btn-ghost">
+            Browse…
+          </button>
+          <button
+            type="button"
+            onClick={onConfirm}
+            disabled={!canConfirm || busy || scanning}
+            className="btn btn-primary"
+          >
+            Confirm install
+          </button>
+        </div>
       </div>
 
       <OperationError message={error} onDismiss={onDismissError} className="mt-4" />

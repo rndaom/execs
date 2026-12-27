@@ -47,7 +47,7 @@ describe("uninstall section", () => {
     expect(q('[data-testid="uninstall-casual"]')?.textContent).toContain("3 particle files");
     expect(q<HTMLButtonElement>('[data-testid="uninstall-delete-data"]')?.disabled).toBe(true);
     const restore = [...document.querySelectorAll("button")].find(
-      (button) => button.textContent === "Restore stock files",
+      (button) => button.textContent === "Restore TF2's own files",
     );
     await act(async () => restore?.click());
     expect(fake.revertPreloader).toHaveBeenCalledOnce();

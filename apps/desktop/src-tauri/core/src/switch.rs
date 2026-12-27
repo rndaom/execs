@@ -13,9 +13,9 @@ use crate::absorb::{
 use crate::blob::blob_path;
 use crate::content_index::normalize_virtual_path;
 use crate::hash::{
-    copy_verified_atomic_within, read_small_file_bounded, remove_dir_within,
-    remove_file_force_within, sha256_file, validate_dir_within, validate_file_within,
-    MAX_CFG_FILE_BYTES,
+    copy_verified_atomic_within, read_small_file_bounded, remove_dir_unflushed_within,
+    remove_dir_within, remove_file_force_within, sha256_file, validate_dir_within,
+    validate_file_within, Unflushed, MAX_CFG_FILE_BYTES,
 };
 use crate::hud::{inactive_hud_packs, preserve_live_huds_for_switch};
 use crate::launch::LaunchWriteReason;
@@ -661,6 +661,7 @@ fn remove_unmodified_live(
         .iter()
         .map(|file| portable_path_key(&file.path))
         .collect::<Result<_, _>>()?;
+    let gone = Unflushed::default();
     for file in files {
         if !is_profile_ownable_rel_path(&file.path) {
             return Err(ProfileError::ForbiddenPath(file.path.clone()));
@@ -677,7 +678,7 @@ fn remove_unmodified_live(
                 // read-only attribute; Windows refuses a plain remove on
                 // those, which used to fail the switch after preflight.
                 refuse_if_running_among(live_process_names())?;
-                remove_file_force_within(tf2_root, &candidate)
+                gone.remove(tf2_root, &candidate)
                     .map_err(|e| ProfileError::Io(e.to_string()))?;
                 if !retained.contains(&portable_path_key(&file.path)?) {
                     prune_removed_vpk_cache(&candidate, tf2_root);
@@ -686,7 +687,7 @@ fn remove_unmodified_live(
             }
         }
     }
-    Ok(())
+    gone.flush().map_err(|e| ProfileError::Io(e.to_string()))
 }
 
 fn write_target_live(
@@ -912,7 +913,8 @@ pub(crate) fn prune_empty_parents(start: &Path, tf2_root: &Path) {
         }
         let parent = dir.parent().map(Path::to_path_buf);
         if refuse_if_running_among(live_process_names()).is_err()
-            || remove_dir_within(tf2_root, &dir).is_err()
+            // One that comes back after a power cut is still empty.
+            || remove_dir_unflushed_within(tf2_root, &dir).is_err()
         {
             break;
         }
@@ -1400,6 +1402,83 @@ mod tests {
         );
         assert!(root.join("tf/cfg").is_dir());
         cleanup(&dir);
+    }
+
+    /// Closed at any point and tried again, a switch leaves no file under the
+    /// other profile's spelling.
+    #[test]
+    fn profiles_whose_names_differ_in_case_switch_both_ways() {
+        let files = [
+            ("tf/cfg/config.cfg", "binds\n"),
+            ("tf/custom/pack/a0.txt", "same\n"),
+            ("tf/custom/pack/a1.txt", "a\n"),
+            ("tf/custom/pack/dir/b.txt", "same\n"),
+        ];
+        let others = [
+            ("tf/cfg/config.cfg", "binds\n"),
+            ("tf/custom/pack/A0.txt", "same\n"),
+            ("tf/custom/pack/A1.txt", "b\n"),
+            ("tf/custom/pack/Dir/b.txt", "same\n"),
+        ];
+        for at in 1.. {
+            let dir = crate::test_temp_dir();
+            let profiles = dir.join("execs").join("profiles");
+            let root = dir.join("Team Fortress 2");
+            write_live(&root.join("tf/steam.inf"), "appID=440\n");
+            for (path, text) in files {
+                write_live(&root.join(path), text);
+            }
+            let a = save(&profiles, &root, "A");
+            let other_files = others.map(|(path, text)| (path, text.as_bytes()));
+            let b = library_profile(&profiles, &root, "B", &other_files);
+            let switch = |id: &str| {
+                switch_profile_to(&profiles, &root, id, unlocked(), no_steam(), |_| {}).unwrap();
+            };
+            let folds = crate::hash::folds_case(&root);
+            let spelled = |name: String| if folds { name.to_lowercase() } else { name };
+            let live = || {
+                let entries = crate::surface::inventory_live_surface_for_absorb(&root, None);
+                let mut names: Vec<_> = entries
+                    .unwrap()
+                    .entries
+                    .into_iter()
+                    .map(|entry| {
+                        (
+                            spelled(entry.dest_rel),
+                            fs::read_to_string(entry.source).unwrap(),
+                        )
+                    })
+                    .collect();
+                names.sort();
+                names
+            };
+            let expected = |files: &[(&str, &str)]| {
+                let mut files: Vec<_> = files
+                    .iter()
+                    .map(|(path, text)| (spelled(path.to_string()), text.to_string()))
+                    .collect();
+                files.sort();
+                files
+            };
+            let looks = std::cell::Cell::new(0);
+            let look = move || {
+                looks.set(looks.get() + 1);
+                assert!(looks.get() != at, "the app closed");
+                Vec::new()
+            };
+            let first = std::panic::AssertUnwindSafe(|| {
+                crate::profile::with_profile_process_sampler(look, || switch(&b))
+            });
+            let closed = std::panic::catch_unwind(first).is_err();
+            switch(&b);
+            assert_eq!(live(), expected(&others), "closed at {at}");
+            switch(&a);
+            assert_eq!(live(), expected(&files), "closed at {at}");
+            cleanup(&dir);
+            if !closed {
+                break;
+            }
+        }
     }
 
     #[test]
@@ -2307,6 +2386,7 @@ mod tests {
             hash: None,
             source: crate::profile::HudSource::Local,
             options: Default::default(),
+            files_sha256: None,
         });
         crate::profile::save_manifest(&profiles, &root, &manifest, unlocked()).unwrap();
         write_live(

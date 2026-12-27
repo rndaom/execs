@@ -280,7 +280,7 @@ export function ProfileMenu({
                         />
                         <span className="min-w-0 flex-1 truncate">{profile.name}</span>
                         <span className="text-[12px] text-ink-faint">
-                          {unsafeFolders ? "Needs repair" : active ? "Current" : "Switch"}
+                          {unsafeFolders ? "Needs repair" : active ? "Active" : "Switch"}
                         </span>
                       </button>
                       {unsafeFolders ? (
@@ -343,7 +343,7 @@ export function ProfileMenu({
               onChange={(event) => onDraftName(event.target.value)}
               placeholder="Save current as…"
               disabled={controlsBusy || recoveryPending}
-              className="input min-w-0 flex-1 text-[13.5px] placeholder:text-ink-faint"
+              className="panel-field min-w-0 flex-1"
             />
             <button type="submit" disabled={!canSave} className="btn btn-ghost">
               Save
@@ -375,7 +375,7 @@ export function ProfileMenu({
             className="menu-row w-full"
           >
             <FolderOpen size={15} aria-hidden="true" />
-            Change install
+            Change TF2 folder
           </button>
         </div>
       </div>
@@ -391,7 +391,7 @@ export function ProfileMenu({
                 onCompare(id);
               }}
             >
-              Compare with current…
+              Compare with active…
             </ContextMenuItem>
           ) : null}
           <ContextMenuItem
@@ -432,6 +432,7 @@ export function ProfileMenu({
             onSelect={() => {
               const id = actions.id;
               setActions(null);
+              if (detailsRef.current) detailsRef.current.open = false;
               onExport(id);
             }}
           >
@@ -524,7 +525,7 @@ function RenameForm({
           aria-invalid={problem ? true : undefined}
           aria-describedby={problem ? "profile-rename-problem" : undefined}
           onChange={(event) => onChange(event.target.value)}
-          className="field min-w-0 flex-1 px-2.5 py-1.5 text-[13.5px] text-ink focus:outline-none"
+          className="panel-field min-w-0 flex-1"
         />
         <button
           type="submit"

@@ -4,7 +4,7 @@ import type {
   InventoryPreparedOperation,
   InventoryPrepareRequest,
 } from "./bridge";
-import { BridgeError } from "./bridge";
+import { BridgeError, invokeErrorMessage } from "./bridge";
 
 export type InventoryLiveApi = Pick<Api, "prepareInventoryOperation" | "executeInventoryOperation">;
 
@@ -32,7 +32,7 @@ export async function executeReviewedInventoryOperation(
   try {
     prepared = await api.prepareInventoryOperation(request);
   } catch (error) {
-    return refused(error instanceof Error ? error.message : String(error));
+    return refused(invokeErrorMessage(error));
   }
   if (!contextIsCurrent())
     return refused("The account or selection changed before sending. Review again.");

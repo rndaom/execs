@@ -10,6 +10,13 @@ import {
 } from "../lib/app-settings-ui";
 import { invokeErrorMessage, type TidyReport } from "../lib/bridge";
 import { tidySummary } from "../lib/tidy-up-ui";
+import {
+  SettingsAction,
+  SettingsActions,
+  SettingsList,
+  SettingsListItem,
+  SettingsNote,
+} from "./AppSettingsParts";
 import { type HudBackupApi, HudBackupStorage } from "./HudBackupStorage";
 import { Modal } from "./ui/Modal";
 import { Loading } from "./ui/Spinner";
@@ -24,7 +31,7 @@ export function StorageUsage({
 }: {
   api: Pick<Api, "getStorageUsage" | "clearDownloadCaches"> &
     Partial<HudBackupApi> &
-    Partial<Pick<Api, "tidyUpAgain">>;
+    Partial<Pick<Api, "tidyUpAgain" | "getHudCatalog">>;
   /** Clearing waits for the native close listener, like other app-data writes. */
   ready?: boolean;
   backupsEnabled?: boolean;
@@ -100,51 +107,39 @@ export function StorageUsage({
     <div className="mt-4" data-testid="storage-usage" aria-busy={loading || clearing}>
       {report ? (
         <>
-          <ul className="divide-y divide-edge">
-            {visibleStorageGroups(report).map((group) => (
-              <li
-                key={group.id}
-                data-testid={`storage-${group.id}`}
-                className="flex min-w-0 items-baseline justify-between gap-4 py-2"
-              >
-                <span className="min-w-0">
-                  <span className="t-row block">{STORAGE_GROUP_COPY[group.id].label}</span>
-                  {STORAGE_GROUP_COPY[group.id].detail || group.unreadable > 0 ? (
-                    <span className="t-meta block">
-                      {STORAGE_GROUP_COPY[group.id].detail}
-                      {group.unreadable > 0
-                        ? ` ${group.unreadable} ${group.unreadable === 1 ? "item" : "items"} could not be read.`
-                        : ""}
-                    </span>
-                  ) : null}
-                </span>
-                <span className="t-row shrink-0 tabular-nums">
-                  {group.unreadable > 0 ? "At least " : ""}
-                  {formatStorageBytes(group.bytes)}
-                </span>
-              </li>
-            ))}
-          </ul>
+          <SettingsList>
+            {visibleStorageGroups(report).map((group) => {
+              const unread =
+                group.unreadable > 0
+                  ? `${group.unreadable} ${group.unreadable === 1 ? "item" : "items"} could not be read.`
+                  : null;
+              return (
+                <SettingsListItem
+                  key={group.id}
+                  testId={`storage-${group.id}`}
+                  name={STORAGE_GROUP_COPY[group.id].label}
+                  note={[STORAGE_GROUP_COPY[group.id].detail, unread].filter(Boolean).join(" ")}
+                  value={`${unread ? "At least " : ""}${formatStorageBytes(group.bytes)}`}
+                />
+              );
+            })}
+          </SettingsList>
           {report.partial ? (
-            <p className="t-meta mt-2">
-              Some sizes are incomplete because files could not be read.
-            </p>
+            <SettingsNote>Some sizes are incomplete because files could not be read.</SettingsNote>
           ) : null}
         </>
       ) : loading ? (
-        <p className="t-meta">
+        <SettingsNote className="">
           <Loading>Measuring app data…</Loading>
-        </p>
+        </SettingsNote>
       ) : null}
       {error ? (
         <p role="alert" className="t-meta mt-2 text-error">
           {error}
         </p>
       ) : null}
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          className="btn btn-ghost"
+      <SettingsActions>
+        <SettingsAction
           data-testid="storage-clear"
           disabled={!ready || clearing || loading || clearable === 0}
           onClick={() => setConfirming(true)}
@@ -156,11 +151,9 @@ export function StorageUsage({
           ) : (
             "Clear downloads"
           )}
-        </button>
+        </SettingsAction>
         {backupsEnabled && api.tidyUpAgain ? (
-          <button
-            type="button"
-            className="btn btn-ghost"
+          <SettingsAction
             data-testid="storage-tidy-up"
             title={
               tidyBlockedReason ??
@@ -170,23 +163,21 @@ export function StorageUsage({
             onClick={() => onTidyUp(tidyUp)}
           >
             {tidying ? <Loading>Tidying up…</Loading> : "Tidy up again"}
-          </button>
+          </SettingsAction>
         ) : null}
         {error && !report ? (
-          <button type="button" className="btn btn-ghost" onClick={() => void load()}>
-            Retry
-          </button>
+          <SettingsAction onClick={() => void load()}>Try again</SettingsAction>
         ) : null}
-      </div>
+      </SettingsActions>
       {result ? (
-        <p className="t-meta mt-2" aria-live="polite" data-testid="storage-clear-result">
+        <SettingsNote aria-live="polite" data-testid="storage-clear-result">
           {clearResultCopy(result)}
-        </p>
+        </SettingsNote>
       ) : null}
       {tidied ? (
-        <p className="t-meta mt-2" aria-live="polite" data-testid="storage-tidy-result">
+        <SettingsNote aria-live="polite" data-testid="storage-tidy-result">
           {tidySummary(tidied)}
-        </p>
+        </SettingsNote>
       ) : null}
       {backupsEnabled && api.getHudBackups && api.restoreHudBackup && api.deleteHudBackup ? (
         <HudBackupStorage
@@ -203,13 +194,10 @@ export function StorageUsage({
         onClose={() => setConfirming(false)}
       >
         <p className="t-body text-ink-muted">
-          This frees {formatStorageBytes(clearable)}. It removes the HUD catalog, HUD option
-          schemas, Casual setup downloads and files from retired features.
+          This frees {formatStorageBytes(clearable)}. HUD lists, pictures and Casual setup's add-ons
+          are downloaded again when you need them, so that takes a connection.
         </p>
-        <p className="t-body mt-3 text-ink-muted">
-          Profiles, recovery data, sounds you added and the saved Casual library stay. HUD options
-          and Casual setup choices need a connection the next time they load.
-        </p>
+        <p className="t-body mt-3 text-ink-muted">Your profiles and the sounds you added stay.</p>
         <div className="mt-6 flex justify-end gap-2">
           <button type="button" className="btn btn-ghost" onClick={() => setConfirming(false)}>
             Cancel

@@ -18,7 +18,9 @@ fn helper_output(
     written: Option<std::thread::Result<std::io::Result<()>>>,
 ) -> Result<Vec<u8>, CommandError> {
     if !exited_cleanly? {
-        return Err(failure("Steam inventory helper stopped unexpectedly. Reconcile any pending operation before retrying."));
+        return Err(failure(
+            "Steam inventory helper stopped unexpectedly. Refresh before you try again.",
+        ));
     }
     let bytes = read
         .map_err(|_| failure("Inventory reader stopped"))?
@@ -112,7 +114,14 @@ pub(super) fn request<T: DeserializeOwned>(
             (guard, result) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                break Err(guard.err().unwrap_or_else(|| failure(match result { Err(e) => e.to_string(), _ => "Steam inventory helper timed out. Reconcile any pending operation before retrying.".into() })));
+                break Err(guard.err().unwrap_or_else(|| {
+                    failure(match result {
+                        Err(e) => e.to_string(),
+                        _ => {
+                            "Steam inventory helper timed out. Refresh before you try again.".into()
+                        }
+                    })
+                }));
             }
         }
     };

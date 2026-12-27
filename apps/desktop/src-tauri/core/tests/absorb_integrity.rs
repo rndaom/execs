@@ -105,9 +105,14 @@ impl Fixture {
             unlocked(),
         )
         .unwrap();
-        load_manifest(&self.profiles, id).unwrap().mods[0]
-            .pack
-            .clone()
+        self.mods(id).remove(0).pack
+    }
+
+    /// The mods apart from the pack every test starts with.
+    fn mods(&self, id: &str) -> Vec<ModRecord> {
+        let mut mods = load_manifest(&self.profiles, id).unwrap().mods;
+        mods.retain(|record| record.pack != "mypack");
+        mods
     }
 
     fn install_particle_mod(&self, id: &str, name: &str, pcf: &str) -> ModRecord {
@@ -208,17 +213,14 @@ fn accepted_mod_removal_exports_imports_and_switches_without_stale_records() {
             fs::remove_dir_all(&live).unwrap();
         }
         f.absorb();
-        assert_eq!(load_manifest(&f.profiles, &id).unwrap().mods.len(), 1);
+        assert_eq!(f.mods(&id).len(), 1);
         f.choose(PackChoice::Update);
-        assert!(load_manifest(&f.profiles, &id).unwrap().mods.is_empty());
+        assert!(f.mods(&id).is_empty());
         let imported = f.round_trip(&id);
         f.switch(&imported);
         f.switch(&id);
         assert!(!live.exists());
-        assert!(load_manifest(&f.profiles, &imported)
-            .unwrap()
-            .mods
-            .is_empty());
+        assert!(f.mods(&imported).is_empty());
     }
 }
 
@@ -244,9 +246,9 @@ fn accepted_external_packs_get_stable_removable_records_through_export() {
         };
         f.write(&rel, &bytes);
         f.choose(PackChoice::Update);
-        let manifest = load_manifest(&f.profiles, &id).unwrap();
-        assert_eq!(manifest.mods.len(), 1);
-        let record = &manifest.mods[0];
+        let mods = f.mods(&id);
+        assert_eq!(mods.len(), 1);
+        let record = &mods[0];
         assert_eq!(record.pack, pack);
         assert_eq!(record.name, pack);
         assert_eq!(record.source, ModSource::External);
@@ -266,23 +268,17 @@ fn accepted_external_packs_get_stable_removable_records_through_export() {
         };
         f.write(&rel, &second);
         f.absorb();
-        let updated = load_manifest(&f.profiles, &id).unwrap();
-        assert_eq!(updated.mods.len(), 1);
-        assert_eq!(updated.mods[0].id, stable_id);
-        assert_eq!(updated.mods[0].bytes, second.len() as u64);
+        let updated = f.mods(&id);
+        assert_eq!(updated.len(), 1);
+        assert_eq!(updated[0].id, stable_id);
+        assert_eq!(updated[0].bytes, second.len() as u64);
 
         let imported = f.round_trip(&id);
         f.switch(&imported);
-        assert_eq!(
-            load_manifest(&f.profiles, &imported).unwrap().mods[0].id,
-            stable_id
-        );
+        assert_eq!(f.mods(&imported)[0].id, stable_id);
         remove_mod_to(&f.profiles, &f.root, &imported, &stable_id, unlocked()).unwrap();
         assert!(!f.root.join(&rel).exists());
-        assert!(load_manifest(&f.profiles, &imported)
-            .unwrap()
-            .mods
-            .is_empty());
+        assert!(f.mods(&imported).is_empty());
     }
 }
 
@@ -355,7 +351,7 @@ fn selected_particle_source_external_removal_is_refused_before_update_mutates_st
     f.save_selected_sources(&id, &[&second.id]);
     f.choose(PackChoice::Update);
     let after = load_manifest(&f.profiles, &id).unwrap();
-    assert_eq!(after.mods, vec![second.clone()]);
+    assert_eq!(f.mods(&id), vec![second.clone()]);
     assert!(after.ignored_packs.is_empty());
     assert!(!after
         .files
@@ -387,6 +383,7 @@ fn accepted_hud_removal_clears_its_record_but_keep_and_restore_preserve_it() {
                 hash: None,
                 source: HudSource::Local,
                 options: Default::default(),
+                files_sha256: None,
             });
             f.save_metadata(&manifest);
             fs::remove_dir_all(f.root.join("tf/custom/mypack")).unwrap();
@@ -530,17 +527,14 @@ fn partial_mod_changes_recompute_counts_and_bytes_and_round_trip() {
     fs::remove_file(live.join("materials/other.vmt")).unwrap();
     fs::write(live.join("materials/test.vmt"), b"edited material").unwrap();
     f.absorb();
-    let record = load_manifest(&f.profiles, &id).unwrap().mods.remove(0);
+    let record = f.mods(&id).remove(0);
     assert_eq!((record.files, record.bytes), (1, 15));
     fs::write(live.join("materials/new.vmt"), b"new").unwrap();
     f.absorb();
-    let manifest = load_manifest(&f.profiles, &id).unwrap();
-    assert_eq!((manifest.mods[0].files, manifest.mods[0].bytes), (2, 18));
+    let mods = f.mods(&id);
+    assert_eq!((mods[0].files, mods[0].bytes), (2, 18));
     let imported = f.round_trip(&id);
-    assert_eq!(
-        load_manifest(&f.profiles, &imported).unwrap().mods,
-        manifest.mods
-    );
+    assert_eq!(f.mods(&imported), mods);
     f.switch(&imported);
     assert_eq!(
         fs::read(live.join("materials/test.vmt")).unwrap(),
@@ -699,10 +693,10 @@ fn rename_to_dashed_peer_drops_only_old_record_and_preserves_new_bytes() {
     let renamed = f.root.join("tf/custom").join(format!("-{pack}"));
     fs::rename(f.root.join("tf/custom").join(&pack), &renamed).unwrap();
     f.choose(PackChoice::Update);
-    let manifest = load_manifest(&f.profiles, &id).unwrap();
-    assert_eq!(manifest.mods.len(), 1);
-    assert_eq!(manifest.mods[0].pack, format!("-{pack}"));
-    assert_eq!(manifest.mods[0].source, ModSource::External);
+    let mods = f.mods(&id);
+    assert_eq!(mods.len(), 1);
+    assert_eq!(mods[0].pack, format!("-{pack}"));
+    assert_eq!(mods[0].source, ModSource::External);
     let imported = f.round_trip(&id);
     f.switch(&imported);
     assert_eq!(

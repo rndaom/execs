@@ -14,3 +14,4 @@ __pycache__/
 .artifacts/
 apps/desktop/src-tauri/notices/DEPENDENCIES.txt
 apps/desktop/src-tauri/notices/LINUX-SYSTEM.txt
+apps/desktop/.scene

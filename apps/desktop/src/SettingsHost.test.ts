@@ -10,6 +10,7 @@ import { SettingsHost } from "./SettingsHost";
 const capture = vi.hoisted(() => ({
   panes: {} as Record<string, any>,
   status: null as any,
+  writeFor: null as any,
   running: [] as boolean[],
   toast: {
     deferDraft: vi.fn(),
@@ -17,6 +18,7 @@ const capture = vi.hoisted(() => ({
     startSave: vi.fn(),
     finishSave: vi.fn(),
     failSave: vi.fn(),
+    cancelSave: vi.fn(),
     clearSource: vi.fn(),
     noteQuietSave: vi.fn(),
   },
@@ -30,34 +32,25 @@ vi.mock("./hooks/useAppStatus", () => ({
     return children;
   },
 }));
-vi.mock("./GameplayPane", () => ({
-  GameplayPane: (p: any) => {
-    capture.panes.gameplay = p;
-    return h("div", { "data-testid": "gameplay-mock", "data-profile": p.profileId });
-  },
-}));
 vi.mock("./LaunchPane", () => ({
   LaunchPane: (p: any) => {
     capture.panes.launch = p;
     return null;
   },
 }));
-vi.mock("./CrosshairPane", () => ({
-  CrosshairPane: (p: any) => {
-    capture.panes.crosshair = p;
-    return null;
-  },
-}));
-vi.mock("./HudPane", () => ({
-  HudPane: (p: any) => {
-    capture.panes.hud = p;
-    return null;
-  },
-}));
-vi.mock("./ComfigPane", () => ({
-  ComfigPane: (p: any) => {
-    capture.panes.comfig = p;
-    return null;
+vi.mock("./scene/ScenePane", () => ({
+  default: (p: any) => {
+    Object.assign(capture.panes, p.panes);
+    capture.panes.gameplay = {
+      profileId: p.detail.id,
+      managedText: p.managedText,
+      effective: p.effective,
+      cfgReady: p.cfgReady,
+      onSave: (text: string) =>
+        p.writeFor("gameplay")(() => p.writeCfg(text, "gameplay"), { quiet: true }),
+    };
+    capture.writeFor = p.writeFor;
+    return h("div", { "data-testid": "scene-mock", "data-profile": p.detail.id });
   },
 }));
 vi.mock("./BindsPane", () => ({
@@ -74,7 +67,6 @@ vi.mock("./SoundsPane", () => ({
     return null;
   },
 }));
-vi.mock("./ViewmodelPane", () => ({ ViewmodelPane: () => null }));
 vi.mock("./InventoryPane", () => ({
   InventoryPane: (p: any) => {
     capture.panes.inventory = { ...p, activity: useContext(AutosaveActivity) };
@@ -202,8 +194,29 @@ describe("settings snapshot integrity", () => {
     });
     await render({ refreshKey: 2 });
     api.applyHudOptions = vi.fn().mockRejectedValue(new Error("The installed HUD changed."));
-    await act(async () => expect(oldSave({ option: "A" })).resolves.toBe(false));
+    await act(async () => expect(oldSave(() => ({ option: "A" }))).resolves.toBe(false));
     expect(api.applyHudOptions).toHaveBeenCalledWith({ option: "A" }, "A", "rayshud");
+  });
+
+  it("reads the profile again after a write that failed, since part of it may be done", async () => {
+    await render({ tab: "home" });
+    const work = vi.fn(async () => {
+      api.getActiveProfileDetail.mockResolvedValue({
+        id: "A",
+        layer: "vanilla",
+        files: [{ path: "tf/cfg/execs_gameplay.cfg" }],
+        launchOptions: "-novid",
+      });
+      api.readProfileFile.mockResolvedValue({
+        path: "tf/cfg/execs_gameplay.cfg",
+        text: "fov_desired 75\n",
+      });
+      throw new Error("disk full");
+    });
+    await act(async () => {
+      await expect(capture.writeFor("gameplay")(work, { quiet: true })).resolves.toBe(false);
+    });
+    expect(capture.panes.gameplay.managedText).toBe("fov_desired 75\n");
   });
 
   it("retries stock decoding after leaving during the first request and ignores obsolete results", async () => {
@@ -213,7 +226,7 @@ describe("settings snapshot integrity", () => {
       .mockReturnValueOnce(first.promise)
       .mockReturnValueOnce(second.promise);
     await render({ tab: "crosshair" });
-    await render({ tab: "gameplay" });
+    await render({ tab: "sounds" });
     await render({ tab: "crosshair" });
     const sprites = { crosshair3: { width: 1, height: 1, rgba: [255, 255, 255, 255] } };
     await act(async () => second.resolve(sprites));
@@ -225,7 +238,7 @@ describe("settings snapshot integrity", () => {
   it("retries a failed stock decode on the next visit", async () => {
     api.getStockCrosshairSprites.mockRejectedValueOnce(new Error("decode failed"));
     await render({ tab: "crosshair" });
-    await render({ tab: "gameplay" });
+    await render({ tab: "sounds" });
     await render({ tab: "crosshair" });
     expect(api.getStockCrosshairSprites).toHaveBeenCalledTimes(2);
     expect(capture.panes.crosshair.stockSprites).toEqual({});
@@ -237,7 +250,7 @@ describe("settings snapshot integrity", () => {
       .mockResolvedValueOnce({ state: "current" });
     await render({ tab: "crosshair" });
     expect(capture.panes.crosshair.sourceStatus).toEqual({ state: "unverified" });
-    await render({ tab: "gameplay" });
+    await render({ tab: "sounds" });
     await render({ tab: "crosshair" });
     expect(api.getCrosshairSourceStatus).toHaveBeenCalledTimes(2);
     expect(capture.panes.crosshair.sourceStatus).toEqual({ state: "current" });
@@ -399,7 +412,7 @@ describe("settings snapshot integrity", () => {
     );
     expect(onBindSyncHandled).toHaveBeenCalledWith(1);
   });
-  it("refuses unknown initial cfg bytes instead of mounting default controls", async () => {
+  it("refuses unknown initial cfg bytes instead of offering default controls", async () => {
     api.getActiveProfileDetail.mockResolvedValue({
       id: "A",
       layer: "vanilla",
@@ -408,7 +421,7 @@ describe("settings snapshot integrity", () => {
     });
     api.readProfileFile.mockResolvedValue({ path: "tf/cfg/config.cfg", text: null });
     await render();
-    expect(capture.panes.gameplay).toBeUndefined();
+    expect(capture.panes.gameplay.cfgReady).toBe(false);
     expect(container.textContent).toContain("Retry loading settings");
   });
   it("keeps Comfig and Launch usable when an unrelated CFG cannot be read", async () => {
@@ -426,13 +439,15 @@ describe("settings snapshot integrity", () => {
     }));
     api.setComfigModules = vi.fn(async () => ({}));
     await render({ tab: "gameplay", onNavigate: vi.fn() });
-    expect(capture.panes.gameplay).toBeUndefined();
+    expect(capture.panes.gameplay.cfgReady).toBe(false);
     expect(container.textContent).toContain(path);
     expect(container.textContent).toContain("Review in Files");
     expect(container.textContent).toContain("Copy affected file path");
     await render({ tab: "comfig" });
     await act(async () =>
-      expect(capture.panes.comfig.onApplyModules({ lod: "high" })).resolves.toBe(true),
+      expect(capture.writeFor("comfig")(() => api.setComfigModules({ lod: "high" }))).resolves.toBe(
+        true,
+      ),
     );
     expect(api.setComfigModules).toHaveBeenCalledWith({ lod: "high" });
     const onLaunchOptionsSaved = vi.fn();
@@ -503,11 +518,12 @@ describe("settings snapshot integrity", () => {
     await render({ tab: "binds" });
     capture.toast.startSave.mockClear();
     capture.toast.finishSave.mockClear();
+    capture.toast.cancelSave.mockClear();
     const pending = deferred<any>();
     api.writeManagedCfg.mockReturnValueOnce(pending.promise).mockResolvedValue({});
     let first!: Promise<boolean>;
     await act(async () => {
-      first = capture.panes.binds.onSave("bind space +jump");
+      first = capture.panes.binds.onSave(() => "bind space +jump");
     });
     await render({ tab: "gameplay" });
     let second!: Promise<boolean>;
@@ -525,14 +541,19 @@ describe("settings snapshot integrity", () => {
       ["tf/cfg/execs_gameplay.cfg", "fov_desired 75", "A", "gameplay"],
     ]);
     expect(api.writeOwnedFile).not.toHaveBeenCalled();
-    expect(capture.toast.startSave).not.toHaveBeenCalled();
+    // Each ends without a word.
+    expect(capture.toast.cancelSave.mock.calls.flat()).toEqual(
+      capture.toast.startSave.mock.calls.map(([source]) => source),
+    );
+    expect(capture.toast.startSave).toHaveBeenCalledTimes(2);
     expect(capture.toast.finishSave).not.toHaveBeenCalled();
   });
   it("saves sound settings and changed files through one native command", async () => {
     await render({ tab: "sounds" });
     const pack = { hit: { change: "clear" }, kill: { change: "keep" } };
+    const take = (text: string) => () => ({ text, unset: [], pack });
     await act(async () => {
-      expect(await capture.panes.sounds.onSave("tf_dingaling_volume 0.7\n", pack)).toBe(true);
+      expect(await capture.panes.sounds.onSave(take("tf_dingaling_volume 0.7\n"), true)).toBe(true);
     });
     expect(api.applyHitsoundsWithSettings).toHaveBeenCalledWith(
       "tf/cfg/execs_gameplay.cfg",
@@ -545,7 +566,9 @@ describe("settings snapshot integrity", () => {
 
     api.applyHitsoundsWithSettings.mockRejectedValueOnce(new Error("source unavailable"));
     await act(async () => {
-      expect(await capture.panes.sounds.onSave("tf_dingaling_volume 0.9\n", pack)).toBe(false);
+      expect(await capture.panes.sounds.onSave(take("tf_dingaling_volume 0.9\n"), true)).toBe(
+        false,
+      );
     });
     expect(api.writeManagedCfg).not.toHaveBeenCalled();
   });
@@ -564,7 +587,7 @@ describe("settings snapshot integrity", () => {
   });
   it("hides the previous profile's panes when the selected profile fails to load", async () => {
     await render({ activeProfileId: "A", activeProfileName: "Alpha" });
-    expect(requiredElement('[data-testid="gameplay-mock"]').getAttribute("data-profile")).toBe("A");
+    expect(requiredElement('[data-testid="scene-mock"]').getAttribute("data-profile")).toBe("A");
     api.getActiveProfileDetail.mockResolvedValue({
       id: "B",
       layer: "vanilla",
@@ -573,14 +596,14 @@ describe("settings snapshot integrity", () => {
     });
     api.getComfigState.mockRejectedValueOnce(new Error("comfig unavailable"));
     await render({ activeProfileId: "B", activeProfileName: "Beta", refreshKey: 2 });
-    expect(container.querySelector('[data-testid="gameplay-mock"]')).toBeNull();
+    expect(container.querySelector('[data-testid="scene-mock"]')).toBeNull();
     expect(container.textContent).toContain("Beta: comfig unavailable");
     const retry = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
       (button) => button.textContent === "Retry loading settings",
     );
     expect(retry).toBeDefined();
     await act(async () => retry?.click());
-    expect(requiredElement('[data-testid="gameplay-mock"]').getAttribute("data-profile")).toBe("B");
+    expect(requiredElement('[data-testid="scene-mock"]').getAttribute("data-profile")).toBe("B");
   });
   it("rejects a retained save callback after active profile identity changes", async () => {
     await render();
@@ -597,7 +620,7 @@ describe("settings snapshot integrity", () => {
   });
   it("blocks the old pane throughout a profile transition and releases the complete replacement", async () => {
     await render();
-    const surface = () => requiredElement('[data-testid="settings-surface-gameplay"]');
+    const surface = () => requiredElement('[data-testid="settings-surface-home"]');
     expect(surface().hasAttribute("inert")).toBe(false);
     await render({ externalBusy: true });
     expect(surface().hasAttribute("inert")).toBe(true);
@@ -670,6 +693,78 @@ describe("settings snapshot integrity", () => {
     expect(api.writeManagedCfg).toHaveBeenCalledTimes(2);
     expect(capture.toast.failSave).not.toHaveBeenCalled();
   });
+  describe("when a save's own reload fails", () => {
+    const text = { success: "Now mastercomfig", failure: "Could not save graphics" };
+    const retry = () =>
+      [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+        (button) => button.textContent === "Retry loading settings",
+      );
+    beforeEach(async () => {
+      await render({ tab: "home" });
+      for (const report of Object.values(capture.toast)) report.mockClear();
+    });
+
+    it("counts as saved, says what failed and offers to read again", async () => {
+      api.getComfigState.mockRejectedValueOnce(new Error("comfig unavailable"));
+      const move = vi.fn(async () => {});
+      await act(async () => {
+        await expect(capture.writeFor("comfig")(move, text)).resolves.toBe(true);
+      });
+      expect(move).toHaveBeenCalledTimes(1);
+      expect(capture.toast.finishSave).not.toHaveBeenCalled();
+      expect(capture.toast.failSave).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ message: "comfig unavailable" }),
+        "Now mastercomfig, but the settings could not be read again",
+        expect.any(String),
+        true,
+      );
+
+      // Nothing else is written on top of settings that were not read.
+      const back = vi.fn(async () => {});
+      await act(async () => {
+        await expect(capture.writeFor("comfig")(back, text)).resolves.toBe(false);
+      });
+      expect(back).not.toHaveBeenCalled();
+      await act(async () => retry()?.click());
+      expect(retry()).toBeUndefined();
+      await act(async () => {
+        await expect(capture.writeFor("comfig")(back, text)).resolves.toBe(true);
+      });
+      expect(back).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not leave a quiet save counted as running", async () => {
+      api.getComfigState.mockRejectedValueOnce(new Error("comfig unavailable"));
+      await act(async () => {
+        await expect(capture.panes.gameplay.onSave("fov_desired 75")).resolves.toBe(true);
+      });
+      expect(capture.toast.startSave).toHaveBeenCalledOnce();
+      expect(capture.toast.cancelSave).not.toHaveBeenCalled();
+      expect(capture.toast.failSave).toHaveBeenCalledExactlyOnceWith(
+        expect.anything(),
+        expect.stringContaining("saved, but the settings could not be read again"),
+        expect.any(String),
+        true,
+      );
+    });
+
+    it("still reports a save that failed itself", async () => {
+      await act(async () => {
+        await expect(
+          capture.writeFor("comfig")(async () => {
+            throw new Error("disk full");
+          }, text),
+        ).resolves.toBe(false);
+      });
+      expect(capture.toast.failSave).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ message: "disk full" }),
+        "Could not save graphics",
+        expect.any(String),
+        true,
+      );
+      expect(retry()).toBeUndefined();
+    });
+  });
   it("keeps a failed replacement snapshot inaccessible until retry succeeds", async () => {
     await render();
     api.getActiveProfileDetail.mockResolvedValue({
@@ -681,7 +776,7 @@ describe("settings snapshot integrity", () => {
     api.getComfigState.mockRejectedValueOnce(new Error("temporarily unavailable"));
     await render({ refreshKey: 2 });
     expect(capture.panes.gameplay.profileId).toBe("A");
-    expect(requiredElement('[data-testid="settings-surface-gameplay"]').hasAttribute("inert")).toBe(
+    expect(requiredElement('[data-testid="settings-surface-home"]').hasAttribute("inert")).toBe(
       true,
     );
     const retry = Array.from(container.querySelectorAll("button")).find(
@@ -691,7 +786,7 @@ describe("settings snapshot integrity", () => {
     expect(retry.closest("[inert]")).toBeNull();
     await act(async () => retry.click());
     expect(capture.panes.gameplay.profileId).toBe("B");
-    expect(requiredElement('[data-testid="settings-surface-gameplay"]').hasAttribute("inert")).toBe(
+    expect(requiredElement('[data-testid="settings-surface-home"]').hasAttribute("inert")).toBe(
       false,
     );
   });
@@ -728,7 +823,7 @@ describe("settings snapshot integrity", () => {
     });
     await render({ refreshKey: 2 });
     expect(capture.panes.gameplay.managedText).toBe("fov_desired 75\n");
-    expect(requiredElement('[data-testid="settings-surface-gameplay"]').hasAttribute("inert")).toBe(
+    expect(requiredElement('[data-testid="settings-surface-home"]').hasAttribute("inert")).toBe(
       true,
     );
     expect(container.textContent).toContain("Retry loading settings");

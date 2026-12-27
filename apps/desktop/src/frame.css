@@ -1,0 +1,187 @@
+/* Home and the pages beside it: a pane over one row that is always there. */
+.frame {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--color-bg);
+}
+
+.frame-row {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 60px;
+  padding: 0 16px;
+  background: var(--color-panel);
+}
+
+:is(.frame-row, .frame-choices, .frame-places) > button {
+  position: relative;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  color: var(--color-ink-faint);
+  font-weight: 500;
+  white-space: nowrap;
+  transition: color var(--motion) ease;
+}
+
+:is(.frame-row, .frame-choices, .frame-places) > button[aria-pressed="true"]::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 50%;
+  width: 5px;
+  height: 5px;
+  margin-left: -2.5px;
+  border-radius: 50%;
+  background: var(--color-brand);
+}
+
+:is(.frame-row, .frame-choices, .frame-places)
+  > button:is(:hover, [aria-pressed="true"], [aria-expanded="true"]) {
+  color: var(--color-ink);
+}
+
+.frame-choices {
+  display: flex;
+  flex: 1;
+  justify-content: flex-end;
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+/* The scroller would cut off a ring around the word. */
+:is(.frame-choices, .frame-places) > button:focus-visible {
+  outline-offset: -2px;
+}
+
+.frame-choices > :first-child {
+  margin-left: auto;
+}
+
+/* Where Your view stands, apart from the panels beside it. */
+.frame-places {
+  display: flex;
+  flex: none;
+  gap: 4px;
+}
+
+.frame-places:not(:empty) {
+  margin-right: 8px;
+  padding-right: 12px;
+  border-right: 1px solid var(--color-edge-strong);
+}
+
+.frame-menu {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  margin-left: 12px;
+}
+
+/* ---- all settings ---- */
+
+.frame-list {
+  position: absolute;
+  right: 12px;
+  bottom: 68px;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  width: 220px;
+  max-height: calc(100% - 84px);
+  border: 1px solid var(--color-edge-strong);
+  border-radius: var(--radius-2xl);
+  background: var(--color-panel);
+  animation: enter-fade var(--motion) ease;
+}
+
+.frame-list[hidden] {
+  display: none;
+}
+
+.frame-list > nav {
+  min-height: 0;
+  padding: 8px;
+  overflow-y: auto;
+}
+
+/* What is found lies over the list, so the field stays where it is. */
+.frame-found {
+  position: absolute;
+  inset: 44px 0 0;
+}
+
+.frame-list[data-finding] > :is(nav:not(.frame-found), .settings-utility) {
+  visibility: hidden;
+}
+
+.frame-list .panel-find {
+  margin: 8px 8px 0;
+}
+
+.frame-list .panel-note {
+  padding: 4px 12px;
+  overflow-wrap: anywhere;
+}
+
+.frame-list .settings-nav-label {
+  min-width: 0;
+}
+
+.frame-list small {
+  display: block;
+  color: var(--color-ink-faint);
+  font-size: 12px;
+}
+
+.frame-list .settings-nav-group + .settings-nav-group {
+  margin-top: 6px;
+}
+
+.frame-list .settings-nav-item {
+  min-height: 32px;
+  padding-block: 5px;
+}
+
+/* ---- pages ---- */
+
+.frame .settings-content:not([data-pane="home"]) {
+  max-width: calc(var(--pane-max) + 64px);
+  margin-inline: 0;
+  padding: 22px 32px 32px 64px;
+}
+
+.frame .settings-scroll:has(> [data-pane="home"]) {
+  overflow: hidden;
+  scrollbar-gutter: auto;
+}
+
+.frame .settings-content[data-pane="home"] {
+  overflow: hidden;
+}
+
+.frame [data-pane-heading] {
+  font-size: 40px;
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+}
+
+@media (max-width: 1080px) {
+  :is(.frame-row, .frame-choices, .frame-places) > button {
+    padding-inline: 8px;
+  }
+
+  .frame [data-pane-heading] {
+    font-size: 32px;
+  }
+}

@@ -170,7 +170,7 @@ pub(crate) async fn open_game_and_wait(
             if !waiting_token.is_current() {
                 return Ok(false);
             }
-            if execs_core::is_game_running(game) {
+            if execs_core::process_lock::is_game_seen(game) {
                 return Ok(true);
             }
             std::thread::sleep(std::time::Duration::from_millis(500));

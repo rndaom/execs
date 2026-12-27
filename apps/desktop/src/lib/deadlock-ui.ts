@@ -209,8 +209,6 @@ export function lintDeadlockCfgFiles(files: readonly DeadlockCfgFile[]): LintBun
   );
   return {
     ok: result.ok,
-    safetyComplete: result.safetyComplete,
-    executionComplete: result.executionComplete,
     findings: result.findings.map((finding) => ({
       ruleId: finding.ruleId,
       tier: finding.tier,

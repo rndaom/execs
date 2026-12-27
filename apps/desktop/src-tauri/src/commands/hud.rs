@@ -3,17 +3,22 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use execs_core::{HudCatalogEntry, HudSchemaView, HudUiState, ProfileDetail};
+use execs_core::hud_previews::{HudPreview, HudPreviews, HudVersion};
+use execs_core::hud_replaced::{HudCopyOrigin, ReplacedHud};
+use execs_core::{HudCatalogEntry, HudSchemaView, HudTree, HudUiState, ProfileDetail};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_dialog::DialogExt;
 
 use super::shared::{
-    active_manifest, archive_too_large, blocking, read_bounded_file, with_profile, with_root,
-    ActiveContext,
+    active_manifest, active_profile_id, archive_too_large, blocking, confirmed_root,
+    read_bounded_file, read_profile, with_profile, with_root, ActiveContext,
 };
+use crate::downloads::{gamebanana_key, DownloadSlot, Downloads, Look, RunningDownload};
 use crate::error::CommandError;
-use crate::hud_fetch::HUD_ZIP_MAX_BYTES;
+use crate::gamebanana::{self, FileUse, GameBananaSection};
+use crate::hud_fetch::{HudDownloadError, HUD_ZIP_MAX_BYTES};
+use crate::net::CancelToken;
 use crate::WriteGate;
 
 #[tauri::command]
@@ -66,6 +71,8 @@ pub async fn get_hud_catalog(
 pub struct HudStatePayload {
     #[serde(flatten)]
     pub state: HudUiState,
+    /// What the catalog calls the installed HUD.
+    pub installed_name: Option<String>,
     pub catalog_unavailable: bool,
     pub profile_id: String,
 }
@@ -100,8 +107,10 @@ pub async fn get_hud_album(
 }
 
 #[tauri::command]
-pub async fn get_hud_state() -> Result<HudStatePayload, CommandError> {
-    with_profile(|_root, profile_id| {
+pub async fn get_hud_state(
+    gate: tauri::State<'_, WriteGate>,
+) -> Result<HudStatePayload, CommandError> {
+    read_profile(&gate, |_root, profile_id| {
         // This command is local even with an empty/offline catalog. The UI
         // refreshes the catalog independently and asks for update state again.
         let catalog = crate::hud_fetch::load_cached_catalog_payload()
@@ -111,8 +120,15 @@ pub async fn get_hud_state() -> Result<HudStatePayload, CommandError> {
         let catalog = catalog.map(|value| value.entries).unwrap_or_default();
         let manifest = active_manifest(&profile_id)?;
         let index = execs_core::hud_schema_index::pinned_schema_index();
+        let state = execs_core::hud_ui_state(&manifest, &catalog, index);
+        let installed_name = state.installed.as_ref().and_then(|hud| {
+            let mut entries = catalog.iter();
+            let entry = entries.find(|entry| entry.id.eq_ignore_ascii_case(&hud.id))?;
+            Some(entry.name.clone())
+        });
         Ok(HudStatePayload {
-            state: execs_core::hud_ui_state(&manifest, &catalog, index),
+            state,
+            installed_name,
             catalog_unavailable,
             profile_id,
         })
@@ -161,14 +177,16 @@ fn hud_progress(app: &AppHandle, id: &str) -> impl Fn(HudInstallStep) {
 #[tauri::command]
 pub async fn install_hud(
     gate: tauri::State<'_, WriteGate>,
+    downloads: tauri::State<'_, Downloads>,
     app: AppHandle,
     id: String,
 ) -> Result<ProfileDetail, CommandError> {
+    let job = downloads.catalog_hud.start(id.clone()).await?;
     let progress = hud_progress(&app, &id);
     let (context, initial_hud, fetched, progress) = with_profile(move |root, profile_id| {
         execs_core::refuse_if_running()?;
         let manifest = active_manifest(&profile_id)?;
-        let fetched = fetch_hud_from_catalog(&id, false, &progress)?;
+        let fetched = fetch_hud_from_catalog(&id, false, &progress, &job)?;
         Ok((
             ActiveContext::capture(&root, &profile_id),
             manifest.hud,
@@ -256,6 +274,66 @@ pub async fn import_hud_archive(
     super::shared::logged("Imported a HUD archive", result)
 }
 
+/// Download a listing's HUD file without installing it. Nothing is locked, so
+/// the player can go on using execs; `install_gamebanana_hud` then takes the
+/// finished file instead of downloading it.
+#[tauri::command]
+pub async fn download_gamebanana_hud(
+    downloads: tauri::State<'_, Downloads>,
+    app: AppHandle,
+    id: u64,
+    file_id: u64,
+) -> Result<(), CommandError> {
+    let slot = downloads.gamebanana.clone();
+    let key = gamebanana_key(gamebanana::section_key(GameBananaSection::Mod), id, file_id);
+    let job = slot.start(key.clone()).await?;
+    let emit = gamebanana_hud_progress(app, id, file_id);
+    with_profile(move |root, profile_id| {
+        execs_core::refuse_if_running()?;
+        let context = ActiveContext::capture(&root, &profile_id);
+        fetch_listed_hud(&slot, &job, &emit, id, file_id)?;
+        let root = confirmed_root()?;
+        context.ensure_current(&root, &active_profile_id(&root)?)?;
+        execs_core::refuse_if_running().map_err(|err| slot.explain_kept(&key, err.into()))
+    })
+    .await
+}
+
+fn gamebanana_hud_progress(
+    app: AppHandle,
+    id: u64,
+    file_id: u64,
+) -> impl Fn(&'static str, u64, Option<u64>) + Clone + Send + 'static {
+    move |stage, downloaded_bytes, total_bytes| {
+        let _ = app.emit(
+            gamebanana::INSTALL_PROGRESS_EVENT,
+            gamebanana::GameBananaInstallProgress {
+                section: gamebanana::section_key(GameBananaSection::Mod),
+                id,
+                file_id,
+                stage,
+                downloaded_bytes,
+                total_bytes,
+            },
+        );
+    }
+}
+
+/// The listing's title and the chosen file, both rechecked with GameBanana.
+fn fetch_listed_hud(
+    slot: &DownloadSlot,
+    job: &RunningDownload,
+    emit: &impl Fn(&'static str, u64, Option<u64>),
+    id: u64,
+    file_id: u64,
+) -> Result<(String, Vec<u8>), CommandError> {
+    let profile = gamebanana::submission_profile(GameBananaSection::Mod, id)?;
+    profile.require_hud()?;
+    let pick = gamebanana::download_file_in(GameBananaSection::Mod, id, file_id, FileUse::Hud)?;
+    let bytes = super::mod_import::fetch_pick(slot, job, &pick, emit)?;
+    Ok((profile.name, bytes))
+}
+
 /// Install a HUD from its GameBanana listing, using the file the player chose
 /// on the listing's card. The listing must be in GameBanana's HUDs category
 /// and the file is rechecked against a fresh download page. The archive goes
@@ -264,30 +342,46 @@ pub async fn import_hud_archive(
 #[tauri::command]
 pub async fn install_gamebanana_hud(
     gate: tauri::State<'_, WriteGate>,
+    downloads: tauri::State<'_, Downloads>,
+    app: AppHandle,
     id: u64,
     file_id: u64,
 ) -> Result<ProfileDetail, CommandError> {
-    use crate::gamebanana::{self, FileUse, GameBananaSection};
+    let slot = downloads.gamebanana.clone();
+    let key = gamebanana_key(gamebanana::section_key(GameBananaSection::Mod), id, file_id);
+    let job = slot.start(key.clone()).await?;
+    let emit = gamebanana_hud_progress(app, id, file_id);
+    let result = download_and_install_hud(&gate, &slot, job, emit, id, file_id).await;
+    super::shared::logged("Installed a HUD from GameBanana", slot.settle(&key, result))
+}
+
+async fn download_and_install_hud(
+    gate: &WriteGate,
+    slot: &DownloadSlot,
+    job: RunningDownload,
+    emit: impl Fn(&'static str, u64, Option<u64>) + Clone + Send + 'static,
+    id: u64,
+    file_id: u64,
+) -> Result<ProfileDetail, CommandError> {
+    let slot = slot.clone();
+    let report = emit.clone();
     let (context, initial_hud, name, tree) = with_profile(move |root, profile_id| {
         execs_core::refuse_if_running()?;
         let manifest = active_manifest(&profile_id)?;
-        let profile = gamebanana::submission_profile(GameBananaSection::Mod, id)?;
-        profile.require_hud()?;
-        let pick = gamebanana::download_file_in(GameBananaSection::Mod, id, file_id, FileUse::Hud)?;
-        let bytes = gamebanana::download_pick(&pick)?;
+        let context = ActiveContext::capture(&root, &profile_id);
+        let (name, bytes) = fetch_listed_hud(&slot, &job, &emit, id, file_id)?;
+        let size = bytes.len() as u64;
+        emit("extracting", size, Some(size));
         let tree = execs_core::extract_hud_archive(&bytes)
+            .inspect_err(|_| slot.discard())
             .map_err(hud_input_error)?
             .tree;
-        Ok((
-            ActiveContext::capture(&root, &profile_id),
-            manifest.hud,
-            profile.name,
-            tree,
-        ))
+        Ok((context, manifest.hud, name, tree))
     })
     .await?;
     let _guard = gate.lock_for_write().await?;
-    let result = with_profile(move |root, profile_id| {
+    report("installing", 0, None);
+    with_profile(move |root, profile_id| {
         context.ensure_current(&root, &profile_id)?;
         ensure_hud_unchanged(
             &profile_id,
@@ -296,8 +390,7 @@ pub async fn install_gamebanana_hud(
         )?;
         install_local_hud(&root, &profile_id, &name, tree)
     })
-    .await;
-    super::shared::logged("Installed a HUD from GameBanana", result)
+    .await
 }
 
 /// Install a HUD from a folder on disk (an extracted download, or one the
@@ -370,6 +463,7 @@ pub(super) fn install_local_hud(
             hash: None,
             source: execs_core::HudSource::Local,
             options: BTreeMap::new(),
+            files_sha256: None,
         },
         &[],
     )?)
@@ -387,6 +481,40 @@ pub(super) fn hud_input_error(error: execs_core::ProfileError) -> CommandError {
         execs_core::ProfileError::Io(message) => CommandError::new("Io", message),
         other => other.into(),
     }
+}
+
+/// Make a kept copy the active profile's HUD again, as an install of its files.
+#[tauri::command]
+pub async fn install_hud_backup(
+    gate: tauri::State<'_, WriteGate>,
+    id: String,
+    revision: String,
+    was: Option<HudCopyOrigin>,
+) -> Result<ProfileDetail, CommandError> {
+    let _guard = gate.lock_for_write().await?;
+    let result = with_profile(move |root, profile_id| {
+        Ok(execs_core::hud_backups::install_hud_backup_to(
+            &execs_core::profiles_dir(),
+            &root,
+            &profile_id,
+            &id,
+            &revision,
+            was.as_ref(),
+            &execs_core::process_lock::live_process_names(),
+        )?)
+    })
+    .await;
+    super::shared::logged("Put back a kept HUD", result)
+}
+
+/// What was in TF2 before the last HUD change, for Undo.
+#[tauri::command]
+pub async fn get_replaced_hud() -> Result<ReplacedHud, CommandError> {
+    with_root(|root| {
+        let profiles = execs_core::profiles_dir();
+        Ok(execs_core::hud_replaced::replaced_hud_to(&profiles, &root)?)
+    })
+    .await
 }
 
 /// Pair a local HUD record with its hud-db entry. The catalog read may hit
@@ -448,18 +576,22 @@ pub async fn return_to_stock_hud(
 #[tauri::command]
 pub async fn update_hud(
     gate: tauri::State<'_, WriteGate>,
+    downloads: tauri::State<'_, Downloads>,
     app: AppHandle,
 ) -> Result<ProfileDetail, CommandError> {
+    let slot = downloads.catalog_hud.clone();
     let (context, initial_hud, fetched, progress) = with_profile(move |root, profile_id| {
         execs_core::refuse_if_running()?;
         let manifest = active_manifest(&profile_id)?;
         let status = execs_core::resolve_hud(&manifest)
             .ok_or_else(|| CommandError::unknown("Install a HUD first."))?;
+        let job = tauri::async_runtime::block_on(slot.start(status.record.id.clone()))?;
         let progress = hud_progress(&app, &status.record.id);
         let fetched = fetch_hud_from_catalog(
             &status.record.id,
             !status.record.options.is_empty(),
             &progress,
+            &job,
         )?;
         Ok((
             ActiveContext::capture(&root, &profile_id),
@@ -486,10 +618,11 @@ pub async fn update_hud(
 
 #[tauri::command]
 pub async fn get_hud_schema(
+    gate: tauri::State<'_, WriteGate>,
     expected_profile_id: String,
     expected_hud_id: String,
 ) -> Result<Option<HudSchemaView>, CommandError> {
-    with_profile(move |_root, profile_id| {
+    read_profile(&gate, move |_root, profile_id| {
         if profile_id != expected_profile_id {
             return Err(CommandError::new(
                 "ProfileChanged",
@@ -616,21 +749,100 @@ struct FetchedHud {
     schema: Option<execs_core::HudSchema>,
 }
 
+fn hud_previews() -> Result<HudPreviews, CommandError> {
+    let data_dir = execs_core::try_execs_data_dir().map_err(CommandError::unknown)?;
+    Ok(HudPreviews::new(&data_dir))
+}
+
+/// A catalog HUD's files: those already here when they are this very version,
+/// otherwise a new download, which is then kept to look at again.
+fn unpacked_hud(
+    previews: &HudPreviews,
+    entry: &HudCatalogEntry,
+    progress: &dyn Fn(HudInstallStep),
+    job: &RunningDownload,
+    download: impl FnOnce(&CancelToken) -> Result<Vec<u8>, HudDownloadError>,
+) -> Result<HudTree, CommandError> {
+    let version = HudVersion::of(entry);
+    if let Some(tree) = previews.tree(&entry.id, &version) {
+        job.finish()?;
+        progress(HudInstallStep::Checking);
+        return Ok(tree);
+    }
+    let (tree, _) = download_hud(previews, entry, progress, job, download)?;
+    Ok(tree)
+}
+
+/// Download and unpack a HUD, and what keeping it for a look came to.
+fn download_hud(
+    previews: &HudPreviews,
+    entry: &HudCatalogEntry,
+    progress: &dyn Fn(HudInstallStep),
+    job: &RunningDownload,
+    download: impl FnOnce(&CancelToken) -> Result<Vec<u8>, HudDownloadError>,
+) -> Result<(HudTree, Result<HudPreview, CommandError>), CommandError> {
+    progress(HudInstallStep::Downloading);
+    let bytes = download(job.cancel_token()).map_err(|error| match error {
+        HudDownloadError::NoFile(message) => CommandError::new("HudNoDownload", message),
+        HudDownloadError::Failed(message) => job.failure(message),
+    })?;
+    job.finish()?;
+    progress(HudInstallStep::Checking);
+    let tree = execs_core::extract_hud_archive(&bytes)
+        .map_err(hud_input_error)?
+        .tree;
+    let kept = previews.store(&entry.id, &HudVersion::of(entry), &tree);
+    Ok((tree, kept.map_err(CommandError::from)))
+}
+
+/// Download a catalog HUD so the scene can draw it. Only the data folder is
+/// written, so it needs neither the write gate nor TF2 to be closed.
+#[tauri::command]
+pub async fn preview_hud(
+    downloads: tauri::State<'_, Downloads>,
+    app: AppHandle,
+    id: String,
+) -> Result<HudPreview, CommandError> {
+    let slot = downloads.catalog_hud.clone();
+    let progress = hud_progress(&app, &id);
+    blocking(move || {
+        let previews = hud_previews()?;
+        let entry = crate::hud_fetch::catalog_entry(&id)?;
+        let version = HudVersion::of(&entry);
+        let known = || previews.get(&entry.id, &version);
+        let job = match tauri::async_runtime::block_on(slot.start_look(id, known))? {
+            Look::Known(preview) => return Ok(preview),
+            Look::Download(job) => job,
+        };
+        let (_, preview) = download_hud(&previews, &entry, &progress, &job, |cancel| {
+            crate::hud_fetch::fetch_hud_archive(&entry, cancel)
+        })?;
+        preview
+    })
+    .await
+}
+
+/// The catalog HUDs that can be drawn without a download, the last seen first.
+#[tauri::command]
+pub async fn list_hud_previews() -> Result<Vec<HudPreview>, CommandError> {
+    blocking(|| {
+        let catalog = crate::hud_fetch::load_cached_catalog()?.unwrap_or_default();
+        Ok(hud_previews()?.current(&catalog))
+    })
+    .await
+}
+
 fn fetch_hud_from_catalog(
     id: &str,
     include_schema: bool,
     progress: &dyn Fn(HudInstallStep),
+    job: &RunningDownload,
 ) -> Result<FetchedHud, CommandError> {
     let entry = crate::hud_fetch::catalog_entry(id)?;
-    if !entry.install.installable() {
-        return Err(CommandError::unknown(
-            crate::hud_fetch::no_download_message(),
-        ));
-    }
-    progress(HudInstallStep::Downloading);
-    let bytes = crate::hud_fetch::fetch_hud_archive(&entry)?;
-    progress(HudInstallStep::Checking);
-    let extracted = execs_core::extract_hud_archive(&bytes).map_err(hud_input_error)?;
+    let previews = hud_previews()?;
+    let tree = unpacked_hud(&previews, &entry, progress, job, |cancel| {
+        crate::hud_fetch::fetch_hud_archive(&entry, cancel)
+    })?;
     let schema = if include_schema {
         let index = execs_core::hud_schema_index::pinned_schema_index();
         match index.find(&entry.id, Some(&entry.repo)) {
@@ -642,7 +854,7 @@ fn fetch_hud_from_catalog(
     };
     Ok(FetchedHud {
         entry,
-        tree: extracted.tree,
+        tree,
         schema,
     })
 }
@@ -680,6 +892,7 @@ fn install_fetched_hud(
         }
     }
     let mut cfg_writes = Vec::new();
+    let shipped = tree.clone();
     if let Some(schema) = schema.filter(|_| !options.is_empty()) {
         // An option that no longer fits the new files keeps its saved value
         // and is skipped; the rest are applied again.
@@ -687,7 +900,7 @@ fn install_fetched_hud(
             execs_core::apply_fitting_hud_options(&mut tree, &schema, &entry.id, &options, layer)?;
         cfg_writes = applied.cfg_writes;
     }
-    Ok(execs_core::install_hud_pack_with_cfgs(
+    let profile = execs_core::install_hud_pack_with_cfgs(
         root,
         profile_id,
         &tree,
@@ -695,10 +908,13 @@ fn install_fetched_hud(
             id: entry.id.clone(),
             hash: Some(entry.hash),
             source: execs_core::HudSource::HudDb,
-            options,
+            options: options.clone(),
+            files_sha256: None,
         },
         &cfg_writes,
-    )?)
+    )?;
+    execs_core::hud_installed_with_options(profile_id, &entry.id, &options, &shipped, &tree);
+    Ok(profile)
 }
 
 #[cfg(test)]
@@ -743,6 +959,52 @@ mod tests {
         assert!(write_error.message.contains("profile library"));
     }
 
+    #[test]
+    fn an_install_uses_the_previewed_files_only_while_they_are_the_same() {
+        let token = execs_core::hash::random_token();
+        let data_dir = std::env::temp_dir().join(format!("execs-hud-previews-{token}"));
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let previews = HudPreviews::new(&data_dir);
+        let entry = |hash: &str| {
+            let repo = "https://github.com/raysfire/rayshud";
+            let json =
+                format!(r#"{{"name":"rayshud","author":"a","repo":"{repo}","hash":"{hash}"}}"#);
+            execs_core::catalog_entry_from_json("rayshud", &json, &"a".repeat(40)).unwrap()
+        };
+        let archive = |layout: &[u8]| {
+            let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+            let info = b"\"HUD\" { \"ui_version\" \"3\" }".as_slice();
+            for (name, bytes) in [("info.vdf", info), ("resource/layout.res", layout)] {
+                let options = zip::write::SimpleFileOptions::default();
+                out.start_file(format!("rayshud-1/{name}"), options)
+                    .unwrap();
+                std::io::Write::write_all(&mut out, bytes).unwrap();
+            }
+            out.finish().unwrap().into_inner()
+        };
+        let slot = DownloadSlot::default();
+        let unpacked = |hash: &str, layout: &[u8]| {
+            let job = tauri::async_runtime::block_on(slot.start("rayshud".into())).unwrap();
+            let mut downloads = 0;
+            let tree = unpacked_hud(&previews, &entry(hash), &|_| {}, &job, |_| {
+                downloads += 1;
+                Ok(archive(layout))
+            });
+            let layout = tree.unwrap().files["resource/layout.res"].clone();
+            (layout, downloads)
+        };
+        let (first, second) = ("1".repeat(40), "2".repeat(40));
+        assert_eq!(unpacked(&first, b"one"), (b"one".to_vec(), 1));
+        assert_eq!(unpacked(&first, b"other"), (b"one".to_vec(), 0));
+        // Another version, then files changed by hand to the same size.
+        assert_eq!(unpacked(&second, b"two"), (b"two".to_vec(), 1));
+        let kept = previews.folder("rayshud").unwrap();
+        std::fs::write(kept.join("resource/layout.res"), b"bad").unwrap();
+        assert_eq!(unpacked(&second, b"two"), (b"two".to_vec(), 1));
+        assert_eq!(unpacked(&second, b"other"), (b"two".to_vec(), 0));
+        std::fs::remove_dir_all(data_dir).unwrap();
+    }
+
     /// The frontend's `HudUiState` shape must survive the added field: the
     /// original keys stay flat and top-level, `catalogUnavailable` rides
     /// alongside them.
@@ -756,11 +1018,13 @@ mod tests {
                 catalog_hash: None,
                 update_available: false,
             },
+            installed_name: Some("FlawHUD".into()),
             catalog_unavailable: true,
             profile_id: "profile-a".into(),
         };
         let json = serde_json::to_value(payload).unwrap();
         assert_eq!(json["catalogUnavailable"], true);
+        assert_eq!(json["installedName"], "FlawHUD");
         assert_eq!(json["profileId"], "profile-a");
         assert_eq!(json["schemaSupported"], true);
         assert_eq!(json["updateAvailable"], false);

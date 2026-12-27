@@ -1,6 +1,6 @@
 # Sounds
 
-Sounds has two tabs. **Hit and kill sound** holds the volume sliders and the two sounds you use; **Sound library** is where you search for and pick a sound. **Browse** on a sound opens the library for it.
+Sounds has two tabs. **Hit and kill sound** holds the two sounds you use and the volume sliders; **Sound library** is where you search for and pick a sound. **Browse** on a sound opens the library for it. Every change saves on its own.
 
 ## Game and music volume
 
@@ -8,26 +8,27 @@ The **Game volume** and **Music volume** sliders save with the profile, so each 
 
 ## Hit and kill sounds
 
-Each slot plays one of TF2's built-in effects, a [comfig.app](https://comfig.app/hits/) community upload, a GameBanana hit or kill sound, or your own file. Your own clips can be WAV, MP3 or Ogg Vorbis, up to 30 seconds; execs converts them to a format TF2 plays.
+Turn each on with **Play on hits** and **Play on kills**. Each plays one of TF2's built-in effects, a [comfig.app](https://comfig.app/hits/) community upload, a GameBanana hit or kill sound, or your own file. **Import…** is beside the page's title when the library is open: your clips can be WAV, MP3 or Ogg Vorbis, up to 30 seconds; execs converts them to a format TF2 plays.
 
 Custom hit and kill sounds play on Valve Casual: TF2 exempts these two file names from sv_pure.
 
-- **Boost** (+6 or +12 dB) makes your own file louder, since TF2 caps hit sound volume at 100%. Built-in effects can't be boosted, and sounds from retired catalogs keep the boost they were saved with.
-- **Trim** shows the waveform of your custom, comfig.app or GameBanana clip with draggable start and end handles plus **Auto-trim silence** to remove dead lead-in and tail padding before saving.
-- **Pitch** at 10 and 150 damage, set for each sound under **Pitch and repeat timing**: 100 is normal and lower is deeper. Use **Chip 15**, **Shot 65**, **Crit 150** and **Rapid burst** right below the sliders to hear your pitch curve and repeat delay live.
-- **Repeat delay** (hit sound), in the same place: 0 plays a sound for every hit; miniguns get loud.
+- **Boost** (+6 or +12 dB) makes your own file or a comfig.app sound louder, since TF2 caps hit sound volume at 100%. Built-in effects can't be boosted, and sounds from retired catalogs keep the boost they were saved with.
+- **Trim** shows the waveform of your own, comfig.app or GameBanana clip. Drag its start and end, or let **Auto-trim silence** cut the quiet parts.
+- **Pitch** at 10 and 150 damage, for each sound: 100 is normal and lower is deeper. The buttons below play it for a small hit, a normal shot, a crit and a rapid burst.
+- **Repeat delay** (hit sound): 0 plays a sound for every hit; miniguns get loud.
 - **Preview volume** only affects previews in execs. TF2 plays each sound at its slot's volume.
 
-In the library, point at a sound (or tab to it) to show its star and **Use** button. Favorites are saved in execs itself, not in a profile.
+In the library, **Choosing for** says which of the two you are picking. Click a sound to use it, its play button to hear it, or its star to keep it under **Favorites**. Favorites are saved in execs itself, not in a profile.
 
 ## GameBanana hit and kill sounds
 
-In **Mods → Browse → Sounds**, hit and kill sound uploads say **Use in Sounds**. That downloads the upload and lists every sound in it here; nothing is installed until you choose **Use**.
+In **Mods → Browse → Sounds**, hit and kill sound uploads say **Open in Sounds**. That downloads the upload and lists every sound in it here; nothing is installed until you click one to use it.
 
 ## Messages you may see
 
-- **A sound file changed outside execs**: its saved name may no longer describe the audio. Pick both sounds again, or use **Remove sound files**.
+- **A sound file changed outside execs**: its saved name may no longer describe the audio. Pick both sounds again, or delete the files with **Delete…** under **Sound files**.
 - **Other packs also replace TF2's hit or kill sound**: TF2 may play theirs, depending on which pack loads first. **Show in Mods** opens Custom packs on that pack, where you can turn it off or remove it.
+- **This profile has its own file for a sound**, while a built-in effect plays: **Use it** switches back to your file.
 - **A sound from a retired catalog**: it still plays and stays in your profile; choosing another sound replaces it.
 
 ## Credits

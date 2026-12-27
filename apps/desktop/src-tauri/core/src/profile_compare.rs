@@ -74,7 +74,7 @@ pub struct ProfileComparison {
     pub blocked: Option<String>,
 }
 
-fn is_credential(name: &str) -> bool {
+pub(crate) fn is_credential(name: &str) -> bool {
     CREDENTIAL_NAMES.contains(&name.to_ascii_lowercase().as_str())
 }
 

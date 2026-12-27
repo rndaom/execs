@@ -158,8 +158,7 @@ fn new_particle_filename_is_unavailable_before_selection_and_apply_keeps_every_b
         .unwrap();
     let reason = sources[0].unavailable_reason.as_deref().unwrap();
     assert!(
-        reason.contains("blood_trail_new.pcf")
-            && reason.contains("not a replacement for one of TF2's own"),
+        reason.contains("blood_trail_new.pcf") && reason.contains("TF2's own particle files"),
         "{reason}"
     );
     let selected = PreloaderSelection {
@@ -168,10 +167,7 @@ fn new_particle_filename_is_unavailable_before_selection_and_apply_keeps_every_b
     };
     let error = apply_profile_preloader(&root, &data, &zip, &selected, &profile, &[], &Vec::new)
         .unwrap_err();
-    assert!(
-        error.contains("not a replacement for one of TF2's own"),
-        "{error}"
-    );
+    assert!(error.contains("TF2's own particle files"), "{error}");
     for (path, bytes) in paths.iter().zip(before) {
         assert_eq!(std::fs::read(path).unwrap(), bytes, "{}", path.display());
     }
@@ -198,8 +194,8 @@ fn profile_particle_qualification_uses_the_same_parse_and_slot_budgets_as_apply(
     for (bytes, expected) in [
         (tiny_pcf("water_effect", 18.0), None),
         (b"not a particle file".to_vec(), Some("could not parse")),
-        (vec![0; 4096], Some("larger than any stock particle file")),
-        (tiny_pcf("spy_smoke", 18.0), Some("spy disguise systems")),
+        (vec![0; 4096], Some("too big for TF2")),
+        (tiny_pcf("spy_smoke", 18.0), Some("spy disguises")),
     ] {
         let (root, data, profile, mod_id) = profile_particle_fixture("water.pcf", bytes);
         let directory = std::fs::read(root.join("tf").join(MISC_VPK)).unwrap();
@@ -261,7 +257,7 @@ fn profile_particle_qualification_refuses_a_too_small_dx8_carrier_before_any_pat
         .unwrap();
     let reason = sources[0].unavailable_reason.as_deref().unwrap();
     assert!(
-        reason.contains("water_dx80.pcf") && reason.contains("over the stock budget"),
+        reason.contains("water_dx80.pcf") && reason.contains("too big for TF2"),
         "{reason}"
     );
     let selected = PreloaderSelection {
@@ -279,7 +275,7 @@ fn profile_particle_qualification_refuses_a_too_small_dx8_carrier_before_any_pat
     )
     .unwrap_err();
     assert!(
-        error.contains("water_dx80.pcf") && error.contains("over the stock budget"),
+        error.contains("water_dx80.pcf") && error.contains("too big for TF2"),
         "{error}"
     );
     assert_eq!(
@@ -4186,9 +4182,10 @@ fn oversized_mod_is_skipped_with_notice() {
     )
     .unwrap();
     assert!(report.patched_files.is_empty());
-    assert!(report.skipped.iter().any(
-        |notice| notice.file == "water.pcf" && notice.reason.contains("over the stock budget")
-    ));
+    assert!(report
+        .skipped
+        .iter()
+        .any(|notice| notice.file == "water.pcf" && notice.reason.contains("too big for TF2")));
     assert_eq!(
         std::fs::read(root.join("tf").join(MISC_VPK)).unwrap(),
         vpk_before
@@ -4227,9 +4224,7 @@ fn a_mod_larger_than_every_stock_particle_file_is_not_decoded() {
         .find(|notice| notice.file == "water.pcf")
         .expect("the oversized file is reported");
     assert!(
-        notice
-            .reason
-            .contains("larger than any stock particle file"),
+        notice.reason.contains("too big for TF2"),
         "{}",
         notice.reason
     );

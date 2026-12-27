@@ -26,8 +26,8 @@ export function FolderRepair({
       className="fixed top-1/2 left-1/2 z-50 w-[min(480px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 p-6"
     >
       <p className="t-body mt-3 text-ink-muted">
-        In {review?.name}, rename these outer custom folders. The files inside keep their names and
-        contents. Current folders are backed up before an active profile changes.
+        Renames these folders in {review?.name}. The files in them stay the same, and an active
+        profile is backed up first.
       </p>
       <ul className="mt-4 divide-y divide-edge">
         {review?.plan.map((rename) => (

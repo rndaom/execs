@@ -16,7 +16,7 @@ use crate::steam_inf::parse_steam_inf;
 use crate::vdf::{parse_hud_vdf, VdfValue};
 use crate::viewmodel_items::StockItem;
 use crate::viewmodel_source::StockSourceError;
-use crate::vpk::{crc32, map_vpk_entries, read_vpk_entry, VpkEntryLocation};
+use crate::vpk::{crc32, mapped_vpk_entries, read_vpk_entry, VpkEntryLocation};
 
 const MAX_STEAM_INF_BYTES: usize = 64 * 1024;
 const MAX_SCRIPTS: usize = 512;
@@ -134,12 +134,12 @@ pub fn parse_weapon_type(bytes: &[u8]) -> Result<Option<String>, StockSourceErro
 }
 
 fn selected_entries(vpk: &Path) -> Result<BTreeMap<String, VpkEntryLocation>, StockSourceError> {
-    let entries = map_vpk_entries(vpk)
+    let entries = mapped_vpk_entries(vpk)
         .map_err(|error| invalid(format!("could not map weapon script VPK: {}", error.0)))?;
     let mut selected = BTreeMap::new();
     let mut total = 0usize;
-    for (path, entry) in entries {
-        if script_stem(&path).is_none() {
+    for (path, entry) in entries.iter() {
+        if script_stem(path).is_none() {
             continue;
         }
         if entry.total_len() > MAX_SCRIPT_BYTES {
@@ -153,7 +153,7 @@ fn selected_entries(vpk: &Path) -> Result<BTreeMap<String, VpkEntryLocation>, St
                 "weapon scripts exceed the count or total byte limit",
             ));
         }
-        selected.insert(path, entry);
+        selected.insert(path.clone(), entry.clone());
     }
     if selected.is_empty() {
         return Err(invalid("no installed tf_weapon scripts were found"));
@@ -468,7 +468,7 @@ mod tests {
         .unwrap();
         let root = dir.join("Team Fortress 2");
         assert_eq!(read_stock_weapon_scripts(&root).unwrap().scripts.len(), 1);
-        let entry = map_vpk_entries(&vpk).unwrap()[path].clone();
+        let entry = mapped_vpk_entries(&vpk).unwrap()[path].clone();
         let mut bytes = fs::read(&vpk).unwrap();
         let at = (entry.data_base + u64::from(entry.offset)) as usize;
         bytes[at + 5] ^= 1;

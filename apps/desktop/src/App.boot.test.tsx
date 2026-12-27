@@ -33,7 +33,7 @@ it("holds the startup screen over an inert app until the first pane has loaded",
   const pageStart = performance.now();
   const now = performance.now.bind(performance);
   vi.spyOn(performance, "now").mockImplementation(() => now() - pageStart);
-  const api = createPreviewApi("settings-comfig");
+  const api = createPreviewApi("settings-binds");
   const read = api.getActiveProfileDetail.bind(api);
   const waiting: (() => void)[] = [];
   let released = false;
@@ -45,10 +45,10 @@ it("holds the startup screen over an inert app until the first pane has loaded",
     released ? read() : new Promise((resolve) => waiting.push(() => resolve(read()))),
   );
 
-  await act(async () => root.render(<App api={api} preview="settings-comfig" bootSplash />));
+  await act(async () => root.render(<App api={api} preview="settings-binds" bootSplash />));
 
   const splash = box.querySelector('[data-testid="boot-splash"]');
-  expect(splash?.textContent).toContain("Loading Comfig…");
+  expect(splash?.textContent).toContain("Loading Binds…");
   expect(splash?.nextElementSibling?.hasAttribute("inert")).toBe(true);
 
   await act(async () => finishRead());
@@ -57,16 +57,40 @@ it("holds the startup screen over an inert app until the first pane has loaded",
 
   expect(box.querySelector('[data-testid="boot-splash"]')).toBeNull();
   expect(box.querySelector("[inert]")).toBeNull();
-  expect(box.querySelector('[data-testid="settings-pane-comfig"]')?.textContent).toContain(
-    "Preset",
+  expect(box.querySelector('[data-testid="settings-pane-binds"]')?.textContent).toContain(
+    "Movement",
   );
+});
+
+it("shows the banner of a launch wait instead of loading behind the startup screen", async () => {
+  const api = createPreviewApi("home");
+  const idle = await api.getLifecycleStatus();
+  vi.spyOn(api, "getLifecycleStatus").mockResolvedValue({ ...idle, launchingTf2: true });
+  await act(async () => root.render(<App api={api} preview="home" bootSplash />));
+  for (let turn = 0; turn < 20 && box.querySelector('[data-testid="boot-splash"]'); turn += 1)
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  expect(box.querySelector('[data-testid="boot-splash"]')).toBeNull();
+  expect(box.textContent).toContain("Release launch wait");
 });
 
 it("renders no startup screen unless asked", async () => {
   await act(async () =>
-    root.render(<App api={createPreviewApi("settings-comfig")} preview="settings-comfig" />),
+    root.render(<App api={createPreviewApi("settings-binds")} preview="settings-binds" />),
   );
   expect(box.querySelector('[data-testid="boot-splash"]')).toBeNull();
+});
+
+it("opens Home with every class and panel when the scene cannot be drawn", async () => {
+  await act(async () => root.render(<App api={createPreviewApi("home")} preview="home" />));
+  const problem = () => box.querySelector('[data-testid="scene-problem"]');
+  for (let turn = 0; turn < 100 && !problem(); turn += 1)
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  expect(problem()?.textContent).toContain("can't draw the scene");
+  expect(problem()?.closest("[hidden]")).toBeNull();
+  await act(async () =>
+    box.querySelector<HTMLElement>('[data-testid="settings-tab-comfig"]')?.click(),
+  );
+  expect(box.querySelector(".panel h1")?.textContent).toBe("Graphics");
 });
 
 it("names the file that stopped the first install check and checks again", async () => {
@@ -75,11 +99,14 @@ it("names the file that stopped the first install check and checks again", async
     "Could not update the profile library: Could not inspect the cfg loader in tf/custom/broken-download.vpk: VPK directory tree is truncated. Replace or remove this file.";
   const classify = vi.spyOn(api, "classifyFirstRun").mockRejectedValueOnce(new Error(problem));
 
-  await act(async () => root.render(<App api={api} preview="first-existing" />));
+  await act(async () => root.render(<App api={api} preview="first-existing" bootSplash />));
+  // The startup screen would hide the message.
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
 
+  expect(box.querySelector('[data-testid="boot-splash"]')).toBeNull();
   expect(box.querySelector('[role="alert"]')?.textContent).toBe(problem);
-  expect(box.textContent).not.toContain("Checking this install…");
-  expect(box.textContent).toContain("Change install");
+  expect(box.textContent).not.toContain("Looking at what is in TF2…");
+  expect(box.textContent).toContain("Change TF2 folder");
 
   const retry = [...box.querySelectorAll("button")].find(
     (item) => item.textContent === "Try again",

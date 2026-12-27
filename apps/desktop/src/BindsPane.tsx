@@ -1,12 +1,20 @@
 import { type CfgFile, parseCommands } from "@execs/cfglint";
-import { MagnifyingGlass, Plus, X } from "@phosphor-icons/react";
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { BindRow, type RowBinding } from "./binds/BindRow";
+import { CustomBinds } from "./binds/CustomBinds";
 import { CopySettings, type CopySettingsSource } from "./components/CopySettings";
-import { ClassTabs } from "./components/ui/ClassTabs";
-import { PaneHeader } from "./components/ui/PaneHeader";
 import { useAppStatus } from "./hooks/useAppStatus";
-import { AutosaveActivity, useAutosave } from "./hooks/useAutosave";
-import { draftRecordKey, useSeededDraft } from "./hooks/useSeededDraft";
+import { AutosaveActivity } from "./hooks/useAutosave";
+import { draftRecordKey } from "./hooks/useSeededDraft";
+import { useSetting } from "./hooks/useSetting";
 import { createBindMouseReleaseGuard, setNativeBindMouseCapture } from "./lib/bind-mouse-capture";
 import {
   actionBindings,
@@ -14,13 +22,16 @@ import {
   applyRecordedBind,
   autoexecFilePath,
   BIND_GROUPS,
+  BIND_RULES,
   type BindActionId,
   type BindSourceMap,
   type BindsLayer,
   bindActionById,
   bindActionForCommand,
   bindKeyLabel,
+  bindParts,
   bindsFilePath,
+  bindText,
   clearManagedKey,
   ensureAutoexecExecLine,
   normalizeBindCommand,
@@ -37,6 +48,26 @@ import {
 } from "./lib/binds-ui";
 import { mapsFromFiles } from "./lib/cfg-state";
 import { copySettingsBlocked } from "./lib/settings-ui";
+import { Page, PageColumns } from "./scene/panel/Page";
+import { PanelFind, PanelGroup, PanelRows } from "./scene/panel/Panel";
+
+const TABS = [
+  { id: "all", label: "All" },
+  ...BIND_GROUPS.map(({ id, title }) => ({ id, label: title })),
+  { id: "custom", label: "Custom" },
+];
+/** A longer category runs on into the next column. */
+const LONG_GROUP = 12;
+
+/** What a recorded key is for. */
+type Target = {
+  /** The row it was asked in. */
+  row: string;
+  actionId: BindActionId | "custom";
+  command: string;
+  /** The key it takes the place of; without one it is a key more. */
+  replaces: string | null;
+};
 
 export type BindsPaneProps = {
   /** The profile this draft belongs to; a switch must never reuse it. */
@@ -50,8 +81,8 @@ export type BindsPaneProps = {
   managedText: string;
   /** Blocks capture for other operations, excluding this pane's own save. */
   blocked?: boolean;
-  /** Resolves when the managed cfg write settles. */
-  onSave: (bindsText: string) => Promise<unknown>;
+  /** Saves the text `take` returns when the write begins, if any; false when that failed. */
+  onSave: (take: () => string | null) => Promise<unknown>;
   /** Copy the saved binds to other profiles; offered only when provided. */
   copySettings?: CopySettingsSource;
 };
@@ -71,31 +102,43 @@ export function BindsPane({
 }: BindsPaneProps) {
   const active = useContext(AutosaveActivity);
   const { running, busy } = useAppStatus();
-  const [recordingId, setRecordingId] = useState<BindActionId | "custom" | null>(null);
+  const [recording, setRecording] = useState<Target | null>(null);
   const [recorderNotice, setRecorderNotice] = useState<string | null>(null);
   const mouseReleaseGuard = useRef<ReturnType<typeof createBindMouseReleaseGuard> | null>(null);
   const [pendingKey, setPendingKey] = useState<{
-    actionId: BindActionId | "custom";
-    targetCommand: string;
+    target: Target;
     key: string;
     command: string;
     source: string;
   } | null>(null);
-  const [keyNotice, setKeyNotice] = useState<{ actionId: string; text: string } | null>(null);
-  const [groupSelection, setGroupSelection] = useState({ id: "all", phase: 0 });
+  const [keyNotice, setKeyNotice] = useState<{ row: string; text: string } | null>(null);
+  const [groupId, setGroupId] = useState("all");
   const [query, setQuery] = useState("");
   const [customCommand, setCustomCommand] = useState("");
   const customValidation = useMemo(() => validateCustomBind(customCommand), [customCommand]);
   const searching = query.trim().length > 0;
-  const activeGroupId = searching ? "all" : groupSelection.id;
+  const activeGroupId = searching ? "all" : groupId;
   const path = bindsFilePath(layer);
-  const [draft, setDraft] = useSeededDraft(
-    managedText,
-    (text) => text,
-    draftRecordKey(profileId, path),
+  const {
+    value: draft,
+    change: setDraft,
+    unsaved,
+  } = useSetting({
+    record: draftRecordKey(profileId, "binds"),
+    seed: managedText,
+    split: bindParts,
+    join: bindText,
+    rules: BIND_RULES,
+    locked: running,
+    save: (take) => onSave(() => take()?.next ?? null),
+    name: () => "bind",
+    tab: "binds",
+  });
+  const change = useCallback(
+    (text: string, actionId: string) =>
+      setDraft(text, bindActionById(actionId)?.label ?? "custom command"),
+    [setDraft],
   );
-  const dirty = draft !== managedText;
-  useAutosave({ dirty, locked: running, token: draft, save: () => onSave(draft) });
 
   // The draft changes immediately, even while its previous save is in flight.
   // SettingsHost still blocks profile operations and incomplete loads.
@@ -110,7 +153,7 @@ export function BindsPane({
   }, []);
   // biome-ignore lint/correctness/useExhaustiveDependencies: A profile or layer change invalidates an unfinished key review.
   useEffect(() => {
-    setRecordingId(null);
+    setRecording(null);
     setRecorderNotice(null);
     setPendingKey(null);
     setKeyNotice(null);
@@ -169,8 +212,69 @@ export function BindsPane({
   );
   const preview = useMemo(() => previewFor(draft), [previewFor, draft]);
 
+  // The key that had the focus may be gone once another one takes its place.
+  const focusRow = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const row = focusRow.current;
+    focusRow.current = null;
+    if (row === null || (document.activeElement && document.activeElement !== document.body))
+      return;
+    document.getElementById(`bind-record-${row}`)?.focus({ preventScroll: true });
+  });
+
+  /**
+   * `text` with `key` off the action, or null when a later cfg binds it again.
+   * Deleting the pane's own line is enough only when nothing earlier binds the
+   * key; otherwise an `unbind` keeps an inherited binding from coming back.
+   */
+  const freeKey = useCallback(
+    (text: string, actionId: string, key: string, keepOwnCommand: boolean) => {
+      const known = bindActionById(actionId);
+      const rest = known
+        ? removeOwnedManagedBind(text, known.id, key)
+        : removeOwnedCustomBind(text, key);
+      const left = previewFor(rest).binds[key];
+      if (left === undefined || (keepOwnCommand && !bindActionForCommand(left))) return rest;
+      const cleared = clearManagedKey(text, key);
+      return previewFor(cleared).binds[key] === undefined ? cleared : null;
+    },
+    [previewFor],
+  );
+  const boundLater = useCallback(
+    (row: string, text: string, key: string) => {
+      const origin = previewFor(text).sources[key];
+      setKeyNotice({
+        row,
+        text: `${bindKeyLabel(key)} is bound again later by ${
+          origin ? `${origin.file}, line ${origin.line}` : "another startup CFG"
+        }. Change it in Files.`,
+      });
+    },
+    [previewFor],
+  );
+
+  /** Gives the key to the target and frees the one it takes the place of, as one change. */
+  const assign = useCallback(
+    ({ row, actionId, command, replaces }: Target, key: string) => {
+      const custom = actionId === "custom";
+      const set = custom
+        ? applyCustomBind(draft, key, command)
+        : applyRecordedBind(draft, actionId, key);
+      let next = set;
+      const shownIn = row.startsWith("custom-") ? `custom-${key}` : row;
+      focusRow.current = shownIn;
+      if (replaces && replaces !== key) {
+        const freed = freeKey(set, actionId, replaces, !custom);
+        if (freed === null) boundLater(shownIn, clearManagedKey(set, replaces), replaces);
+        else next = freed;
+      }
+      if (next !== draft) change(next, actionId);
+    },
+    [draft, change, freeKey, boundLater],
+  );
+
   useEffect(() => {
-    if (recordingId === null || !canRecord) {
+    if (recording === null || !canRecord) {
       return;
     }
 
@@ -182,10 +286,10 @@ export function BindsPane({
     void setNativeBindMouseCapture(true).catch(() => {
       if (!cancelled) {
         setKeyNotice({
-          actionId: recordingId,
+          row: recording.row,
           text: "Mouse capture could not start. Try recording again.",
         });
-        setRecordingId(null);
+        setRecording(null);
       }
     });
 
@@ -200,49 +304,29 @@ export function BindsPane({
         return;
       }
       finished = true;
-      if (outcome.kind === "cancel" || !recordingId) {
-        setRecordingId(null);
-        return;
-      }
-      if (recordingId === "custom") {
-        const problem = validateCustomBind(customCommand, outcome.key).problem;
+      const target = recording;
+      setRecording(null);
+      if (outcome.kind === "cancel" || !target) return;
+      focusRow.current = target.row;
+      if (target.actionId === "custom") {
+        const { problem } = validateCustomBind(target.command, outcome.key);
         if (problem) {
-          setKeyNotice({ actionId: "custom", text: problem });
-          setRecordingId(null);
+          setKeyNotice({ row: target.row, text: problem });
           return;
         }
       }
-      const currentCommand = preview.binds[outcome.key];
-      const action =
-        recordingId === "custom" ? { command: customCommand.trim() } : bindActionById(recordingId);
-      if (!action || (recordingId === "custom" && validateCustomBind(action.command).problem)) {
-        setRecordingId(null);
-        return;
-      }
-      if (
-        currentCommand &&
-        action &&
-        normalizeBindCommand(currentCommand) !== normalizeBindCommand(action.command)
-      ) {
+      const current = preview.binds[outcome.key];
+      if (current && normalizeBindCommand(current) !== normalizeBindCommand(target.command)) {
         const origin = preview.sources[outcome.key];
         setPendingKey({
-          actionId: recordingId,
-          targetCommand: action.command,
+          target,
           key: outcome.key,
-          command: currentCommand,
+          command: current,
           source: origin ? `${origin.file}:${origin.line}` : "another startup CFG",
         });
-        setRecordingId(null);
         return;
       }
-      const next =
-        recordingId === "custom"
-          ? applyCustomBind(draft, outcome.key, action.command)
-          : applyRecordedBind(draft, recordingId, outcome.key);
-      setRecordingId(null);
-      if (next !== draft) {
-        setDraft(next);
-      }
+      assign(target, outcome.key);
     }
 
     function onKeyDown(event: KeyboardEvent) {
@@ -258,15 +342,15 @@ export function BindsPane({
       if (!armed) {
         return;
       }
-      // Category navigation ends capture; its click must not become mouse1.
+      // The tabs and the search end capture; their click must not become mouse1.
       const navigation =
         event.button === 0 && event.target instanceof Element
-          ? event.target.closest("[data-bind-navigation]")
+          ? event.target.closest("[data-bind-navigation], .page-bar")
           : null;
       if (navigation) {
         // The recording row's own click stops it; clearing here would restart it.
         if (navigation.getAttribute("aria-pressed") === "true") return;
-        setRecordingId(null);
+        setRecording(null);
         setRecorderNotice(null);
         return;
       }
@@ -287,7 +371,7 @@ export function BindsPane({
     }
 
     function onBlur() {
-      setRecordingId(null);
+      setRecording(null);
       setRecorderNotice(null);
     }
 
@@ -315,11 +399,11 @@ export function BindsPane({
       window.removeEventListener("blur", onBlur);
       window.removeEventListener("wheel", onWheel, true);
     };
-  }, [recordingId, canRecord, draft, setDraft, preview, customCommand]);
+  }, [recording, canRecord, preview, assign]);
 
   useEffect(() => {
     if (!canRecord) {
-      setRecordingId(null);
+      setRecording(null);
     }
   }, [canRecord]);
 
@@ -333,47 +417,29 @@ export function BindsPane({
     return () => window.clearTimeout(timer);
   }, [recorderNotice]);
 
-  function onRow(actionId: BindActionId | "custom") {
-    if (!canRecord) {
-      return;
-    }
+  /** Starts listening for the target's key, or stops when its row already does. */
+  function record(target: Target) {
+    if (!canRecord) return;
     setRecorderNotice(null);
     setPendingKey(null);
     setKeyNotice(null);
-    setRecordingId((current) => (current === actionId ? null : actionId));
+    setRecording((current) => (current?.row === target.row ? null : target));
   }
 
-  /**
-   * Remove one key from an action so it runs nothing. Deleting the pane's own
-   * line is enough only when nothing earlier binds the key; otherwise an
-   * `unbind` keeps an inherited binding from coming back.
-   */
-  function removeKey(actionId: string, key: string, owned: boolean) {
-    const known = bindActionById(actionId);
-    const withoutLine = owned
-      ? known
-        ? removeOwnedManagedBind(draft, known.id, key)
-        : removeOwnedCustomBind(draft, key)
-      : draft;
-    const next =
-      previewFor(withoutLine).binds[key] === undefined ? withoutLine : clearManagedKey(draft, key);
-    const after = previewFor(next);
-    if (after.binds[key] !== undefined) {
-      const origin = after.sources[key];
-      setKeyNotice({
-        actionId,
-        text: `${bindKeyLabel(key)} is bound again later by ${
-          origin ? `${origin.file}, line ${origin.line}` : "another startup CFG"
-        }. Change it in Files.`,
-      });
+  /** Remove one key from an action so it runs nothing. */
+  function removeKey(row: string, actionId: string, key: string) {
+    const next = freeKey(draft, actionId, key, false);
+    if (next === null) {
+      boundLater(row, clearManagedKey(draft, key), key);
       return;
     }
     setKeyNotice(null);
-    setDraft(next);
+    focusRow.current = row;
+    change(next, actionId);
   }
 
   function cancelCapture() {
-    setRecordingId(null);
+    setRecording(null);
     setRecorderNotice(null);
     setPendingKey(null);
   }
@@ -401,397 +467,137 @@ export function BindsPane({
     .map((group) => ({ ...group, ids: group.ids.filter((id) => !matches || matches.has(id)) }))
     .filter((group) => group.ids.length > 0);
 
-  return (
-    <section data-testid="settings-binds" className="min-w-0 max-w-[980px] text-left">
-      <PaneHeader
-        title="Binds"
-        actions={
-          <>
-            {copySettings ? (
-              <CopySettings
-                scope="binds"
-                source={copySettings}
-                blockedReason={copySettingsBlocked(running, busy, dirty)}
-              />
-            ) : null}
-            <label className="field relative flex w-64 items-center" data-bind-navigation>
-              <MagnifyingGlass
-                size={15}
-                aria-hidden="true"
-                className="pointer-events-none absolute left-3 text-ink-faint"
-              />
-              <span className="sr-only">Search actions or keys</span>
-              <input
-                type="search"
-                data-testid="bind-search"
-                value={query}
-                onChange={(event) => {
-                  cancelCapture();
-                  setQuery(event.target.value);
-                }}
-                placeholder="Search actions or keys"
-                className="w-full bg-transparent py-2 pr-3 pl-9 text-sm text-ink outline-none placeholder:text-ink-faint"
-              />
-            </label>
-          </>
-        }
-      />
+  const row = (
+    id: string,
+    actionId: BindActionId | "custom",
+    label: string,
+    command: string,
+    keys: RowBinding[],
+  ) => {
+    const pending = pendingKey?.target.row === id ? pendingKey : null;
+    const listening = recording?.row === id ? recording : null;
+    return {
+      id,
+      label,
+      keys,
+      listening: listening !== null,
+      replaces: listening?.replaces ?? null,
+      notice: listening ? recorderNotice : null,
+      canRecord,
+      onRecord: (replaces: string | null) => record({ row: id, actionId, command, replaces }),
+      onRemove: (binding: RowBinding) => removeKey(id, actionId, binding.key),
+      keyNotice: keyNotice?.row === id ? keyNotice.text : null,
+      conflict: pending
+        ? {
+            ...pending,
+            onAssign: () => {
+              setPendingKey(null);
+              assign(pending.target, pending.key);
+            },
+            onKeep: () => {
+              focusRow.current = id;
+              setPendingKey(null);
+            },
+          }
+        : null,
+    };
+  };
+  const single = activeGroupId !== "all";
+  const groups = visibleGroups.map((group) => (
+    <PanelGroup key={group.id} title={single ? undefined : group.title}>
+      <PanelRows>
+        {group.ids.map((actionId) => {
+          const action = bindActionById(actionId);
+          return action ? (
+            <BindRow
+              key={actionId}
+              {...row(actionId, actionId, action.label, action.command, bindingsFor(actionId))}
+            />
+          ) : null;
+        })}
+      </PanelRows>
+    </PanelGroup>
+  ));
 
-      <div data-bind-navigation className={searching ? "opacity-50" : undefined}>
-        <ClassTabs
-          tabs={[
-            { id: "all", label: "All" },
-            { id: "custom", label: "Custom" },
-            ...BIND_GROUPS.map((group) => ({ id: group.id, label: group.title })),
-          ]}
-          selected={activeGroupId}
-          label="Bind categories"
-          idPrefix="bind-category"
-          panelId="bind-category-panel"
-          onSelect={(id) => {
+  return (
+    <Page
+      title="Binds"
+      testId="settings-binds"
+      actions={
+        copySettings ? (
+          <CopySettings
+            scope="binds"
+            source={copySettings}
+            blockedReason={copySettingsBlocked(running, busy, unsaved)}
+          />
+        ) : null
+      }
+      tabs={TABS}
+      tab={activeGroupId}
+      onTab={(id) => {
+        cancelCapture();
+        setQuery("");
+        setGroupId(id);
+      }}
+      find={
+        <PanelFind
+          placeholder="Search actions or keys"
+          term={query}
+          onTerm={(term) => {
             cancelCapture();
-            setQuery("");
-            setGroupSelection((current) =>
-              current.id === id ? current : { id, phase: current.phase + 1 },
-            );
+            setQuery(term);
           }}
         />
-      </div>
-
-      <div
-        id="bind-category-panel"
-        role="tabpanel"
-        aria-labelledby={`bind-category-${activeGroupId}`}
-        className="mt-5"
-        data-switch={
-          groupSelection.phase === 0 ? undefined : groupSelection.phase % 2 === 1 ? "odd" : "even"
-        }
-      >
-        {visibleGroups.length === 0 && (!showCustom || customRows.length === 0) && searching ? (
-          <p data-testid="bind-search-empty" className="t-meta py-8">
-            No actions match “{query.trim()}”.
-          </p>
-        ) : null}
-        {visibleGroups.map((group) => (
-          <section
-            key={group.id}
-            aria-labelledby={`bind-group-${group.id}`}
-            className="mt-6 first:mt-0"
-          >
-            <h2
-              id={`bind-group-${group.id}`}
-              className={activeGroupId === "all" ? "eyebrow mb-1 px-2" : "sr-only"}
-            >
-              {group.title}
-            </h2>
-            <ul className="grid grid-cols-1 gap-x-8 md:grid-cols-2">
-              {group.ids.map((actionId) => {
-                const action = bindActionById(actionId);
-                if (!action) return null;
-                const pending = pendingKey?.actionId === action.id ? pendingKey : null;
-                return (
-                  <BindRow
-                    key={action.id}
-                    id={action.id}
-                    label={action.label}
-                    keys={bindingsFor(action.id)}
-                    listening={recordingId === action.id}
-                    notice={recordingId === action.id ? recorderNotice : null}
-                    canRecord={canRecord}
-                    onRecord={() => onRow(action.id)}
-                    onRemove={(binding) => removeKey(action.id, binding.key, binding.owned)}
-                    keyNotice={keyNotice?.actionId === action.id ? keyNotice.text : null}
-                    conflict={
-                      pending
-                        ? {
-                            ...pending,
-                            onAssign: () => {
-                              setDraft(
-                                pending.actionId === "custom"
-                                  ? applyCustomBind(draft, pending.key, pending.targetCommand)
-                                  : applyRecordedBind(draft, pending.actionId, pending.key),
-                              );
-                              setPendingKey(null);
-                            },
-                            onKeep: () => setPendingKey(null),
-                          }
-                        : null
-                    }
-                  />
-                );
-              })}
-            </ul>
-          </section>
-        ))}
-        {showCustom ? (
-          <section className="mt-6" aria-labelledby="bind-group-custom">
-            <h2 id="bind-group-custom" className="eyebrow mb-3 px-2">
-              Custom commands
-            </h2>
-            <div className="px-2" data-bind-navigation>
-              <label htmlFor="bind-custom-command" className="t-row">
-                Command
-              </label>
-              <input
-                id="bind-custom-command"
-                data-testid="bind-custom-command"
-                className="field mt-2 block w-full px-3 py-2"
-                value={customCommand}
-                maxLength={1024}
-                placeholder="say gg; voicemenu 2 6"
-                aria-describedby="bind-custom-feedback"
-                aria-invalid={customCommand.length > 0 && customValidation.problem !== null}
-                onChange={(event) => {
-                  cancelCapture();
-                  setCustomCommand(event.target.value);
-                }}
-              />
-              <div id="bind-custom-feedback" className="t-meta mt-2" aria-live="polite">
-                {customCommand && customValidation.problem ? (
-                  <p className="text-warn">{customValidation.problem}</p>
-                ) : null}
-                {customValidation.findings
-                  .filter((finding) => finding.tier !== "block")
-                  .slice(0, 5)
-                  .map((finding) => (
-                    <p
-                      key={`${finding.ruleId}-${finding.from}-${finding.to}`}
-                      className="mt-1 text-ink-muted"
-                    >
-                      {finding.message}
-                    </p>
-                  ))}
-              </div>
-            </div>
-            <ul className="mt-3">
-              <BindRow
-                id="custom"
-                label="Custom command"
-                keys={[]}
-                listening={recordingId === "custom"}
-                notice={recordingId === "custom" ? recorderNotice : null}
-                canRecord={canRecord && !customValidation.problem}
-                onRecord={() => onRow("custom")}
-                onRemove={() => {}}
-                keyNotice={keyNotice?.actionId === "custom" ? keyNotice.text : null}
-                conflict={
-                  pendingKey?.actionId === "custom"
-                    ? {
-                        ...pendingKey,
-                        onAssign: () => {
-                          setDraft(
-                            applyCustomBind(draft, pendingKey.key, pendingKey.targetCommand),
-                          );
-                          setPendingKey(null);
-                        },
-                        onKeep: () => setPendingKey(null),
-                      }
-                    : null
-                }
-              />
-              {customRows.map(([key, command]) => (
-                <BindRow
-                  key={key}
-                  id={`custom-${key}`}
-                  label={command}
-                  keys={[
-                    {
-                      key,
-                      source: preview.sources[key] ?? null,
-                      owned: customOwned.has(key) && preview.sources[key]?.file === path,
-                    },
-                  ]}
-                  listening={false}
-                  notice={null}
-                  canRecord={canRecord}
-                  onRecord={() => {
-                    setCustomCommand(command);
-                    if (!validateCustomBind(command).problem) onRow("custom");
-                  }}
-                  onRemove={(binding) => removeKey(`custom-${key}`, key, binding.owned)}
-                  keyNotice={keyNotice?.actionId === `custom-${key}` ? keyNotice.text : null}
-                  conflict={null}
-                />
-              ))}
-            </ul>
-          </section>
-        ) : null}
-      </div>
-    </section>
-  );
-}
-
-type RowBinding = ReturnType<typeof actionBindings>[number];
-
-function BindRow({
-  id,
-  label,
-  keys,
-  listening,
-  notice,
-  canRecord,
-  onRecord,
-  onRemove,
-  keyNotice,
-  conflict,
-}: {
-  id: string;
-  label: string;
-  keys: RowBinding[];
-  listening: boolean;
-  notice: string | null;
-  canRecord: boolean;
-  onRecord: () => void;
-  onRemove: (binding: RowBinding) => void;
-  keyNotice: string | null;
-  conflict: {
-    key: string;
-    command: string;
-    source: string;
-    onAssign: () => void;
-    onKeep: () => void;
-  } | null;
-}) {
-  const spoken = keys.map((binding) => bindKeyLabel(binding.key)).join(", ");
-  return (
-    <li
-      data-testid={`bind-row-${id}`}
-      data-recording={listening ? "true" : "false"}
-      className="group border-b border-edge"
+      }
     >
-      <div
-        className={`relative flex min-h-12 items-center gap-3 rounded-md px-2 transition-colors duration-150 ${
-          listening ? "bg-brand/5 ring-1 ring-brand" : canRecord ? "hover:bg-panel" : ""
-        }`}
-      >
-        {/* The whole row records. Key caps sit above it; only their remove buttons take clicks. */}
-        <button
-          type="button"
-          data-bind-navigation
-          data-testid={`bind-record-${id}`}
-          disabled={!canRecord}
-          aria-label={`${listening ? "Stop recording" : "Add a key"} for ${label}. Keys: ${spoken || "none"}`}
-          aria-pressed={listening}
-          aria-describedby={`bind-hint-${id}`}
-          onClick={onRecord}
-          className="absolute inset-0 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:cursor-not-allowed"
-        />
-        <span className="t-row pointer-events-none relative min-w-0 flex-1 truncate">{label}</span>
-        <span
-          id={`bind-hint-${id}`}
-          data-testid={listening && notice ? "bind-recorder-notice" : undefined}
-          aria-live="polite"
-          className={`t-meta pointer-events-none relative shrink-0 ${listening ? "" : "sr-only"}`}
-        >
-          {listening ? (notice ?? "Esc cancels") : ""}
-        </span>
-        <span
-          data-testid={`bind-key-${id}`}
-          className="pointer-events-none relative flex shrink-0 flex-wrap items-center justify-end gap-1.5"
-        >
-          <span data-testid={`bind-keys-${id}`} className="contents">
-            {keys.map((binding) => (
-              <KeyCap
-                key={binding.key}
-                actionId={id}
-                actionLabel={label}
-                binding={binding}
-                canRemove={canRecord}
-                onRemove={onRemove}
-              />
-            ))}
-          </span>
-          {listening ? (
-            <span className="inline-flex h-7 items-center rounded border border-brand px-2 text-xs font-medium text-ink">
-              Press a key
-            </span>
-          ) : keys.length === 0 ? (
-            <span className="px-1 text-xs text-ink-faint group-hover:hidden">Not bound</span>
-          ) : null}
-          {!listening && canRecord ? (
-            <span
-              aria-hidden="true"
-              className="hidden h-7 items-center gap-1 rounded border border-dashed border-edge-strong px-2 text-xs text-ink-muted group-hover:inline-flex"
-            >
-              <Plus size={11} /> Add
-            </span>
-          ) : null}
-        </span>
-      </div>
-      {keyNotice ? (
-        <p
-          data-testid={`bind-key-notice-${id}`}
-          role="status"
-          className="t-meta px-2 pt-1 pb-3 text-warn"
-        >
-          {keyNotice}
+      {searching && groups.length === 0 && !showCustom ? (
+        <p data-testid="bind-search-empty" className="panel-note">
+          Nothing found for "{query.trim()}".
         </p>
       ) : null}
-      {conflict ? (
-        <div data-testid={`bind-conflict-${id}`} className="px-2 pt-2 pb-3">
-          <p className="t-meta" title={`Set in ${conflict.source}`}>
-            <span className="font-medium text-ink">{bindKeyLabel(conflict.key)}</span>{" "}
-            {bindActionForCommand(conflict.command) ? (
-              <>is bound to {bindActionForCommand(conflict.command)?.label}.</>
-            ) : (
-              <>
-                already runs <code className="text-ink-muted">{conflict.command}</code>.
-              </>
-            )}
-          </p>
-          <div className="mt-2 flex flex-wrap gap-2">
-            <button type="button" className="btn btn-primary" onClick={conflict.onAssign}>
-              Use for {label}
-            </button>
-            <button type="button" className="btn btn-quiet" onClick={conflict.onKeep}>
-              Keep current
-            </button>
-          </div>
-        </div>
+      {groups.length > 0 ? (
+        <PageColumns flow={!single || visibleGroups[0].ids.length > LONG_GROUP}>
+          {groups}
+        </PageColumns>
       ) : null}
-    </li>
-  );
-}
-
-function KeyCap({
-  actionId,
-  actionLabel,
-  binding,
-  canRemove,
-  onRemove,
-}: {
-  actionId: string;
-  actionLabel: string;
-  binding: RowBinding;
-  canRemove: boolean;
-  onRemove: (binding: RowBinding) => void;
-}) {
-  const name = bindKeyLabel(binding.key);
-  const origin = binding.source
-    ? `${binding.source.file}, line ${binding.source.line}`
-    : "a startup cfg";
-  return (
-    <span
-      data-testid={`bind-cap-${actionId}-${binding.key}`}
-      title={
-        binding.owned
-          ? `Added in execs (${origin})`
-          : `Set in ${origin}. Removing it adds an unbind to the execs binds file.`
-      }
-      className="pointer-events-auto relative inline-flex h-7 min-w-8 items-center justify-center rounded border border-edge-strong bg-panel-raised px-2 text-xs font-medium text-ink shadow-[inset_0_-1px_0_rgb(0_0_0/0.35)]"
-    >
-      {name}
-      <button
-        type="button"
-        data-bind-navigation
-        data-testid={`bind-remove-${actionId}-${binding.key}`}
-        disabled={!canRemove}
-        aria-label={`Remove ${name} from ${actionLabel}`}
-        onClick={() => onRemove(binding)}
-        className="absolute -top-2 -right-2 flex size-4 items-center justify-center rounded-full border border-edge-strong bg-panel text-ink-muted opacity-0 transition-opacity duration-150 group-hover:opacity-100 hover:text-ink focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:hidden"
-      >
-        <X size={9} weight="bold" aria-hidden="true" />
-      </button>
-    </span>
+      {showCustom ? (
+        <CustomBinds
+          titled={!single}
+          command={customCommand}
+          validation={customValidation}
+          onCommand={(command) => {
+            cancelCapture();
+            setCustomCommand(command);
+          }}
+          recorder={
+            <BindRow
+              {...row("custom", "custom", "Key for this command", customCommand.trim(), [])}
+              canRecord={canRecord && !customValidation.problem}
+            />
+          }
+        >
+          {customRows.map(([key, command]) => {
+            const id = `custom-${key}`;
+            const binding = {
+              key,
+              source: preview.sources[key] ?? null,
+              owned: customOwned.has(key) && preview.sources[key]?.file === path,
+            };
+            const actions = row(id, "custom", command, command, [binding]);
+            return (
+              <BindRow
+                key={key}
+                {...actions}
+                onRecord={(replaces) => {
+                  // The field takes the command too, to change it there.
+                  setCustomCommand(command);
+                  if (!validateCustomBind(command).problem) actions.onRecord(replaces);
+                }}
+              />
+            );
+          })}
+        </CustomBinds>
+      ) : null}
+    </Page>
   );
 }

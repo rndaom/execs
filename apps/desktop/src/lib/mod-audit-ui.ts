@@ -1,4 +1,4 @@
-import type { ModRecord, PackContent, PreloaderStatusPayload } from "./bridge";
+import type { ModContentAudit, ModRecord, PackContent, PreloaderStatusPayload } from "./bridge";
 
 /** Content expectations only: a static path scan cannot verify in-game results. */
 export function packCasualNote(
@@ -16,47 +16,88 @@ export function packCasualNote(
     ]
       .filter(Boolean)
       .join(" and ");
-    notes.push(
-      `Its custom ${what} won't load on Valve's Casual servers. Community servers may allow them.`,
-    );
+    notes.push(`Its ${what} don't load on Casual.`);
   }
-  if (pack.exemptHitSounds) notes.push("Hit and kill sounds still work on Casual.");
+  if (pack.exemptHitSounds) notes.push("Its hit and kill sounds work on Casual.");
   if (pack.modelsMaterials) {
     notes.push(
       payload.profilePreload && payload.preloadLaunchInSteam && payload.status.gameinfoBypassed
-        ? "Models and textures should load on Casual through Preload on launch. This isn't confirmed in a real match yet."
-        : "Models and textures need Preload on launch, its Steam launch option and Material bypass to load on Casual.",
+        ? "Its models and textures should load on Casual."
+        : "Its models and textures need Preload on launch and Material bypass.",
     );
   }
   if (pack.particles) {
     const source = mod && payload.profileParticleSources?.find((value) => value.modId === mod.id);
-    if (source?.unavailableReason) notes.push(`Particles: ${source.unavailableReason}`);
+    if (source?.unavailableReason) notes.push(`${source.unavailableReason}`);
     else if (source && payload.status.profileParticleMods?.includes(source.modId))
-      notes.push(
-        "Its particles are selected in Casual setup. After Apply, check for skipped files.",
-      );
-    else
-      notes.push(
-        "Its particles load on Casual only if they replace TF2's own particle files and you select this pack in Casual setup.",
-      );
+      notes.push("Its particles are on in Casual setup.");
+    else notes.push("Its particles load on Casual only when they are on in Casual setup.");
   }
-  if (pack.other) notes.push("Some of its files aren't covered by this check.");
-  if (!notes.length) notes.push("Nothing in this pack is affected by Casual's rules.");
+  if (pack.other) notes.push("Some of its files weren't checked.");
+  if (!notes.length) notes.push("Casual doesn't block anything in it.");
   return notes.join(" ");
 }
+
+/** What keeps this pack from working on Casual, short enough for its line; null when nothing does. */
+export function packCasualProblem(
+  pack: PackContent | undefined,
+  mod: ModRecord,
+  payload: PreloaderStatusPayload | null,
+): string | null {
+  if (!pack) return null;
+  if (pack.restrictedSounds) return "Sounds don't load on Casual";
+  if (pack.soundScripts.length) return "Sound scripts don't load on Casual";
+  const source = payload?.profileParticleSources?.find((value) => value.modId === mod.id);
+  return pack.particles && source?.unavailableReason ? "Particles can't load on Casual" : null;
+}
+
+export type PackAuditNote = {
+  problem: string | null;
+  /** Everything the check says about the pack; null when it wasn't checked. */
+  note: string | null;
+};
 
 export function packAuditNotes(
   mods: ModRecord[],
   payload: PreloaderStatusPayload | null,
-): Record<string, string> {
+): Record<string, PackAuditNote> {
   return Object.fromEntries(
-    mods.map((mod) => [
-      mod.id,
-      packCasualNote(
-        payload?.contentAudit?.packs.find((pack) => pack.pack === mod.pack),
-        mod,
-        payload,
-      ),
-    ]),
+    mods
+      .filter((mod) => !mod.inactivePack)
+      .map((mod) => {
+        const pack = payload?.contentAudit?.packs.find((entry) => entry.pack === mod.pack);
+        return [
+          mod.id,
+          {
+            problem: packCasualProblem(pack, mod, payload),
+            note: pack ? packCasualNote(pack, mod, payload) : null,
+          },
+        ];
+      }),
+  );
+}
+
+/** What holds for the packs together, so no pack has to repeat it. */
+export function packsCasualState(
+  mods: ModRecord[],
+  payload: PreloaderStatusPayload | null,
+): "unchecked" | "needsSetup" | null {
+  const audit = payload?.contentAudit;
+  const names = new Set(mods.filter((mod) => !mod.inactivePack).map((mod) => mod.pack));
+  if (!audit || names.size === 0) return null;
+  const packs = audit.packs.filter((pack) => names.has(pack.pack));
+  if (packs.length === 0) return "unchecked";
+  const ready =
+    payload.profilePreload && payload.preloadLaunchInSteam && payload.status.gameinfoBypassed;
+  return !ready && packs.some((pack) => pack.modelsMaterials) ? "needsSetup" : null;
+}
+
+/** Packs that share files, mix a model's parts or replace TF2's sound scripts. */
+export function fileCheckFindings(audit: ModContentAudit | undefined): number {
+  if (!audit) return 0;
+  return (
+    audit.overlaps.length +
+    audit.splitModels.length +
+    audit.packs.filter((pack) => pack.soundScripts.length > 0).length
   );
 }

@@ -313,6 +313,10 @@ where
         &running,
     )?;
 
+    // Listing mods is an extra: when it fails, the next save tries again. The
+    // writes below check for a running game themselves.
+    let _ = crate::mods::record_unlisted_packs_to(profiles_dir, tf2_root, &profile_id, &running);
+
     // Only when config.cfg actually drifted. Unconditionally rewriting it put a
     // fresh mtime on a Steam Cloud file on every single boot.
     if config_cfg_absorbed {
@@ -1365,6 +1369,14 @@ where
         .chain(remove_paths)
         .map(String::as_str)
         .collect();
+    let before_comfig = if accepted_paths
+        .iter()
+        .any(|path| crate::comfig_move::decides_settings(path))
+    {
+        crate::comfig_move::before_comfig_now(profiles_dir, tf2_root, &before, true)
+    } else {
+        before.before_comfig.clone()
+    };
     let crosshair_pack_changed = accepted_paths.iter().any(|path| {
         path.to_ascii_lowercase()
             .starts_with("tf/custom/execs-crosshairs/")
@@ -1420,6 +1432,7 @@ where
             if let Some(review) = &resolution {
                 manifest.ignored_packs = review.ignored.to_vec();
             }
+            manifest.before_comfig = before_comfig;
 
             hud_roots.retain(|root| {
                 manifest.files.iter().any(|file| {
@@ -1476,11 +1489,7 @@ where
                 let Some(files) = groups.get(key) else {
                     continue;
                 };
-                let digest = sha256_hex(key.as_bytes());
-                let id = [24, 32, 64]
-                    .into_iter()
-                    .map(|len| format!("external-{}", &digest[..len]))
-                    .find(|id| records.iter().all(|record| record.id != *id))
+                let id = crate::mods::external_mod_id(key, &records)
                     .ok_or_else(|| ProfileError::Io("External pack identity collision".into()))?;
                 records.push(ModRecord {
                     id,

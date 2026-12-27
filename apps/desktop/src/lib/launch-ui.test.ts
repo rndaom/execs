@@ -4,7 +4,6 @@ import {
   buildLaunchPreset,
   forbiddenLaunchNotice,
   forbiddenLaunchTokens,
-  LAUNCH_PRESET_PAGE_SIZE,
   LAUNCH_PRESETS,
   type LaunchPreset,
   type LaunchPresetId,
@@ -91,7 +90,6 @@ describe("forbidden launch flags", () => {
 
 describe("launch option editing", () => {
   it("searches the documented catalog by flag and purpose", () => {
-    expect(LAUNCH_PRESETS.length).toBeGreaterThan(LAUNCH_PRESET_PAGE_SIZE);
     expect(searchLaunchPresets("texture streaming").map((option) => option.id)).toEqual([
       "no_texture_stream",
     ]);

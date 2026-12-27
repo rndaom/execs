@@ -70,18 +70,18 @@ afterEach(async () => {
 });
 it("retains edits when changing install is cancelled, and discards only explicitly", async () => {
   await edit();
-  await click("Change install");
+  await click("Change TF2 folder");
   expect(box.querySelector('[data-testid="files-exit-guard"]')).not.toBeNull();
   await click("Cancel");
   expect(editor().state.doc.toString()).toContain("79");
-  await click("Change install");
+  await click("Change TF2 folder");
   await click("Discard and continue");
   expect(box.querySelector(".cm-editor")).toBeNull();
 });
 it("saves before changing install", async () => {
   const write = vi.spyOn(api, "writeOwnedFile");
   await edit();
-  await click("Change install");
+  await click("Change TF2 folder");
   await click("Save and continue");
   expect(write).toHaveBeenCalled();
   expect(box.querySelector(".cm-editor")).toBeNull();
@@ -89,7 +89,7 @@ it("saves before changing install", async () => {
 it("keeps the host and draft after a failed exit save", async () => {
   vi.spyOn(api, "writeOwnedFile").mockRejectedValue(Error("disk full"));
   await edit();
-  await click("Change install");
+  await click("Change TF2 folder");
   await click("Save and continue");
   expect(box.querySelector('[data-testid="files-exit-guard"]')).not.toBeNull();
   expect(editor().state.doc.toString()).toContain("79");
@@ -97,7 +97,7 @@ it("keeps the host and draft after a failed exit save", async () => {
 it("keeps blocking cfg commands unsaved when using the exit dialog", async () => {
   const write = vi.spyOn(api, "writeOwnedFile");
   await edit("unbind escape\n");
-  await click("Change install");
+  await click("Change TF2 folder");
   await click("Save and continue");
   expect(write).not.toHaveBeenCalled();
   expect(box.querySelector('[data-testid="files-exit-guard"]')).not.toBeNull();
@@ -134,7 +134,7 @@ it("guards a profile switch before invoking native switch", async () => {
 it("refuses save after TF2 starts while the exit decision is open", async () => {
   const write = vi.spyOn(api, "writeOwnedFile");
   await edit();
-  await click("Change install");
+  await click("Change TF2 folder");
   await act(async () => runningChanged(true));
   await click("Save and continue");
   expect(write).not.toHaveBeenCalled();
@@ -142,10 +142,10 @@ it("refuses save after TF2 starts while the exit decision is open", async () => 
   await click("Cancel");
   expect(editor().state.doc.toString()).toContain("79");
 });
-it("returns to the current install from the finder with Keep current install", async () => {
-  await click("Change install");
+it("returns to the current install from the finder with Keep current folder", async () => {
+  await click("Change TF2 folder");
   expect(box.querySelector('[data-testid="finder-keep-current"]')).not.toBeNull();
-  await click("Keep current install");
+  await click("Keep current folder");
   expect(box.querySelector('[data-testid="finder-keep-current"]')).toBeNull();
   expect(box.querySelector('[data-testid="files-exit-guard"]')).toBeNull();
   expect([...box.querySelectorAll("button")].some((b) => b.textContent?.trim() === "Files")).toBe(

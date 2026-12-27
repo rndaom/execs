@@ -582,49 +582,10 @@ export function crosshairLibraryDirty(draft: CrosshairDraft, seeded: CrosshairDr
   return libraryContent(draft) !== libraryContent(seeded);
 }
 
-/**
- * TF2 alone can draw this draft: one of its own crosshairs for every weapon
- * and nothing new to keep. Anything else needs the custom pack.
- */
-export function crosshairNeedsPack(draft: CrosshairDraft, seeded: CrosshairDraft): boolean {
-  const tf2Base = isTf2CrosshairChoice(draft.shape) || draft.shape === EXTERNAL_CROSSHAIR_CHOICE;
+/** TF2 can't draw it by itself: another sprite, or a different one for some weapons. */
+export function crosshairNeedsPack(draft: CrosshairDraft): boolean {
   return (
-    !tf2Base ||
-    Object.keys(effectiveAssignments(draft)).length > 0 ||
-    crosshairLibraryDirty(draft, seeded)
+    !(isTf2CrosshairChoice(draft.shape) || draft.shape === EXTERNAL_CROSSHAIR_CHOICE) ||
+    Object.keys(effectiveAssignments(draft)).length > 0
   );
-}
-
-export type CrosshairPlan =
-  /** Nothing to write, or only cvars that autosave. */
-  | { kind: "none" }
-  /** Build (or rebuild) the custom pack. */
-  | { kind: "build" }
-  /** Turn the pack off and let TF2 draw `file` itself. */
-  | { kind: "deactivate"; file: string };
-
-/**
- * What applying the draft takes, given whether the custom pack is live.
- * Size and colour are cvars and autosave in every case.
- */
-export function planCrosshair({
-  draft,
-  seeded,
-  packLive,
-  stockFile,
-}: {
-  draft: CrosshairDraft;
-  seeded: CrosshairDraft;
-  packLive: boolean;
-  /** The live `cl_crosshair_file`, kept when the draft names an external material. */
-  stockFile: string;
-}): CrosshairPlan {
-  const needsPack = crosshairNeedsPack(draft, seeded);
-  if (!packLive) return needsPack ? { kind: "build" } : { kind: "none" };
-  if (!crosshairDraftDirty(draft, seeded)) return { kind: "none" };
-  if (needsPack) return { kind: "build" };
-  return {
-    kind: "deactivate",
-    file: tf2CrosshairFile(draft.shape) ?? stockFile,
-  };
 }

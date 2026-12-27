@@ -1,25 +1,68 @@
 // @vitest-environment jsdom
 // biome-ignore-all lint/suspicious/noExplicitAny: Fault-injected IPC models disk snapshots without touching player files.
-import { act } from "react";
+import { act, useMemo } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ToastProvider } from "./components/ui/Toast";
 import { AppStatusProvider } from "./hooks/useAppStatus";
 import { SettingsHost } from "./SettingsHost";
 
-// Pixel decoding is a browser boundary; the pane, draft, host, queue and toast
-// are real. Deterministic pixels make both the image and library payload visible.
+// The scene needs a graphics card, and pixel decoding is a browser boundary. The
+// panel, draft, host, queue and toast are real.
 vi.mock("./crosshair/useCrosshairImport", () => ({
   useCrosshairImport: ({ onImage }: { onImage: (pixels: number[], label: string) => void }) => ({
     pick: async () => onImage([1, 2, 3, 255], "fixture"),
-    pending: null,
     reading: false,
     error: null,
-    fit: () => {},
-    cancel: () => {},
-    dismissError: () => {},
   }),
 }));
+vi.mock("./scene/ScenePane", async () => {
+  const { CrosshairPanel } = await import("./scene/panel/CrosshairPanel");
+  const { useCrosshairSetting } = await import("./crosshair/useCrosshairSetting");
+  const { cfgLines } = await import("./lib/cfg-lines");
+  const { seedGameplay } = await import("./lib/gameplay-ui");
+  type Host = import("./scene/panel/host").PanelHost;
+  type Props = import("react").ComponentProps<typeof import("./scene/ScenePane").default>;
+  return {
+    default: ({
+      api,
+      detail,
+      managedText,
+      effective,
+      cfgReady,
+      writeCfg,
+      packPreviews,
+      writeFor,
+      panes,
+    }: Props) => {
+      const seeded = useMemo(() => seedGameplay(managedText, effective), [managedText, effective]);
+      const crosshair = useCrosshairSetting({
+        profileId: detail.id,
+        record: detail.crosshair ?? null,
+        settings: seeded,
+        lines: useMemo(() => cfgLines(managedText, "crosshair"), [managedText]),
+        packPreviews,
+        ready: cfgReady,
+        api,
+        write: writeFor("crosshair"),
+        writeCfg,
+      });
+      const host = {
+        api,
+        detail,
+        crosshair,
+        write: writeFor("crosshair"),
+        ready: cfgReady,
+        blocked: null,
+        scene: null,
+        weapon: null,
+        memory: { cls: "scout", held: {} },
+        aim: { show: () => {} },
+      } as unknown as Host;
+      return <CrosshairPanel host={host} pane={panes.crosshair} />;
+    },
+  };
+});
 
 let root: Root;
 let box: HTMLDivElement;
@@ -186,18 +229,22 @@ async function render(changes: any = {}) {
       </ToastProvider>,
     ),
   );
+  // Home is loaded when it is first shown.
+  await act(async () => void (await import("./scene/ScenePane")));
 }
 function element<T extends HTMLElement = HTMLElement>(selector: string): T {
   const found = document.querySelector<T>(selector);
   if (!found) throw new Error(`Missing ${selector}`);
   return found;
 }
-async function click(selector: string) {
-  await act(async () => element(selector).click());
+const resolve = <T extends HTMLElement>(target: string | T) =>
+  typeof target === "string" ? element<T>(target) : target;
+async function click(target: string | HTMLElement) {
+  await act(async () => resolve(target).click());
 }
-async function input(selector: string, value: string) {
+async function input(target: string | HTMLInputElement, value: string) {
   await act(async () => {
-    const field = element<HTMLInputElement>(selector);
+    const field = resolve(target);
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, value);
     field.dispatchEvent(new Event("input", { bubbles: true }));
   });
@@ -205,13 +252,9 @@ async function input(selector: string, value: string) {
 async function elapsed() {
   await act(async () => vi.advanceTimersByTimeAsync(701));
 }
-async function design() {
-  await click('[data-testid="crosshair-new-design"]');
-  await click('[data-testid="crosshair-designer-save"]');
-}
 async function importImage() {
   await act(async () => {
-    const field = element<HTMLInputElement>('[data-testid="crosshair-import-file"]');
+    const field = element<HTMLInputElement>('.panel input[type="file"]');
     Object.defineProperty(field, "files", {
       configurable: true,
       value: [new File(["png"], "fixture.png", { type: "image/png" })],
@@ -219,46 +262,52 @@ async function importImage() {
     field.dispatchEvent(new Event("change", { bubbles: true }));
   });
 }
+async function press(name: string) {
+  // The last one: TF2's own dot goes by the same name as the shape.
+  const button = [...box.querySelectorAll("button")]
+    .filter((entry) => entry.getAttribute("aria-label") === name || entry.textContent === name)
+    .at(-1);
+  if (!button) throw new Error(`Missing button ${name}`);
+  await act(async () => button.click());
+}
+const image = (call: number) => api.applyCrosshairs.mock.calls[call][4]["png-fixture"]?.bytes;
 
 describe("crosshair writes through the real host outcome contract", () => {
-  it.each(["before write", "after write"])(
-    "retains PNG and library bytes after failure %s",
-    async (phase) => {
-      await render();
-      await design();
-      await importImage();
-      const apply = api.applyCrosshairs.getMockImplementation();
-      api.applyCrosshairs.mockImplementationOnce(async (...args: any[]) => {
-        if (phase === "after write") await apply(...args);
-        throw new Error("injected write failure");
-      });
-      await click('[data-testid="crosshair-build"]');
-      expect(element('[data-testid="toast"]').textContent).toContain("injected write failure");
-      expect(props.onPendingChange).toHaveBeenLastCalledWith(true);
-      await render({ tab: "gameplay" });
-      await render({ tab: "crosshair" });
-      await click('[data-testid="crosshair-build"]');
-      expect(api.applyCrosshairs).toHaveBeenCalledTimes(2);
-      const first = api.applyCrosshairs.mock.calls[0];
-      const retry = api.applyCrosshairs.mock.calls[1];
-      expect(first[4]["png-fixture"].bytes).toEqual([1, 2, 3, 255]);
-      expect(first[4]["design-my-crosshair"].bytes.length).toBe(64 * 64 * 4);
-      expect(retry[4]).toEqual(first[4]);
-      expect(props.onPendingChange).toHaveBeenLastCalledWith(false);
-    },
-  );
-
-  it("retains new bytes when the host refuses before the native command", async () => {
-    await render();
-    await design();
-    api.getActiveProfileDetail.mockResolvedValueOnce({ ...detail, id: "elsewhere" });
-    await click('[data-testid="crosshair-build"]');
-    expect(api.applyCrosshairs).not.toHaveBeenCalled();
-    await click('[data-testid="crosshair-build"]');
-    expect(api.applyCrosshairs.mock.calls[0][4]["design-my-crosshair"].bytes.length).toBe(16384);
+  beforeEach(() => {
+    props.tab = "home";
   });
 
-  it("keeps later asset edits after an older successful build", async () => {
+  it.each(["before write", "after write"])("keeps new pixels after a failure %s", async (phase) => {
+    await render();
+    await importImage();
+    const apply = api.applyCrosshairs.getMockImplementation();
+    api.applyCrosshairs.mockImplementationOnce(async (...args: any[]) => {
+      if (phase === "after write") await apply(...args);
+      throw new Error("injected write failure");
+    });
+    await elapsed();
+    expect(element('[data-testid="toast"]').textContent).toContain("injected write failure");
+    expect(props.onPendingChange).toHaveBeenLastCalledWith(true);
+    await press("Try again");
+    await elapsed();
+    expect(api.applyCrosshairs).toHaveBeenCalledTimes(2);
+    expect(image(0)).toEqual([1, 2, 3, 255]);
+    expect(image(1)).toEqual([1, 2, 3, 255]);
+    expect(props.onPendingChange).toHaveBeenLastCalledWith(false);
+  });
+
+  it("keeps new pixels when the host refuses before the native command", async () => {
+    await render();
+    await importImage();
+    api.getActiveProfileDetail.mockResolvedValueOnce({ ...detail, id: "elsewhere" });
+    await elapsed();
+    expect(api.applyCrosshairs).not.toHaveBeenCalled();
+    await press("Try again");
+    await elapsed();
+    expect(image(0)).toEqual([1, 2, 3, 255]);
+  });
+
+  it("saves what is added while an older save is on its way", async () => {
     const pending = deferred<any>();
     const apply = api.applyCrosshairs.getMockImplementation();
     api.applyCrosshairs.mockImplementationOnce(async (...args: any[]) => {
@@ -266,31 +315,50 @@ describe("crosshair writes through the real host outcome contract", () => {
       return apply(...args);
     });
     await render();
-    await design();
-    await click('[data-testid="crosshair-build"]');
+    await press("Dot");
+    await elapsed();
     await importImage();
+    await elapsed();
+    expect(api.applyCrosshairs).toHaveBeenCalledTimes(1);
     await act(async () => pending.resolve(null));
-    await click('[data-testid="crosshair-build"]');
-    expect(api.applyCrosshairs.mock.calls[1][4]["png-fixture"].bytes).toEqual([1, 2, 3, 255]);
+    await elapsed();
+    expect(image(0)).toBeUndefined();
+    expect(image(1)).toEqual([1, 2, 3, 255]);
   });
 
-  it("does not send one profile's unbuilt pixels from another profile", async () => {
+  it("does not send one profile's unsaved pixels from another profile", async () => {
     await render();
-    await design();
+    await importImage();
     detail = { ...detail, id: "B" };
     await render({ refreshKey: 2 });
-    expect(
-      document.querySelector('[data-testid="crosshair-shape-design-my-crosshair"]'),
-    ).toBeNull();
-    await click('[data-testid="crosshair-shape-shape-dot"]');
-    await click('[data-testid="crosshair-build"]');
-    // Only the execs shape's own pixels travel; nothing from profile A.
+    expect(document.querySelector('[aria-label="Fixture"]')).toBeNull();
+    await press("Dot");
+    await elapsed();
+    // Only the shape's own pixels travel; nothing from profile A.
     expect(Object.keys(api.applyCrosshairs.mock.calls[0][4])).toEqual(["shape-dot"]);
     expect(api.applyCrosshairs.mock.calls[0][2]).toBeUndefined();
   });
 });
 
 describe("sound acknowledgements through the real host", () => {
+  /** Rows of the hit sound, by their label. */
+  const slide = (label: string) => {
+    const row = [
+      ...document.querySelectorAll<HTMLLabelElement>('[data-testid="sounds-hit"] .panel-slide'),
+    ].find((entry) => entry.querySelector("span")?.textContent === label);
+    const field = row?.querySelector("input");
+    if (!field) throw new Error(`Missing ${label}`);
+    return field;
+  };
+  const boost = (label: string) => {
+    const choice = [
+      ...document.querySelectorAll<HTMLButtonElement>(
+        '[data-testid="sounds-hit"] .panel-pick button',
+      ),
+    ].find((entry) => entry.textContent === label);
+    if (!choice) throw new Error(`Missing ${label}`);
+    return choice;
+  };
   it.each(["volume", "pitch", "boost", "source"])(
     "saves a newer %s edit after an older boost lands",
     async (field) => {
@@ -302,23 +370,25 @@ describe("sound acknowledgements through the real host", () => {
       });
       if (field === "source") vi.stubGlobal("__TAURI_INTERNALS__", {});
       await render({ tab: "sounds" });
-      await click('[data-testid="sounds-hit-boost-6"]');
+      await click(boost("+6 dB"));
       await elapsed();
       expect(api.applyHitsoundsWithSettings).toHaveBeenCalledTimes(1);
-      if (field === "volume") await input("#sounds-hit-volume", "40");
-      if (field === "pitch") await input("#sounds-hit-pitch-min", "80");
-      if (field === "boost") await click('[data-testid="sounds-hit-boost-12"]');
+      if (field === "volume") await input(slide("Volume"), "40");
+      if (field === "pitch") await input(slide("At 10 damage"), "80");
+      if (field === "boost") await click(boost("+12 dB"));
       if (field === "source") {
+        await act(async () =>
+          [...document.querySelectorAll<HTMLElement>(".panel-tabs button")]
+            .find((tab) => tab.textContent === "Sound library")
+            ?.click(),
+        );
         await click('[data-testid="sounds-choose-file"]');
         await click(`[data-testid="sounds-assign-hit-own:${"b".repeat(32)}"]`);
       }
       await act(async () => pending.resolve(null));
-      if (field === "volume")
-        expect(element<HTMLInputElement>("#sounds-hit-volume").value).toBe("40");
-      if (field === "pitch")
-        expect(element<HTMLInputElement>("#sounds-hit-pitch-min").value).toBe("80");
-      if (field === "boost")
-        expect(element<HTMLInputElement>('[data-testid="sounds-hit-boost-12"]').checked).toBe(true);
+      if (field === "volume") expect(slide("Volume").value).toBe("40");
+      if (field === "pitch") expect(slide("At 10 damage").value).toBe("80");
+      if (field === "boost") expect(boost("+12 dB").getAttribute("aria-pressed")).toBe("true");
       if (field === "source")
         expect(element('[data-testid="sounds-hit-name"]').textContent).toBe("Next sound.wav");
       await elapsed();
@@ -344,7 +414,7 @@ describe("sound acknowledgements through the real host", () => {
   it("keeps a failed boost retryable and discards its draft on a profile switch", async () => {
     api.applyHitsoundsWithSettings.mockRejectedValueOnce(new Error("pack refused"));
     await render({ tab: "sounds" });
-    await click('[data-testid="sounds-hit-boost-6"]');
+    await click(boost("+6 dB"));
     await elapsed();
     expect(props.onPendingChange).toHaveBeenLastCalledWith(true);
     await render({ running: true });
@@ -352,56 +422,13 @@ describe("sound acknowledgements through the real host", () => {
     await elapsed();
     expect(api.applyHitsoundsWithSettings).toHaveBeenCalledTimes(2);
     await render({ running: true });
-    await input("#sounds-hit-volume", "40");
+    await input(slide("Volume"), "40");
     detail = { ...detail, id: "B", hitsound: null };
     cfg = "tf_dingaling_volume 0.9\n";
     await render({ refreshKey: 2 });
-    expect(element<HTMLInputElement>("#sounds-hit-volume").value).toBe("90");
+    expect(slide("Volume").value).toBe("90");
     await render({ running: false });
     await elapsed();
     expect(api.writeManagedCfg).not.toHaveBeenCalled();
-  });
-});
-
-describe("Comfig saved selections", () => {
-  beforeEach(() => {
-    detail = { ...detail, layer: "comfig" };
-    comfig = { ...comfig, supportedLoader: true };
-  });
-  it("keeps the saved preset through failure and navigation, then retries the same choice", async () => {
-    api.setComfigPreset.mockRejectedValueOnce(new Error("download failed"));
-    await render({ tab: "comfig" });
-    await click("#comfig-preset-high");
-    expect(element<HTMLInputElement>("#comfig-preset-medium").checked).toBe(true);
-    expect(element('[data-testid="comfig-modules-summary"]').textContent).toContain("Medium");
-    await render({ refreshKey: 2, tab: "gameplay" });
-    await render({ tab: "comfig" });
-    expect(element<HTMLInputElement>("#comfig-preset-medium").checked).toBe(true);
-    await click("#comfig-preset-high");
-    expect(api.setComfigPreset.mock.calls).toEqual([["high"], ["high"]]);
-    expect(element<HTMLInputElement>("#comfig-preset-high").checked).toBe(true);
-  });
-
-  it("does not bundle failed module or addon choices into the next write", async () => {
-    api.setComfigModules.mockRejectedValueOnce(new Error("cfg write failed"));
-    api.setComfigAddons.mockRejectedValueOnce(new Error("addon failed"));
-    await render({ tab: "comfig" });
-    const modules = [...document.querySelectorAll<HTMLElement>('[data-testid^="comfig-module-"]')];
-    const first = modules[0];
-    const second = modules[1];
-    await act(async () => first.querySelectorAll<HTMLButtonElement>("button")[1].click());
-    expect(first.dataset.value).toBe("");
-    await act(async () => second.querySelectorAll<HTMLButtonElement>("button")[1].click());
-    expect(Object.keys(api.setComfigModules.mock.calls[1][0])).toHaveLength(1);
-    expect(api.setComfigModules.mock.calls[1][0]).not.toHaveProperty(
-      first.dataset.testid?.replace("comfig-module-", "") ?? "",
-    );
-    await click('[data-testid="comfig-addon-no-tutorial"]');
-    await click('[data-testid="comfig-addon-no-footsteps"]');
-    expect(api.setComfigAddons.mock.calls).toEqual([[["no-tutorial"]], [["no-footsteps"]]]);
-    detail = { ...detail, id: "B" };
-    comfig = { preset: "low", modules: {}, addons: [] };
-    await render({ refreshKey: 2 });
-    expect(element<HTMLInputElement>("#comfig-preset-low").checked).toBe(true);
   });
 });

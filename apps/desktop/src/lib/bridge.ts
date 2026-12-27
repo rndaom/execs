@@ -518,6 +518,15 @@ export function clearDownloadCaches(): Promise<ClearReport> {
   return call("clear_download_caches");
 }
 
+/** The small pictures kept for custom packs, one answer per key. */
+export function packPictures(keys: string[]): Promise<(string | null)[]> {
+  return call("pack_pictures", { keys });
+}
+
+export function savePackPicture(key: string, picture: string): Promise<void> {
+  return call("save_pack_picture", { key, picture });
+}
+
 export type HudBackup = {
   id: string;
   name: string;
@@ -540,6 +549,39 @@ export function restoreHudBackup(id: string, revision: string): Promise<string |
 
 export function deleteHudBackup(id: string, revision: string): Promise<void> {
   return call("delete_hud_backup", { id, revision });
+}
+
+export type HudCopyRef = { id: string; revision: string };
+
+/** What the profile said of a HUD that a folder from TF2 alone doesn't tell. */
+export type HudCopyOrigin = { hud: HudRecord; optionFiles: HudCopyRef | null };
+
+/** The HUD TF2 had before a change: its own, one the catalog brings back as it was, or a kept copy. */
+export type ReplacedHud =
+  | { kind: "stock" }
+  | { kind: "download"; id: string }
+  | ({ kind: "copy"; was: HudCopyOrigin } & HudCopyRef);
+
+/**
+ * Makes a kept copy the active profile's HUD, replacing the current one as an
+ * install does. The copy itself stays until it is deleted. Library copies bring
+ * their options back; for a folder from TF2 only `was` can. A copy that Tidy up
+ * moved is found by its old id; one that is gone rejects with "HudCopyGone".
+ */
+export function installHudBackup(
+  id: string,
+  revision: string,
+  was: HudCopyOrigin | null = null,
+): Promise<ProfileDetail> {
+  return call<ProfileDetail>("install_hud_backup", { id, revision, was });
+}
+
+/**
+ * What was in TF2 before the last HUD change, with the player's edits. Rejects
+ * with "ReplacedHudUnknown" when that can't be known or put back as it was.
+ */
+export function getReplacedHud(): Promise<ReplacedHud> {
+  return call<ReplacedHud>("get_replaced_hud");
 }
 
 export type AbsorbDelta = {
@@ -758,6 +800,8 @@ export type HudRecord = {
   hash?: string | null;
   source: HudSource;
   options: Record<string, string>;
+  /** Digest of the files as execs last wrote them, to tell whether they were edited. */
+  filesSha256?: string | null;
 };
 
 export type CrosshairRecord = {
@@ -855,7 +899,8 @@ export type ViewmodelBuildRequest = {
 /**
  * How the app can fetch a HUD's files, derived from its hud-db `repo` host:
  * a pinned GitHub zip, a direct (Dropbox) archive, a GameBanana listing, a
- * forum thread that links an archive, or nothing mechanical at all.
+ * forum thread that links an archive, or nothing mechanical at all. Pages
+ * already found to have no usable file count as `none` until a refresh.
  */
 export type HudInstallKind = "github" | "direct" | "gamebanana" | "thread" | "none";
 
@@ -880,6 +925,8 @@ export type HudCatalogEntry = {
 
 export type HudUiState = {
   installed: HudRecord | null;
+  /** What the catalog calls it. */
+  installedName?: string | null;
   inferred: boolean;
   schemaSupported: boolean;
   catalogHash: string | null;
@@ -925,6 +972,8 @@ export type HudSchemaControl = {
   choices?: HudSchemaChoice[];
   minimum?: string;
   maximum?: string;
+  /** The label a crosshair character shows in, whose font draws it. */
+  shownIn?: { file: string; name: string };
 };
 
 export type HudSchemaSection = {
@@ -1060,6 +1109,35 @@ export async function setComfigAddons(
   return call<ProfileDetail>("set_comfig_addons", { addons, id: id ?? null });
 }
 
+/** A profile moved to or from mastercomfig, and what `undoComfigMove` needs to take it back. */
+export type ComfigMove = {
+  detail: ProfileDetail;
+  /** The profile as it was, saved just before the move. */
+  restorePoint: RestorePoint;
+  revision: string;
+};
+
+/**
+ * Give the active profile mastercomfig with this preset. Its cfgs move to
+ * where mastercomfig runs them; nothing else in the profile changes.
+ */
+export async function moveToComfig(preset: ComfigPreset): Promise<ComfigMove> {
+  return call<ComfigMove>("move_to_comfig", { preset });
+}
+
+/** Take mastercomfig out of the active profile and keep the player's own cfgs. */
+export async function leaveComfig(): Promise<ComfigMove> {
+  return call<ComfigMove>("leave_comfig");
+}
+
+/** Put the profile back exactly; refused with `ProfileChanged` once it changed since. */
+export async function undoComfigMove(move: ComfigMove): Promise<ProfileDetail> {
+  return call<ProfileDetail>("undo_comfig_move", {
+    restorePointId: move.restorePoint.id,
+    revision: move.revision,
+  });
+}
+
 export async function updateComfigVpks(id?: string): Promise<ProfileDetail> {
   return call<ProfileDetail>("update_comfig_vpks", { id: id ?? null });
 }
@@ -1167,12 +1245,44 @@ export async function installHud(id: string): Promise<ProfileDetail> {
   return call<ProfileDetail>("install_hud", { id });
 }
 
-/** Pick a ZIP, 7z or RAR on disk and install it as this profile's HUD. Null = cancelled. */
+/** A catalog HUD already downloaded for a look; no profile has it because of that. */
+export type HudPreview = { id: string; bytes: number };
+
+/**
+ * Downloads a catalog HUD so `sceneHud({ kind: "hud", id })` can draw it.
+ * Nothing in TF2 or the profile changes. One seen before is ready at once, and
+ * asking for another HUD stops the previous preview's download, which then
+ * fails with `DownloadCancelled`. Reports `onHudInstallProgress` steps up to
+ * `checking`. `HudNoDownload` means only the author's page has the files.
+ */
+export async function previewHud(id: string): Promise<HudPreview> {
+  return call<HudPreview>("preview_hud", { id });
+}
+
+/** The HUDs that can be shown without a download, the last seen first. */
+export async function listHudPreviews(): Promise<HudPreview[]> {
+  return call<HudPreview[]>("list_hud_previews");
+}
+
+/** Stops the download of a catalog HUD being previewed, installed or updated. */
+export async function cancelHudDownload(id: string): Promise<void> {
+  return call("cancel_hud_download", { id });
+}
+
+/**
+ * Downloads a GameBanana HUD without changing anything. `installGameBananaHud`
+ * then installs that file instead of downloading it again.
+ */
+export async function downloadGameBananaHud(id: number, fileId: number): Promise<void> {
+  return call("download_gamebanana_hud", { id, fileId });
+}
+
 /** Installs a listing from GameBanana's HUDs category as the profile's HUD. */
 export async function installGameBananaHud(id: number, fileId: number): Promise<ProfileDetail> {
   return call<ProfileDetail>("install_gamebanana_hud", { id, fileId });
 }
 
+/** Pick a ZIP, 7z or RAR on disk and install it as this profile's HUD. Null = cancelled. */
 export async function importHudArchive(): Promise<ProfileDetail | null> {
   return call<ProfileDetail | null>("import_hud_archive");
 }
@@ -1530,6 +1640,8 @@ export type GameBananaMod = {
   updatedAt: number | null;
   modifiedAt: number | null;
   thumb: string | null;
+  /** The author's own pictures, large; `thumb` stands in when there are none. */
+  images?: string[];
   /** Direct preview audio clip on GameBanana Sound listings. */
   audioPreviewUrl?: string | null;
   url: string;
@@ -1624,6 +1736,26 @@ export async function prepareGameBananaMod(
   section: GameBananaSection = "mod",
 ): Promise<ModImportReview> {
   return call("prepare_gamebanana_mod", { id, fileId, section });
+}
+
+/**
+ * How a GameBanana mod or HUD download can end without a file to install.
+ * `DownloadKept`: it is complete but could not be installed yet; asking for it
+ * again does not download it again.
+ */
+export type DownloadErrorCode =
+  "DownloadCancelled" | "DownloadBusy" | "DownloadFailed" | "DownloadKept";
+
+/**
+ * Stops the running download of this file; the call that started it rejects
+ * with `DownloadCancelled`. Rejects with `DownloadFinished` when it is too late.
+ */
+export async function cancelGameBananaDownload(
+  id: number,
+  fileId: number,
+  section: GameBananaSection = "mod",
+): Promise<void> {
+  return call("cancel_gamebanana_download", { id, fileId, section });
 }
 
 /** Sounds from one GameBanana hit or kill sound upload, ready for the Sounds library. */
@@ -1750,6 +1882,7 @@ export async function gameBananaPreviewAudio(url: string): Promise<ArrayBuffer> 
   return call<ArrayBuffer>("gamebanana_preview_audio", { url });
 }
 
+/** Only `downloading` can be cancelled. */
 export type GameBananaInstallStage = "downloading" | "extracting" | "installing";
 
 export type GameBananaInstallProgress = {
@@ -2796,4 +2929,132 @@ export async function onDeadlockSetupImportProgress(
   return listen<DeadlockSetupImportProgress>(DEADLOCK_SETUP_IMPORT_PROGRESS_EVENT, (event) => {
     handler(event.payload);
   });
+}
+
+/** Whose files the scene draws from: the profile's, the untouched game's, or those plus one mod. */
+export type SceneLook =
+  | { kind: "profile" }
+  | { kind: "stock" }
+  | { kind: "mod"; id: string }
+  /** The profile with some mods switched on and others off. */
+  | { kind: "with"; on: string[]; off: string[] }
+  /** The profile with a HUD from `previewHud` in place of its own. */
+  | { kind: "hud"; id: string }
+  /** The profile with a kept HUD copy (`HudBackup.id`) in place of its own. */
+  | { kind: "hudCopy"; id: string };
+
+export type SceneSlot = "primary" | "secondary" | "melee" | "pda" | "pda2" | "building";
+
+export type SceneWeapon = {
+  /** TF2's item definition index. */
+  item: number;
+  name: string;
+  slot: SceneSlot;
+  /** The weapon every player owns in this slot. */
+  stock: boolean;
+  /** Backpack picture path for `getInventoryIcons`. */
+  icon?: string | null;
+  /** GameBanana's category for this weapon, when it has one. */
+  category?: number | null;
+  /** Installed mods that change this weapon, on or off. */
+  mods: string[];
+  /** Its weapon script, such as `tf_weapon_bat`, which crosshair packs go by. */
+  script?: string | null;
+  /** Its own crosshair, as a part of TF2's `sprites/crosshairs` picture. */
+  crosshair?: { x: number; y: number; width: number; height: number } | null;
+  /** Full ammo; null for a weapon that uses none. `clip` is null without a clip. */
+  ammo?: { clip: number | null; reserve: number } | null;
+};
+
+export type SceneClass = {
+  id: string;
+  /** GameBanana's player model category for this class. */
+  category?: number | null;
+  weapons: SceneWeapon[];
+  /** Installed mods that change this class's body, on or off. */
+  mods: string[];
+};
+
+export type SceneTouch = {
+  kind:
+    | "body"
+    | "weapon"
+    | "building"
+    | "hands"
+    | "cosmetic"
+    | "projectile"
+    | "effect"
+    | "sound"
+    | "hud"
+    | "map"
+    | "other";
+  /** What players call it; a weapon's is the same as its `SceneWeapon.name`. */
+  name?: string | null;
+  class?: string | null;
+  item?: number | null;
+  by: ("model" | "texture" | "animation")[];
+  /** Today's TF2 no longer loads these files. */
+  ignored?: boolean;
+};
+
+export type SceneMod = {
+  id: string;
+  name: string;
+  enabled: boolean;
+  picture?: string | null;
+  touches: SceneTouch[];
+  /** `switch` can be turned on, off and removed; null can only be shown. */
+  manage: "switch" | "remove" | null;
+  /** Why choosing this mod may show no change on the figure. */
+  note?: "sound" | "effect" | "needsPreload" | "ignored" | null;
+};
+
+/** `kind`: `team` has room for the line-up, `view` is seen from your own eyes. */
+export type ScenePlace = { id: string; name: string; kind: string };
+
+export type SceneState = {
+  /** False when TF2's files cannot be read. */
+  available: boolean;
+  classes: SceneClass[];
+  mods: SceneMod[];
+  places: ScenePlace[];
+};
+
+export async function sceneState(): Promise<SceneState> {
+  return call<SceneState>("scene_state");
+}
+
+/** A class holding one weapon; `item` null is what it holds by itself. */
+export async function sceneCharacter(
+  cls: string,
+  item: number | null,
+  look: SceneLook,
+): Promise<ArrayBuffer> {
+  return call<ArrayBuffer>("scene_character", { class: cls, item, look });
+}
+
+/** The first-person arms and weapon of one class. */
+export async function sceneHands(
+  cls: string,
+  item: number | null,
+  look: SceneLook,
+): Promise<ArrayBuffer> {
+  return call<ArrayBuffer>("scene_hands", { class: cls, item, look });
+}
+
+export async function sceneProp(model: string, look: SceneLook): Promise<ArrayBuffer> {
+  return call<ArrayBuffer>("scene_prop", { model, look });
+}
+
+export async function scenePlace(id: string): Promise<ArrayBuffer> {
+  return call<ArrayBuffer>("scene_place", { id });
+}
+
+export async function sceneHud(look: SceneLook): Promise<ArrayBuffer> {
+  return call<ArrayBuffer>("scene_hud", { look });
+}
+
+/** The font of a label in the profile's HUD. */
+export async function sceneHudFont(file: string, label: string): Promise<ArrayBuffer> {
+  return call<ArrayBuffer>("scene_hud_font", { file, label });
 }

@@ -41,25 +41,21 @@ function DeleteReview({ profiles, running, busy }: Props) {
       open
       role="alertdialog"
       title={`Delete ${target.name}?`}
-      description="Remove this saved profile from your library."
+      description="Its cfgs, HUD, sounds, mods and settings are deleted for good."
       testId="profile-delete-dialog"
       className="fixed top-1/2 left-1/2 z-50 max-h-[calc(100dvh-2rem)] w-[min(540px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto sm:p-6"
       onClose={close}
       initialFocusRef={cancelRef}
     >
-      <p className="t-meta mt-4">
-        Saved cfgs, HUD, sounds, mods and profile settings will be removed.
-      </p>
-
       {active ? (
         <fieldset className="mt-5 space-y-2" disabled={disabled}>
-          <legend className="t-row mb-3">This profile is installed in TF2</legend>
+          <legend className="t-row mb-3">This profile is active</legend>
           {alternatives.length > 0 ? (
             <OptionTile
               id="delete-switch"
               name="profile-delete-choice"
               title="Switch to another profile first"
-              description="Your chosen profile replaces the current TF2 setup."
+              description="It replaces what is in TF2."
               selected={choice === "switch"}
               disabled={disabled}
               onSelect={() => setChoice("switch")}
@@ -92,8 +88,8 @@ function DeleteReview({ profiles, running, busy }: Props) {
           <OptionTile
             id="delete-keep"
             name="profile-delete-choice"
-            title="Keep the installed TF2 files"
-            description="Leave TF2 as it is and stop tracking this setup."
+            title="Leave TF2 as it is"
+            description="Its files stay in TF2, but no profile has them."
             selected={choice === "keep"}
             disabled={disabled}
             onSelect={() => setChoice("keep")}
@@ -102,7 +98,7 @@ function DeleteReview({ profiles, running, busy }: Props) {
       ) : (
         <p className="t-meta mt-4 flex items-start gap-2">
           <Info size={17} className="mt-0.5 shrink-0" />
-          <span>Your installed TF2 setup and other saved profiles stay in place.</span>
+          <span>TF2 and your other profiles stay as they are.</span>
         </p>
       )}
 

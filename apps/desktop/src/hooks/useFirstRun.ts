@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Api } from "../lib/api";
 import type { FirstRunKind, ProfileLibrary, StartFrom, Tf2Install } from "../lib/bridge";
 import {
@@ -62,6 +62,8 @@ export function useFirstRun(
   },
 ): FirstRunState {
   const [kind, setKind] = useState<FirstRunKind | null>(null);
+  const kindNow = useRef(kind);
+  kindNow.current = kind;
   const [reasons, setReasons] = useState<string[]>([]);
   const [problem, setProblem] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -97,9 +99,10 @@ export function useFirstRun(
       })
       .catch((err) => {
         if (!cancelled) {
-          const message = err instanceof Error ? err.message : "Could not check this install.";
-          setProblem(message);
-          setError(message, "setup:read");
+          const message = err instanceof Error ? err.message : "Could not check your TF2 folder.";
+          // The page that waits for this check shows it itself.
+          if (kindNow.current === null) setProblem(message);
+          else setError(message, "setup:read");
         }
       });
     return () => {

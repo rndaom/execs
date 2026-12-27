@@ -2,21 +2,20 @@ import { describe, expect, it, vi } from "vitest";
 import { emptyLibrary, previewSavedLibrary } from "./library-ui";
 import {
   canWriteSettings,
-  readLastPane,
+  homePanel,
+  homePanelTab,
+  ROW_PANELS,
+  SETTINGS_TAB_GROUPS,
   SETTINGS_TAB_LABELS,
   SETTINGS_TABS,
+  settingsSurface,
   showSettingsChrome,
-  writeLastPane,
 } from "./settings-ui";
 
 describe("settings chrome", () => {
-  it("includes the HUD and later-studio tabs in the settings chrome", () => {
-    expect(SETTINGS_TABS).toContain("hud");
-    expect(SETTINGS_TABS).toContain("crosshair");
-    expect(SETTINGS_TABS).toContain("viewmodels");
-    expect(SETTINGS_TAB_LABELS.hud).toBe("HUD");
-    expect(SETTINGS_TAB_LABELS.crosshair).toBe("Crosshair");
-    expect(SETTINGS_TAB_LABELS.viewmodels).toBe("Viewmodels");
+  it("starts the list of settings with what Home changes", () => {
+    const names = SETTINGS_TAB_GROUPS[0]?.map((tab) => SETTINGS_TAB_LABELS[tab]);
+    expect(names).toEqual(["HUD", "Crosshair", "Weapon", "Graphics"]);
   });
 
   it("lists every tab, including Inventory, in production builds", async () => {
@@ -24,8 +23,9 @@ describe("settings chrome", () => {
     vi.resetModules();
     try {
       const production = await import("./settings-ui");
-      expect(production.SETTINGS_TAB_GROUPS.flat()).toEqual([...SETTINGS_TABS]);
-      expect(production.SETTINGS_TAB_GROUPS.at(-1)).toEqual(["inventory"]);
+      const listed = production.SETTINGS_TAB_GROUPS.flat();
+      expect(new Set(listed).size).toBe(listed.length);
+      expect([...listed, "home"].sort()).toEqual([...SETTINGS_TABS].sort());
     } finally {
       vi.unstubAllEnvs();
     }
@@ -53,27 +53,25 @@ describe("settings chrome", () => {
   });
 });
 
-describe("the last pane", () => {
-  it("reopens a known pane and forgets anything else or a blocked store", () => {
-    const store = new Map<string, string>();
-    const storage = {
-      getItem: (key: string) => store.get(key) ?? null,
-      setItem: (key: string, value: string) => void store.set(key, value),
-    };
-    expect(readLastPane(storage)).toBeNull();
-    writeLastPane(storage, "mods");
-    expect(readLastPane(storage)).toBe("mods");
-    store.set("execs:last-pane", "not-a-pane");
-    expect(readLastPane(storage)).toBeNull();
-    const blocked = {
-      getItem: () => {
-        throw new Error("blocked");
-      },
-      setItem: () => {
-        throw new Error("blocked");
-      },
-    };
-    expect(readLastPane(blocked)).toBeNull();
-    expect(() => writeLastPane(blocked, "hud")).not.toThrow();
+describe("Home and its panels", () => {
+  it("gives every panel a tab of its own, with a word in the row for all but Gameplay", () => {
+    expect(ROW_PANELS.map(({ label }) => label)).toEqual([
+      "HUD",
+      "Crosshair",
+      "Weapon",
+      "Graphics",
+    ]);
+    for (const { id, tab } of ROW_PANELS) {
+      expect(homePanel(tab)).toBe(id);
+      expect(homePanelTab(id)).toBe(tab);
+      expect(settingsSurface(tab)).toBe("home");
+    }
+    expect(homePanel("gameplay")).toBe("gameplay");
+    expect(homePanelTab("gameplay")).toBe("gameplay");
+    expect(settingsSurface("gameplay")).toBe("home");
+    expect(homePanelTab(null)).toBe("home");
+    expect(homePanel("home")).toBeNull();
+    expect(homePanel("mods")).toBeNull();
+    expect(settingsSurface("mods")).toBe("mods");
   });
 });

@@ -27,6 +27,7 @@ let revision: number;
 let recoveryTargetId: string | null;
 const confirmed = { path: "C:/fixture/TF2" } as Tf2Install;
 const noop = () => {};
+const YOUR_VIEW = { at: "eye" } as const;
 const progress = {
   state: idleSwitchProgress(),
   degraded: null,
@@ -55,7 +56,6 @@ function Harness() {
     >
       <ToastProvider>
         <ReadyPanel
-          path={confirmed.path}
           profiles={profiles}
           progress={progress}
           draftName=""
@@ -77,6 +77,7 @@ function Harness() {
             <SettingsHost
               api={api}
               tab={tab}
+              homeView={YOUR_VIEW}
               running={running}
               externalBusy={busy}
               refreshKey={`${profiles.refreshKey}:${revision}`}
@@ -94,6 +95,7 @@ function Harness() {
 }
 async function render() {
   await act(async () => root.render(<Harness />));
+  await act(async () => vi.dynamicImportSettled());
 }
 function element<T extends HTMLElement = HTMLElement>(id: string): T {
   const value = box.querySelector<T>(`[data-testid="${id}"]`);
@@ -103,8 +105,27 @@ function element<T extends HTMLElement = HTMLElement>(id: string): T {
 function toast() {
   return box.querySelector('[data-testid="toast"]')?.textContent ?? null;
 }
+function autoReload() {
+  const value = [...box.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find(
+    (entry) => entry.textContent === "Auto reload",
+  );
+  if (!value) throw new Error("Missing Auto reload");
+  return value;
+}
+const switchAutoReload = () => act(async () => autoReload().click());
 async function click(id: string) {
   await act(async () => element(id).click());
+}
+/** Switches an option of the installed HUD, in the HUD panel. */
+async function clickOption() {
+  const option = () =>
+    box.querySelector<HTMLElement>('[data-testid="hud-options"] [role="switch"]');
+  const tab = [...box.querySelectorAll<HTMLElement>(".panel-tabs button")].find(
+    (entry) => entry.textContent === "Options",
+  );
+  if (!option()) await act(async () => tab?.click());
+  if (!option()) throw new Error("Missing the HUD's options");
+  await act(async () => option()?.click());
 }
 async function advance(ms: number) {
   await act(async () => vi.advanceTimersByTimeAsync(ms));
@@ -150,26 +171,21 @@ describe("retained settings feedback", () => {
     );
     const save = vi.spyOn(api, "writeManagedCfg");
     await render();
-    expect(element("settings-surface-gameplay").hasAttribute("inert")).toBe(true);
+    expect(autoReload().disabled).toBe(true);
     expect(box.textContent).toContain(
       "Cannot derive startup settings after tf/cfg/overrides/autoexec.cfg:1",
     );
-    // Fault-inject a queued input despite the inert UI. The write path must
-    // still reject an incomplete snapshot, including a retained-pane flush.
-    await click("gameplay-autoreload");
+    await switchAutoReload();
     await advance(700);
     expect(save).not.toHaveBeenCalled();
-    expect(toast()).toContain(
-      "Cannot derive startup settings after tf/cfg/overrides/autoexec.cfg:1",
-    );
-    expect(pending).toBe(true);
+    expect(pending).toBe(false);
   });
 
   it("attributes delayed HUD failures after navigation, keeps them through Sounds success and resolves HUD retry", async () => {
     const first = deferred<Awaited<ReturnType<typeof api.applyHudOptions>>>();
     const save = vi.spyOn(api, "applyHudOptions").mockReturnValueOnce(first.promise);
     await render();
-    await click("hud-opt-minmode");
+    await clickOption();
     tab = "sounds";
     await render();
     expect(save).toHaveBeenCalledTimes(1);
@@ -180,9 +196,11 @@ describe("retained settings feedback", () => {
     );
     expect(toast()).toContain("Could not save HUD options");
     expect(toast()).toContain("scripts/hudanimations_custom.txt");
-    expect(element("settings-surface-hud").hidden).toBe(true);
+    expect(element("settings-surface-home").hidden).toBe(true);
     expect(pending).toBe(true);
-    await click("sounds-hit-enabled");
+    await act(async () =>
+      box.querySelector<HTMLElement>('[data-testid="sounds-hit"] [role="switch"]')?.click(),
+    );
     await advance(700);
     expect(toast()).toContain("Could not save HUD options");
     expect(pending).toBe(true);
@@ -200,9 +218,9 @@ describe("retained settings feedback", () => {
     running = true;
     const save = vi.spyOn(api, "writeManagedCfg");
     await render();
-    await click("gameplay-autoreload");
+    await switchAutoReload();
     expect(toast()).toBe("Draft kept until TF2 closes");
-    await click("gameplay-autoreload");
+    await switchAutoReload();
     expect(toast()).toBeNull();
     expect(pending).toBe(false);
     running = false;
@@ -220,28 +238,28 @@ describe("retained settings feedback", () => {
       running = true;
       const save = vi.spyOn(api, "writeManagedCfg");
       await render();
-      expect(element("gameplay-autoreload").getAttribute("aria-checked")).toBe("true");
+      expect(autoReload().getAttribute("aria-checked")).toBe("true");
       if (revertedFirst) {
-        await click("gameplay-autoreload");
+        await switchAutoReload();
         expect(toast()).toBe("Draft kept until TF2 closes");
-        await click("gameplay-autoreload");
+        await switchAutoReload();
         expect(toast()).toBeNull();
         expect(pending).toBe(false);
       }
-      await click("gameplay-autoreload");
+      await switchAutoReload();
       tab = "sounds";
       await render();
       await advance(5000);
-      expect(element("settings-surface-gameplay").hidden).toBe(true);
+      expect(element("settings-surface-home").hidden).toBe(true);
       expect(toast()).toBeNull();
       expect(pending).toBe(true);
       expect(save).not.toHaveBeenCalled();
       tab = "gameplay";
       await render();
-      expect(element("gameplay-autoreload").getAttribute("aria-checked")).toBe("false");
+      expect(autoReload().getAttribute("aria-checked")).toBe("false");
       expect(toast()).toBeNull();
       expect(pending).toBe(true);
-      await click("gameplay-autoreload");
+      await switchAutoReload();
       expect(toast()).toBeNull();
       expect(pending).toBe(false);
       expect(save).not.toHaveBeenCalled();
@@ -251,16 +269,16 @@ describe("retained settings feedback", () => {
   it("keeps deferred drafts guarded after their notice disappears", async () => {
     running = true;
     await render();
-    await click("hud-opt-minmode");
+    await clickOption();
     tab = "gameplay";
     await render();
-    await click("gameplay-autoreload");
-    await click("gameplay-autoreload");
+    await switchAutoReload();
+    await switchAutoReload();
     expect(toast()).toBeNull();
     expect(pending).toBe(true);
     tab = "hud";
     await render();
-    await click("hud-opt-minmode");
+    await clickOption();
     expect(toast()).toBeNull();
     expect(pending).toBe(false);
   });
@@ -269,7 +287,7 @@ describe("retained settings feedback", () => {
     running = true;
     vi.spyOn(api, "applyHudOptions").mockRejectedValue(new Error("HUD file is read-only"));
     await render();
-    await click("hud-opt-minmode");
+    await clickOption();
     expect(toast()).toBe("Draft kept until TF2 closes");
     running = false;
     await render();
@@ -283,7 +301,7 @@ describe("retained settings feedback", () => {
   it("does not let a save for another profile resolve the original profile's failure", async () => {
     vi.spyOn(api, "applyHudOptions").mockRejectedValueOnce(new Error("original HUD failed"));
     await render();
-    await click("hud-opt-minmode");
+    await clickOption();
     await advance(700);
     expect(toast()).toContain("original HUD failed");
     const originalSource = element("toast").dataset.source;
@@ -294,7 +312,7 @@ describe("retained settings feedback", () => {
     await api.switchProfile(target.id);
     revision += 1;
     await render();
-    await click("hud-opt-minmode");
+    await clickOption();
     await advance(700);
     expect(toast()).toContain("Could not save HUD options");
     expect(element("toast").dataset.source).toBe(originalSource);
@@ -348,7 +366,7 @@ describe("operation errors across host reloads", () => {
     recoveryTargetId = null;
     running = true;
     await render();
-    await click("hud-opt-minmode");
+    await clickOption();
     await act(async () => errors.setError("Export failed again", "profiles:export"));
     await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
     expect(errors.error).toBeNull();

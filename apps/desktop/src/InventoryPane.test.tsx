@@ -25,8 +25,8 @@ async function clickButton(box: HTMLElement, name: string) {
   if (!found) throw Error(`Missing button ${name}`);
   await act(async () => found.click());
 }
-async function sortBackpack(box: HTMLElement, value: string) {
-  await chooseInventoryMenu(box, "Sort backpack", `By ${value}`);
+async function sortBackpack(box: HTMLElement, order: "A to Z" | "Quality" | "Type") {
+  await chooseInventoryMenu(box, "Sort backpack", order);
 }
 function dragTransfer() {
   return {
@@ -84,6 +84,20 @@ afterEach(() => {
   }
 });
 
+it("keeps a full page of slots for an empty backpack", async () => {
+  await fixtureInteraction(async ({ box, api, root }) => {
+    const empty = { ...(await api.getInventory()), items: [] };
+    vi.spyOn(api, "getInventory").mockResolvedValue(empty);
+    await act(async () => root.render(null));
+    await act(async () =>
+      root.render(<InventoryPane api={api} active running={false} busy={false} />),
+    );
+    expect(element(box, '[aria-label="Backpack items"]').children).toHaveLength(50);
+    expect(box.textContent).toContain("Your backpack is empty.");
+    expect(box.querySelector("header")?.textContent).toContain("0 / ");
+  });
+});
+
 it("drags the complete selected group onto empty slots without applying or exporting item IDs", async () => {
   await fixtureInteraction(async ({ box, api }) => {
     const apply = vi.spyOn(api, "applyInventoryLayout");
@@ -124,7 +138,7 @@ it("drags the complete selected group onto empty slots without applying or expor
   });
 });
 
-it.each(["name", "quality", "type"])(
+it.each(["A to Z", "Quality", "Type"] as const)(
   "sorts by %s into real slots, then drags and applies those exact positions",
   async (order) => {
     await fixtureInteraction(async ({ box, api }) => {
@@ -134,7 +148,9 @@ it.each(["name", "quality", "type"])(
       await sortBackpack(box, order);
       expect(box.querySelectorAll('[aria-label="Backpack items"] > button')).toHaveLength(50);
       expect(element<HTMLInputElement>(box, '[aria-label="Backpack page"]').value).toBe("1");
-      expect(box.textContent).toContain(`Sorted by ${order}`);
+      expect(box.textContent).toContain(
+        order === "A to Z" ? "Sorted A to Z." : `Sorted by ${order.toLowerCase()}.`,
+      );
       expect((await api.getInventory()).items).toEqual(before.items);
       await clickButton(box, "Undo draft");
       expect(element(box, '[aria-label="Scattergun, Unique, slot 1"]')).toBeTruthy();
@@ -346,7 +362,7 @@ it("disables sorting during TF2 and prevents dragging compressed filter results"
     const source = element<HTMLButtonElement>(box, '[aria-label="Scattergun, Unique, slot 1"]');
     expect(source.draggable).toBe(false);
     expect((await dispatchDrag(source, "dragstart")).defaultPrevented).toBe(true);
-    await sortBackpack(box, "type");
+    await sortBackpack(box, "Type");
     expect(element(box, '[aria-label="Filter quality"]').textContent).toBe("All qualities");
     expect(box.querySelectorAll('[aria-label="Backpack items"] > button')).toHaveLength(50);
     expect(
@@ -406,10 +422,10 @@ it("clears a native pending operation after reconciliation despite an optional m
     await act(async () =>
       root.render(<InventoryPane api={api} active running={false} busy={false} />),
     );
-    expect(box.textContent).toContain("An operation has an unconfirmed outcome");
-    await clickButton(box, "Refresh and discard old plan");
+    expect(box.textContent).toContain("Steam didn't confirm the last change");
+    await clickButton(box, "Refresh and drop the old plan");
     expect(api.reconcileInventoryOperation).toHaveBeenCalledWith(snapshot.steamId);
-    expect(box.textContent).not.toContain("An operation has an unconfirmed outcome");
+    expect(box.textContent).not.toContain("Steam didn't confirm the last change");
     expect(box.textContent).toContain("Optional artwork is unavailable");
   } finally {
     await act(async () => root.unmount());
@@ -844,7 +860,7 @@ it("does not replay an unverified arrangement and requires a fresh read before a
     await act(async () => button("Review 2 changes")?.click());
     await act(async () => button("Apply simulation")?.click());
     expect(apply).toHaveBeenCalledOnce();
-    expect(box.textContent).toContain("unconfirmed");
+    expect(box.textContent).toContain("Steam didn't confirm the last change");
     expect(button("Review 2 changes")?.disabled).toBe(true);
     await act(async () =>
       root.render(<InventoryPane api={api} active={false} running={false} busy={false} />),
@@ -853,10 +869,10 @@ it("does not replay an unverified arrangement and requires a fresh read before a
       root.render(<InventoryPane api={api} active running={false} busy={false} />),
     );
     expect(button("Review 2 changes")?.disabled).toBe(true);
-    await act(async () => button("Refresh and discard old plan")?.click());
+    await act(async () => button("Refresh and drop the old plan")?.click());
     expect(getInventory).toHaveBeenCalledTimes(2);
     expect(apply).toHaveBeenCalledOnce();
-    expect(box.textContent).not.toContain("unconfirmed");
+    expect(box.textContent).not.toContain("Steam didn't confirm the last change");
     expect(
       box.querySelector('[aria-label="Skull Cracked War Paint, Decorated, slot 2"]'),
     ).not.toBeNull();
@@ -935,8 +951,9 @@ it("loads automatically and retains a clearly stale snapshot on a failed refresh
       root.render(<InventoryPane api={api} active running={false} busy={false} />),
     );
     await act(async () => vi.advanceTimersByTimeAsync(30_000));
-    expect(box.querySelector('[role="alert"]')?.textContent).toContain("Steam disconnected");
-    expect(box.textContent).toContain("last confirmed snapshot");
+    expect(box.querySelector('[role="alert"]')?.textContent).toContain(
+      "Steam disconnected. Showing the backpack as it was last read.",
+    );
     expect(box.textContent).toContain("Test player");
     expect(box.querySelector('img[alt="Steam avatar"]')).not.toBeNull();
   } finally {
@@ -1146,10 +1163,10 @@ it("reveals the first slot only when the displayed page changes", async () => {
     await act(async () => vi.advanceTimersByTimeAsync(30_000));
     expect(getInventory.mock.calls.length).toBeGreaterThan(1);
     expect(scrollIntoView).toHaveBeenCalledTimes(1);
-    await sortBackpack(box, "name");
+    await sortBackpack(box, "A to Z");
     expect(box.querySelector<HTMLInputElement>('[aria-label="Backpack page"]')?.value).toBe("1");
     expect(scrollIntoView).toHaveBeenCalledTimes(2);
-    await sortBackpack(box, "quality");
+    await sortBackpack(box, "Quality");
     expect(scrollIntoView).toHaveBeenCalledTimes(2);
   } finally {
     await act(async () => root.unmount());

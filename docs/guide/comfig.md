@@ -1,40 +1,46 @@
-# Comfig
+# Graphics
 
-Comfig manages [mastercomfig](https://comfig.app) for the active profile: the preset, official addons and individual modules. execs downloads mastercomfig's own release packages; it is not affiliated with mastercomfig.
+Graphics sets how TF2 looks and performs through [mastercomfig](https://comfig.app). Click the scenery in your view, or **Graphics** in Home's bottom row. execs downloads mastercomfig's own release packages; it is not affiliated with mastercomfig.
 
-## Presets
+## Quality
 
-| Preset | What it's for |
+| Choice | What it's for |
 |---|---|
+| TF2's own | No mastercomfig. TF2's own video settings. |
 | Ultra | Highest fidelity. Most demanding. |
 | High | High quality for modern systems. |
 | Medium | Balanced quality and performance. |
 | Low | Fewer effects, higher performance. |
-| Custom | No preset. Set each module yourself. |
+| Custom | No preset. Set each module yourself. Only with mastercomfig. |
 
-Profiles that still use a retired preset (Medium High, Medium Low, Destitute) keep it until you pick another one. Use the **Left** and **Right** pickers below the presets to compare any two presets side by side with the drag slider.
+Point at one to see it in your view, click to use it. **Compare presets in game** shows pictures from TF2 side by side. Profiles that still use a retired preset (Medium High, Medium Low, Destitute) keep it until you pick another one.
 
-## Addons
+## Adding and removing mastercomfig
 
-The addon names say what they do. The less obvious ones:
+Picking a preset in a profile without mastercomfig adds it to that profile. Your cfgs keep working: the ones TF2 starts on its own move to `tf/cfg/overrides`, where mastercomfig runs them, and everything that calls them follows, including binds and launch options.
+
+**TF2's own** takes mastercomfig out again and moves your cfgs back. That restores the settings the profile had before. A setting you changed yourself since stays, unless its value is the same as mastercomfig's. A profile that was made with mastercomfig has no earlier settings, so only its graphics settings go back to TF2's own.
+
+Both can be undone with **Undo**, and both save a [restore point](profiles.md#restore-points) first. If execs can't move something without changing what it does, such as a pack with its own `autoexec.cfg` or a bind that uses a mastercomfig command, it says which one and changes nothing.
+
+A profile whose mastercomfig files were changed outside execs is left as it is.
+
+## Details
+
+Every mastercomfig module with its levels. Search by name, or show only the ones you changed from the preset; the arrow beside a module goes back to the preset's level. Point at a visual module to see a before/after picture. With **Custom**, modules you haven't chosen say **Not set**.
+
+## Add-ons
+
+The names say what they do. The less obvious ones:
 
 - **Low memory**: for PCs with little memory.
 - **Null-canceling movement**: holding both directions moves the way you pressed last.
 - **Flat mouse**: raw input, no acceleration.
-- **Transparent viewmodels**: needs DirectX 9 and a HUD that supports it, and turns off anti-aliasing. The same switch appears in Viewmodels.
 
-## Modules
+mastercomfig's transparent weapons are an add-on too, but their switch, **Transparent**, is in [Weapon](viewmodels.md#all-weapons). While it is on, a line here says so.
 
-The **Modules** tab lists every mastercomfig module, grouped into Networking, Graphics, HUD and Sound. Search by name, or show one group or only the modules you changed. **Use preset** inherits the preset's value; **Module default** writes mastercomfig's own default for that module even when the preset would set something else. Visual modules with a **Preview** button open an inline before/after comparison.
+The [comfig.app](https://comfig.app/app/) customizer saves extra settings as a `comfig-custom` folder. **Open comfig.app** opens it, and **Import…** copies that folder into this profile.
 
 ## Updates
 
-**Packages** shows this profile's mastercomfig release. When a newer one is out, **Update to** that version downloads it for this profile only; other profiles keep the version they have until you update them too. **Check again** looks for a new release.
-
-## comfig-custom folder
-
-The [comfig.app](https://comfig.app/app/) customizer saves extra settings as a `comfig-custom` folder. **Open comfig.app** opens it, and **Add folder…** copies that folder into this profile.
-
-## Profiles without mastercomfig
-
-A profile that doesn't use mastercomfig keeps its own autoexec and class cfgs, and execs leaves them alone. **Try mastercomfig in a new profile** makes a new profile from your current setup with mastercomfig installed; switch back to your old profile at any time.
+The line under the presets shows this profile's mastercomfig version. When a newer one is out, the update downloads it for this profile only; other profiles keep the version they have until you update them too.

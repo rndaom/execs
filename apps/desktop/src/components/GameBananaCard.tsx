@@ -14,8 +14,9 @@ import {
 } from "../hooks/useGameBananaAudioPreview";
 import type { GameBananaInstallProgress, GameBananaMod } from "../lib/bridge";
 import type { GameId } from "../lib/game";
-import { gameBananaSoundSlot } from "../lib/gamebanana-browser-ui";
+import { gameBananaOpensPictures, gameBananaSoundSlot } from "../lib/gamebanana-browser-ui";
 import { formatModBytes, GAMEBANANA_MAP_NOTE, GAMEBANANA_MAPS_CATEGORY } from "../lib/mods-ui";
+import { keepListedPicture } from "../lib/pack-pictures";
 import { Spinner } from "./ui/Spinner";
 
 export type GameBananaInstallState =
@@ -27,14 +28,14 @@ export type GameBananaInstallState =
   | "load-failed";
 
 /**
- * One GameBanana listing, laid out like a HUD catalog card: the preview, what
- * it is, and one labelled action. Work in progress covers the preview so the
- * card being installed is unmistakable.
+ * One GameBanana listing: the preview, what it is, and one labelled action.
+ * Work in progress covers the preview so the card being installed is
+ * unmistakable. In TF2 it has the look of the cards beside the scene.
  */
 export function GameBananaCard({
   mod,
   game = "tf2",
-  meta,
+  fact,
   installed,
   locked,
   installBusy = false,
@@ -42,17 +43,20 @@ export function GameBananaCard({
   installState,
   installProgress,
   failureReason,
+  kept = false,
   audioPreview = null,
   onToggleAudio,
   onSeekAudio,
   onView,
   onInstall,
+  onCancel,
   onOpenHud,
   onManage,
 }: {
   mod: GameBananaMod;
   game?: GameId;
-  meta: string;
+  /** What the list is ordered by, when it is known. */
+  fact: string | null;
   installed: boolean;
   locked: boolean;
   /** Another GameBanana download is running. Unlike `locked`, it also holds sound cards. */
@@ -62,13 +66,18 @@ export function GameBananaCard({
   installProgress?: GameBananaInstallProgress;
   /** Why the last install failed, kept on the card after the notice fades. */
   failureReason?: string;
+  /** The failed install's download is complete, so it needs no repeat. */
+  kept?: boolean;
   /** Inline audio preview playback state when this listing has a direct sound sample. */
   audioPreview?: GameBananaCardAudioState | null;
   onToggleAudio?: () => void;
   onSeekAudio?: (seconds: number) => void;
+  /** Opens its pictures, or its GameBanana page where `gameBananaOpensPictures` says no. */
   onView: () => void;
   /** Starts the install: a pack, a HUD, or a sound handed to Sounds. */
   onInstall: () => void;
+  /** Stops the download, while there is one. */
+  onCancel?: () => void;
   /** Opens the HUD pane for a HUD listing that is the installed HUD. */
   onOpenHud: () => void;
   /** Opens Custom packs for a listing that is already installed. */
@@ -94,6 +103,10 @@ export function GameBananaCard({
           Math.round((installProgress.downloadedBytes / installProgress.totalBytes) * 100),
         )
       : null;
+  const page = game !== "deadlock";
+  const pictures = gameBananaOpensPictures(mod, game);
+  const retryLabel = page ? "Try again" : "Retry";
+  const elsewhere = `${retryLabel}, or open it on GameBanana.`;
   const installLabel = installing
     ? soundSlot
       ? "Preparing…"
@@ -107,16 +120,16 @@ export function GameBananaCard({
     : loading
       ? "Loading files…"
       : failed
-        ? "Retry"
+        ? kept
+          ? "Install"
+          : retryLabel
         : soundSlot
-          ? "Use in Sounds"
+          ? "Open in Sounds"
           : running
             ? game === "deadlock"
               ? "Close Deadlock to install"
               : "Close TF2 to install"
-            : hud
-              ? "Install HUD"
-              : "Install";
+            : "Install";
   const category = mod.subCategory ? `${mod.category} · ${mod.subCategory}` : mod.category;
   const hasInlineAudio = Boolean(mod.audioPreviewUrl);
 
@@ -126,14 +139,19 @@ export function GameBananaCard({
       data-installed={installed ? "true" : undefined}
       aria-labelledby={titleId}
       aria-busy={working || undefined}
-      className={`surface group flex min-w-0 flex-col overflow-hidden text-left transition-colors duration-150 ${
-        installed || working ? "ring-2 ring-brand" : "hover:border-edge-strong"
-      }`}
+      className={
+        page
+          ? "group flex min-w-0 flex-col text-left"
+          : `surface group flex min-w-0 flex-col overflow-hidden text-left transition-colors duration-150 ${
+              installed || working ? "ring-2 ring-brand" : "hover:border-edge-strong"
+            }`
+      }
     >
-      <div className="relative">
+      <div className={page ? "relative overflow-hidden rounded-[var(--radius-sm)]" : "relative"}>
         {hasInlineAudio ? (
           <GameBananaAudioPreview
             mod={mod}
+            page={page}
             audio={audioPreview}
             disabled={working}
             onToggle={() => onToggleAudio?.()}
@@ -145,13 +163,23 @@ export function GameBananaCard({
             disabled={working}
             tabIndex={working ? -1 : undefined}
             className="block w-full cursor-pointer text-left"
-            aria-label={`View preview and details for ${mod.name} on GameBanana`}
+            aria-label={
+              pictures
+                ? `Pictures of ${mod.name}`
+                : `View preview and details for ${mod.name} on GameBanana`
+            }
             onClick={onView}
           >
-            <GameBananaThumbnail mod={mod} />
+            <GameBananaThumbnail mod={mod} page={page} />
           </button>
         )}
-        {hasInlineAudio ? (
+        {page ? (
+          mod.mature ? (
+            <span className="badge pointer-events-none absolute top-2 right-2 bg-panel">
+              Mature
+            </span>
+          ) : null
+        ) : hasInlineAudio ? (
           <div className="pointer-events-none absolute top-2 right-2 left-2 flex flex-nowrap items-center justify-between gap-1.5 overflow-hidden">
             <div className="flex min-w-0 flex-nowrap items-center gap-1.5 overflow-hidden">
               {installed && !working ? (
@@ -225,52 +253,99 @@ export function GameBananaCard({
                 </span>
               ) : null
             ) : null}
+            {installing && installProgress?.stage === "downloading" && !soundSlot && onCancel ? (
+              <button
+                type="button"
+                data-testid={`mods-gb-cancel-${mod.id}`}
+                className="btn btn-ghost"
+                aria-label={`Cancel downloading ${mod.name}`}
+                onClick={onCancel}
+              >
+                Cancel
+              </button>
+            ) : null}
           </div>
         ) : null}
       </div>
-      <div className="flex flex-1 flex-col gap-2 px-3 pt-2.5">
+      <div className={`flex flex-1 flex-col ${page ? "pt-1.5" : "gap-2 px-3 pt-2.5"}`}>
         <div className="min-w-0">
-          <h3 id={titleId} className="t-row break-words leading-5">
+          <h3
+            id={titleId}
+            className={
+              page ? "truncate text-ink-muted group-hover:text-ink" : "t-row break-words leading-5"
+            }
+          >
             <button
               type="button"
-              className="inline cursor-pointer text-left hover:underline"
-              aria-label={`View ${mod.name} on GameBanana`}
+              className={
+                page
+                  ? "inline cursor-pointer text-left"
+                  : "inline cursor-pointer text-left hover:underline"
+              }
+              aria-label={pictures ? undefined : `View ${mod.name} on GameBanana`}
+              title={page ? mod.name : undefined}
               onClick={onView}
             >
               {mod.name}
             </button>
           </h3>
-          <p className="t-meta mt-0.5 break-words">by {mod.author} · GameBanana</p>
+          <p
+            className={page ? "truncate text-[12.5px] text-ink-faint" : "t-meta mt-0.5 break-words"}
+          >
+            by {mod.author} · {page ? category : "GameBanana"}
+          </p>
         </div>
-        <p className="t-meta tnum">{meta}</p>
+        {page ? null : <p className="t-meta tnum">{fact}</p>}
         {mod.section === "mod" && mod.categoryId === GAMEBANANA_MAPS_CATEGORY ? (
-          <p className="t-meta">{GAMEBANANA_MAP_NOTE}</p>
+          <p className={page ? "text-[12.5px] text-ink-faint" : "t-meta"}>{GAMEBANANA_MAP_NOTE}</p>
         ) : null}
         {failed ? (
           <p id={failureId} role="alert" className="t-meta text-error">
             {installState === "load-failed"
-              ? "Could not read the author's files. Retry, or open it on GameBanana."
+              ? `Could not read the author's files. ${elsewhere}`
               : failureReason
                 ? `${soundSlot ? "Could not prepare it" : "Install failed"}: ${failureReason}`
-                : `${soundSlot ? "Could not prepare it" : "Install failed"}. Retry, or open it on GameBanana.`}
+                : `${soundSlot ? "Could not prepare it" : "Install failed"}. ${elsewhere}`}
           </p>
         ) : null}
       </div>
-      <div className="flex items-center gap-1 px-2 pt-2 pb-2">
-        <button
-          type="button"
-          onClick={onView}
-          aria-label={`${mod.name} on GameBanana`}
-          title="Open on GameBanana"
-          className="btn btn-quiet p-2"
-        >
-          <ArrowSquareOut size={15} />
-        </button>
+      <div
+        className={
+          page
+            ? "flex min-h-6 items-baseline justify-between gap-3"
+            : "flex items-center gap-1 px-2 pt-2 pb-2"
+        }
+      >
+        {page ? (
+          <span className="tnum text-[12.5px] text-ink-faint">
+            {installed && !working ? (
+              <span data-testid={`mods-gb-installed-${mod.id}`} className="text-ink">
+                <i
+                  aria-hidden="true"
+                  className="mr-1.5 mb-px inline-block size-1.5 rounded-full bg-brand"
+                />
+                Installed
+              </span>
+            ) : (
+              fact
+            )}
+          </span>
+        ) : (
+          <button
+            type="button"
+            onClick={onView}
+            aria-label={`${mod.name} on GameBanana`}
+            title="Open on GameBanana"
+            className="btn btn-quiet p-2"
+          >
+            <ArrowSquareOut size={15} />
+          </button>
+        )}
         {hud && installed ? (
           <button
             type="button"
             data-testid={`mods-gb-route-${mod.id}`}
-            className="btn btn-ghost ml-auto"
+            className="panel-link"
             onClick={onOpenHud}
           >
             Open HUD
@@ -302,7 +377,7 @@ export function GameBananaCard({
           <button
             type="button"
             data-testid={`mods-gb-manage-${mod.id}`}
-            className="btn btn-ghost ml-auto"
+            className="panel-link"
             onClick={onManage}
           >
             Manage
@@ -311,13 +386,15 @@ export function GameBananaCard({
           <button
             type="button"
             data-testid={`mods-gb-install-${mod.id}`}
-            className={`btn ${failed ? "btn-primary" : "btn-ghost"} ml-auto gap-1.5`}
+            className={
+              page ? "panel-link" : `btn ${failed ? "btn-primary" : "btn-ghost"} ml-auto gap-1.5`
+            }
             aria-label={`${installLabel} ${mod.name}`}
             aria-describedby={failed ? failureId : undefined}
             disabled={working || installBusy || (locked && !soundSlot)}
             onClick={onInstall}
           >
-            {failed ? <ArrowClockwise size={15} /> : null}
+            {failed && !page ? <ArrowClockwise size={15} /> : null}
             {installLabel}
           </button>
         )}
@@ -328,12 +405,14 @@ export function GameBananaCard({
 
 function GameBananaAudioPreview({
   mod,
+  page,
   audio,
   disabled,
   onToggle,
   onSeek,
 }: {
   mod: GameBananaMod;
+  page: boolean;
   audio: GameBananaCardAudioState | null;
   disabled: boolean;
   onToggle: () => void;
@@ -375,7 +454,9 @@ function GameBananaAudioPreview({
   return (
     <div
       data-testid={`mods-gb-audio-${mod.id}`}
-      className="relative flex aspect-[2/1] w-full flex-col justify-between overflow-hidden border-b border-edge bg-bg px-3 pt-9 pb-2.5"
+      className={`relative flex w-full flex-col justify-between overflow-hidden px-3 pt-9 pb-2.5 ${
+        page ? "aspect-[16/10] bg-ink/5" : "aspect-[2/1] border-b border-edge bg-bg"
+      }`}
     >
       {showThumb && mod.thumb ? (
         <>
@@ -469,7 +550,7 @@ function GameBananaAudioPreview({
   );
 }
 
-function GameBananaThumbnail({ mod }: { mod: GameBananaMod }) {
+function GameBananaThumbnail({ mod, page }: { mod: GameBananaMod; page: boolean }) {
   // A failed image should not leave a browser icon or collapse the card.
   const [brokenUrl, setBrokenUrl] = useState<string | null>(null);
   const broken = mod.thumb !== null && brokenUrl === mod.thumb;
@@ -479,12 +560,17 @@ function GameBananaThumbnail({ mod }: { mod: GameBananaMod }) {
         src={mod.thumb}
         alt=""
         loading="lazy"
-        className="h-full w-full bg-bg object-cover"
+        className={`h-full w-full object-cover ${page ? "" : "bg-bg"}`}
+        onLoad={() => keepListedPicture(mod)}
         onError={() => setBrokenUrl(mod.thumb)}
       />
     ) : null;
   return (
-    <span className="relative block aspect-[2/1] shrink-0 overflow-hidden border-b border-edge bg-bg">
+    <span
+      className={`relative block shrink-0 overflow-hidden ${
+        page ? "aspect-[16/10] bg-ink/5" : "aspect-[2/1] border-b border-edge bg-bg"
+      }`}
+    >
       {image ?? (
         <span className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-[12px] text-ink-muted">
           <Image size={25} aria-hidden="true" />

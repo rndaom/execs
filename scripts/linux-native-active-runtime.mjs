@@ -14,7 +14,7 @@ export const ACTIVE_NATIVE_STATE = `return {
   width: innerWidth, height: innerHeight, dpr: devicePixelRatio,
   heading: Array.from(document.querySelectorAll('h1')).find((node) =>
     node.getClientRects().length && getComputedStyle(node).visibility !== 'hidden')?.textContent,
-  filesAvailable: Boolean(document.querySelector('[data-testid="settings-tab-files"]')),
+  filesAvailable: Boolean(document.querySelector('[data-testid="all-settings"]')),
   selectedProfile: document.querySelector('[data-testid="profile-library"] summary')?.textContent,
   motion: document.documentElement.dataset.motion ?? 'system',
   focusedTag: document.activeElement?.tagName,

@@ -758,6 +758,7 @@ fn a_cut_off_pack_without_a_loader_does_not_block_the_library() {
                 hash: None,
                 source: HudSource::Local,
                 options: Default::default(),
+                files_sha256: None,
             },
             unlocked(),
         )

@@ -4,7 +4,7 @@
  * before they change anything; the copy names what they see, not how it works.
  */
 
-export type WelcomeStepId = "saved" | "sidebar" | "profiles" | "closed";
+export type WelcomeStepId = "saved" | "home" | "profiles" | "closed";
 
 export type WelcomeStep = {
   id: WelcomeStepId;
@@ -27,9 +27,9 @@ export function welcomeSteps(profileName: string | null, origin: WelcomeOrigin):
           : `${name.charAt(0).toUpperCase()}${name.slice(1)} is active in TF2.`,
     },
     {
-      id: "sidebar",
-      title: "Everything is in the sidebar",
-      body: "Changes save on their own.",
+      id: "home",
+      title: "Click what you want to change",
+      body: "Changes save on their own. The rest is under All settings.",
     },
     {
       id: "profiles",

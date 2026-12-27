@@ -58,7 +58,7 @@ export function WriteLockBanner({
       data-testid="tf2-write-lock"
       className={`t-body border-b px-4 py-2 text-center text-ink ${tone}`}
     >
-      TF2 is running — settings keep drafts until it closes. Files requires Save after closing TF2.
+      TF2 is running. Changes wait until you close it.
     </div>
   );
 }

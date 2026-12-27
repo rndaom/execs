@@ -1,15 +1,12 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { BindsPane } from "./BindsPane";
-import { ComfigPane } from "./ComfigPane";
-import { CrosshairPane } from "./CrosshairPane";
 import { CfgOverridesAlert } from "./components/CfgSourcesPanel";
 import type { CopySettingsSource } from "./components/CopySettings";
 import { ModImportDialog } from "./components/ModImportDialog";
 import { SettingsDraftBoundary } from "./components/SettingsDraftBoundary";
 import { Loading, LoadingState } from "./components/ui/Spinner";
 import { useToast } from "./components/ui/Toast";
-import { GameplayPane } from "./GameplayPane";
-import { HudPane } from "./HudPane";
 import { AppStatusProvider, useAppStatus } from "./hooks/useAppStatus";
 import { AutosaveActivity } from "./hooks/useAutosave";
 import { useHudResources } from "./hooks/useHudResources";
@@ -17,6 +14,7 @@ import { useInventoryDraftGuard } from "./hooks/useInventoryDraftGuard";
 import { useModImportReview } from "./hooks/useModImportReview";
 import { useOpenLink } from "./hooks/useOpenLink";
 import type { SetOperationError } from "./hooks/useOperationErrors";
+import { useReadOnReturn } from "./hooks/useReadOnReturn";
 import { InventoryPane } from "./InventoryPane";
 import { LaunchPane } from "./LaunchPane";
 import type { Api } from "./lib/api";
@@ -30,6 +28,7 @@ import {
   isTauri,
   type LaunchSyncStatus,
   type ModImportReview,
+  type ModRecord,
   type ModsCatalog,
   type PreloaderReport,
   type PreloaderStatusPayload,
@@ -39,15 +38,16 @@ import {
   type SteamWriteStatus,
   type StockCrosshairSprite,
 } from "./lib/bridge";
+import { withoutLines } from "./lib/cfg-lines";
 import { cfgProvenance } from "./lib/cfg-provenance";
 import { CFG_INCOMPLETE_MESSAGE, mapsFromFiles, usesCfgState } from "./lib/cfg-state";
 import {
   type ComfigUiState,
   canUseTransparentViewmodels,
   defaultComfigState,
-  toggleComfigAddon,
 } from "./lib/comfig-ui";
 import { type CopyFeedback, copyButtonLabel, copyToClipboard } from "./lib/copy-ui";
+import { monitorSize, resolveGameSize } from "./lib/crosshair-size";
 import { analyzeFilesSnapshot } from "./lib/files-analysis";
 import {
   createFilesDraftStore,
@@ -57,19 +57,50 @@ import {
 import { cfgHudFolder } from "./lib/files-reference";
 import { blockingFindingsForFile, cfgFileMeta, hitAnalysisLimit } from "./lib/files-ui";
 import { gameplayPath } from "./lib/gameplay-ui";
-import { hudOverlayCrosshairState } from "./lib/hud-ui";
+import { hudOverlayCrosshairState, hudShownName } from "./lib/hud-ui";
 import { recommendedLaunchOptions } from "./lib/launch-ui";
-import { type ModInstallResult, type ModSelection, PRELOADER_REPO_URL } from "./lib/mods-ui";
+import {
+  type ModInstallFailure,
+  type ModInstallResult,
+  type ModSelection,
+  PRELOADER_REPO_URL,
+} from "./lib/mods-ui";
+import type { SceneModChange } from "./lib/scene-ui";
 import { SettingsBusyQueue } from "./lib/settings-busy-ui";
 import { createSettingsDraftStore, type SettingsDraftStore } from "./lib/settings-drafts";
-import { type CfgText, readSettingsSnapshot } from "./lib/settings-loading";
-import { SETTINGS_TAB_LABELS, type SettingsTab } from "./lib/settings-ui";
+import {
+  type CfgText,
+  readSettingsSnapshot,
+  type SettingsLoadSnapshot,
+  withUnchanged,
+} from "./lib/settings-loading";
+import {
+  homePanel,
+  SETTINGS_TAB_LABELS,
+  type SettingsTab,
+  settingsSurface,
+} from "./lib/settings-ui";
 import type { IncomingSounds } from "./lib/sound-library";
 import { prefetchViewmodelCatalog } from "./lib/viewmodel-catalog-cache";
 import { ModsPane } from "./ModsPane";
 import { SoundsPane } from "./SoundsPane";
-import { ViewmodelPane } from "./ViewmodelPane";
+import { hudSteps } from "./scene/hudSteps";
+import { modSteps, type SetMods } from "./scene/modSteps";
+import type { HomePanes } from "./scene/panel/host";
+import { PanelNotice } from "./scene/panel/Panel";
+import type { HudSaving } from "./scene/panel/useHudLook";
+import type { View } from "./scene/stage";
+import { UndoButton } from "./scene/UndoButton";
+import { UndoContext, useSceneUndo } from "./scene/useSceneUndo";
 
+/** The editor and the backpack undo their own steps. */
+const OWN_UNDO: ReadonlySet<SettingsTab> = new Set(["files", "inventory"]);
+const TEAM_VIEW: View = { at: "team" };
+const SETTLE_POLL_MS = 100;
+const SETTLE_LIMIT_MS = 5_000;
+const PROFILE_CHANGED = "The active profile changed while it was downloading.";
+
+const ScenePane = lazy(() => import("./scene/ScenePane"));
 const FilesPane = lazy(() =>
   import("./FilesPane").then((module) => ({ default: module.FilesPane })),
 );
@@ -97,7 +128,8 @@ export function SettingsHost({
   onRecoveryChange,
   onError,
   onNavigate,
-  onTryComfig,
+  homeView = TEAM_VIEW,
+  onHomeView,
   onHudReviewRequired,
   launchSync = null,
   onLaunchOptionsSaved,
@@ -127,9 +159,10 @@ export function SettingsHost({
   onSettledChange?: (settled: boolean) => void;
   onRecoveryChange?: (recovery: boolean) => void;
   onError: SetOperationError;
-  /** Opens New profile to try mastercomfig from a profile that does not use it. */
-  onTryComfig?: () => void;
   onNavigate?: (tab: SettingsTab) => void;
+  /** Where the player is on Home. */
+  homeView?: View;
+  onHomeView?: (view: View) => void;
   onHudReviewRequired?: (profileId: string) => void;
   /** App's comparison of the active profile with Steam's saved launch options. */
   launchSync?: LaunchSyncStatus | null;
@@ -137,6 +170,9 @@ export function SettingsHost({
   onLaunchOptionsSaved?: () => void;
 }) {
   const { error, dismissError } = useAppStatus();
+  // A panel's tab is Home with that panel open.
+  const surface = settingsSurface(tab);
+  const onHome = visible && surface === "home";
   const toast = useToast();
   const openLink = useOpenLink(api.openExternal);
   const [queueBusy, setQueueBusy] = useState(false);
@@ -209,10 +245,12 @@ export function SettingsHost({
     (key: number) => setIncomingSounds((current) => (current?.key === key ? null : current)),
     [],
   );
-  const modImport = useModImportReview(api, activeProfileId, visible && tab === "mods");
+  const [hudSaving, setHudSaving] = useState<{ saving: HudSaving; own: object } | null>(null);
+  const modImport = useModImportReview(api, activeProfileId, visible);
   const [settingsBusyQueue] = useState(() => new SettingsBusyQueue(setQueueBusy));
   /** Rejects obsolete profile snapshots. */
   const loadRequest = useRef(0);
+  const published = useRef<SettingsLoadSnapshot | null>(null);
   // The header switches with the library selection. Suppress the old profile's
   // entire snapshot in the same render, before any async reload can fail.
   const identityPending = activeProfileId !== undefined && loadedDetail?.id !== activeProfileId;
@@ -270,6 +308,9 @@ export function SettingsHost({
     };
   }, [onBusyChange]);
 
+  // Undo can start a write long after the click that made its step.
+  const outside = useRef({ externalBusy, awaitingReload });
+  outside.current = { externalBusy, awaitingReload };
   const busy = externalBusy || queueBusy || repairBusy || loading;
   // A switch leaves the old pane visible until its replacement snapshot loads.
   // Own saves keep inputs live so their responses cannot interrupt newer edits.
@@ -282,6 +323,10 @@ export function SettingsHost({
   // Part of every pane's draft key: switching profiles must discard the drafts
   // on screen, even when the two profiles hold identical content.
   const profileId = detail?.id ?? null;
+  const [, render] = useState(0);
+  const undo = useSceneUndo(profileId, (label, reason) =>
+    toast.failSave(reason, `Could not undo ${label}`, "undo", false),
+  );
   // Whether the workspace shows a pane rather than a whole-surface wait.
   const settled = !(identityPending && !shownLoadError) && !(!profileId && loading);
   useEffect(() => {
@@ -302,18 +347,24 @@ export function SettingsHost({
     visible && tab === "hud" && !externalBusy,
     refreshKey,
   );
-  // Crosshair needs only the local HUD/schema to identify a possible overlay;
-  // catalog and popularity reads remain owned by the HUD pane.
+  // Without its list of HUDs open, Home needs only the local HUD and its schema;
+  // catalog and popularity reads wait for the list of HUDs.
+  const localHud = onHome && tab !== "hud";
   // biome-ignore lint/correctness/useExhaustiveDependencies: refreshKey explicitly re-reads local HUD state after external profile changes.
   useEffect(() => {
-    if (visible && tab === "crosshair" && profileId) void hud.reloadLocal();
-  }, [visible, tab, profileId, refreshKey, hud.reloadLocal]);
+    if (localHud && profileId) void hud.reloadLocal();
+  }, [localHud, profileId, refreshKey, hud.reloadLocal]);
+  const { installed: installedHud, installedName } = hud.state;
+  const knownHuds =
+    hud.catalog.length === 0 && installedHud && installedName
+      ? [{ id: installedHud.id, name: installedName }]
+      : hud.catalog;
   const maps = useMemo(
     () => mapsFromFiles(files, layer, detail?.files, detail ?? undefined),
     [files, layer, detail],
   );
   // Only the visible pane pays for the extra override probe.
-  const provenanceTab = visible && !filesLimited ? tab : null;
+  const provenanceTab = visible && !filesLimited && tab !== "home" ? tab : null;
   const provenance = useMemo(
     () =>
       provenanceTab
@@ -346,6 +397,8 @@ export function SettingsHost({
     : undefined;
   const cfgComplete = useRef(maps.complete);
   cfgComplete.current = maps.complete && !filesLimited;
+  const cfgNow = useRef({ files, layer, detail });
+  cfgNow.current = { files, layer, detail };
   const cfgReason = useRef(maps.reason);
   cfgReason.current = cfgReadProblem ?? maps.reason;
 
@@ -360,6 +413,7 @@ export function SettingsHost({
     const request = ++loadRequest.current;
     const stale = () => request !== loadRequest.current;
 
+    readingProfile();
     loadBlocked.current = true;
     setLoading(true);
     try {
@@ -368,71 +422,7 @@ export function SettingsHost({
         syncBinds: opts?.syncBinds === true && !running,
         bindChanges: opts?.bindChanges ?? {},
       });
-      if (!snapshot) return;
-      const {
-        detail: next,
-        context,
-        files: nextFiles,
-        inspectedFiles: loaded,
-        missing,
-        incomplete: incompleteCfg,
-        incompleteReason,
-        comfigState: state,
-        launchOptions: nextLaunch,
-      } = snapshot;
-      // Publish every seed in the same React batch, only after the complete read.
-      const changedProfile = detailRef.current?.id !== next?.id;
-      if (changedProfile || launchRef.current === launchSeedRef.current) {
-        launchRef.current = nextLaunch;
-        setLaunch(nextLaunch);
-      }
-      if (changedProfile) {
-        setLaunchSaved(null);
-        setSteamWrite(null);
-        setModsPayload(null);
-      }
-      launchSeedRef.current = nextLaunch;
-      detailRef.current = next;
-      setDetail(next);
-      // An incomplete read cannot replace a known CFG snapshot. Keep same-
-      // profile values visibly stale and blocked; never carry them to another
-      // profile. Other pane seeds can still publish from the verified detail.
-      if (!incompleteCfg) {
-        setFiles(nextFiles);
-        setCfgSnapshotProfileId(next?.id ?? null);
-      } else if (changedProfile) {
-        setFiles([]);
-        setCfgSnapshotProfileId(null);
-      }
-      setFilesInspection(
-        incompleteCfg && next && context ? { files: loaded, detail: next, context } : null,
-      );
-      setFilesContext(context);
-      if (!incompleteCfg) {
-        for (const file of nextFiles)
-          filesDraftStore.read(next?.id ?? null, file.path, file.text, file.source);
-        filesDraftStore.markMissing(next?.id ?? null, new Set(nextFiles.map((file) => file.path)));
-      }
-      setFilesLimited(incompleteCfg);
-      setCfgReadProblem(incompleteReason);
-      setCfgProblemPath(missing[0] ?? null);
-      setCopyCfgPathStatus("idle");
-      setComfig(
-        state
-          ? {
-              preset: state.preset,
-              modules: state.modules,
-              addons: state.addons,
-              supportedLoader: state.supportedLoader,
-              release: state.release,
-            }
-          : defaultComfigState(),
-      );
-      setLaunchSeed(nextLaunch);
-      loadBlocked.current = false;
-      setLoadError(null);
-      onError(null, "settings:read");
-      return !incompleteCfg;
+      return snapshot && publish(snapshot);
     } catch (err) {
       if (!stale()) {
         loadBlocked.current = true;
@@ -447,6 +437,100 @@ export function SettingsHost({
       if (!stale()) setLoading(false);
     }
   }
+
+  /** Publish every seed in the same React batch, only after the complete read. */
+  function publish(snapshot: SettingsLoadSnapshot) {
+    const {
+      detail: next,
+      context,
+      files: nextFiles,
+      inspectedFiles: loaded,
+      missing,
+      incomplete: incompleteCfg,
+      incompleteReason,
+      comfigState: state,
+      launchOptions: nextLaunch,
+    } = snapshot;
+    const changedProfile = detailRef.current?.id !== next?.id;
+    if (changedProfile || launchRef.current === launchSeedRef.current) {
+      launchRef.current = nextLaunch;
+      setLaunch(nextLaunch);
+    }
+    if (changedProfile) {
+      setLaunchSaved(null);
+      setSteamWrite(null);
+      setModsPayload(null);
+    }
+    launchSeedRef.current = nextLaunch;
+    detailRef.current = next;
+    setDetail(next);
+    // An incomplete read cannot replace a known CFG snapshot. Keep same-
+    // profile values visibly stale and blocked; never carry them to another
+    // profile. Other pane seeds can still publish from the verified detail.
+    if (!incompleteCfg) {
+      setFiles(nextFiles);
+      setCfgSnapshotProfileId(next?.id ?? null);
+    } else if (changedProfile) {
+      setFiles([]);
+      setCfgSnapshotProfileId(null);
+    }
+    setFilesInspection(
+      incompleteCfg && next && context ? { files: loaded, detail: next, context } : null,
+    );
+    setFilesContext(context);
+    if (!incompleteCfg) {
+      for (const file of nextFiles)
+        filesDraftStore.read(next?.id ?? null, file.path, file.text, file.source);
+      filesDraftStore.markMissing(next?.id ?? null, new Set(nextFiles.map((file) => file.path)));
+    }
+    setFilesLimited(incompleteCfg);
+    setCfgReadProblem(incompleteReason);
+    setCfgProblemPath(missing[0] ?? null);
+    setCopyCfgPathStatus("idle");
+    setComfig(
+      state
+        ? {
+            preset: state.preset,
+            modules: state.modules,
+            addons: state.addons,
+            supportedLoader: state.supportedLoader,
+            release: state.release,
+          }
+        : defaultComfigState(),
+    );
+    setLaunchSeed(nextLaunch);
+    published.current = snapshot;
+    loadBlocked.current = false;
+    setLoadError(null);
+    onError(null, "settings:read");
+    return !incompleteCfg;
+  }
+
+  /**
+   * Shows what was changed outside execs. Nothing locks and nothing waits for it;
+   * when it can't be read, what is shown stays and the next read tells why.
+   */
+  async function readAgain() {
+    const request = loadRequest.current;
+    const stale = () => request !== loadRequest.current;
+    try {
+      const read = await readSettingsSnapshot(api, { isStale: stale, syncBinds: false });
+      if (!read || stale()) return;
+      const next = withUnchanged(published.current, read);
+      if (next !== published.current || loadBlocked.current) publish(next);
+    } catch {}
+  }
+  const readingAgain = useRef<Promise<void> | null>(null);
+  const readingProfile = useReadOnReturn({
+    blocked: running || busy || awaitingReload,
+    saving: () => settingsBusyQueue.active,
+    read: () => {
+      readingAgain.current = readAgain().finally(() => {
+        readingAgain.current = null;
+      });
+      if (visible && tab === "crosshair" && detail?.crosshair) void readCrosshairSources();
+    },
+  });
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: refresh exactly when the profile/TF2 state key changes.
   useEffect(() => {
@@ -495,7 +579,7 @@ export function SettingsHost({
   // releases the one-shot so the next visit retries instead of leaving the
   // fallback geometry in place for the rest of the session.
   useEffect(() => {
-    if (!visible || tab !== "crosshair" || stockSpritesRequested.current) {
+    if (!onHome || stockSpritesRequested.current) {
       return;
     }
     stockSpritesRequested.current = true;
@@ -515,13 +599,13 @@ export function SettingsHost({
       cancelled = true;
       stockSpritesRequested.current = false;
     };
-  }, [api, tab, visible]);
+  }, [api, onHome]);
 
   // TF2's saved resolution sizes the crosshair preview. Re-read on every visit:
   // the player may have changed it in TF2 since. Unknown stays unknown.
   // biome-ignore lint/correctness/useExhaustiveDependencies: refreshKey re-reads after TF2 closes.
   useEffect(() => {
-    if (!visible || tab !== "crosshair") return;
+    if (!onHome) return;
     let cancelled = false;
     api
       .getGameResolution()
@@ -534,18 +618,16 @@ export function SettingsHost({
     return () => {
       cancelled = true;
     };
-  }, [api, tab, visible, refreshKey]);
+  }, [api, onHome, refreshKey]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: refreshKey explicitly re-reads competing sources after external profile changes.
-  useEffect(() => {
-    setCrosshairContent(null);
-    setCrosshairSourceStatus(null);
-    if (!visible || tab !== "crosshair" || !profileId) return;
-    let cancelled = false;
+  const crosshairSourcesRead = useRef(0);
+  function readCrosshairSources() {
+    const read = ++crosshairSourcesRead.current;
+    const current = () => read === crosshairSourcesRead.current;
     api
       .getCrosshairContentSources()
       .then((index) => {
-        if (!cancelled) setCrosshairContent(index);
+        if (current()) setCrosshairContent(index);
       })
       .catch(() => {
         // The pane still shows managed state; no competing-source claim is made.
@@ -553,21 +635,30 @@ export function SettingsHost({
     api
       .getCrosshairSourceStatus()
       .then((status) => {
-        if (!cancelled) setCrosshairSourceStatus(status);
+        if (current()) setCrosshairSourceStatus(status);
       })
       .catch(() => {
-        if (!cancelled) {
+        if (current()) {
           setCrosshairSourceStatus({
             state: "unavailable",
             reason: "the source check failed",
           });
         }
       });
+  }
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refreshKey explicitly re-reads competing sources after external profile changes.
+  useEffect(() => {
+    setCrosshairContent(null);
+    setCrosshairSourceStatus(null);
+    if (!visible || tab !== "crosshair" || !profileId) return;
+    readCrosshairSources();
     return () => {
-      cancelled = true;
+      crosshairSourcesRead.current += 1;
     };
   }, [api, tab, visible, profileId, refreshKey, detail?.crosshair]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another profile's pictures are not this one's.
+  useEffect(() => setPackPreviews(null), [profileId]);
   // Previews for library crosshairs stored in the installed pack. Keyed by the
   // profile too: two profiles can hold the same library name with different
   // bytes, and the stale pixels would otherwise sit on the chip until the new
@@ -579,8 +670,7 @@ export function SettingsHost({
   ]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: keyed by profile + library content.
   useEffect(() => {
-    setPackPreviews(null);
-    if (!visible || tab !== "crosshair" || !detail?.crosshair) {
+    if (!onHome || !detail?.crosshair) {
       return;
     }
     let cancelled = false;
@@ -597,7 +687,7 @@ export function SettingsHost({
     return () => {
       cancelled = true;
     };
-  }, [api, tab, visible, crosshairLibraryKey]);
+  }, [api, onHome, crosshairLibraryKey]);
 
   /**
    * The one write path: every pane's save, automatic or explicit, runs through
@@ -615,10 +705,12 @@ export function SettingsHost({
     options?: {
       picker?: boolean;
       quiet?: boolean;
+      /** Saves what still waits first; this moves or replaces what that would go to. */
+      saveFirst?: boolean;
       filesRecovery?: string;
       onHandledFailure?: (reason: "review-required" | "superseded") => void;
       /** The reason an unhandled failure reported, for callers that show it too. */
-      onFailure?: (message: string) => void;
+      onFailure?: (message: string, code?: string) => void;
     },
   ): Promise<boolean> {
     // The queue already serializes settings work — refusing a second write
@@ -626,6 +718,7 @@ export function SettingsHost({
     // applied optimistically. An *external* operation or a reload outside the
     // queue still blocks, and it says so instead of no-oping. A queued write's
     // own reload does not: the next write waits its turn behind it.
+    const { externalBusy, awaitingReload } = outside.current;
     const reloadBlocks = loadBlocked.current && (awaitingReload || !settingsBusyQueue.active);
     if (externalBusy || (reloadBlocks && !options?.filesRecovery)) {
       options?.onFailure?.("Another change is still saving. Try again in a moment.");
@@ -635,10 +728,13 @@ export function SettingsHost({
     const expectedProfileId = options?.filesRecovery ?? profileId;
     // Picker commands include the native dialog. They must not say Saving
     // while the player is still choosing, or complete when no file was chosen.
-    let started = !options?.picker && !options?.quiet;
+    if (options?.saveFirst) await saveWaiting();
+    let started = !options?.picker;
     if (started) toast.startSave(copy?.source, copy?.pending);
     try {
       const applied = await settingsBusyQueue.run(async () => {
+        // What was changed outside has to be in what this writes.
+        if (readingAgain.current) await readingAgain.current;
         if (
           (loadBlocked.current && !options?.filesRecovery) ||
           (!options?.filesRecovery && detailRef.current?.id !== expectedProfileId) ||
@@ -646,19 +742,38 @@ export function SettingsHost({
         ) {
           throw new Error("The active profile changed. Your draft has not been saved.");
         }
-        if ((await work()) === null) return false;
+        // What the write before it changed is on every page by now.
+        flushSync(() => render((count) => count + 1));
+        try {
+          if ((await work()) === null) return null;
+        } catch (err) {
+          // Part of it may be written, so what is shown has to be read again.
+          if (parseInvokeError(err).code !== "DownloadCancelled") await reload().catch(() => {});
+          throw err;
+        }
         if (!started && !options?.quiet) {
           toast.startSave(copy?.source, copy?.pending);
           started = true;
         }
-        await reload();
-        return true;
+        // The change is made by now: a failed read must not pass for a failed save.
+        return reload().then(
+          () => ({ read: true as const }),
+          (reason: unknown) => ({ read: false as const, reason }),
+        );
       });
       if (!applied) {
         if (started) toast.cancelSave(copy?.source);
         return false;
       }
-      if (options?.quiet) {
+      if (!applied.read) {
+        toast.failSave(
+          applied.reason,
+          `${copy?.success ?? "Saved"}, but the settings could not be read again`,
+          copy?.source,
+          started,
+        );
+      } else if (options?.quiet) {
+        if (started) toast.cancelSave(copy?.source);
         toast.clearSource(copy?.source ?? "default");
         toast.noteQuietSave();
       } else toast.finishSave(copy?.success, copy?.source);
@@ -667,45 +782,104 @@ export function SettingsHost({
       // A failure before picker completion did not reserve a save counter.
       // Other queued sources still own their active-write feedback.
       const failure = parseInvokeError(err);
-      if (
-        ["HudImportRequired", "HudReviewRequired", "HudLiveReviewRequired"].includes(
-          failure.code,
-        ) &&
-        detailRef.current?.id !== expectedProfileId
-      ) {
+      if (redirectFailure(failure, expectedProfileId, options)) {
         if (started) toast.cancelSave(copy?.source);
-        options?.onHandledFailure?.("superseded");
         return false;
       }
-      if (failure.code === "HudImportRequired") {
-        if (started) toast.cancelSave(copy?.source);
-        setModsHudImportRequired(failure.message);
-        options?.onHandledFailure?.("review-required");
-        return false;
-      }
-      if (failure.code === "NotAHud" || failure.code === "ViewmodelMixedContent") {
-        if (started) toast.cancelSave(copy?.source);
-        setModsImportHint({
-          tab: failure.code === "NotAHud" ? "hud" : "viewmodels",
-          message: failure.message,
-        });
-        options?.onFailure?.(failure.message);
-        return false;
-      }
-      if (
-        (failure.code === "HudReviewRequired" || failure.code === "HudLiveReviewRequired") &&
-        expectedProfileId &&
-        onHudReviewRequired
-      ) {
-        if (started) toast.cancelSave(copy?.source);
-        onHudReviewRequired(expectedProfileId);
-        options?.onHandledFailure?.("review-required");
-        return false;
-      }
-      options?.onFailure?.(failure.message);
+      options?.onFailure?.(failure.message, failure.code);
       toast.failSave(err, copy?.failure, copy?.source, started);
       return false;
     }
+  }
+
+  /** Saves every change that still waits for its moment. */
+  async function saveWaiting() {
+    const waiting = settingsDraftStore
+      .getSnapshot()
+      .filter(({ game, tab }) => (game ?? "tf2") === "tf2" && tab !== "inventory");
+    await Promise.all(waiting.map(({ save }) => save?.flush()));
+  }
+
+  /** Failures that open a review or another pane, or that the player asked for, need no alert. */
+  function redirectFailure(
+    failure: ReturnType<typeof parseInvokeError>,
+    expectedProfileId: string | null | undefined,
+    options?: {
+      onHandledFailure?: (reason: "review-required" | "superseded") => void;
+      onFailure?: (message: string, code?: string) => void;
+    },
+  ): boolean {
+    if (failure.code === "DownloadCancelled") {
+      options?.onHandledFailure?.("superseded");
+      return true;
+    }
+    if (
+      ["HudImportRequired", "HudReviewRequired", "HudLiveReviewRequired"].includes(failure.code) &&
+      detailRef.current?.id !== expectedProfileId
+    ) {
+      options?.onHandledFailure?.("superseded");
+      return true;
+    }
+    if (failure.code === "HudImportRequired") {
+      setModsHudImportRequired(failure.message);
+      options?.onHandledFailure?.("review-required");
+      return true;
+    }
+    if (failure.code === "NotAHud" || failure.code === "ViewmodelMixedContent") {
+      setModsImportHint({
+        tab: failure.code === "NotAHud" ? "hud" : "viewmodels",
+        message: failure.message,
+      });
+      options?.onFailure?.(failure.message);
+      return true;
+    }
+    if (
+      (failure.code === "HudReviewRequired" || failure.code === "HudLiveReviewRequired") &&
+      expectedProfileId &&
+      onHudReviewRequired
+    ) {
+      onHudReviewRequired(expectedProfileId);
+      options?.onHandledFailure?.("review-required");
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Fetches from GameBanana beside the settings queue: nothing changes until
+   * the file is complete, so other saves and Launch TF2 stay available. Resolves
+   * with what the card should show when there is nothing to install.
+   */
+  async function download<T>(
+    work: () => Promise<T>,
+    copy: { failure: string; source?: string },
+  ): Promise<{ file: T } | { ended: ModInstallResult }> {
+    try {
+      const file = await work();
+      if (detailRef.current?.id === profileId) return { file };
+      toast.failSave(PROFILE_CHANGED, copy.failure, copy.source, false);
+      return { ended: { failed: PROFILE_CHANGED, kept: true } };
+    } catch (err) {
+      const failure = parseInvokeError(err);
+      let ended: ModInstallResult = { failed: failure.message };
+      const redirected = redirectFailure(failure, profileId, {
+        onHandledFailure: (reason) => {
+          ended = reason;
+        },
+      });
+      if (redirected) return { ended };
+      toast.failSave(err, copy.failure, copy.source, false);
+      return { ended: { ...ended, kept: failure.code === "DownloadKept" } };
+    }
+  }
+
+  /**
+   * Closing a native file picker hands focus back, which re-reads the profile.
+   * The install that follows waits for that instead of being refused by it.
+   */
+  async function reloadSettled() {
+    for (let waited = 0; loadBlocked.current && waited < SETTLE_LIMIT_MS; waited += SETTLE_POLL_MS)
+      await new Promise((resolve) => setTimeout(resolve, SETTLE_POLL_MS));
   }
 
   async function saveFileDraft(draft: DirtyFileDraft): Promise<boolean> {
@@ -736,7 +910,7 @@ export function SettingsHost({
       });
     } catch (error) {
       onError(
-        error instanceof Error ? error.message : "Files analysis failed. Retry before saving.",
+        error instanceof Error ? error.message : "Could not check Files. Try again before saving.",
         `files:validation:${draft.profile}:${draft.path}`,
       );
       return false;
@@ -796,11 +970,15 @@ export function SettingsHost({
     };
   });
 
-  // Preloader state is shared by Mods and Viewmodels; either pane needs the
-  // active profile's status before editing or building a pack.
+  // Preloader state is shared by Mods and viewmodels; both need the active
+  // profile's status before editing or building a pack.
+  const wantsPreloader = visible && (tab === "mods" || tab === "viewmodels");
+  // Undo can change the packs while another page is open.
+  const onMods = useRef(false);
+  onMods.current = visible && tab === "mods";
   // biome-ignore lint/correctness/useExhaustiveDependencies: refreshKey re-arms the load; onError is a stable callback.
   useEffect(() => {
-    if (!visible || !profileId || (tab !== "mods" && tab !== "viewmodels")) {
+    if (!wantsPreloader || !profileId) {
       return;
     }
     let cancelled = false;
@@ -856,99 +1034,46 @@ export function SettingsHost({
     onError(null, "mods:status");
   }
 
+  /** Where a managed cfg is now. Adding or removing mastercomfig moves it, so ask inside the write. */
+  function managedPath(name: "gameplay" | "binds") {
+    const layer = detailRef.current?.layer ?? "comfig";
+    return name === "binds" ? bindsFilePath(layer) : gameplayPath(layer);
+  }
+
   async function writeManaged(
-    path: string,
+    name: "gameplay" | "binds",
     text: string,
     scope?: "gameplay" | "crosshair" | "sounds" | "viewmodels",
+    unset: string[] = [],
   ) {
     if (!profileId) throw new Error("Select a profile before saving.");
     if (!cfgComplete.current) throw new Error(cfgReason.current ?? CFG_INCOMPLETE_MESSAGE);
-    await api.writeManagedCfg(path, text, profileId, scope);
+    const path = managedPath(name);
+    await api.writeManagedCfg(path, unsetIn(path, text, unset), profileId, scope);
   }
 
-  function pane(tab: SettingsTab, paneActive: boolean) {
-    // This closure belongs to the originating retained pane, even after the
-    // user navigates elsewhere while its save is queued or in flight.
-    const label = tab === "hud" ? "HUD options" : SETTINGS_TAB_LABELS[tab];
-    /**
-     * Prepare a mod review as one write, let the player choose outside the
-     * settings queue, then install the choice as a second write. `true` when
-     * installed; a handled reason or `false` otherwise.
-     */
-    async function installReviewedMod(
-      request: () => Promise<ModImportReview | null>,
-      copy: { success: string; failure: string; pending: string },
-      options?: { picker?: boolean },
-    ): Promise<ModInstallResult> {
-      let handled: "review-required" | "superseded" | null = null;
-      let failed: string | null = null;
-      const onFailure = (message: string) => {
-        failed = message;
-      };
-      const prepared: { review: ModImportReview | null; done: boolean } = {
-        review: null,
-        done: false,
-      };
-      const started = modImport.begin();
-      await write(
-        async () => {
-          prepared.review = await request();
-          prepared.done = true;
-          // Nothing is installed yet: skip the reload and completion notice.
-          return null;
-        },
-        // The same copy keeps one feedback source for both steps, so a later
-        // successful install clears an earlier failure.
-        copy,
-        {
-          picker: options?.picker,
-          onHandledFailure: (reason) => {
-            handled = reason;
-          },
-          onFailure,
-        },
-      );
-      // A cancelled picker or superseded download stays quiet; failures were reported.
-      if (!prepared.review) {
-        if (handled) return handled;
-        if (failed !== null) return { failed };
-        return prepared.done ? "superseded" : false;
-      }
-      const chosen = await modImport.choose(prepared.review, started);
-      if (!chosen) return "superseded";
-      if (chosen.hud !== undefined) {
-        const hudChoice = chosen.hud;
-        // The HUD installer replaces the profile's one HUD from the same source.
-        const installedHud = await write(
-          async () => {
-            await api.confirmModImportAsHud(chosen.token, hudChoice);
-            await hud.reloadLocal();
-          },
-          { success: "HUD installed", failure: "Could not install", pending: "Installing HUD…" },
-          { onFailure },
-        );
-        return installedHud || failed === null ? installedHud : { failed };
-      }
-      const installed = await write(
-        async () => {
-          await api.confirmModImport(chosen.token, chosen.ids);
-          await refreshModsStatus().catch(() => {});
-        },
-        copy,
-        { onFailure },
-      );
-      return installed || failed === null ? installed : { failed };
-    }
+  /** The text without lines for `unset`, as far as TF2 has the same values without them. */
+  function unsetIn(path: string, text: string, unset: string[]) {
+    const { files, layer, detail } = cfgNow.current;
+    return withoutLines(text, unset, () => {
+      const others = files.map((file) => (file.path === path ? { ...file, text: "" } : file));
+      return mapsFromFiles(others, layer, detail?.files, detail ?? undefined).effective;
+    });
+  }
 
-    function write(
+  /** The write path as one tab names it, wherever its settings are changed. */
+  function writeFor(tab: SettingsTab) {
+    const label = tab === "hud" ? "HUD options" : SETTINGS_TAB_LABELS[tab];
+    return function write(
       // biome-ignore lint/suspicious/noConfusingVoidType: null preserves native picker cancellation through the pane wrapper.
       work: () => Promise<void | null>,
       copy?: { success?: string; failure?: string; pending?: string },
       options?: {
         picker?: boolean;
         quiet?: boolean;
+        saveFirst?: boolean;
         onHandledFailure?: (reason: "review-required" | "superseded") => void;
-        onFailure?: (message: string) => void;
+        onFailure?: (message: string, code?: string) => void;
       },
     ) {
       if (usesCfgState(tab) && !cfgComplete.current) {
@@ -970,67 +1095,410 @@ export function SettingsHost({
         },
         options,
       );
-    }
-    /** Copy this pane's saved settings to other profiles through the settings queue. */
-    function copySettingsSource(scope: SettingsCopyScope): CopySettingsSource {
-      return {
-        review: () => api.reviewSettingsCopy(scope),
-        copy: (targets) =>
-          write(
-            async () => {
-              await api.copySettingsToProfiles(scope, targets);
-            },
-            {
-              success:
-                targets.length === 1
-                  ? `${label} copied to 1 profile`
-                  : `${label} copied to ${targets.length} profiles`,
-              failure: `Could not copy ${label}`,
-            },
-          ),
+    };
+  }
+
+  // What Home's panels show and save with.
+  function comfigPane(): HomePanes["comfig"] {
+    const write = writeFor("comfig");
+    return {
+      state: comfig,
+      onImportCustom: () =>
+        write(
+          async () => {
+            if ((await api.importComfigCustom()) === null) return null;
+          },
+          { success: "comfig-custom folder imported", failure: "Could not import" },
+          { picker: true },
+        ),
+    };
+  }
+
+  /** Every change of the profile's HUD, from Home and from Mods. */
+  const replaceHud = (tab: SettingsTab) =>
+    hudSteps(undo, {
+      api,
+      // Options that still wait belong to the HUD that is there now.
+      write: (work, text, options) => writeFor(tab)(work, text, { ...options, saveFirst: true }),
+      current: () => detailRef.current?.hud?.id ?? null,
+      reload: hud.reloadLocal,
+      onSaving: (saving, own) =>
+        setHudSaving((now) => (saving ? { saving, own } : now?.own === own ? null : now)),
+      onFinal: () =>
+        toast.failSave(
+          "What execs kept of it is in the HUD list.",
+          "Undo can't bring back the HUD you had",
+          "undo",
+          false,
+        ),
+    });
+
+  function hudPane(): HomePanes["hud"] {
+    const write = writeFor("hud");
+    const replace = replaceHud("hud");
+    return {
+      profileId,
+      catalogLoading: hud.catalogLoading,
+      catalogError: hud.catalogError,
+      catalogWarning: hud.catalogWarning,
+      catalog: hud.catalog,
+      stats: hud.stats,
+      statsLoading: hud.statsLoading,
+      statsError: hud.statsError,
+      state: hud.state,
+      saving: hudSaving?.saving ?? null,
+      schema: hud.schema,
+      stateLoading: hud.stateLoading,
+      stateError: hud.stateError,
+      schemaLoading: hud.schemaLoading,
+      schemaError: hud.schemaError,
+      onRetryLocal: () => hud.reloadLocal(),
+      onRefresh: () => hud.reload(true),
+      onUse: (id) =>
+        replace(id === null ? { kind: "stock" } : { kind: "hud", id }, () =>
+          id === null ? api.returnToStockHud() : api.installHud(id),
+        ),
+      onUseCopy: (copy) =>
+        replace({ kind: "copy", id: copy.id }, () => api.installHudBackup(copy.id, copy.revision)),
+      onUpdate: () =>
+        replace({ kind: "hud", id: hud.state.installed?.id ?? "" }, () => api.updateHud(), {
+          success: "HUD updated",
+          failure: "Could not update",
+          pending: "Updating HUD…",
+        }),
+      onMatch: (id: string) => {
+        void write(
+          async () => {
+            await api.matchHudCatalog(id);
+            await hud.reloadLocal();
+          },
+          { failure: "Could not match" },
+        );
+      },
+      onApplyOptions: (take) => {
+        const installed = hud.state.installed;
+        if (!profileId || !installed) return Promise.resolve(false);
+        return write(async () => {
+          const options = take();
+          if (!options) return;
+          try {
+            await api.applyHudOptions(options, profileId, installed.id);
+          } finally {
+            await hud.reloadLocal();
+          }
+        });
+      },
+      modsImportHint: modsImportHint?.tab === "hud" ? modsImportHint.message : null,
+      onOpenMods: () => {
+        setModsImportHint(null);
+        onNavigate?.("mods");
+      },
+      onDismissModsImportHint: () => setModsImportHint(null),
+      onImportArchive: () => {
+        setModsHudImportRequired(null);
+        setModsImportHint(null);
+        return replace(
+          { kind: "file" },
+          () => api.importHudArchive(),
+          { success: "HUD imported", failure: "Could not import" },
+          { picker: true },
+        );
+      },
+      onImportFolder: () => {
+        setModsHudImportRequired(null);
+        setModsImportHint(null);
+        return replace(
+          { kind: "file" },
+          () => api.importHudFolder(),
+          { success: "HUD imported", failure: "Could not import" },
+          { picker: true },
+        );
+      },
+    };
+  }
+
+  function crosshairPane(): HomePanes["crosshair"] {
+    return {
+      stockSprites,
+      sourceStatus: crosshairSourceStatus,
+      stockArtSources: crosshairContent,
+      hudOverlayState: hudOverlayCrosshairState(
+        hud.state.installed?.id ?? null,
+        hud.schema,
+        hud.state.installed?.options ?? {},
+      ),
+      hudName: hud.state.installed ? hudShownName(knownHuds, hud.state.installed.id) : undefined,
+      onOpenMods: openModsPack,
+    };
+  }
+
+  function viewmodelPane(): HomePanes["viewmodels"] {
+    const write = writeFor("viewmodels");
+    return {
+      record: detail?.viewmodel ?? null,
+      profilePreload: modsPayload?.profilePreload ?? null,
+      modsImportHint: modsImportHint?.tab === "viewmodels" ? modsImportHint.message : null,
+      onOpenMods: () => {
+        setModsImportHint(null);
+        onNavigate?.("mods");
+      },
+      onDismissModsImportHint: () => setModsImportHint(null),
+      onImport: (preload) => {
+        setModsImportHint(null);
+        return write(
+          async () => {
+            if ((await api.importViewmodels(preload)) === null) return null;
+          },
+          { success: "VPK imported", failure: "Could not import" },
+          { picker: true },
+        );
+      },
+      onRemove: () =>
+        write(
+          async () => {
+            await api.removeViewmodels();
+          },
+          { failure: "Could not delete" },
+          { quiet: true },
+        ),
+      canBeTransparent: canUseTransparentViewmodels(detail?.layer ?? null),
+    };
+  }
+
+  const shownTab = tab;
+  /** Copy this pane's saved settings to other profiles through the settings queue. */
+  function copySettingsSource(scope: SettingsCopyScope): CopySettingsSource {
+    const label = SETTINGS_TAB_LABELS[scope];
+    return {
+      review: () => api.reviewSettingsCopy(scope),
+      copy: (targets) =>
+        writeFor(scope)(
+          async () => {
+            await api.copySettingsToProfiles(scope, targets);
+          },
+          {
+            success:
+              targets.length === 1
+                ? `${label} copied to 1 profile`
+                : `${label} copied to ${targets.length} profiles`,
+            failure: `Could not copy ${label}`,
+          },
+        ),
+    };
+  }
+
+  function pane(tab: SettingsTab, paneActive: boolean) {
+    // This closure belongs to the originating retained pane, even after the
+    // user navigates elsewhere while its save is queued or in flight.
+    const write = writeFor(tab);
+    const setMods: SetMods = (changes, { remove = [], onDone } = {}) =>
+      write(
+        async () => {
+          for (const id of remove) await api.removeMod(id);
+          for (const change of changes) {
+            await api.setModEnabled(change.id, change.enabled);
+            onDone?.(change);
+          }
+          if (onMods.current) await refreshModsStatus().catch(() => {});
+        },
+        { success: "Saved", failure: "Could not change the mod" },
+      );
+    const removeMod = (id: string) =>
+      write(
+        async () => {
+          await api.removeMod(id);
+          // Removing a pack can take its particle sources with it.
+          if (onMods.current) await refreshModsStatus().catch(() => {});
+        },
+        { success: "Mod removed", failure: "Could not remove", pending: "Removing mod…" },
+      );
+    const steps = modSteps(undo, {
+      records: () => detailRef.current?.mods ?? [],
+      onSetMods: setMods,
+    });
+    /** The packs of one install or import on Mods, as one step for Undo. */
+    const installedStep = (name?: string) => (packs: ModRecord[]) =>
+      steps.installed(name ?? (packs.length === 1 ? packs[0].name : `${packs.length} mods`), packs);
+    /**
+     * Prepare a mod review, let the player choose outside the settings queue,
+     * then install the choice as a write. Reading a local file is a write of its
+     * own; a download runs beside them. `true` when installed; a handled reason
+     * or `false` otherwise.
+     */
+    async function installReviewedMod(
+      request: () => Promise<ModImportReview | null>,
+      copy: { success: string; failure: string; pending: string },
+      options?: {
+        picker?: boolean;
+        download?: boolean;
+        /** Which mods to turn off for the new ones. */
+        replaces?: (packs: ModRecord[]) => Promise<SceneModChange[]>;
+        onInstalled?: (packs: ModRecord[], turnedOff: SceneModChange[]) => void;
+        /** The player installed its HUD instead of a mod. */
+        onHud?: () => void;
+      },
+    ): Promise<ModInstallResult> {
+      let handled: "review-required" | "superseded" | null = null;
+      let failure: ModInstallFailure | null = null;
+      const onFailure = (message: string, code?: string) => {
+        failure = { failed: message, kept: code === "DownloadKept" };
       };
+      const prepared: { review: ModImportReview | null; done: boolean } = {
+        review: null,
+        done: false,
+      };
+      const started = modImport.begin();
+      // The same source for both steps, so a later successful install clears an
+      // earlier failure.
+      const source = `${profileId}:${tab}:${copy.success}`;
+      if (options?.download) {
+        const got = await download(request, { failure: copy.failure, source });
+        if ("ended" in got) return got.ended;
+        prepared.review = got.file;
+        prepared.done = true;
+      } else
+        await write(
+          async () => {
+            prepared.review = await request();
+            prepared.done = true;
+            // Nothing is installed yet: skip the reload and completion notice.
+            return null;
+          },
+          copy,
+          {
+            picker: options?.picker,
+            onHandledFailure: (reason) => {
+              handled = reason;
+            },
+            onFailure,
+          },
+        );
+      // A cancelled picker or superseded download stays quiet; failures were reported.
+      if (!prepared.review) {
+        return handled ?? failure ?? (prepared.done ? "superseded" : false);
+      }
+      const chosen = await modImport.choose(prepared.review, started);
+      if (chosen === "left") {
+        const reason = "Install it again to choose its files.";
+        toast.failSave(reason, copy.failure, source, false);
+        return { failed: reason, kept: options?.download };
+      }
+      if (!chosen) return "superseded";
+      await reloadSettled();
+      if (chosen.hud !== undefined) {
+        const hudChoice = chosen.hud;
+        // The HUD installer replaces the profile's one HUD from the same source.
+        const installedHud = await replaceHud(tab)(
+          { kind: "file" },
+          () => api.confirmModImportAsHud(chosen.token, hudChoice),
+          { success: "HUD installed", failure: "Could not install", pending: "Installing HUD…" },
+          { onFailure },
+        );
+        if (installedHud) options?.onHud?.();
+        return installedHud || (failure ?? false);
+      }
+      let packs: ModRecord[] = [];
+      const turnedOff: SceneModChange[] = [];
+      let kept: { reason: unknown } | null = null;
+      const installed = await write(
+        async () => {
+          const before = detailRef.current?.mods ?? [];
+          const { mods = [] } = await api.confirmModImport(chosen.token, chosen.ids);
+          packs = mods.filter(({ id }) => !before.some((mod) => mod.id === id));
+          try {
+            for (const change of (await options?.replaces?.(packs)) ?? []) {
+              await api.setModEnabled(change.id, change.enabled);
+              turnedOff.push(change);
+            }
+          } catch (reason) {
+            // The new mod is in all the same.
+            kept = { reason };
+          }
+          await refreshModsStatus().catch(() => {});
+        },
+        copy,
+        { onFailure },
+      );
+      const { reason } = (kept as { reason: unknown } | null) ?? {};
+      if (installed && kept)
+        toast.failSave(reason, "Could not turn off the mod it replaces", source, false);
+      if (installed && packs.length > 0) options?.onInstalled?.(packs, turnedOff);
+      return installed || (failure ?? false);
     }
-    if (tab === "comfig") {
+
+    if (tab === "home") {
+      if (!detail) return null;
+      const path = gameplayPath(layer);
       return (
-        <ComfigPane
-          detail={detail}
-          state={comfig}
-          onCheckRelease={api.checkComfigRelease}
-          onTryComfig={onTryComfig}
-          onApplyPreset={(preset) => {
-            return write(async () => {
-              await api.setComfigPreset(preset);
-            });
-          }}
-          onApplyModules={(modules) => {
-            return write(async () => {
-              await api.setComfigModules(modules);
-            });
-          }}
-          onToggleAddon={(id) => {
-            const addons = toggleComfigAddon(comfig.addons, id);
-            return write(async () => {
-              await api.setComfigAddons(addons);
-            });
-          }}
-          onUpdatePackages={() => {
-            void write(
-              async () => {
-                await api.updateComfigVpks();
-              },
-              { success: "mastercomfig updated", failure: "Could not update" },
-            );
-          }}
-          onImportCustom={() => {
-            return write(
-              async () => {
-                if ((await api.importComfigCustom()) === null) return null;
-              },
-              { success: "comfig-custom folder added", failure: "Could not add the folder" },
-              { picker: true },
-            );
-          }}
-        />
+        <Suspense fallback={null}>
+          <ScenePane
+            api={api}
+            active={paneActive}
+            detail={detail}
+            refreshKey={refreshKey}
+            effective={maps.effective}
+            managedText={files.find((file) => file.path === path)?.text ?? ""}
+            cfgReady={maps.complete && !filesLimited}
+            comfigPreset={comfig.preset}
+            hud={hud.state}
+            panel={paneActive ? homePanel(shownTab) : null}
+            panes={{
+              hud: hudPane(),
+              crosshair: crosshairPane(),
+              viewmodels: viewmodelPane(),
+              comfig: comfigPane(),
+              gameplay: { copySettings: copySettingsSource("gameplay") },
+            }}
+            writeFor={(tab) =>
+              (action, { quiet, saveFirst, ...text } = {}) =>
+                writeFor(tab)(
+                  action,
+                  quiet ? text : { success: "Saved", failure: "Could not save", ...text },
+                  { quiet, saveFirst },
+                )
+              }
+            stockSprites={stockSprites}
+            packPreviews={packPreviews}
+            gameHeight={
+              resolveGameSize({
+                launchOptions: launchSeed,
+                saved: gameResolution,
+                monitor: monitorSize(),
+              }).height
+            }
+            writeCfg={(text, scope, unset) => writeManaged("gameplay", text, scope, unset)}
+            onSetMods={setMods}
+            onRemoveMod={removeMod}
+            onInstall={async (id, fileId, more) => {
+              let asHud = false;
+              const result = await installReviewedMod(
+                () => api.prepareGameBananaMod(id, fileId, "mod"),
+                {
+                  success: "Mod installed",
+                  failure: "Could not install",
+                  pending: "Installing mod…",
+                },
+                {
+                  ...more,
+                  download: true,
+                  onHud: () => {
+                    asHud = true;
+                  },
+                },
+              );
+              // No mod was added, so there is none to show or take back.
+              return asHud ? "superseded" : result;
+            }}
+            onNavigate={(next) => onNavigate?.(next)}
+            view={homeView}
+            onView={(next) => onHomeView?.(next)}
+            notice={
+              provenance ? (
+                <CfgOverridesAlert provenance={provenance} onOpen={openCfgSource} />
+              ) : null
+            }
+          />
+        </Suspense>
       );
     }
 
@@ -1048,272 +1516,16 @@ export function SettingsHost({
           hudProjection={detail ?? undefined}
           managedText={files.find((file) => file.path === path)?.text ?? ""}
           blocked={inputsBlocked}
-          onSave={(bindsText) => {
-            return write(
-              async () => {
-                await writeManaged(path, bindsText);
-              },
-              undefined,
-              { quiet: true },
-            );
-          }}
-        />
-      );
-    }
-
-    if (tab === "gameplay") {
-      const path = gameplayPath(layer);
-      return (
-        <GameplayPane
-          copySettings={copySettingsSource("gameplay")}
-          profileId={profileId}
-          layer={layer}
-          effective={maps.effective}
-          managedText={files.find((file) => file.path === path)?.text ?? ""}
-          onSave={(gameplayText) =>
+          onSave={(take) =>
             write(
               async () => {
-                await writeManaged(path, gameplayText, "gameplay");
+                const text = take();
+                if (text !== null) await writeManaged("binds", text);
               },
               undefined,
               { quiet: true },
             )
           }
-        />
-      );
-    }
-
-    if (tab === "hud") {
-      return (
-        <HudPane
-          api={api}
-          profileId={profileId}
-          catalogLoading={hud.catalogLoading}
-          catalogError={hud.catalogError}
-          catalogWarning={hud.catalogWarning}
-          catalog={hud.catalog}
-          stats={hud.stats}
-          statsLoading={hud.statsLoading}
-          statsError={hud.statsError}
-          previewData={import.meta.env.DEV && !isTauri()}
-          state={hud.state}
-          schema={hud.schema}
-          stateLoading={hud.stateLoading}
-          stateError={hud.stateError}
-          schemaLoading={hud.schemaLoading}
-          schemaError={hud.schemaError}
-          onRetryLocal={() => void hud.reloadLocal()}
-          onRefresh={() => hud.reload(true)}
-          onInstall={(id) => {
-            return write(
-              async () => {
-                await api.installHud(id);
-                await hud.reloadLocal();
-              },
-              {
-                success: "HUD installed",
-                failure: "Could not install",
-                pending: "Installing HUD…",
-              },
-            );
-          }}
-          onReturnToStock={() =>
-            write(
-              async () => {
-                await api.returnToStockHud();
-                await hud.reloadLocal();
-              },
-              {
-                success: "Stock HUD restored",
-                failure: "Could not remove the HUD",
-                pending: "Removing HUD…",
-              },
-            )
-          }
-          onUpdate={() =>
-            write(
-              async () => {
-                await api.updateHud();
-                await hud.reloadLocal();
-              },
-              { success: "HUD updated", failure: "Could not update", pending: "Updating HUD…" },
-            )
-          }
-          onMatch={(id) => {
-            void write(
-              async () => {
-                await api.matchHudCatalog(id);
-                await hud.reloadLocal();
-              },
-              { failure: "Could not match" },
-            );
-          }}
-          onApplyOptions={(options) => {
-            const installed = hud.state.installed;
-            if (!profileId || !installed || !hud.schema) return Promise.resolve(false);
-            return write(async () => {
-              await api.applyHudOptions(options, profileId, installed.id);
-              await hud.reloadLocal();
-            });
-          }}
-          modsImportHint={modsImportHint?.tab === "hud" ? modsImportHint.message : null}
-          onOpenMods={() => {
-            setModsImportHint(null);
-            onNavigate?.("mods");
-          }}
-          onDismissModsImportHint={() => setModsImportHint(null)}
-          onImportArchive={() => {
-            setModsHudImportRequired(null);
-            setModsImportHint(null);
-            return write(
-              async () => {
-                if ((await api.importHudArchive()) === null) return null;
-                await hud.reloadLocal();
-              },
-              { success: "HUD imported", failure: "Could not import" },
-              { picker: true },
-            );
-          }}
-          onImportFolder={() => {
-            setModsHudImportRequired(null);
-            setModsImportHint(null);
-            return write(
-              async () => {
-                if ((await api.importHudFolder()) === null) return null;
-                await hud.reloadLocal();
-              },
-              { success: "HUD imported", failure: "Could not import" },
-              { picker: true },
-            );
-          }}
-        />
-      );
-    }
-
-    if (tab === "crosshair") {
-      const path = gameplayPath(layer);
-      return (
-        <CrosshairPane
-          profileId={profileId}
-          record={detail?.crosshair ?? null}
-          hudOverlayState={hudOverlayCrosshairState(
-            hud.state.installed?.id ?? null,
-            hud.schema,
-            hud.state.installed?.options ?? {},
-          )}
-          hudName={
-            hud.catalog.find((entry) => entry.id === hud.state.installed?.id)?.name ??
-            hud.state.installed?.id
-          }
-          onOpenHud={() => onNavigate?.("hud")}
-          layer={layer}
-          effective={maps.effective}
-          stockSprites={stockSprites}
-          stockArtSources={crosshairContent}
-          sourceStatus={crosshairSourceStatus}
-          onOpenMods={openModsPack}
-          launchOptions={launchSeed}
-          gameResolution={gameResolution}
-          onPreviewVtf={(bytes) => api.previewCrosshairVtf(bytes)}
-          packPreviews={packPreviews}
-          managedText={files.find((file) => file.path === path)?.text ?? ""}
-          onSaveStock={(gameplayText) =>
-            write(async () => {
-              await writeManaged(path, gameplayText, "crosshair");
-            })
-          }
-          onApply={(shape, assignments, customRgba, color, library, design, settings) =>
-            write(async () => {
-              await api.applyCrosshairs(
-                shape,
-                assignments,
-                customRgba,
-                color,
-                library,
-                design,
-                settings,
-              );
-            })
-          }
-          onDeactivate={(stock) =>
-            write(async () => {
-              await api.deactivateCrosshairs(stock);
-            })
-          }
-          onRemove={() => {
-            void write(
-              async () => {
-                await api.removeCrosshairs();
-              },
-              { success: "Pack removed", failure: "Could not remove" },
-            );
-          }}
-        />
-      );
-    }
-
-    if (tab === "viewmodels") {
-      const path = gameplayPath(layer);
-      return (
-        <ViewmodelPane
-          active={paneActive}
-          profileId={profileId}
-          record={detail?.viewmodel ?? null}
-          settings={{
-            effective: maps.effective,
-            managedText: files.find((file) => file.path === path)?.text ?? "",
-            cfgReady: maps.complete && !filesLimited,
-            transparentViewmodels: comfig.addons.includes("transparent-viewmodels"),
-            canUseComfigAddons: canUseTransparentViewmodels(detail?.layer ?? null),
-            onToggleTransparentViewmodels: () => {
-              const addons = toggleComfigAddon(comfig.addons, "transparent-viewmodels");
-              void write(async () => {
-                await api.setComfigAddons(addons);
-              });
-            },
-            onSave: (gameplayText) =>
-              write(
-                async () => {
-                  await writeManaged(path, gameplayText, "viewmodels");
-                },
-                undefined,
-                { quiet: true },
-              ),
-          }}
-          profilePreload={modsPayload?.profilePreload ?? null}
-          loadCatalog={api.getViewmodelSourceCatalog}
-          modsImportHint={modsImportHint?.tab === "viewmodels" ? modsImportHint.message : null}
-          onOpenMods={() => {
-            setModsImportHint(null);
-            onNavigate?.("mods");
-          }}
-          onDismissModsImportHint={() => setModsImportHint(null)}
-          onImport={(preload) => {
-            setModsImportHint(null);
-            return write(
-              async () => {
-                if ((await api.importViewmodels(preload)) === null) return null;
-              },
-              { success: "Pack imported", failure: "Could not import" },
-              { picker: true },
-            );
-          }}
-          onBuild={(request) =>
-            write(
-              async () => {
-                await api.buildSelectedViewmodelPack(request);
-              },
-              { success: "Viewmodels applied", failure: "Could not apply viewmodels" },
-            )
-          }
-          onRemove={() => {
-            void write(
-              async () => {
-                await api.removeViewmodels();
-              },
-              { success: "Pack removed", failure: "Could not remove" },
-            );
-          }}
         />
       );
     }
@@ -1335,31 +1547,39 @@ export function SettingsHost({
           onIncomingHandled={clearIncomingSounds}
           onOpenModsPack={openModsPack}
           // Sound files and CVars share one recoverable native transaction.
-          onSave={(gameplayText, pack) =>
-            write(async () => {
-              if (pack) {
-                if (!profileId) throw new Error("Select a profile before saving.");
-                if (!cfgComplete.current) {
-                  throw new Error(cfgReason.current ?? CFG_INCOMPLETE_MESSAGE);
+          onSave={(take, files) =>
+            write(
+              async () => {
+                const going = take();
+                if (!going) return;
+                const { text, unset, pack } = going;
+                if (pack) {
+                  if (!profileId) throw new Error("Select a profile before saving.");
+                  if (!cfgComplete.current) {
+                    throw new Error(cfgReason.current ?? CFG_INCOMPLETE_MESSAGE);
+                  }
+                  const path = managedPath("gameplay");
+                  await api.applyHitsoundsWithSettings(
+                    path,
+                    unsetIn(path, text, unset),
+                    profileId,
+                    pack.hit,
+                    pack.kill,
+                  );
+                } else {
+                  await writeManaged("gameplay", text, "sounds", unset);
                 }
-                await api.applyHitsoundsWithSettings(
-                  path,
-                  gameplayText,
-                  profileId,
-                  pack.hit,
-                  pack.kill,
-                );
-              } else {
-                await writeManaged(path, gameplayText, "sounds");
-              }
-            })
+              },
+              undefined,
+              { quiet: !files },
+            )
           }
           onRemove={() => {
             void write(
               async () => {
                 await api.removeHitsounds();
               },
-              { success: "Sound files removed", failure: "Could not remove" },
+              { success: "Sound files deleted", failure: "Could not delete" },
             );
           }}
         />
@@ -1384,8 +1604,7 @@ export function SettingsHost({
             detail?.hud
               ? {
                   id: detail.hud.id,
-                  name:
-                    hud.catalog.find((entry) => entry.id === detail.hud?.id)?.name ?? detail.hud.id,
+                  name: hudShownName(knownHuds, detail.hud.id),
                 }
               : null
           }
@@ -1393,24 +1612,32 @@ export function SettingsHost({
           // for the install and the HUD state reload behind it.
           onInstallGameBananaHud={async (mod, fileId) => {
             setModsHudImportRequired(null);
-            let failed = "";
-            const installed = await write(
-              async () => {
-                await api.installGameBananaHud(mod.id, fileId);
-                await hud.reloadLocal();
-              },
+            const copy = {
+              success: "HUD installed",
+              failure: "Could not install",
+              pending: "Installing HUD…",
+            };
+            const got = await download(() => api.downloadGameBananaHud(mod.id, fileId), {
+              failure: copy.failure,
+              source: `${profileId}:${tab}:${copy.success}`,
+            });
+            if ("ended" in got) return got.ended;
+            await reloadSettled();
+            let result: ModInstallResult = { failed: "" };
+            const installed = await replaceHud(tab)(
+              { kind: "file" },
+              () => api.installGameBananaHud(mod.id, fileId),
+              copy,
               {
-                success: "HUD installed",
-                failure: "Could not install",
-                pending: "Installing HUD…",
-              },
-              {
-                onFailure: (message) => {
-                  failed = message;
+                onHandledFailure: (reason) => {
+                  result = reason;
+                },
+                onFailure: (message, code) => {
+                  result = { failed: message, kept: code === "DownloadKept" };
                 },
               },
             );
-            return installed ? true : { failed };
+            return installed || result;
           }}
           onReviewHudImport={() => onNavigate?.("hud")}
           onDismissHudImport={() => setModsHudImportRequired(null)}
@@ -1450,7 +1677,7 @@ export function SettingsHost({
                   await refreshModsStatus().catch(() => {});
                 }
               },
-              { success: "Stock files restored", failure: "Could not restore" },
+              { success: "TF2's own files restored", failure: "Could not restore" },
             );
           }}
           onRecover={() => {
@@ -1552,7 +1779,7 @@ export function SettingsHost({
               (await installReviewedMod(
                 () => api.prepareImportModArchive(),
                 { success: "Mod imported", failure: "Could not import", pending: "Importing mod…" },
-                { picker: true },
+                { picker: true, onInstalled: installedStep() },
               )) === true
             );
           }}
@@ -1562,31 +1789,14 @@ export function SettingsHost({
               (await installReviewedMod(
                 () => api.prepareImportModFolder(),
                 { success: "Mod imported", failure: "Could not import", pending: "Importing mod…" },
-                { picker: true },
+                { picker: true, onInstalled: installedStep() },
               )) === true
             );
           }}
-          onRemoveMod={(id) => {
-            void write(
-              async () => {
-                await api.removeMod(id);
-                // Removing a pack can take its particle sources with it.
-                await refreshModsStatus().catch(() => {});
-              },
-              { success: "Mod removed", failure: "Could not remove", pending: "Removing mod…" },
-            );
-          }}
+          onRemoveMod={(id) => void removeMod(id)}
           onSetModEnabled={(id, enabled) => {
-            void write(
-              async () => {
-                await api.setModEnabled(id, enabled);
-                await refreshModsStatus().catch(() => {});
-              },
-              {
-                success: enabled ? "Pack turned on" : "Pack turned off",
-                failure: "Could not change pack",
-              },
-            );
+            const name = detail?.mods?.find((mod) => mod.id === id)?.name ?? "mod";
+            void steps.set([{ id, enabled }], name);
           }}
           onCopyMod={(id, targetProfileId) =>
             write(
@@ -1598,13 +1808,17 @@ export function SettingsHost({
           }
           // Awaited by the card, so "Installing…" lasts exactly as long as the
           // install and the profile reload behind it.
-          onInstallGameBananaMod={(id, fileId, section) => {
+          onInstallGameBananaMod={(id, fileId, section, name) => {
             setModsHudImportRequired(null);
-            return installReviewedMod(() => api.prepareGameBananaMod(id, fileId, section), {
-              success: "Mod installed",
-              failure: "Could not install",
-              pending: "Installing mod…",
-            });
+            return installReviewedMod(
+              () => api.prepareGameBananaMod(id, fileId, section),
+              {
+                success: "Mod installed",
+                failure: "Could not install",
+                pending: "Installing mod…",
+              },
+              { download: true, onInstalled: installedStep(name) },
+            );
           }}
           // Preparing sounds writes nothing to TF2 or the profile; Sounds
           // saves only after the player chooses one.
@@ -1730,9 +1944,12 @@ export function SettingsHost({
   if (visited.current.profile !== profileId) {
     visited.current = { profile: profileId, tabs: new Set() };
   }
-  if (visible && profileId && tab !== "inventory") visited.current.tabs.add(tab);
+  if (visible && profileId && tab !== "inventory") visited.current.tabs.add(surface);
   if (visible && tab === "files" && filesInspection) visited.current.tabs.add("files");
 
+  const onPage = (page: SettingsTab) => visible && tab === page;
+  // Weapon view also has choices that are packs, so the rest of it stays in use.
+  const needsCfg = usesCfgState(tab) || tab === "viewmodels";
   const status = {
     error,
     setError: onError,
@@ -1746,151 +1963,157 @@ export function SettingsHost({
 
   return (
     <AppStatusProvider value={status}>
-      {modImport.review ? (
-        <ModImportDialog
-          key={modImport.review.token}
-          review={modImport.review}
-          onClose={modImport.cancel}
-          onConfirm={modImport.confirm}
-          onInstallHud={modImport.confirmHud}
-          hudName={
-            detail?.hud
-              ? (hud.catalog.find((entry) => entry.id === detail.hud?.id)?.name ?? detail.hud.id)
-              : null
-          }
-        />
-      ) : null}
-      {shownLoadError ? (
-        <div role="alert" className="mb-4 text-warn">
-          <p>
-            {activeProfileName ? `${activeProfileName}: ` : ""}
-            {shownLoadError}
-          </p>
-          <button
-            type="button"
-            className="btn btn-ghost mt-2"
-            disabled={loading || externalBusy}
-            onClick={() => void reload().catch(() => {})}
-          >
-            Retry loading settings
-          </button>
-        </div>
-      ) : null}
-      {filesLimited && (usesCfgState(tab) || tab === "files") ? (
-        <div role="alert" className="mb-4 text-warn">
-          <p>{cfgReadProblem}</p>
-          {usesCfgState(tab) && cfgSnapshotProfileId === profileId ? (
-            <p>Values below are from the last complete read and may be stale.</p>
-          ) : null}
-          <div className="pane-actions mt-2">
+      <UndoContext.Provider value={undo}>
+        {visible && !OWN_UNDO.has(tab) ? <UndoButton /> : null}
+        {modImport.review ? (
+          <ModImportDialog
+            key={modImport.review.token}
+            review={modImport.review}
+            onClose={modImport.cancel}
+            onConfirm={modImport.confirm}
+            onInstallHud={modImport.confirmHud}
+            hudName={detail?.hud ? hudShownName(knownHuds, detail.hud.id) : null}
+          />
+        ) : null}
+        {shownLoadError ? (
+          <div role="alert" className="mb-4 text-warn">
+            <p>
+              {activeProfileName ? `${activeProfileName}: ` : ""}
+              {shownLoadError}
+            </p>
             <button
               type="button"
-              className="btn btn-ghost"
+              className="btn btn-ghost mt-2"
               disabled={loading || externalBusy}
               onClick={() => void reload().catch(() => {})}
             >
               Retry loading settings
             </button>
-            {tab !== "files" && onNavigate ? (
-              <button type="button" className="btn btn-ghost" onClick={() => onNavigate("files")}>
-                Review in Files
-              </button>
+          </div>
+        ) : null}
+        {filesLimited && (needsCfg || tab === "files") ? (
+          <div role="alert" className="mb-4 text-warn">
+            <p>{cfgReadProblem}</p>
+            {needsCfg && cfgSnapshotProfileId === profileId ? (
+              <p>Values below are from the last complete read and may be stale.</p>
             ) : null}
-            {cfgProblemPath && filesContext?.root ? (
+            <div className="pane-actions mt-2">
               <button
                 type="button"
                 className="btn btn-ghost"
-                onClick={() =>
-                  void copyToClipboard(
-                    `${filesContext.root.replace(/[\\/]+$/, "")}/${cfgProblemPath}`,
-                  ).then(setCopyCfgPathStatus)
-                }
+                disabled={loading || externalBusy}
+                onClick={() => void reload().catch(() => {})}
               >
-                {copyButtonLabel(copyCfgPathStatus, "Copy affected file path")}
+                Retry loading settings
               </button>
-            ) : null}
+              {tab !== "files" && onNavigate ? (
+                <button type="button" className="btn btn-ghost" onClick={() => onNavigate("files")}>
+                  Review in Files
+                </button>
+              ) : null}
+              {cfgProblemPath && filesContext?.root ? (
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() =>
+                    void copyToClipboard(
+                      `${filesContext.root.replace(/[\\/]+$/, "")}/${cfgProblemPath}`,
+                    ).then(setCopyCfgPathStatus)
+                  }
+                >
+                  {copyButtonLabel(copyCfgPathStatus, "Copy affected file path")}
+                </button>
+              ) : null}
+            </div>
           </div>
+        ) : null}
+        {identityPending && !shownLoadError ? (
+          <LoadingState testId="settings-profile-loading">
+            Loading settings for {activeProfileName ?? "the selected profile"}…
+          </LoadingState>
+        ) : null}
+        {!profileId && loading && !identityPending ? (
+          <LoadingState>Loading settings…</LoadingState>
+        ) : null}
+        {!identityPending && !filesLimited && !maps.complete && needsCfg ? (
+          <div role="alert" className="mb-4 text-warn">
+            <p>{maps.reason ?? CFG_INCOMPLETE_MESSAGE}</p>
+            {onNavigate && (
+              <button
+                type="button"
+                data-testid="review-startup-cfg"
+                className="btn btn-ghost mt-2"
+                onClick={() => {
+                  if (maps.issue)
+                    setFilesReviewTarget({ id: ++filesReviewSequence.current, ...maps.issue });
+                  onNavigate("files");
+                }}
+              >
+                Review in Files
+              </button>
+            )}
+          </div>
+        ) : null}
+        <div hidden={!visible || tab !== "inventory"}>
+          <AutosaveActivity.Provider value={visible && tab === "inventory"}>
+            <InventoryPane
+              {...inventoryDraftGuard}
+              api={api}
+              active={visible && tab === "inventory"}
+              running={running}
+              busy={busy || externalBusy}
+            />
+          </AutosaveActivity.Provider>
         </div>
-      ) : null}
-      {identityPending && !shownLoadError ? (
-        <LoadingState testId="settings-profile-loading">
-          Loading settings for {activeProfileName ?? "the selected profile"}…
-        </LoadingState>
-      ) : null}
-      {!profileId && loading && !identityPending ? (
-        <LoadingState>Loading settings…</LoadingState>
-      ) : null}
-      {!identityPending && !filesLimited && !maps.complete && usesCfgState(tab) ? (
-        <div role="alert" className="mb-4 text-warn">
-          <p>{maps.reason ?? CFG_INCOMPLETE_MESSAGE}</p>
-          {onNavigate && (
-            <button
-              type="button"
-              data-testid="review-startup-cfg"
-              className="btn btn-ghost mt-2"
-              onClick={() => {
-                if (maps.issue)
-                  setFilesReviewTarget({ id: ++filesReviewSequence.current, ...maps.issue });
-                onNavigate("files");
-              }}
-            >
-              Review in Files
-            </button>
-          )}
-        </div>
-      ) : null}
-      <div hidden={!visible || tab !== "inventory"}>
-        <AutosaveActivity.Provider value={visible && tab === "inventory"}>
-          <InventoryPane
-            {...inventoryDraftGuard}
-            api={api}
-            active={visible && tab === "inventory"}
-            running={running}
-            busy={busy || externalBusy}
-          />
-        </AutosaveActivity.Provider>
-      </div>
-      {[...visited.current.tabs].map((paneTab) => (
-        <SettingsDraftBoundary
-          key={`${profileId}:${paneTab}`}
-          store={settingsDraftStore}
-          profile={profileId}
-          tab={paneTab}
-          active={visible && tab === paneTab}
-          blocked={
-            paneTab === "files"
-              ? !filesCloseReady || externalBusy
-              : inputsBlocked || (usesCfgState(paneTab) && (filesLimited || !maps.complete))
-          }
-          onDiscard={
-            paneTab === "launch"
-              ? () => {
-                  launchRef.current = launchSeedRef.current;
-                  setLaunch(launchSeedRef.current);
-                  setLaunchSaved(null);
-                }
-              : undefined
-          }
-        >
-          {!identityPending && profileId && visible && tab === paneTab && provenance ? (
-            <CfgOverridesAlert provenance={provenance} onOpen={openCfgSource} />
-          ) : null}
-          {filesLimited && usesCfgState(paneTab) && cfgSnapshotProfileId !== profileId ? (
-            <p data-testid="settings-cfg-unavailable" className="t-meta">
-              CFG controls are unavailable until the listed file can be read.
-            </p>
-          ) : (
-            <AppStatusProvider
-              value={{
-                ...status,
-                running: status.running || (filesLimited && usesCfgState(paneTab)),
-              }}
-            >
-              {pane(paneTab, visible && tab === paneTab)}
-            </AppStatusProvider>
-          )}
-        </SettingsDraftBoundary>
-      ))}
+        {[...visited.current.tabs].map((paneTab) => (
+          <SettingsDraftBoundary
+            key={`${profileId}:${paneTab}`}
+            store={settingsDraftStore}
+            profile={profileId}
+            tab={paneTab}
+            active={visible && surface === paneTab}
+            blocked={
+              paneTab === "files"
+                ? !filesCloseReady || externalBusy
+                : inputsBlocked || (usesCfgState(paneTab) && (filesLimited || !maps.complete))
+            }
+            onDiscard={
+              paneTab === "launch"
+                ? () => {
+                    launchRef.current = launchSeedRef.current;
+                    setLaunch(launchSeedRef.current);
+                    setLaunchSaved(null);
+                  }
+                : OWN_UNDO.has(paneTab)
+                  ? undefined
+                  : undo.clear
+            }
+          >
+            {filesLimited && usesCfgState(paneTab) && cfgSnapshotProfileId !== profileId ? (
+              <p data-testid="settings-cfg-unavailable" className="t-meta">
+                CFG controls are unavailable until the listed file can be read.
+              </p>
+            ) : (
+              <AppStatusProvider
+                value={{
+                  ...status,
+                  running: status.running || (filesLimited && usesCfgState(paneTab)),
+                }}
+              >
+                <PanelNotice.Provider
+                  value={
+                    onPage(paneTab) && provenance ? (
+                      <CfgOverridesAlert provenance={provenance} onOpen={openCfgSource} />
+                    ) : null
+                  }
+                >
+                  {pane(paneTab, visible && surface === paneTab)}
+                </PanelNotice.Provider>
+              </AppStatusProvider>
+            )}
+          </SettingsDraftBoundary>
+        ))}
+      </UndoContext.Provider>
     </AppStatusProvider>
   );
 }

@@ -62,6 +62,12 @@ export function crosshairKind(name: string): "design" | "image" | "vtf" | null {
   return "vtf";
 }
 
+/** Whether a search finds a label, by its present or its earlier words. */
+export function crosshairLabelMatches(label: string, term: string): boolean {
+  const earlier = label.replace(/^Gap cross/, "Cross with gaps");
+  return `${label}\n${earlier}`.toLowerCase().includes(term.trim().toLowerCase());
+}
+
 /** A library-safe name from free text, unique against `taken`. */
 export function libraryName(prefix: string, label: string, taken: (name: string) => boolean) {
   const slug =

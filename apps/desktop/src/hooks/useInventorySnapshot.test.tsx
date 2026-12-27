@@ -3,6 +3,7 @@ import { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Api } from "../lib/api";
+import { BridgeError } from "../lib/bridge";
 import { useInventorySnapshot } from "./useInventorySnapshot";
 
 /** Longer than any earlier automatic refresh period. */
@@ -65,6 +66,12 @@ it("loads once even in Strict Mode and never re-reads on a timer", async () => {
   expect(getInventory).toHaveBeenCalledTimes(2);
   await advance(LONG_WAIT_MS);
   expect(getInventory).toHaveBeenCalledTimes(2);
+});
+
+it("gives a refused read as its message, without the error's name", async () => {
+  getInventory.mockRejectedValue(new BridgeError("Start Steam and sign in."));
+  await render();
+  expect(result.error).toBe("Start Steam and sign in.");
 });
 
 it("does not let an older in-flight read overwrite an operation snapshot", async () => {

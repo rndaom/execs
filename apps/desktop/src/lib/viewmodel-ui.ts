@@ -17,15 +17,6 @@ const CLASS_ORDER = [
   "spy",
 ] as const;
 
-export function viewmodelClassLabel(value: string): string {
-  return value === "demoman" ? "Demoman" : value.slice(0, 1).toUpperCase() + value.slice(1);
-}
-
-/** The catalog hash binds membership; fingerprints also catch unchanged groups on updated sources. */
-export function viewmodelCatalogRevision(catalog: ViewmodelSourceCatalog): string {
-  return JSON.stringify([catalog.catalog, catalog.sourceFingerprints]);
-}
-
 export function viewmodelClasses(catalog: ViewmodelSourceCatalog): string[] {
   const present = new Set(catalog.groups.map((group) => group.class));
   return [...present].sort((left, right) => {
@@ -149,15 +140,6 @@ const SECTION_ORDER: ViewmodelSectionId[] = [
   "inspect",
 ];
 
-const SECTION_LABELS: Record<ViewmodelSectionId, string> = {
-  primary: "Primary",
-  secondary: "Secondary",
-  melee: "Melee",
-  pda: "PDA and buildings",
-  other: "Other",
-  inspect: "Inspect",
-};
-
 function slotSection(slot: string | null | undefined, className: string): ViewmodelSectionId {
   // TF2's schema stores Spy's Revolver and Sapper under different slots than
   // the loadout shows them.
@@ -192,28 +174,12 @@ function groupOrder(group: ViewmodelGroup): number {
   return representativeItems(group)[0]?.id ?? Number.MAX_SAFE_INTEGER;
 }
 
-function groupMatches(group: ViewmodelGroup, term: string): boolean {
-  return (
-    !term ||
-    viewmodelGroupLabel(group).toLocaleLowerCase().includes(term) ||
-    group.items.some(
-      (item) =>
-        viewmodelItemName(item.schemaName).toLocaleLowerCase().includes(term) ||
-        item.schemaName.toLocaleLowerCase().includes(term) ||
-        String(item.id).includes(term),
-    )
-  );
-}
-
 export function viewmodelGroupsForClass(
   catalog: ViewmodelSourceCatalog,
   selectedClass: string,
-  query: string,
 ): ViewmodelGroup[] {
-  const term = query.trim().toLocaleLowerCase();
   return catalog.groups
     .filter((group) => group.class === selectedClass)
-    .filter((group) => groupMatches(group, term))
     .sort(
       (left, right) =>
         SECTION_ORDER.indexOf(viewmodelGroupSlot(left)) -
@@ -248,7 +214,7 @@ export function viewmodelRowsForClass(
   catalog: ViewmodelSourceCatalog,
   selectedClass: string,
 ): ViewmodelRow[] {
-  const groups = viewmodelGroupsForClass(catalog, selectedClass, "");
+  const groups = viewmodelGroupsForClass(catalog, selectedClass);
   const rows = new Map<string, ViewmodelRow>();
   const breads: ViewmodelGroup[] = [];
   for (const group of groups) {
@@ -274,78 +240,7 @@ export function viewmodelRowLabel(row: ViewmodelRow): string {
   return viewmodelGroupLabel(row.groups[0]);
 }
 
-/** Readable names for everything a row covers, its main weapon first. */
-export function viewmodelRowItemNames(row: ViewmodelRow): string[] {
-  const names: string[] = [];
-  for (const group of row.groups) {
-    for (const name of viewmodelGroupItemNames(group)) {
-      if (!names.includes(name)) names.push(name);
-    }
-  }
-  return names;
-}
-
-/** Loadout sections for one class, in TF2's loadout order with inspect animations last. */
-export function viewmodelSectionsForClass(
-  catalog: ViewmodelSourceCatalog,
-  selectedClass: string,
-  query: string,
-): { id: ViewmodelSectionId; label: string; rows: ViewmodelRow[] }[] {
-  const term = query.trim().toLocaleLowerCase();
-  const rows = viewmodelRowsForClass(catalog, selectedClass).filter((row) =>
-    row.groups.some((group) => groupMatches(group, term)),
-  );
-  return SECTION_ORDER.map((id) => ({
-    id,
-    label: SECTION_LABELS[id],
-    rows: rows.filter((row) => {
-      const group = row.groups[0];
-      return id === "inspect" ? group.inspect : !group.inspect && viewmodelGroupSlot(group) === id;
-    }),
-  })).filter((section) => section.rows.length > 0);
-}
-
 export type ViewmodelChoice = ViewmodelHideMode | "shown";
-export type ViewmodelSlotId = "primary" | "secondary" | "melee" | "pda";
-
-const SLOT_LABELS: Record<ViewmodelSlotId, string> = {
-  primary: "Primary",
-  secondary: "Secondary",
-  melee: "Melee",
-  pda: "PDA",
-};
-
-/**
- * One class as the player chooses it: a line per loadout slot, one line for
- * every inspect animation, and the weapons behind each slot for exceptions.
- * Spellbooks and the grappling hook have no slot line; they stay shown unless
- * changed on their own.
- */
-export type ViewmodelClassLayout = {
-  slots: { id: ViewmodelSlotId; label: string; rows: ViewmodelRow[] }[];
-  other: ViewmodelRow[];
-  inspect: ViewmodelRow[];
-};
-
-export function viewmodelClassLayout(
-  catalog: ViewmodelSourceCatalog,
-  className: string,
-): ViewmodelClassLayout {
-  const rows = viewmodelRowsForClass(catalog, className);
-  const weapons = rows.filter((row) => !row.groups[0].inspect);
-  return {
-    slots: (["primary", "secondary", "melee", "pda"] as const)
-      .map((id) => ({
-        id,
-        label: SLOT_LABELS[id],
-        rows: weapons.filter((row) => viewmodelGroupSlot(row.groups[0]) === id),
-      }))
-      .filter((slot) => slot.rows.length > 0),
-    other: weapons.filter((row) => viewmodelGroupSlot(row.groups[0]) === "other"),
-    inspect: rows.filter((row) => row.groups[0].inspect),
-  };
-}
-
 export function viewmodelRowChoice(
   choices: ViewmodelDraftChoices,
   row: ViewmodelRow,
@@ -353,31 +248,8 @@ export function viewmodelRowChoice(
   return choices[row.groups[0].id] ?? "shown";
 }
 
-/** What most of a slot's weapons use; a tie goes to the first (stock) weapon. */
-export function viewmodelSlotChoice(
-  choices: ViewmodelDraftChoices,
-  rows: ViewmodelRow[],
-): ViewmodelChoice {
-  const counts = new Map<ViewmodelChoice, number>();
-  for (const row of rows) {
-    const choice = viewmodelRowChoice(choices, row);
-    counts.set(choice, (counts.get(choice) ?? 0) + 1);
-  }
-  let best: ViewmodelChoice = "shown";
-  let bestCount = 0;
-  for (const row of rows) {
-    const choice = viewmodelRowChoice(choices, row);
-    const count = counts.get(choice) ?? 0;
-    if (count > bestCount) {
-      best = choice;
-      bestCount = count;
-    }
-  }
-  return best;
-}
-
 /** Set every group in these rows, reskins included. */
-export function viewmodelWithRows(
+function viewmodelWithRows(
   choices: ViewmodelDraftChoices,
   rows: ViewmodelRow[],
   choice: ViewmodelChoice,
@@ -390,80 +262,6 @@ export function viewmodelWithRows(
     }
   }
   return next;
-}
-
-/** Change a slot: weapons following it move with it, weapons set on their own stay. */
-export function viewmodelWithSlot(
-  choices: ViewmodelDraftChoices,
-  rows: ViewmodelRow[],
-  choice: ViewmodelChoice,
-): ViewmodelDraftChoices {
-  const current = viewmodelSlotChoice(choices, rows);
-  return viewmodelWithRows(
-    choices,
-    rows.filter((row) => viewmodelRowChoice(choices, row) === current),
-    choice,
-  );
-}
-
-export function viewmodelInspectChoice(
-  choices: ViewmodelDraftChoices,
-  rows: ViewmodelRow[],
-): "shown" | "full" | "mixed" {
-  const hidden = rows.filter((row) => viewmodelRowChoice(choices, row) !== "shown").length;
-  return hidden === 0 ? "shown" : hidden === rows.length ? "full" : "mixed";
-}
-
-/** Weapons set differently from their slot, and extras that are not shown. */
-export function viewmodelExceptions(
-  choices: ViewmodelDraftChoices,
-  layout: ViewmodelClassLayout,
-): ViewmodelRow[] {
-  return [
-    ...layout.slots.flatMap((slot) => {
-      const choice = viewmodelSlotChoice(choices, slot.rows);
-      return slot.rows.filter((row) => viewmodelRowChoice(choices, row) !== choice);
-    }),
-    ...layout.other.filter((row) => viewmodelRowChoice(choices, row) !== "shown"),
-  ];
-}
-
-const CHOICE_WORDS: Record<ViewmodelChoice, string> = {
-  shown: "shown",
-  full: "hidden",
-  weapon: "hands only",
-};
-
-/** "Primary hidden, Inspect hidden, Shortstop shown", or null when everything is shown. */
-export function viewmodelClassSummary(
-  choices: ViewmodelDraftChoices,
-  layout: ViewmodelClassLayout,
-): string | null {
-  const parts: string[] = [];
-  for (const slot of layout.slots) {
-    const choice = viewmodelSlotChoice(choices, slot.rows);
-    if (choice !== "shown") parts.push(`${slot.label} ${CHOICE_WORDS[choice]}`);
-  }
-  const inspect = viewmodelInspectChoice(choices, layout.inspect);
-  if (layout.inspect.length && inspect !== "shown") {
-    parts.push(inspect === "full" ? "Inspect hidden" : "Some inspects hidden");
-  }
-  for (const row of viewmodelExceptions(choices, layout)) {
-    parts.push(`${viewmodelRowLabel(row)} ${CHOICE_WORDS[viewmodelRowChoice(choices, row)]}`);
-  }
-  return parts.length ? parts.join(", ") : null;
-}
-
-/** Rows in one class whose shared animations are set to different hide modes. */
-export function viewmodelConflictRows(
-  catalog: ViewmodelSourceCatalog,
-  choices: ViewmodelDraftChoices,
-  className: string,
-): ViewmodelRow[] {
-  const conflicts = conflictingViewmodelGroupIds(catalog, choices);
-  return viewmodelRowsForClass(catalog, className).filter((row) =>
-    row.groups.some((group) => conflicts.has(group.id)),
-  );
 }
 
 /**
@@ -490,58 +288,6 @@ export function viewmodelPartlyShownRows(
   });
 }
 
-/** Whole-profile starting points; every class and weapon row follows the same rule. */
-export type ViewmodelPreset = "show-all" | "hide-all" | "keep-melee";
-
-export const VIEWMODEL_PRESET_LABELS: Record<ViewmodelPreset, string> = {
-  "show-all": "Show all",
-  "hide-all": "Hide all",
-  "keep-melee": "Keep melee visible",
-};
-
-/**
- * The draft a preset produces. A row keeps its reskins together; a melee
- * inspect animation counts as melee.
- */
-export function viewmodelPresetChoices(
-  catalog: ViewmodelSourceCatalog,
-  preset: ViewmodelPreset,
-  mode: ViewmodelHideMode,
-): ViewmodelDraftChoices {
-  const next: ViewmodelDraftChoices = {};
-  if (preset === "show-all") return next;
-  for (const className of viewmodelClasses(catalog)) {
-    for (const row of viewmodelRowsForClass(catalog, className)) {
-      if (preset === "keep-melee" && viewmodelGroupSlot(row.groups[0]) === "melee") continue;
-      // Inspect animations are only ever shown or hidden.
-      for (const group of row.groups) next[group.id] = group.inspect ? "full" : mode;
-    }
-  }
-  return next;
-}
-
-export type ViewmodelChoiceChange = {
-  row: ViewmodelRow;
-  from: ViewmodelHideMode | "shown";
-  to: ViewmodelHideMode | "shown";
-};
-
-/** Rows whose choice differs between two drafts, in class and loadout order. */
-export function viewmodelChoiceChanges(
-  catalog: ViewmodelSourceCatalog,
-  before: ViewmodelDraftChoices,
-  after: ViewmodelDraftChoices,
-): ViewmodelChoiceChange[] {
-  return viewmodelClasses(catalog).flatMap((className) =>
-    viewmodelRowsForClass(catalog, className).flatMap((row) => {
-      const id = row.groups[0].id;
-      const from = before[id] ?? "shown";
-      const to = after[id] ?? "shown";
-      return from === to ? [] : [{ row, from, to }];
-    }),
-  );
-}
-
 export function selectedViewmodelChoices(choices: ViewmodelDraftChoices) {
   return Object.entries(choices)
     .map(([groupId, mode]) => ({ groupId, mode }))
@@ -562,25 +308,6 @@ export function viewmodelDraftBuildRequest(
   };
 }
 
-/** Different transforms cannot target one installed animation in the same candidate. */
-export function conflictingViewmodelGroupIds(
-  catalog: ViewmodelSourceCatalog,
-  choices: ViewmodelDraftChoices,
-): Set<string> {
-  const conflicts = new Set<string>();
-  for (const group of catalog.groups) {
-    const mode = choices[group.id];
-    if (!mode) continue;
-    for (const other of group.overlaps) {
-      if (choices[other] && choices[other] !== mode) {
-        conflicts.add(group.id);
-        conflicts.add(other);
-      }
-    }
-  }
-  return conflicts;
-}
-
 /** Count saved selection IDs without interpreting the previous builder's group mapping. */
 export function legacyViewmodelSelectionCount(record: ViewmodelRecord | null): number {
   if (record?.source !== "compiled") return 0;
@@ -599,4 +326,70 @@ export function previewViewmodelRecord(source: ViewmodelSource = "imported"): Vi
     preload: true,
     options: {},
   };
+}
+
+/** The rows whose animations one weapon plays, its inspect ones too. */
+export function viewmodelRowsForItem(
+  catalog: ViewmodelSourceCatalog,
+  className: string,
+  item: number,
+): ViewmodelRow[] {
+  return viewmodelRowsForClass(catalog, className).filter((row) =>
+    row.groups.some((group) => group.items.some(({ id }) => id === item)),
+  );
+}
+
+/** Every row, or only those of one class, one loadout slot or both. */
+export function viewmodelRowsOf(
+  catalog: ViewmodelSourceCatalog,
+  className: string | null,
+  slot: ViewmodelSectionId | null,
+): ViewmodelRow[] {
+  const classes = className ? [className] : viewmodelClasses(catalog);
+  return classes
+    .flatMap((name) => viewmodelRowsForClass(catalog, name))
+    .filter((row) => slot === null || viewmodelGroupSlot(row.groups[0]) === slot);
+}
+
+/**
+ * The other rows that play one of these rows' animations, or one of theirs in
+ * turn. A shown weapon keeps a shared animation in sight, so what is hidden
+ * alone stays partly visible.
+ */
+export function viewmodelRowsAlong(
+  catalog: ViewmodelSourceCatalog,
+  rows: ViewmodelRow[],
+): ViewmodelRow[] {
+  const classes = [...new Set(rows.map((row) => row.groups[0].class))];
+  const rowOf = new Map(
+    classes
+      .flatMap((name) => viewmodelRowsForClass(catalog, name))
+      .flatMap((row) => row.groups.map((group) => [group.id, row] as const)),
+  );
+  const found = new Map(rows.map((row) => [row.id, row]));
+  // A map also visits what is added on the way.
+  for (const row of found.values()) {
+    for (const id of row.groups.flatMap((group) => group.overlaps)) {
+      const other = rowOf.get(id);
+      if (other && !found.has(other.id)) found.set(other.id, other);
+    }
+  }
+  return [...found.values()].slice(rows.length);
+}
+
+/**
+ * The choices with these rows set to one, and with the rows that can't be
+ * hidden without them. Inspecting is only shown or hidden, so `weapon` leaves
+ * it as it is.
+ */
+export function viewmodelChosen(
+  catalog: ViewmodelSourceCatalog,
+  choices: ViewmodelDraftChoices,
+  rows: ViewmodelRow[],
+  choice: ViewmodelChoice,
+): ViewmodelDraftChoices {
+  if (choice === "shown") return viewmodelWithRows(choices, rows, choice);
+  const chosen = choice === "weapon" ? rows.filter((row) => !row.groups[0].inspect) : rows;
+  const along = viewmodelRowsAlong(catalog, chosen);
+  return viewmodelWithRows(choices, [...chosen, ...along], choice);
 }

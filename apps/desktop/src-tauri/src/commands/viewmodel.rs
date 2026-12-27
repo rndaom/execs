@@ -510,7 +510,7 @@ pub async fn import_viewmodels(
     let path = picked
         .into_path()
         .map_err(|err| CommandError::unknown(err.to_string()))?;
-    // Own the bounded bytes before reserving the writer; a 512 MiB local VPK
+    // Own the bounded bytes before reserving the writer; a large local VPK
     // should not stall unrelated autosaves while it is being read.
     let bytes =
         blocking(move || read_bounded_file(&path, MAX_MOD_BYTES, vpk_too_large(MAX_MOD_BYTES)))

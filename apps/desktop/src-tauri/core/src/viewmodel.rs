@@ -41,7 +41,7 @@ const MAX_VIEWMODEL_OPTION_KEY_BYTES: usize = 128;
 const MAX_VIEWMODEL_OPTION_VALUE_BYTES: usize = 16 * 1024;
 const MAX_VIEWMODEL_OPTIONS_BYTES: usize = 64 * 1024;
 const MAX_LIVE_VIEWMODEL_ENTRIES: usize = 20_000;
-const MAX_VIEWMODEL_TRANSACTION_SNAPSHOT_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_VIEWMODEL_TRANSACTION_SNAPSHOT_BYTES: u64 = MAX_VIEWMODEL_VPK_BYTES;
 pub fn serialize_preload_cfg() -> String {
     [
         "// execs preload — managed, do not edit by hand",
@@ -1323,7 +1323,7 @@ fn viewmodel_paths(manifest: &ProfileManifest, include_preload: bool) -> Vec<Str
         .collect()
 }
 
-fn is_preload_path(path: &str) -> bool {
+pub(crate) fn is_preload_path(path: &str) -> bool {
     path == EXECS_PRELOAD_VANILLA_PATH || path == EXECS_PRELOAD_COMFIG_PATH
 }
 
@@ -2355,7 +2355,7 @@ mod tests {
             unlocked(),
         )
         .unwrap_err();
-        assert!(err.message().contains("512 MiB"), "{err:?}");
+        assert!(err.message().contains("1024 MiB"), "{err:?}");
         assert_eq!(load_manifest(&profiles, &id).unwrap(), before);
         assert_eq!(
             std::fs::metadata(&live).unwrap().len(),
@@ -2616,7 +2616,7 @@ mod tests {
             &empty,
         )
         .unwrap_err();
-        assert!(err.message().contains("512 MiB"), "{err:?}");
+        assert!(err.message().contains("1024 MiB"), "{err:?}");
 
         let too_many: BTreeMap<String, String> = (0..=MAX_VIEWMODEL_OPTIONS)
             .map(|index| (format!("key-{index}"), "value".into()))
