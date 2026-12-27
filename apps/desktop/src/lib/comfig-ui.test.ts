@@ -82,6 +82,9 @@ describe("comfig catalog", () => {
     expect(ids).toContain("texture_quality");
     expect(comfigModuleById("snapshot_buffer")?.levels).toContain("auto");
     expect(comfigModuleById("texture_quality")?.levels).toContain("high");
+    // mastercomfig has no `voice` module and ignores it without a word.
+    expect(ids).toContain("voice_chat");
+    expect(ids).not.toContain("voice");
   });
 });
 
