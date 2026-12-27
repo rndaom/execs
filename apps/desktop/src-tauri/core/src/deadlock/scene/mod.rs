@@ -19,4 +19,4 @@ mod texture;
 pub mod touches;
 
 /// Raise when any pack's content changes, so cached packs are rebuilt.
-pub const BUILDER_VERSION: u32 = 1;
+pub const BUILDER_VERSION: u32 = 2;

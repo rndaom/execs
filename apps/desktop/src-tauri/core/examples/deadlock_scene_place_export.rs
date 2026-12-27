@@ -1,7 +1,7 @@
 //! Writes the pack of one place, or of any camera in any installed map.
 //!
-//! `deadlock_place_export <citadel folder> <out folder> <id>...`
-//! `deadlock_place_export <citadel folder> <out folder> <id> <map> <px,py,pz> <tx,ty,tz> <fov>`
+//! `deadlock_scene_place_export <citadel folder> <out folder> <id>...`
+//! `deadlock_scene_place_export <citadel folder> <out folder> <id> <map> <px,py,pz> <tx,ty,tz> <fov>`
 
 use std::path::Path;
 use std::time::Instant;

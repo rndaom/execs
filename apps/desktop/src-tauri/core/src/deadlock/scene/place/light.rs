@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::f32::consts::PI;
+use std::sync::atomic::{AtomicI64, Ordering};
 
 use super::picture::Picture;
 use super::world::{turned, Affine, Entity};
@@ -19,6 +20,8 @@ const MAX_KEPT: usize = 200_000;
 /// Rectangles this far apart in order are not looked at as one.
 const NEAR: usize = 48;
 const PASSES: usize = 3;
+/// Pixels looked at to see which part they belong to.
+const MAX_PIXELS: i64 = 1 << 30;
 /// A pixel of light may be this many screen pixels wide.
 const SOFT: f32 = 20.0;
 /// Triangles this many screen pixels wide show the light well enough at their corners.
@@ -42,6 +45,11 @@ impl Rect {
     fn area(&self) -> u64 {
         let [w, h] = self.size();
         u64::from(w) * u64::from(h)
+    }
+    /// In the whole map.
+    pub fn pixels(&self) -> u64 {
+        let [w, h] = [0, 1].map(|i| u64::from(self.high[i] - self.low[i]));
+        w * h
     }
     fn with(&self, o: &Self) -> Self {
         Self {
@@ -155,7 +163,7 @@ pub fn charts(
     (rects.collect(), group)
 }
 
-/// Joins rectangles that lie over each other or fill each other's gaps.
+/// Joins rectangles that are the same or fill each other's gaps.
 /// Returns the ones left, and which of them each one became.
 pub fn join(rects: &[Rect]) -> (Vec<Rect>, Vec<u32>) {
     let mut left: Vec<(Rect, Vec<u32>)> = Vec::new();
@@ -173,7 +181,10 @@ pub fn join(rects: &[Rect]) -> (Vec<Rect>, Vec<u32>) {
                     break;
                 }
                 let both = a.with(&b);
-                if !left[k].1.is_empty() && both.area() <= a.area() + b.area() {
+                // What lies over each other would mix its light.
+                let apart =
+                    a == b || (0..2).any(|i| a.high[i] <= b.low[i] || b.high[i] <= a.low[i]);
+                if apart && !left[k].1.is_empty() && both.area() <= a.area() + b.area() {
                     let from = std::mem::take(&mut left[k].1);
                     left[i].0 = both;
                     left[i].1.extend(from);
@@ -356,17 +367,11 @@ impl Baked {
     }
 
     /// The parts the rectangles name, in the places `to` gives them.
-    pub fn cut(&self, rects: &[Rect], to: &Layout) -> Sheet {
-        let made = spread(rects, |r| {
-            let [w, h] = r.size();
-            let mut blocks = Vec::with_capacity((w * h) as usize);
-            for by in 0..h {
-                for bx in 0..w {
-                    blocks.push(self.small(r, bx, by));
-                }
-            }
-            blocks
-        });
+    /// `corners` are those of the triangles in each, in pixels of the whole map.
+    pub fn cut(&self, rects: &[Rect], to: &Layout, corners: &[Vec<[f32; 2]>]) -> Sheet {
+        let work: Vec<(&Rect, &Vec<[f32; 2]>)> = rects.iter().zip(corners).collect();
+        let left = AtomicI64::new(MAX_PIXELS);
+        let made = spread(&work, |(r, corners)| self.smaller(r, corners, &left));
         let [w, h] = to.size.map(|v| v as usize);
         let mut sheets = [vec![0; w * h * 16], vec![0; w * h * 8], vec![0; w * h * 8]];
         for ((r, at), blocks) in rects.iter().zip(&to.at).zip(&made) {
@@ -394,56 +399,153 @@ impl Baked {
         }
     }
 
-    /// One block of the smaller map. Pixels without any light lie between the
-    /// parts of the map and are left out.
-    fn small(&self, r: &Rect, bx: u32, by: u32) -> Packed {
-        let mut sums = [(Lit::default(), 0.0f32, 0.0f32); 16];
-        let from = [r.low[0] / 4 + bx * r.scale, r.low[1] / 4 + by * r.scale];
-        for y in 0..r.scale {
-            for x in 0..r.scale {
-                for (i, lit) in self.block(from[0] + x, from[1] + y).iter().enumerate() {
+    /// The blocks of a part, made smaller. Only pixels its own triangles touch
+    /// count, or light from the parts around it would show at its edges.
+    fn smaller(&self, r: &Rect, corners: &[[f32; 2]], left: &AtomicI64) -> Vec<Packed> {
+        let [w, h] = r.size().map(|v| v as usize);
+        let own = Own::new(r, corners, left);
+        let (wide, tall) = (w * 4, h * 4);
+        let mut cells = vec![(Lit::default(), 0.0f32); wide * tall];
+        let mut weights = vec![0.0f32; wide * tall];
+        let from = r.low.map(|v| v / 4);
+        let [across, down] = [0, 1].map(|k| (r.high[k] - r.low[k]).div_ceil(4));
+        for by in 0..down {
+            for bx in 0..across {
+                if !own.block(bx, by) {
+                    continue;
+                }
+                for (i, lit) in self.block(from[0] + bx, from[1] + by).iter().enumerate() {
+                    let (x, y) = (bx * 4 + i as u32 % 4, by * 4 + i as u32 / 4);
                     let bright = lit.light[0] + lit.light[1] + lit.light[2];
-                    if bright <= 0.0 {
+                    if bright <= 0.0 || !own.has(x, y) {
                         continue;
                     }
-                    let (i, scale) = (i as u32, r.scale);
-                    let (px, py) = ((x * 4 + i % 4) / scale, (y * 4 + i / 4) / scale);
-                    let (sum, count, weight) = &mut sums[(py * 4 + px) as usize];
+                    let at = (y / r.scale) as usize * wide + (x / r.scale) as usize;
+                    let (sum, count) = &mut cells[at];
                     sum.light = add(sum.light, lit.light);
                     sum.way = add(sum.way, mul(lit.way, bright));
                     sum.sun += lit.sun;
                     *count += 1.0;
-                    *weight += bright;
+                    weights[at] += bright;
                 }
             }
         }
-        // What nothing lights takes after the rest of the block.
-        let mut all = (Lit::default(), 0.0, 0.0);
-        for (sum, count, weight) in &sums {
-            all.0.light = add(all.0.light, sum.light);
-            all.0.way = add(all.0.way, sum.way);
-            all.0.sun += sum.sun;
-            all.1 += count;
-            all.2 += weight;
-        }
-        let pixels = sums.map(|s| {
-            let (sum, count, weight) = if s.1 > 0.0 { s } else { all };
-            let (count, weight) = (1.0 / count.max(1.0), 1.0 / weight.max(1e-9));
-            Lit {
-                light: mul(sum.light, count),
-                way: mul(sum.way, weight),
-                sun: sum.sun * count,
+        for ((sum, count), weight) in cells.iter_mut().zip(weights) {
+            if *count > 0.0 {
+                sum.light = mul(sum.light, 1.0 / *count);
+                sum.way = mul(sum.way, 1.0 / weight.max(1e-9));
+                sum.sun /= *count;
             }
+        }
+        fill(&mut cells, wide);
+        let blocks = (0..w * h).map(|i| {
+            let (x, y) = (i % w * 4, i / w * 4);
+            let pixels: [Lit; 16] =
+                std::array::from_fn(|i| cells[(y + i / 4) * wide + x + i % 4].0);
+            pack(&pixels)
         });
-        (
-            shrink::bc6h(&pixels.map(|p| p.light)),
-            shrink::bc1(&pixels.map(|p| p.way.map(|v| v * 0.5 + 0.5))),
-            shrink::bc4(&pixels.map(|p| p.sun)),
-        )
+        blocks.collect()
     }
 }
 
 type Packed = ([u8; 16], [u8; 8], [u8; 8]);
+
+fn pack(pixels: &[Lit; 16]) -> Packed {
+    (
+        shrink::bc6h(&pixels.map(|p| p.light)),
+        shrink::bc1(&pixels.map(|p| p.way.map(|v| v * 0.5 + 0.5))),
+        shrink::bc4(&pixels.map(|p| p.sun)),
+    )
+}
+
+/// Gives cells without light that of the nearest one that has some.
+fn fill(cells: &mut [(Lit, f32)], wide: usize) {
+    let mut edge: Vec<usize> = (0..cells.len()).filter(|&i| cells[i].1 > 0.0).collect();
+    while !edge.is_empty() {
+        let mut next = Vec::new();
+        for i in edge {
+            let around = [
+                (i % wide > 0).then(|| i - 1),
+                (i % wide + 1 < wide).then(|| i + 1),
+                i.checked_sub(wide),
+                (i + wide < cells.len()).then(|| i + wide),
+            ];
+            for k in around.into_iter().flatten() {
+                if cells[k].1 == 0.0 {
+                    cells[k] = (cells[i].0, 1.0);
+                    next.push(k);
+                }
+            }
+        }
+        edge = next;
+    }
+}
+
+/// Which pixels of a part its own triangles touch.
+struct Own {
+    /// Sixteen pixels each. Empty when all of them count.
+    blocks: Vec<u16>,
+    across: usize,
+}
+
+impl Own {
+    fn new(r: &Rect, corners: &[[f32; 2]], left: &AtomicI64) -> Self {
+        let size = [0, 1].map(|k| r.high[k] - r.low[k]);
+        let across = size[0].div_ceil(4) as usize;
+        let mut own = Self {
+            blocks: vec![0; across * size[1].div_ceil(4) as usize],
+            across,
+        };
+        for t in rows::<3, _>(corners) {
+            let t = t.map(|p| [0, 1].map(|k| p[k] - r.low[k] as f32));
+            let ends = |k: usize| {
+                let (low, high) = (
+                    t[0][k].min(t[1][k]).min(t[2][k]),
+                    t[0][k].max(t[1][k]).max(t[2][k]),
+                );
+                let last = size[k] as f32 - 1.0;
+                (
+                    low.floor().clamp(0.0, last) as u32,
+                    high.floor().clamp(0.0, last) as u32,
+                )
+            };
+            let ((x0, x1), (y0, y1)) = (ends(0), ends(1));
+            let cost = i64::from(x1 - x0 + 1) * i64::from(y1 - y0 + 1);
+            if left.fetch_sub(cost, Ordering::Relaxed) < cost {
+                own.blocks.clear();
+                return own;
+            }
+            let way = (t[1][0] - t[0][0]) * (t[2][1] - t[0][1])
+                - (t[1][1] - t[0][1]) * (t[2][0] - t[0][0]);
+            let turn = if way < 0.0 { -1.0 } else { 1.0 };
+            // Each side's distance, plus how far a pixel reaches towards it.
+            let sides = [(0, 1), (1, 2), (2, 0)].map(|(a, b)| {
+                let (dx, dy) = ((t[b][0] - t[a][0]) * turn, (t[b][1] - t[a][1]) * turn);
+                let reach = (dx.abs() + dy.abs()) / 2.0;
+                (-dy, dx, dy * t[a][0] - dx * t[a][1] + reach)
+            });
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                    if sides.iter().all(|(a, b, c)| a * px + b * py + c >= 0.0) {
+                        let at = (y / 4) as usize * across + (x / 4) as usize;
+                        own.blocks[at] |= 1 << (y % 4 * 4 + x % 4);
+                    }
+                }
+            }
+        }
+        own
+    }
+
+    fn block(&self, x: u32, y: u32) -> bool {
+        self.blocks.is_empty() || self.blocks[y as usize * self.across + x as usize] != 0
+    }
+
+    fn has(&self, x: u32, y: u32) -> bool {
+        let block = (y / 4) as usize * self.across + (x / 4) as usize;
+        self.blocks.is_empty() || self.blocks[block] >> (y % 4 * 4 + x % 4) & 1 != 0
+    }
+}
 
 /// The light on a surface from its sum over all sides and the way most of it
 /// comes, which also says how much it is spread.
@@ -594,5 +696,67 @@ impl Probes {
             });
         }
         [[0.0; 3]; 6]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PART: Rect = Rect {
+        scale: 2,
+        low: [16, 16],
+        high: [32, 32],
+    };
+
+    #[test]
+    fn only_touched_pixels_count() {
+        let strip = [[20.2, 16.0], [20.8, 16.0], [20.2, 31.9]];
+        let own = Own::new(&PART, &strip, &AtomicI64::new(1000));
+        assert!((0..15).all(|y| own.has(4, y)));
+        assert!((0..16).all(|y| !own.has(3, y) && !own.has(6, y)));
+        assert!(own.block(1, 0) && !own.block(3, 0));
+        // Numbers from a file may lie anywhere.
+        for far in [f32::MAX, f32::MIN, f32::NAN, f32::INFINITY] {
+            Own::new(
+                &PART,
+                &[[far; 2], [0.0, far], [20.0; 2]],
+                &AtomicI64::new(1000),
+            );
+        }
+        // Past the limit all of them count.
+        let own = Own::new(&PART, &strip, &AtomicI64::new(3));
+        assert!(own.block(3, 3) && own.has(15, 15));
+    }
+
+    #[test]
+    fn empty_cells_take_the_nearest_light() {
+        let mut cells = vec![(Lit::default(), 0.0); 24];
+        for (i, light) in [(0, 1.0), (7, 2.0)] {
+            cells[i] = (
+                Lit {
+                    light: [light; 3],
+                    ..Lit::default()
+                },
+                1.0,
+            );
+        }
+        fill(&mut cells, 8);
+        let row = |y: usize| [0, 1, 2, 3, 4, 5, 6, 7].map(|x| cells[y * 8 + x].0.light[0]);
+        assert_eq!(row(0), [1.0, 1.0, 1.0, 1.0, 2.0, 2.0, 2.0, 2.0]);
+        assert_eq!(row(2), row(0));
+        fill(&mut [(Lit::default(), 0.0)], 1);
+    }
+
+    #[test]
+    fn parts_that_lie_over_each_other_stay_apart() {
+        let at = |x: u32| Rect {
+            low: [x, 16],
+            high: [x + 16, 32],
+            ..PART
+        };
+        assert_eq!(join(&[at(16), at(16)]).0.len(), 1);
+        assert_eq!(join(&[at(16), at(32)]).0.len(), 1);
+        assert_eq!(join(&[at(16), at(24)]).0.len(), 2);
     }
 }

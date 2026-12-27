@@ -118,3 +118,7 @@ required-features = ["probes"]
 [[example]]
 name = "deadlock_scene_hero_export"
 required-features = ["probes"]
+
+[[example]]
+name = "deadlock_scene_place_export"
+required-features = ["probes"]

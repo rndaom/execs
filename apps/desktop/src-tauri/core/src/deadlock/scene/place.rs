@@ -95,6 +95,8 @@ const DAMAGED: &str = "A part of this map can't be read.";
 /// Smaller things than this, in metres, are left out when they can't be read.
 const TRIFLE: f32 = 0.6;
 const MAX_MISSING: usize = 5;
+/// How often the light map may be read over.
+const MAX_LIGHT: u64 = 8;
 /// The share of a view that may lack its materials.
 const MAX_PLAIN: f32 = 0.2;
 /// How far the front camera opens for the tallest heroes, in degrees.
@@ -102,7 +104,11 @@ const WIDEST: f32 = 46.0;
 /// Where the camera over the shoulder usually is: metres back, to the right and up.
 const SHOULDER: V3 = [2.4, 0.82, 1.78];
 /// The same for the smallest, the tallest and the broadest heroes.
-const SHOULDERS: [V3; 3] = [[1.97, 0.67, 1.25], [3.2, 1.5, 2.67], [3.0, 2.3, 2.5]];
+const SHOULDERS: [V3; 3] = [[1.97, 0.67, 1.25], [3.2, 1.5, 2.67], [3.12, 2.6, 2.67]];
+/// The widest view of the game's settings, with the margin `sight` adds.
+const WIDE_SHOULDER: f32 = 84.0;
+/// Turned this far to both sides, a camera sees what the widest screens show.
+const ASIDE: f32 = 10.0;
 /// Textures have to be sharper up to here, in metres.
 const CLOSE: f32 = 10.0;
 /// Height of the picture that textures have to be sharp for.
@@ -491,10 +497,18 @@ fn views(place: &Place) -> Vec<Eye> {
     let fov = fov.max(WIDEST);
     let mut all = vec![Eye { pos, target, fov }];
     for from in std::iter::once(SHOULDER).chain(SHOULDERS) {
-        all.extend(place.duel.as_ref().map(|duel| {
-            let Camera { pos, target, fov } = shoulder(duel, from);
-            Eye { pos, target, fov }
-        }));
+        let Some(duel) = &place.duel else { continue };
+        let Camera { pos, target, .. } = shoulder(duel, from);
+        let ahead = sub(target, pos);
+        for turn in [0.0, ASIDE, -ASIDE] {
+            let (sin, cos) = turn.to_radians().sin_cos();
+            let [x, y, z] = ahead;
+            all.push(Eye {
+                pos,
+                target: add(pos, [x * cos + z * sin, y, z * cos - x * sin]),
+                fov: WIDE_SHOULDER,
+            });
+        }
     }
     all
 }
@@ -778,7 +792,18 @@ fn light_map(
         }
     }
     let (mut rects, became) = light::join(&rects);
+    let [w, h] = baked.side.map(u64::from);
+    if rects.iter().map(light::Rect::pixels).sum::<u64>() > w * h * MAX_LIGHT {
+        return Err(TOO_LARGE.into());
+    }
     let layout = light::arrange(&mut rects).ok_or(TOO_LARGE)?;
+    let mut corners: Vec<Vec<[f32; 2]>> = vec![Vec::new(); rects.len()];
+    for (piece, groups) in &large {
+        for t in rows::<3, _>(&piece.part.triangles) {
+            let mine = &mut corners[became[groups[t[0] as usize]] as usize];
+            mine.extend(t.map(|i| piece.part.light[i as usize]));
+        }
+    }
     for (piece, groups) in &mut large {
         for (uv, &g) in piece.part.light.iter_mut().zip(groups.iter()) {
             let g = became[g] as usize;
@@ -786,7 +811,7 @@ fn light_map(
         }
     }
     if !rects.is_empty() {
-        let sheet = baked.cut(&rects, &layout);
+        let sheet = baked.cut(&rects, &layout, &corners);
         extras.insert("lightmap".into(), pack.texture(&sheet.light).into());
         for (key, texture) in [("lightdir", sheet.way), ("sunmap", sheet.sun)] {
             if let Some(texture) = texture {
