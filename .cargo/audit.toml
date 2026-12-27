@@ -1,0 +1,9 @@
+[advisories]
+ignore = [
+  # zbus 5: another program on the user's own session bus can cut execs off from
+  # D-Bus. execs uses it on Linux only to focus the open window when it is
+  # started twice. The fix is in zbus 6, which tauri-plugin-single-instance and
+  # tauri-plugin-opener do not support yet. Remove this once they do:
+  # https://github.com/tauri-apps/plugins-workspace/issues/3716
+  "RUSTSEC-2026-0724",
+]
