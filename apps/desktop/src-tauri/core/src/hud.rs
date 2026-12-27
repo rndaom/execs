@@ -432,7 +432,7 @@ pub(crate) fn live_hud_names_checked(tf2_root: &Path) -> Result<Vec<LiveHud>, Pr
                 )));
             }
             if name.to_ascii_lowercase().ends_with(".vpk") {
-                refuse_hud_vpk(&path, None)?;
+                refuse_hud_vpk(&path, &name, None)?;
             }
             continue;
         }
@@ -2013,7 +2013,7 @@ fn plan_live_hud_renames(
                 && meta.is_file()
                 && name.to_ascii_lowercase().ends_with(".vpk")
             {
-                refuse_hud_vpk(&path, None)?;
+                refuse_hud_vpk(&path, &name, None)?;
             }
             continue;
         }

@@ -893,7 +893,7 @@ pub(crate) fn record_unlisted_packs(
         // A VPK that turning it on would refuse could be turned off for good.
         if files[0].path == format!("tf/custom/{name}")
             && (validate_vpk_file(&sources[0]).is_err()
-                || crate::hud::refuse_hud_vpk(&sources[0], None).is_err())
+                || crate::hud::refuse_hud_vpk(&sources[0], &files[0].path, None).is_err())
         {
             continue;
         }

@@ -1266,6 +1266,12 @@ fn packs_that_would_clash_are_named() {
         )])),
     );
     assert!(message(game.enter()).contains("“z_pack.vpk” has its own cfg/medic.cfg"));
+    let game = Game::new(&[]);
+    let pack = write_vpk_v1(&BTreeMap::from([("materials/a.vtf".into(), vec![7; 4096])]));
+    // Its data is cut off, but what it holds is known.
+    game.write("tf/custom/cut.vpk", &pack[..pack.len() - 1000]);
+    game.enter().unwrap();
+    game.leave().unwrap();
     // The same class cfg before mastercomfig's runs either way.
     let game = Game::new(&[("tf/custom/a_pack/cfg/medic.cfg", "echo\n")]);
     game.enter().unwrap();

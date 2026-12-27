@@ -327,6 +327,10 @@ where
         set_cloud_sync_pending(profiles_dir, tf2_root, &profile_id, false, &running)?;
     }
 
+    // After the live copy is in the profile, so an outside edit is never
+    // overwritten. The next pass tries again; it is no reason to stop this one.
+    let _ = crate::comfig::rename_voice_module_to(profiles_dir, tf2_root, &profile_id, &running);
+
     let mut remaining = classified.delta;
     remaining.owned_changed.clear();
     let removed = std::mem::take(&mut remaining.owned_missing);

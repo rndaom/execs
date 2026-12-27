@@ -92,3 +92,28 @@ it("opens Home with every class and panel when the scene cannot be drawn", async
   );
   expect(box.querySelector(".panel h1")?.textContent).toBe("Graphics");
 });
+
+it("names the file that stopped the first install check and checks again", async () => {
+  const api = createPreviewApi("first-existing");
+  const problem =
+    "Could not update the profile library: Could not inspect the cfg loader in tf/custom/broken-download.vpk: VPK directory tree is truncated. Replace or remove this file.";
+  const classify = vi.spyOn(api, "classifyFirstRun").mockRejectedValueOnce(new Error(problem));
+
+  await act(async () => root.render(<App api={api} preview="first-existing" bootSplash />));
+  // The startup screen would hide the message.
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+
+  expect(box.querySelector('[data-testid="boot-splash"]')).toBeNull();
+  expect(box.querySelector('[role="alert"]')?.textContent).toBe(problem);
+  expect(box.textContent).not.toContain("Looking at what is in TF2…");
+  expect(box.textContent).toContain("Change TF2 folder");
+
+  const retry = [...box.querySelectorAll("button")].find(
+    (item) => item.textContent === "Try again",
+  );
+  await act(async () => retry?.click());
+
+  expect(classify).toHaveBeenCalledTimes(2);
+  expect(box.querySelector('[role="alert"]')).toBeNull();
+  expect(box.querySelector('[data-testid="first-run-existing"]')).not.toBeNull();
+});

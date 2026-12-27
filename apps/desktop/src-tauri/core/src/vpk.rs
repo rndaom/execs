@@ -58,6 +58,7 @@ const DEADLOCK_IMPORT_LIMITS: TreeLimits = TreeLimits {
     entries: 100_000,
     path_bytes: 32 * 1024 * 1024,
     tree_bytes: 32 * 1024 * 1024,
+    all_data: true,
 };
 
 #[derive(Clone, Copy)]
@@ -78,17 +79,33 @@ struct TreeLimits {
     entries: usize,
     path_bytes: usize,
     tree_bytes: usize,
+    /// Refuse a pack when any entry's data is missing, selected or not.
+    all_data: bool,
+}
+
+impl TreeLimits {
+    /// TF2 mounts a pack from its directory without checking that the data
+    /// behind it is there, so a cut-off download still supplies every file it
+    /// lists. The directory has to be complete either way.
+    const fn as_mounted(self) -> Self {
+        Self {
+            all_data: false,
+            ..self
+        }
+    }
 }
 
 const IMPORT_LIMITS: TreeLimits = TreeLimits {
     entries: MAX_IMPORTED_VPK_ENTRIES,
     path_bytes: MAX_IMPORTED_PATH_BYTES,
     tree_bytes: MAX_IMPORTED_TREE_BYTES,
+    all_data: true,
 };
 const DIRECTORY_LIMITS: TreeLimits = TreeLimits {
     entries: MAX_DIRECTORY_VPK_ENTRIES,
     path_bytes: MAX_DIRECTORY_PATH_BYTES,
     tree_bytes: MAX_VPK_TREE_BYTES,
+    all_data: true,
 };
 
 pub fn read_vpk_dir_file(path: &Path) -> Result<VpkArchive, VpkError> {
@@ -132,7 +149,39 @@ pub fn read_vpk_dir_file_filtered_bounded(
     max_entry_bytes: u64,
     max_total_bytes: u64,
 ) -> Result<VpkArchive, VpkError> {
-    let limits = limits_for_path(path);
+    read_selected(
+        path,
+        keep,
+        max_entry_bytes,
+        max_total_bytes,
+        limits_for_path(path),
+    )
+}
+
+/// The same read for a pack TF2 mounts: only the selected entries have to be
+/// intact, damage elsewhere in the data is not an error.
+pub(crate) fn read_mounted_vpk_filtered_bounded(
+    path: &Path,
+    keep: &dyn Fn(&str) -> bool,
+    max_entry_bytes: u64,
+    max_total_bytes: u64,
+) -> Result<VpkArchive, VpkError> {
+    read_selected(
+        path,
+        keep,
+        max_entry_bytes,
+        max_total_bytes,
+        limits_for_path(path).as_mounted(),
+    )
+}
+
+fn read_selected(
+    path: &Path,
+    keep: &dyn Fn(&str) -> bool,
+    max_entry_bytes: u64,
+    max_total_bytes: u64,
+    limits: TreeLimits,
+) -> Result<VpkArchive, VpkError> {
     let (tree, on_disk_len) = read_tree_from_path(path, limits)?;
     read_vpk(
         &tree,
@@ -483,12 +532,30 @@ pub fn read_vpk_file_filtered_hashed(
     keep: &dyn Fn(&str) -> bool,
     max_entry_bytes: u64,
 ) -> Result<(VpkArchive, String), VpkError> {
+    read_selected_hashed(file, keep, max_entry_bytes, IMPORT_LIMITS)
+}
+
+/// The same read for a pack TF2 mounts, see [`read_mounted_vpk_filtered_bounded`].
+pub(crate) fn read_mounted_vpk_file_filtered_hashed(
+    file: &mut File,
+    keep: &dyn Fn(&str) -> bool,
+    max_entry_bytes: u64,
+) -> Result<(VpkArchive, String), VpkError> {
+    read_selected_hashed(file, keep, max_entry_bytes, IMPORT_LIMITS.as_mounted())
+}
+
+fn read_selected_hashed(
+    file: &mut File,
+    keep: &dyn Fn(&str) -> bool,
+    max_entry_bytes: u64,
+    limits: TreeLimits,
+) -> Result<(VpkArchive, String), VpkError> {
     let SelectedMembers {
         tree,
         on_disk_len,
         mut files,
         ranges,
-    } = select_members(file, keep, max_entry_bytes)?;
+    } = select_members(file, keep, max_entry_bytes, limits)?;
     let mut hasher = sha2::Sha256::new();
     hasher.update(&tree);
     let mut offset = tree.len() as u64;
@@ -527,9 +594,9 @@ pub fn read_vpk_file_filtered_hashed(
     Ok((VpkArchive { files }, format!("{:x}", hasher.finalize())))
 }
 
-/// The same members without the digest: only the tree and the members' own
+/// The members of a mounted pack without the digest: only the tree and the members' own
 /// bytes are read. For a file nothing has a digest of to compare with.
-pub(crate) fn read_vpk_file_filtered(
+pub(crate) fn read_mounted_vpk_file_filtered(
     file: &mut File,
     keep: &dyn Fn(&str) -> bool,
     max_entry_bytes: u64,
@@ -540,7 +607,7 @@ pub(crate) fn read_vpk_file_filtered(
         mut files,
         ranges,
         ..
-    } = select_members(file, keep, max_entry_bytes)?;
+    } = select_members(file, keep, max_entry_bytes, IMPORT_LIMITS.as_mounted())?;
     for (start, end, path) in ranges {
         file.seek(SeekFrom::Start(start)).map_err(io)?;
         file.by_ref()
@@ -567,13 +634,14 @@ fn select_members(
     file: &mut File,
     keep: &dyn Fn(&str) -> bool,
     max_entry_bytes: u64,
+    limits: TreeLimits,
 ) -> Result<SelectedMembers, VpkError> {
-    let (tree, on_disk_len) = read_tree_from_file(file, IMPORT_LIMITS)?;
+    let (tree, on_disk_len) = read_tree_from_file(file, limits)?;
     let mut files = BTreeMap::new();
     let mut ranges = Vec::new();
     let mut materialized = 0;
     let budget = materialize_budget(on_disk_len);
-    let tree_end = walk_vpk_tree(&tree, on_disk_len, IMPORT_LIMITS, &mut |entry| {
+    let tree_end = walk_vpk_tree(&tree, on_disk_len, limits, &mut |entry| {
         if !keep(&entry.rel) {
             return Ok(());
         }
@@ -988,7 +1056,7 @@ fn walk_vpk_tree<'a>(
             .into_iter()
             .try_fold(0u64, |total, size| total.checked_add(size))
             .ok_or_else(|| VpkError("VPK section sizes overflow.".into()))?;
-            if declared_end > on_disk_len {
+            if limits.all_data && declared_end > on_disk_len {
                 return Err(VpkError("VPK sections run past the archive.".into()));
             }
             (28, Some(file_data_size))
@@ -1055,7 +1123,7 @@ fn walk_vpk_tree<'a>(
                 }
                 let preload = &bytes[preload_start..preload_end];
                 cur.set_position(preload_end as u64);
-                if archive_index == DIR_ARCHIVE {
+                if limits.all_data && archive_index == DIR_ARCHIVE {
                     let start = data_base
                         .checked_add(u64::from(offset))
                         .ok_or_else(|| VpkError("VPK file data offset overflows.".into()))?;
@@ -1411,13 +1479,14 @@ fn walk_vpk_entries(
 }
 
 /// Inspect selected virtual member paths without reading their payloads or
-/// allocating a map of every member in a large directory VPK.
+/// allocating a map of every member in a large directory VPK. A pack with
+/// missing data still lists, because TF2 still mounts it.
 pub fn list_vpk_member_paths_filtered(
     path: &Path,
     keep: &dyn Fn(&str) -> bool,
     max_matches: usize,
 ) -> Result<Vec<String>, VpkError> {
-    let limits = limits_for_path(path);
+    let limits = limits_for_path(path).as_mounted();
     let (tree, on_disk_len) = read_tree_from_path(path, limits)?;
     let mut matches = Vec::new();
     walk_vpk_tree(&tree, on_disk_len, limits, &mut |entry| {
@@ -1993,7 +2062,7 @@ mod tests {
             [preload.as_slice(), &body].concat()
         );
         let keep = |path: &str| path.ends_with(".cfg");
-        let unhashed = read_vpk_file_filtered(&mut source, &keep, 256 * 1024).unwrap();
+        let unhashed = read_mounted_vpk_file_filtered(&mut source, &keep, 256 * 1024).unwrap();
         assert_eq!(unhashed.files, archive.files);
         let error = read_vpk_file_filtered_hashed(&mut source, &|_| true, 1024).unwrap_err();
         assert!(error.message().contains("too large"));
@@ -2237,6 +2306,50 @@ mod tests {
         out.extend_from_slice(&tree);
         out.extend_from_slice(body);
         out
+    }
+
+    #[test]
+    fn a_mounted_pack_only_needs_its_directory_and_the_selected_entries() {
+        let files = BTreeMap::from([
+            ("cfg/a.cfg".to_string(), b"echo a\n".to_vec()),
+            ("cfg/z.cfg".to_string(), vec![b'z'; 4096]),
+        ]);
+        let dir = crate::test_temp_dir();
+        let path = dir.join("cut.vpk");
+        for (header, mut bytes) in [(12, write_vpk_v1(&files)), (28, write_vpk_v2(&files))] {
+            let tree = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+            bytes.truncate(header + tree + 100);
+            fs::write(&path, &bytes).unwrap();
+            let read = |wanted: &str| {
+                read_mounted_vpk_filtered_bounded(&path, &|rel| rel == wanted, 8192, 8192)
+                    .map(|archive| archive.files)
+            };
+            let hashed = |wanted: &str| {
+                let mut file = File::open(&path).unwrap();
+                read_mounted_vpk_file_filtered_hashed(&mut file, &|rel| rel == wanted, 8192)
+            };
+            assert_eq!(read("cfg/a.cfg").unwrap()["cfg/a.cfg"], b"echo a\n");
+            assert!(read("cfg/absent.cfg").unwrap().is_empty());
+            assert!(read("cfg/z.cfg").is_err());
+            assert_eq!(
+                hashed("cfg/absent.cfg").unwrap().1,
+                crate::hash::sha256_hex(&bytes)
+            );
+            assert!(hashed("cfg/z.cfg").is_err());
+            assert_eq!(
+                list_vpk_member_paths_filtered(&path, &|_| true, 8).unwrap(),
+                ["cfg/a.cfg", "cfg/z.cfg"]
+            );
+            // Every other reader still wants the whole pack.
+            assert!(read_vpk_dir_file(&path).is_err());
+            assert!(validate_vpk_dir_bytes(&bytes).is_err());
+
+            fs::write(&path, &bytes[..header + tree - 1]).unwrap();
+            assert!(read("cfg/absent.cfg").is_err());
+            assert!(hashed("cfg/absent.cfg").is_err());
+            assert!(list_vpk_member_paths_filtered(&path, &|_| true, 8).is_err());
+        }
+        fs::remove_dir_all(dir).unwrap();
     }
 
     /// Entries may overlap in a real pack (deduplicated textures), but a

@@ -571,7 +571,7 @@ export function App({
     // The banner that frees the settings is under the splash.
     settingsSettled: settingsSettled || maintenanceCopy !== null,
     paneLabel: SETTINGS_TAB_LABELS[settingsTab],
-    failed: error !== null,
+    failed: error !== null || firstRun.problem !== null,
   };
   const boot =
     activeGame === "deadlock"
@@ -929,9 +929,18 @@ export function App({
     }
     if (surface === "loading") {
       return (
-        <SetupFrame gameSwitcher={gameSwitcher}>
+        <SetupFrame
+          gameSwitcher={gameSwitcher}
+          actions={
+            firstRun.problem ? (
+              <button type="button" onClick={firstRun.retry} className="btn btn-primary">
+                Try again
+              </button>
+            ) : null
+          }
+        >
           <Page
-            title="Checking your setup"
+            title={firstRun.problem ? "Your setup couldn't be checked" : "Checking your setup"}
             note={path}
             actions={
               <button
@@ -943,9 +952,15 @@ export function App({
               </button>
             }
           >
-            <p className="panel-note">
-              <Loading>Looking at what is in TF2…</Loading>
-            </p>
+            {firstRun.problem ? (
+              <p role="alert" className="mt-5 max-w-[62ch] [overflow-wrap:anywhere]">
+                {firstRun.problem}
+              </p>
+            ) : (
+              <p className="panel-note">
+                <Loading>Looking at what is in TF2…</Loading>
+              </p>
+            )}
           </Page>
         </SetupFrame>
       );

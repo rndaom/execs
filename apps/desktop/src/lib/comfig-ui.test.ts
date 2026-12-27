@@ -72,6 +72,15 @@ describe("comfig addons", () => {
 });
 
 describe("comfig catalog", () => {
+  it("has the modules and levels mastercomfig knows", () => {
+    const levels = (id: string) => COMFIG_MODULES.find((module) => module.id === id)?.levels;
+    expect(levels("snapshot_buffer")).toContain("auto");
+    expect(levels("texture_quality")).toContain("high");
+    // mastercomfig has no `voice` module and ignores it without a word.
+    expect(levels("voice_chat")).toBeDefined();
+    expect(levels("voice")).toBeUndefined();
+  });
+
   it("names each module once and gives it only levels it has", () => {
     expect(new Set(COMFIG_MODULES.map((module) => module.id)).size).toBe(COMFIG_MODULES.length);
     for (const preset of ["ultra", "high", "medium", "low"] as const) {

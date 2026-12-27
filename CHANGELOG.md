@@ -108,6 +108,12 @@ User-facing changes only. The release workflow publishes the matching
 
 ### Fixed
 
+- A damaged `.vpk` in `tf/custom`, such as a download that was cut off, no longer keeps execs on
+  "Checking this install…" or stops you from saving and switching profiles. If execs can't tell
+  whether the file changes your cfg setup, it now names the file so you can replace or remove it.
+- Graphics: Voice chat now works. It was saved under a name mastercomfig doesn't know, so the choice
+  did nothing. A choice you saved earlier starts working after this update: if you once picked Off
+  or Hidden, voice chat will now be off in the game.
 - A click made while execs reads your settings again is no longer lost.
 - Changing to another HUD takes seconds instead of a minute or more when the HUD has many files, and
   execs recovers several times faster from a save that was cut off.

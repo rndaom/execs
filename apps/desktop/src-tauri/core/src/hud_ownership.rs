@@ -9,7 +9,12 @@ use std::sync::{Mutex, PoisonError};
 
 const MAX_INFO_BYTES: u64 = 1024 * 1024;
 
-pub(crate) fn refuse_hud_vpk(path: &Path, expected_hash: Option<&str>) -> Result<(), ProfileError> {
+/// `rel` names the pack in errors; `path` may be a library copy of it.
+pub(crate) fn refuse_hud_vpk(
+    path: &Path,
+    rel: &str,
+    expected_hash: Option<&str>,
+) -> Result<(), ProfileError> {
     let mut file = fs::File::open(path).map_err(|err| ProfileError::Io(err.to_string()))?;
     let mut signature = Vec::with_capacity(4);
     file.by_ref()
@@ -23,10 +28,15 @@ pub(crate) fn refuse_hud_vpk(path: &Path, expected_hash: Option<&str>) -> Result
     file.seek(SeekFrom::Start(0))
         .map_err(|err| ProfileError::Io(err.to_string()))?;
     let is_info = |member: &str| member.eq_ignore_ascii_case("info.vdf");
-    let vpk = |err: crate::vpk::VpkError| ProfileError::Io(err.message());
+    let vpk = |err: crate::vpk::VpkError| {
+        ProfileError::Io(format!(
+            "Could not check {rel} for a HUD: {}. Replace or remove this file.",
+            err.message().trim_end_matches('.')
+        ))
+    };
     let archive = if let Some(expected) = expected_hash {
         let (archive, hash) =
-            crate::vpk::read_vpk_file_filtered_hashed(&mut file, &is_info, MAX_INFO_BYTES)
+            crate::vpk::read_mounted_vpk_file_filtered_hashed(&mut file, &is_info, MAX_INFO_BYTES)
                 .map_err(vpk)?;
         if !expected.eq_ignore_ascii_case(&hash) {
             return Err(ProfileError::Io(
@@ -35,7 +45,8 @@ pub(crate) fn refuse_hud_vpk(path: &Path, expected_hash: Option<&str>) -> Result
         }
         archive
     } else {
-        crate::vpk::read_vpk_file_filtered(&mut file, &is_info, MAX_INFO_BYTES).map_err(vpk)?
+        crate::vpk::read_mounted_vpk_file_filtered(&mut file, &is_info, MAX_INFO_BYTES)
+            .map_err(vpk)?
     };
     if archive
         .files
@@ -66,7 +77,7 @@ pub(crate) fn refuse_profile_hud_vpks(
         };
         crate::hash::validate_file_within(profiles, &source)
             .map_err(|err| ProfileError::Io(err.to_string()))?;
-        refuse_hud_vpk(&source, Some(&file.sha256))?;
+        refuse_hud_vpk(&source, &file.path, Some(&file.sha256))?;
     }
     Ok(())
 }

@@ -47,7 +47,7 @@ pub(super) fn payload_huds(payload: &ZipPayload) -> Result<Vec<String>, ProfileE
                 FileStorage::Shared => payload.blobs.get(&file.sha256.to_ascii_lowercase()),
             }
             .ok_or_else(|| invalid_zip("Missing VPK source in profile."))?;
-            crate::hud::refuse_hud_vpk(source, Some(&file.sha256))?;
+            crate::hud::refuse_hud_vpk(source, &file.path, Some(&file.sha256))?;
             continue;
         }
         let Some((folder, rel)) = rest.split_once('/') else {
