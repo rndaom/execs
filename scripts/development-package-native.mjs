@@ -236,6 +236,7 @@ export class DevelopmentPackageSession {
     application,
     binarySha256,
     kind,
+    settingsList,
     fixture,
     childEnv,
     evidence,
@@ -246,6 +247,7 @@ export class DevelopmentPackageSession {
       application,
       binarySha256,
       kind,
+      settingsList,
       fixture,
       childEnv,
       evidence,
@@ -367,13 +369,20 @@ export class DevelopmentPackageSession {
     this.saveReport();
   }
 
+  async openSettings(tab) {
+    assert.ok(["sidebar", "all-settings"].includes(this.settingsList), "Unknown settings list");
+    if (this.settingsList === "all-settings") {
+      await this.driver.click('[data-testid="all-settings"]');
+    }
+    await this.driver.click(`[data-testid="settings-tab-${tab}"]`);
+  }
+
   async readProfile(expectedText, expectedName, label) {
     await waitUntil(
       "expected active profile name",
       async () => (await this.driver.read(nativeState)).profile === expectedName,
     );
-    await this.driver.click('[data-testid="all-settings"]');
-    await this.driver.click('[data-testid="settings-tab-files"]');
+    await this.openSettings("files");
     await waitUntil("installed Files list", () =>
       this.driver.read(
         'return Array.from(document.querySelectorAll("[data-testid=files-item]")).some((node) => node.getAttribute("aria-label")?.endsWith(". tf/cfg/config.cfg"));',
