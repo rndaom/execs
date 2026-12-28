@@ -3,7 +3,6 @@ import {
   previewConfirmed,
   previewCreating,
   previewDeadlockConfirmed,
-  previewDeadlockHudTask,
   previewDeadlockInstalls,
   previewDeadlockLocked,
   previewDeadlockModsTask,
@@ -194,20 +193,17 @@ describe("preview query", () => {
     }
     expect(previewDeadlockTab("deadlock-choose-mods")).toBe("mods");
     expect(previewDeadlockModsTask("deadlock-choose-mods")).toBe("installed");
-    expect(previewDeadlockTab("deadlock-ready")).toBe("performance");
-    expect(previewDeadlockTab("deadlock-performance")).toBe("performance");
+    expect(previewDeadlockTab("deadlock-ready")).toBe("home");
+    expect(previewDeadlockTab("deadlock-performance")).toBe("graphics");
     expect(previewDeadlockTab("deadlock-hud")).toBe("hud");
-    expect(previewDeadlockTab("deadlock-crosshair")).toBe("hud");
+    expect(previewDeadlockTab("deadlock-crosshair")).toBe("crosshair");
     expect(previewDeadlockTab("deadlock-hud-mods")).toBe("hud");
-    expect(previewDeadlockHudTask("deadlock-hud")).toBe("hpbars");
-    expect(previewDeadlockHudTask("deadlock-crosshair")).toBe("crosshair");
-    expect(previewDeadlockHudTask("deadlock-hud-mods")).toBe("mods");
     expect(previewDeadlockTab("deadlock-browse")).toBe("mods");
     expect(previewDeadlockTab("deadlock-mods")).toBe("mods");
     expect(previewDeadlockTab("deadlock-files")).toBe("files");
     expect(previewDeadlockTab("deadlock-launch")).toBe("launch");
     expect(previewDeadlockModsTask("deadlock-browse")).toBe("browse");
     expect(previewDeadlockModsTask("deadlock-mods")).toBe("installed");
-    expect(previewDeadlockModsTask("deadlock-gameinfo-mismatch")).toBe("setup");
+    expect(previewDeadlockModsTask("deadlock-gameinfo-mismatch")).toBe("installed");
   });
 });

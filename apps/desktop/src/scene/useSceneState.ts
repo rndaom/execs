@@ -1,23 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Api } from "../lib/api";
 import type { SceneState } from "../lib/bridge";
 
 /**
  * What the scene can show for the active profile. The last answer stays in
  * place while a newer one is read, so a save never empties the page.
  */
-export function useSceneState(
-  api: Pick<Api, "sceneState">,
+export function useSceneState<State extends { available: boolean } = SceneState>(
+  api: { sceneState: () => Promise<State> },
   active: boolean,
   /** Changes whenever the profile's own files may have changed. */
   key: string,
+  game = "TF2",
 ) {
-  const [state, setState] = useState<{ key: string; asked: number; value: SceneState } | null>(
-    null,
-  );
+  const [state, setState] = useState<{ key: string; asked: number; value: State } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const request = useRef(0);
+  const unreadable = `${game}'s files could not be read.`;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: a retry asks for the same key again.
   useEffect(() => {
@@ -28,11 +27,11 @@ export function useSceneState(
       .then((value) => {
         if (token !== request.current) return;
         setState({ key, asked: token, value });
-        setError(value.available ? null : "TF2's files could not be read.");
+        setError(value.available ? null : unreadable);
       })
       .catch((err) => {
         if (token !== request.current) return;
-        setError(err instanceof Error ? err.message : "TF2's files could not be read.");
+        setError(err instanceof Error ? err.message : unreadable);
       });
     return () => {
       request.current += 1;

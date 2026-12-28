@@ -1,6 +1,7 @@
 import { ArrowUUpLeft } from "@phosphor-icons/react";
 import { useContext, useEffect } from "react";
 import { createPortal } from "react-dom";
+import { useActiveGame } from "../components/GameContext";
 import { useAppStatus } from "../hooks/useAppStatus";
 import { UndoContext } from "./useSceneUndo";
 
@@ -14,6 +15,7 @@ const TEXT = [
 /** Takes back the newest change, from the header or with Ctrl+Z. */
 export function UndoButton() {
   const { running } = useAppStatus();
+  const game = useActiveGame() === "deadlock" ? "Deadlock" : "TF2";
   const { label, undo } = useContext(UndoContext);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -35,7 +37,7 @@ export function UndoButton() {
       type="button"
       data-testid="scene-undo"
       className="btn btn-quiet scene-undo"
-      title={running ? "Close TF2 to change this." : "Ctrl+Z"}
+      title={running ? `Close ${game} to change this.` : "Ctrl+Z"}
       disabled={running}
       onClick={() => void undo()}
     >

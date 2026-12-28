@@ -3,7 +3,6 @@ import { type ReactNode, useEffect, useState } from "react";
 import { Loading } from "../components/ui/Spinner";
 import { type SoundPlayer, soundKey } from "../hooks/useSoundPlayer";
 import type { HitsoundKind } from "../lib/bridge";
-import { choiceLabel, type SoundsDraft, sameChoice } from "../lib/hitsound-ui";
 import {
   gameBananaAddedNote,
   type IncomingSounds,
@@ -18,21 +17,38 @@ import {
 import { PageColumns } from "../scene/panel/Page";
 import { PanelFind, PanelGroup, PanelPick, PanelRows, PanelTabs } from "../scene/panel/Panel";
 import { PlayButton } from "./SoundPlay";
-import { ROLE_NOUNS, SLOT_TITLES } from "./SoundSlot";
 import type { SoundLibraryState } from "./useSoundLibrary";
 
-const TARGETS = (["hit", "kill"] as const).map((id) => ({ id, label: SLOT_TITLES[id] }));
+/** One sound of the game that the library can choose for. */
+export type LibrarySlot<Id extends string> = {
+  id: Id;
+  /** "Hit sound" */
+  title: string;
+  /** "hit sound", after "your" and "Use as". */
+  name: string;
+  /** "hits", after "Use Electro for". */
+  noun: string;
+  /** What it plays now. */
+  sound: string;
+  has: (entry: SoundLibraryEntry) => boolean;
+  /** The clips made for it; without it every clip says what it was made for. */
+  suits?: HitsoundKind;
+};
+
+/** More slots than fit side by side go on in the next line. */
+const SLOTS_IN_LINE = 4;
 
 /** Every sound there is, chosen for one slot at a time and heard before that. */
-export function SoundLibrary({
+export function SoundLibrary<Id extends string>({
   library,
-  draft,
+  slots,
   target,
   onTarget,
   player,
   canPlay,
+  filters = SOUND_FILTERS,
   preview,
-  added,
+  added = null,
   onAddedSeen,
   pickError,
   onPlay,
@@ -40,23 +56,24 @@ export function SoundLibrary({
   onOpenCredits,
 }: {
   library: SoundLibraryState;
-  draft: SoundsDraft;
-  target: HitsoundKind;
-  onTarget: (kind: HitsoundKind) => void;
+  slots: readonly LibrarySlot<Id>[];
+  target: Id;
+  onTarget: (id: Id) => void;
   player: SoundPlayer;
   canPlay: boolean;
+  filters?: typeof SOUND_FILTERS;
   /** The preview volume, in reach at any scroll position. */
   preview: ReactNode;
-  added: IncomingSounds | null;
-  onAddedSeen: () => void;
+  added?: IncomingSounds | null;
+  onAddedSeen?: () => void;
   pickError: string | null;
   onPlay: (entry: SoundLibraryEntry) => void;
   onUse: (entry: SoundLibraryEntry) => void;
   onOpenCredits: () => void;
 }) {
   const { paged, favorites, count, total } = library;
-  const other = target === "hit" ? "kill" : "hit";
-  const filters = SOUND_FILTERS.map((option) =>
+  const slot = slots.find(({ id }) => id === target) ?? slots[0];
+  const shown = filters.map((option) =>
     option.id === "favorites" && favorites.size
       ? { ...option, label: `Favorites ${favorites.size}` }
       : option,
@@ -64,17 +81,23 @@ export function SoundLibrary({
   return (
     <>
       <div className="sound-tools">
-        <PanelPick label="Choosing for" options={TARGETS} value={target} onPick={onTarget} />
+        <PanelPick
+          label="Choosing for"
+          wrap={slots.length > SLOTS_IN_LINE ? "words" : undefined}
+          options={slots.map(({ id, title }) => ({ id, label: title }))}
+          value={target}
+          onPick={onTarget}
+        />
         <PanelTabs
           label="Show"
-          tabs={filters}
+          tabs={shown}
           selected={library.filter}
           onSelect={(id) => library.setFilter(id as SoundFilter)}
         />
         <PanelFind sorts={SOUND_SORTS} sort={library.sort} onSort={library.setSort} />
         <div className="sound-status">
           <p className="panel-note" aria-live="polite">
-            {SLOT_TITLES[target]}: {choiceLabel(draft[target].choice)} ·{" "}
+            {slot.title}: {slot.sound} ·{" "}
             {library.loading ? (
               <Loading>Loading sounds…</Loading>
             ) : count === total ? (
@@ -134,14 +157,13 @@ export function SoundLibrary({
           <PanelGroup>
             <PanelRows testId="sounds-library">
               {paged.entries.map((entry) => {
-                const chosen = sameChoice(draft[target].choice, entry.choiceFor(target));
                 const note = [
                   soundSourceLabel(entry),
-                  sameChoice(draft[other].choice, entry.choiceFor(other))
-                    ? `your ${other} sound`
-                    : null,
+                  ...slots.map((other) =>
+                    other !== slot && other.has(entry) ? `your ${other.name}` : null,
+                  ),
                   entry.meta,
-                  entry.madeFor && entry.madeFor !== target
+                  entry.madeFor && entry.madeFor !== slot.suits
                     ? `made as a ${entry.madeFor} sound`
                     : null,
                 ];
@@ -151,10 +173,10 @@ export function SoundLibrary({
                     entry={entry}
                     name={library.names.get(entry.id) ?? entry.label}
                     note={note.filter(Boolean).join(" · ")}
-                    target={target}
-                    chosen={chosen}
+                    slot={slot}
+                    chosen={slot.has(entry)}
                     favorite={favorites.has(entry.id)}
-                    playing={player.playing === soundKey(entry.pickFor(target))}
+                    playing={player.playing === soundKey(entry.pickFor(slot.suits ?? "hit"))}
                     canPlay={canPlay && library.available(entry)}
                     onPlay={() => onPlay(entry)}
                     onUse={() => onUse(entry)}
@@ -193,7 +215,7 @@ function SoundRow({
   entry,
   name,
   note,
-  target,
+  slot,
   chosen,
   favorite,
   playing,
@@ -206,7 +228,7 @@ function SoundRow({
   /** Tells sounds of the same name apart. */
   name: string;
   note: string;
-  target: HitsoundKind;
+  slot: LibrarySlot<string>;
   chosen: boolean;
   favorite: boolean;
   playing: boolean;
@@ -227,10 +249,10 @@ function SoundRow({
       <button
         type="button"
         className="panel-row"
-        data-testid={`sounds-assign-${target}-${entry.id}`}
-        aria-label={`Use ${name} for ${ROLE_NOUNS[target]}`}
+        data-testid={`sounds-assign-${slot.id}-${entry.id}`}
+        aria-label={`Use ${name} for ${slot.noun}`}
         aria-pressed={chosen}
-        title={chosen ? undefined : `Use as ${target} sound`}
+        title={chosen ? undefined : `Use as ${slot.name}`}
         onClick={() => {
           if (!chosen) onUse();
         }}

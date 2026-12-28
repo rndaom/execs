@@ -1,13 +1,13 @@
 import { ArrowLeft, GearSix, List } from "@phosphor-icons/react";
 import {
   Component,
+  type ComponentProps,
   createContext,
   createRef,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   useContext,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -16,20 +16,13 @@ import { dialogOpen } from "./components/ui/Modal";
 import { SETTINGS_TAB_ICONS, type TabIcon } from "./components/ui/tabIcons";
 import { useLeaveOnEscape } from "./hooks/useLeaveOnEscape";
 import { contentBlocks, revealBlocks } from "./lib/entrance";
-import {
-  placeName,
-  type SettingMatch,
-  type SettingsPlace,
-  searchSettings,
-} from "./lib/settings-search";
+import { type SettingMatch, searchSettings } from "./lib/settings-search";
 import {
   homePanel,
-  homePanelTab,
   ROW_PANELS,
   SETTINGS_TAB_GROUPS,
   SETTINGS_TAB_LABELS,
   type SettingsTab,
-  settingsSurface,
 } from "./lib/settings-ui";
 import { type FoundSetting, FoundSettingContext } from "./scene/panel/found";
 import { PanelFind } from "./scene/panel/Panel";
@@ -167,148 +160,68 @@ class PaneScrollRegion extends Component<ScrollRegionProps> {
   }
 }
 
-/** Shared sidebar + scrolling workspace shell with animated indicator and scroll retention. */
-export function WorkspaceShell<Tab extends string>({
-  tab,
-  groups,
-  labels,
-  icons,
-  children,
-  onTab,
-  navLabel = "Settings",
-  tabTestIdPrefix = "settings-tab",
-  scrollIdentity = null,
-  utility,
-  page = null,
-  changed,
-  retainAcrossIdentity = ["app"],
-}: {
-  tab: Tab;
-  groups: readonly (readonly Tab[])[];
+/** What the frame has to know about a game. */
+export type FrameGame<Tab extends string> = {
+  /** Home's tab, and where Home starts, by its word in the row. */
+  home: Tab;
+  start: {
+    at: string;
+    label: string;
+    /** Its places stand in the row instead of the panels. */
+    placesOnly?: boolean;
+  };
+  /** The panels with a word in the row. */
+  row: readonly { id: string; label: string; tab: Tab }[];
+  /** The panel that opens for a tab, or null for Home itself and pages. */
+  panel: (tab: Tab) => string | null;
   labels: Record<Tab, string>;
+  groups: readonly (readonly Tab[])[];
   icons: Record<Tab, TabIcon>;
-  children?: ReactNode;
-  onTab: (tab: Tab) => void;
-  navLabel?: string;
-  tabTestIdPrefix?: string;
-  /** Confirmed install + profile identity. A change resets profile-pane scroll. */
-  scrollIdentity?: string | null;
-  /** Global actions, such as Guide and App settings, remain reachable below the nav. */
-  utility?: ReactNode;
-  /** A global page can share the shell without becoming a profile pane. */
-  page?: "app" | null;
-  /** Panes with changes that have not reached the profile yet. */
-  changed?: ReadonlySet<Tab>;
+  search: (term: string) => SettingMatch<Tab>[];
   /** Surfaces whose scroll position survives profile or install changes. */
-  retainAcrossIdentity?: readonly (Tab | "app")[];
+  keepScroll: readonly (Tab | "app")[];
+  /** Starts the test id of each entry in the list. */
+  testId: string;
+};
+
+const TF2: FrameGame<SettingsTab> = {
+  home: "home",
+  start: { at: TEAM.at, label: "Team", placesOnly: true },
+  row: ROW_PANELS,
+  panel: homePanel,
+  labels: SETTINGS_TAB_LABELS,
+  groups: SETTINGS_TAB_GROUPS,
+  icons: SETTINGS_TAB_ICONS,
+  search: searchSettings,
+  keepScroll: ["inventory", "app"],
+  testId: "settings-tab",
+};
+
+export function SettingsLayout({
+  view = TEAM,
+  onView,
+  ...frame
+}: Omit<ComponentProps<typeof GameFrame<SettingsTab>>, "game" | "view" | "onView"> & {
+  view?: View;
+  onView: (view: View) => void;
 }) {
-  const nav = useRef<HTMLElement | null>(null);
-  const activeTab = page === null ? tab : null;
-  const activeSurface = page ?? tab;
-  const activeLabel = page === "app" ? "App settings" : labels[tab];
-  const [indicator, setIndicator] = useState<{
-    top: number;
-    height: number;
-    ready: boolean;
-  } | null>(null);
-
-  // One highlight travels to the active item; the first placement snaps.
-  useLayoutEffect(() => {
-    const root = nav.current;
-    if (!root) return;
-    const place = () => {
-      const item = activeTab
-        ? root.querySelector<HTMLElement>(`[data-testid="${tabTestIdPrefix}-${activeTab}"]`)
-        : null;
-      if (!item) {
-        setIndicator(null);
-        return;
-      }
-      setIndicator((current) => ({
-        top: item.offsetTop,
-        height: item.offsetHeight,
-        ready: current !== null,
-      }));
-    };
-    place();
-    // Item heights only change with the window's breakpoints.
-    window.addEventListener("resize", place);
-    return () => window.removeEventListener("resize", place);
-  }, [activeTab, tabTestIdPrefix]);
-
   return (
-    <div data-testid="settings-panes" className="settings-shell">
-      <aside className="settings-sidebar">
-        <nav
-          ref={nav}
-          className="settings-nav"
-          aria-label={navLabel}
-          data-indicator={indicator ? "true" : undefined}
-        >
-          {indicator ? (
-            <span
-              aria-hidden="true"
-              className="settings-nav-indicator"
-              data-ready={indicator.ready ? "true" : "false"}
-              style={{ transform: `translateY(${indicator.top}px)`, height: indicator.height }}
-            />
-          ) : null}
-          {groups.map((group) => (
-            <div key={group[0]} className="settings-nav-group">
-              {group.map((item) => {
-                const active = page === null && item === tab;
-                const Icon: TabIcon = icons[item];
-                return (
-                  <button
-                    key={item}
-                    type="button"
-                    data-testid={`${tabTestIdPrefix}-${item}`}
-                    data-active={active ? "true" : "false"}
-                    aria-current={active ? "page" : undefined}
-                    title={labels[item]}
-                    onClick={() => onTab(item)}
-                    className="settings-nav-item"
-                  >
-                    <span aria-hidden="true" className="shrink-0">
-                      <Icon size={16} weight="regular" />
-                    </span>
-                    <span className="settings-nav-label">{labels[item]}</span>
-                    {changed?.has(item) ? (
-                      <span
-                        data-testid={`${tabTestIdPrefix}-${item}-changed`}
-                        className="settings-nav-change"
-                      >
-                        <span className="sr-only">, has unsaved changes</span>
-                      </span>
-                    ) : null}
-                  </button>
-                );
-              })}
-            </div>
-          ))}
-        </nav>
-        {utility ? <div className="settings-utility">{utility}</div> : null}
-      </aside>
-      <div className="settings-workspace">
-        <PaneScrollRegion
-          tab={activeSurface}
-          tabLabel={activeLabel}
-          scrollIdentity={scrollIdentity}
-          retainAcrossIdentity={retainAcrossIdentity}
-        >
-          {children}
-        </PaneScrollRegion>
-      </div>
-    </div>
+    <GameFrame
+      game={TF2}
+      view={view}
+      onView={(at) => onView({ at: at === "eye" ? "eye" : "team" })}
+      {...frame}
+    />
   );
 }
 
 /** Home, and each page that has no place there, over the same row. */
-export function SettingsLayout({
+export function GameFrame<Tab extends string>({
+  game,
   tab,
   children,
   onTab,
-  view = TEAM,
+  view,
   onView,
   onBack,
   onAppSettings,
@@ -317,12 +230,14 @@ export function SettingsLayout({
   page = null,
   changed,
 }: {
-  tab: SettingsTab;
+  game: FrameGame<Tab>;
+  tab: Tab;
   children?: ReactNode;
-  onTab: (tab: SettingsTab) => void;
+  onTab: (tab: Tab) => void;
   /** Where the player is on Home, also while a page is open. */
-  view?: View;
-  onView: (view: View) => void;
+  view: { at: string };
+  /** The start of Home, or your own view. */
+  onView: (at: string) => void;
   /** Leaves App settings for what was open before it. */
   onBack: () => void;
   onAppSettings: () => void;
@@ -333,13 +248,14 @@ export function SettingsLayout({
   /** A global page can share the frame without becoming a profile pane. */
   page?: "app" | null;
   /** Panes with changes that have not reached the profile yet. */
-  changed?: ReadonlySet<SettingsTab>;
+  changed?: ReadonlySet<Tab>;
 }) {
-  const surface = page ?? settingsSurface(tab);
-  const home = surface === "home";
+  const profileSurface = game.panel(tab) ? game.home : tab;
+  const surface = page ?? profileSurface;
+  const home = surface === game.home;
   const inEye = home && view.at === "eye";
-  const panel = inEye ? homePanel(tab) : null;
-  const listed = panel !== null && !ROW_PANELS.some(({ id }) => id === panel);
+  const panel = inEye ? game.panel(tab) : null;
+  const listed = panel !== null && !game.row.some(({ id }) => id === panel);
   const [places, setPlaces] = useState<HTMLElement | null>(null);
   const row = useRef<HTMLElement | null>(null);
   const list = useRef<HTMLElement | null>(null);
@@ -347,7 +263,7 @@ export function SettingsLayout({
   const arrow = useRef<HTMLButtonElement | null>(null);
   const [open, setOpen] = useState(false);
   const [term, setTerm] = useState("");
-  const matches = searchSettings(term);
+  const matches = game.search(term);
   const searching = useRef(false);
   searching.current = term !== "";
   const [wanted, setWanted] = useState<FoundSetting | null>(null);
@@ -380,7 +296,7 @@ export function SettingsLayout({
   const leave = () => {
     moved.current = true;
     if (page) onBack();
-    else onTab("home");
+    else onTab(game.home);
   };
   useLeaveOnEscape(!home, leave);
 
@@ -410,13 +326,17 @@ export function SettingsLayout({
     };
   }, [open]);
 
-  const choose = (place: SettingsPlace, match?: SettingMatch) => {
+  const choose = (place: Tab | "app", match?: SettingMatch<Tab>) => {
     moved.current = place !== (page ?? tab);
     setOpen(false);
     if (!moved.current) opener.current?.focus();
     if (match?.place) {
       ignoreHeldKey();
-      setWanted({ page: placeName(place), part: match.part, name: match.name });
+      setWanted({
+        page: place === "app" ? "App settings" : game.labels[place],
+        part: match.part,
+        name: match.name,
+      });
     }
     if (place === "app") onAppSettings();
     else onTab(place);
@@ -438,14 +358,14 @@ export function SettingsLayout({
     stops[stops.indexOf(event.target as HTMLElement) + step]?.focus();
   };
 
-  const back = page ? SETTINGS_TAB_LABELS[tab] : SETTINGS_TAB_LABELS.home;
+  const back = game.labels[page ? tab : game.home];
   return (
     <div data-testid="settings-panes" className="frame">
       <PaneScrollRegion
         tab={surface}
-        tabLabel={page ? "App settings" : SETTINGS_TAB_LABELS[settingsSurface(tab)]}
+        tabLabel={page ? "App settings" : game.labels[profileSurface]}
         scrollIdentity={scrollIdentity}
-        retainAcrossIdentity={["inventory", "app"]}
+        retainAcrossIdentity={game.keepScroll}
         toRow={wanted !== null}
         lead={
           home ? null : (
@@ -471,32 +391,34 @@ export function SettingsLayout({
           type="button"
           aria-pressed={home && !inEye}
           onClick={() => {
-            if (!home || view.at !== "team") onView({ at: "team" });
+            if (!home || view.at !== game.start.at) onView(game.start.at);
           }}
         >
-          Team
+          {game.start.label}
         </button>
         <button
           type="button"
           aria-pressed={inEye}
           onClick={() => {
-            if (!inEye) onView({ at: "eye" });
+            if (!inEye) onView("eye");
           }}
         >
           Your view
         </button>
-        {home && view.at === "team" ? (
+        {home && game.start.placesOnly && view.at === game.start.at ? (
           <div ref={setPlaces} className="frame-choices" />
         ) : (
           <div className="frame-choices">
-            {inEye ? <div ref={setPlaces} className="frame-places" /> : null}
-            {ROW_PANELS.map(({ id, label }) => (
+            {inEye || (home && !game.start.placesOnly) ? (
+              <div ref={setPlaces} className="frame-places" />
+            ) : null}
+            {game.row.map(({ id, label, tab: at }) => (
               <button
                 key={id}
                 type="button"
                 data-panel={id}
                 aria-pressed={panel === id}
-                onClick={() => onTab(homePanelTab(panel === id ? null : id))}
+                onClick={() => onTab(panel === id ? game.home : at)}
               >
                 {label}
               </button>
@@ -534,7 +456,7 @@ export function SettingsLayout({
           <nav className="frame-found" aria-label="Found settings">
             {matches.map((match) => {
               const { name, tab: at, place } = match;
-              const Icon = at === "app" ? GearSix : SETTINGS_TAB_ICONS[at];
+              const Icon = at === "app" ? GearSix : game.icons[at];
               return (
                 <button
                   key={`${at}:${place}:${name}`}
@@ -559,26 +481,26 @@ export function SettingsLayout({
           </nav>
         ) : null}
         <nav aria-label="All settings">
-          {SETTINGS_TAB_GROUPS.map((group) => (
+          {game.groups.map((group) => (
             <div key={group[0]} className="settings-nav-group">
               {group.map((item) => {
                 const active = page === null && item === tab;
-                const Icon = SETTINGS_TAB_ICONS[item];
+                const Icon: TabIcon = game.icons[item];
                 return (
                   <button
                     key={item}
                     type="button"
-                    data-testid={`settings-tab-${item}`}
+                    data-testid={`${game.testId}-${item}`}
                     data-active={active ? "true" : "false"}
                     aria-current={active ? "page" : undefined}
                     className="settings-nav-item"
                     onClick={() => choose(item)}
                   >
                     <Icon size={16} weight="regular" />
-                    <span className="settings-nav-label">{SETTINGS_TAB_LABELS[item]}</span>
+                    <span className="settings-nav-label">{game.labels[item]}</span>
                     {changed?.has(item) ? (
                       <span
-                        data-testid={`settings-tab-${item}-changed`}
+                        data-testid={`${game.testId}-${item}-changed`}
                         className="settings-nav-change"
                       >
                         <span className="sr-only">, has unsaved changes</span>

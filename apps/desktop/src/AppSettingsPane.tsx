@@ -1,7 +1,5 @@
-import { ArrowSquareOut, Copy, FolderOpen, Info } from "@phosphor-icons/react";
-import { type ReactNode, useState } from "react";
+import { useState } from "react";
 import {
-  AppSettingsPage,
   SettingsAction,
   SettingsActions,
   SettingsChoice,
@@ -14,8 +12,7 @@ import { InstallHealthPanel } from "./components/InstallHealth";
 import { StorageUsage } from "./components/StorageUsage";
 import { UninstallSection } from "./components/UninstallSection";
 import { Alert } from "./components/ui/Alert";
-import { PaneHeader } from "./components/ui/PaneHeader";
-import { Loading, Spinner } from "./components/ui/Spinner";
+import { Loading } from "./components/ui/Spinner";
 import { useToast } from "./components/ui/Toast";
 import type { AppPreferencesState } from "./hooks/useAppPreferences";
 import type { AppUpdateState } from "./hooks/useAppUpdate";
@@ -43,7 +40,6 @@ export type AppSettingsPaneProps = {
   onChangeInstall: () => void;
   changeInstallDisabled?: boolean;
   changeInstallReason?: string | null;
-  backAction?: ReactNode;
   /** Preference writes wait for the native close listener. Reads remain usable. */
   ready?: boolean;
   /** Absent in contexts that cannot uninstall (tests, first-run shells). */
@@ -65,7 +61,6 @@ export function AppSettingsPane({
   onChangeInstall,
   changeInstallDisabled = false,
   changeInstallReason = null,
-  backAction,
   ready = true,
   onUninstall,
   onShowWelcome,
@@ -74,6 +69,7 @@ export function AppSettingsPane({
   onTidyUp,
 }: AppSettingsPaneProps) {
   const gameLabels = GAME_LABELS[game];
+  const { shortName } = gameLabels;
   const installation = useCopyFeedback();
   const storage = useCopyFeedback();
   const diagnostics = useCopyFeedback();
@@ -126,7 +122,7 @@ export function AppSettingsPane({
   const problems = (
     <>
       {settings.error ? (
-        <Alert className={game === "tf2" ? "mt-4" : "mb-6"} testId="app-settings-error">
+        <Alert className="mt-4" testId="app-settings-error">
           <span className="flex flex-wrap items-center justify-between gap-3">
             <span>{settings.error}</span>
             <button
@@ -137,14 +133,12 @@ export function AppSettingsPane({
               }
               disabled={settings.loading || settings.saving || (!ready && !!settings.data)}
             >
-              {game === "tf2" ? "Try again" : "Retry app settings"}
+              Try again
             </button>
           </span>
         </Alert>
       ) : null}
-      {actionError ? (
-        <Alert className={game === "tf2" ? "mt-4" : "mb-6"}>{actionError}</Alert>
-      ) : null}
+      {actionError ? <Alert className="mt-4">{actionError}</Alert> : null}
     </>
   );
 
@@ -155,7 +149,6 @@ export function AppSettingsPane({
         options={MOTION_OPTIONS}
         value={preferences?.motion ?? "system"}
         disabled={preferencesDisabled}
-        testIdPrefix="app-motion"
         onChange={(motion) => savePreferences({ motion })}
       />
     </SettingsGroup>
@@ -183,10 +176,7 @@ export function AppSettingsPane({
         >
           {update.checking ? <Loading>Checking for updates…</Loading> : "Check for updates"}
         </SettingsAction>
-        <SettingsAction
-          trail={<ArrowSquareOut size={15} aria-hidden="true" />}
-          onClick={() => void openLink(APP_RELEASES_URL)}
-        >
+        <SettingsAction onClick={() => void openLink(APP_RELEASES_URL)}>
           Release notes
         </SettingsAction>
       </SettingsActions>
@@ -202,28 +192,19 @@ export function AppSettingsPane({
       </SettingsText>
       <SettingsActions>
         <SettingsAction
-          icon={<FolderOpen size={16} aria-hidden="true" />}
           data-testid="app-change-install"
           disabled={changeInstallDisabled}
           aria-describedby={changeInstallReason ? "app-change-install-reason" : undefined}
           onClick={onChangeInstall}
         >
-          {!confirmedRoot
-            ? gameLabels.findAction
-            : game === "tf2"
-              ? "Change TF2 folder"
-              : "Change install"}
+          {confirmedRoot ? `Change ${shortName} folder` : gameLabels.findAction}
         </SettingsAction>
         <SettingsAction
-          icon={<Copy size={15} aria-hidden="true" />}
           disabled={!confirmedRoot}
           onClick={() => confirmedRoot && void installation.copy(confirmedRoot)}
         >
           <span aria-live="polite">
-            {copyButtonLabel(
-              installation.feedback,
-              game === "tf2" ? "Copy TF2 folder path" : "Copy install location",
-            )}
+            {copyButtonLabel(installation.feedback, `Copy ${shortName} folder path`)}
           </span>
         </SettingsAction>
       </SettingsActions>
@@ -244,7 +225,6 @@ export function AppSettingsPane({
             ))}
         </SettingsText>
         <SettingsAction
-          icon={<Copy size={15} aria-hidden="true" />}
           disabled={!settings.data?.dataDirectory}
           onClick={() => settings.data && void storage.copy(settings.data.dataDirectory)}
         >
@@ -264,23 +244,14 @@ export function AppSettingsPane({
   const support = (
     <SettingsGroup title="Support">
       <SettingsActions first>
-        <SettingsAction
-          icon={readingDiagnostics ? <Spinner size={15} /> : <Copy size={15} aria-hidden="true" />}
-          disabled={readingDiagnostics}
-          onClick={() => void copyDiagnostics()}
-        >
+        <SettingsAction disabled={readingDiagnostics} onClick={() => void copyDiagnostics()}>
           <span aria-live="polite">
             {readingDiagnostics
               ? "Reading diagnostics…"
               : copyButtonLabel(diagnostics.feedback, "Copy diagnostics")}
           </span>
         </SettingsAction>
-        <SettingsAction
-          trail={<ArrowSquareOut size={15} aria-hidden="true" />}
-          onClick={() => void openLink(APP_SUPPORT_URL)}
-        >
-          Report a bug
-        </SettingsAction>
+        <SettingsAction onClick={() => void openLink(APP_SUPPORT_URL)}>Report a bug</SettingsAction>
         {onShowWelcome ? (
           <SettingsAction data-testid="app-show-welcome" onClick={onShowWelcome}>
             Show the welcome tour
@@ -288,33 +259,29 @@ export function AppSettingsPane({
         ) : null}
       </SettingsActions>
       <SettingsNote>
-        Diagnostics include your {game === "tf2" ? "TF2 folder's path" : "install path"} and profile
-        name.
+        {`Diagnostics include your ${shortName} folder's path and profile name.`}
       </SettingsNote>
     </SettingsGroup>
   );
   const credits = (
     <SettingsGroup title="Credits">
-      <SettingsNote className="">
+      <SettingsNote>
         {game === "deadlock"
           ? "Built with the Deadlock modding community, GameBanana, and comfig.app."
           : "Built with the TF2 community: mastercomfig, hud-db, TF2HUD.Editor, casual-pre-loader by cueki, GameBanana and comfig.app. Previously built viewmodel packs used CompVMInstaller; previously installed Venom Crosshairs and TF2Hitsounds remain credited."}
       </SettingsNote>
       {game === "tf2" ? (
-        <SettingsNote className="mt-3">
+        <SettingsNote>
           Casual setup's add-ons: Flat Textures by flewvar, with textures by JarateKing. Developer
           Textures Overhaul by FPS_Engineer, from ayrtonSilna's reupload. Square Series by ghytd.
         </SettingsNote>
       ) : null}
-      <SettingsNote className="mt-3">
+      <SettingsNote>
         Inter by Rasmus Andersson. Icons by Phosphor. execs is a fan project and is not affiliated
         with Valve or Steam.
       </SettingsNote>
       <SettingsActions>
-        <SettingsAction
-          trail={<ArrowSquareOut size={15} aria-hidden="true" />}
-          onClick={() => void openLink(APP_NOTICES_URL)}
-        >
+        <SettingsAction onClick={() => void openLink(APP_NOTICES_URL)}>
           Read full notices
         </SettingsAction>
       </SettingsActions>
@@ -334,57 +301,30 @@ export function AppSettingsPane({
     game === "deadlock" ? "Deadlock" : "Team Fortress"
   } and Steam are trademarks of Valve Corporation.`;
 
-  if (game === "tf2") {
-    return (
-      <AppSettingsPage.Provider value={true}>
-        <Page title="App settings" note={version} actions={backAction} testId="app-settings">
-          {problems}
-          <PageColumns>
-            <PageColumn>
-              {appearance}
-              {updates}
-              {install}
-              {support}
-              {credits}
-              <p className="panel-note">{trademarks}</p>
-            </PageColumn>
-            <PageColumn>{appData}</PageColumn>
-            <PageColumn>
+  return (
+    <Page title="App settings" note={version} testId="app-settings">
+      {problems}
+      <PageColumns>
+        <PageColumn>
+          {appearance}
+          {updates}
+          {install}
+          {support}
+          {credits}
+          <p className="panel-note">{trademarks}</p>
+        </PageColumn>
+        <PageColumn>{appData}</PageColumn>
+        {game === "tf2" || uninstall ? (
+          <PageColumn>
+            {game === "tf2" ? (
               <SettingsGroup title="Health">
                 <InstallHealthPanel api={api} />
               </SettingsGroup>
-              {uninstall}
-            </PageColumn>
-          </PageColumns>
-        </Page>
-      </AppSettingsPage.Provider>
-    );
-  }
-  return (
-    <div data-testid="app-settings" className="min-w-0 text-left">
-      <PaneHeader
-        title="App settings"
-        actions={
-          <>
-            <span className="t-meta mr-2 flex items-center gap-2">
-              <Info size={16} aria-hidden="true" />
-              {version}
-            </span>
-            {backAction}
-          </>
-        }
-      />
-      {problems}
-      <div className="space-y-5" aria-busy={settings.loading || settings.saving}>
-        {appearance}
-        {updates}
-        {install}
-        {appData}
-        {support}
-        {credits}
-        {uninstall}
-      </div>
-      <p className="t-meta mt-6">{trademarks}</p>
-    </div>
+            ) : null}
+            {uninstall}
+          </PageColumn>
+        ) : null}
+      </PageColumns>
+    </Page>
   );
 }

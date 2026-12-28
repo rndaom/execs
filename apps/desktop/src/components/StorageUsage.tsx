@@ -129,7 +129,7 @@ export function StorageUsage({
           ) : null}
         </>
       ) : loading ? (
-        <SettingsNote className="">
+        <SettingsNote>
           <Loading>Measuring app data…</Loading>
         </SettingsNote>
       ) : null}

@@ -1,0 +1,129 @@
+/* One `--u` is one of the game's pixels at 1080p. */
+.hpb {
+  position: relative;
+  width: calc(var(--u) * var(--w));
+  color: #f2efeb;
+  text-align: center;
+  user-select: none;
+}
+
+.hpb-name {
+  overflow: hidden;
+  margin: 0 calc(var(--u) * -40) calc(var(--u) * 3);
+  color: var(--name, #ffefd7);
+  font-size: calc(var(--u) * 14);
+  font-weight: 700;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  text-shadow:
+    0 0 calc(var(--u) * 2) #100f12,
+    0 0 calc(var(--u) * 2) #100f12,
+    0 0 calc(var(--u) * 1) #100f12;
+  white-space: nowrap;
+  transform: rotate(-4deg);
+}
+
+.hpb-pips {
+  display: flex;
+  justify-content: center;
+  margin-bottom: calc(var(--u) * 1);
+}
+
+.hpb-pips svg {
+  width: calc(var(--u) * 8);
+  height: calc(var(--u) * 12);
+}
+
+.hpb-bar {
+  position: relative;
+  height: calc(var(--u) * var(--h));
+}
+
+.hpb-frame,
+.hpb-inner,
+.hpb-lines {
+  position: absolute;
+  overflow: hidden;
+}
+
+.hpb-frame {
+  inset: 0;
+}
+
+.hpb-inner {
+  display: flex;
+}
+
+.hpb-inner > i {
+  flex: none;
+  height: 100%;
+}
+
+.hpb-inner > i[data-textured] {
+  background-image: linear-gradient(rgb(255 255 255 / 0.05), transparent 45%, rgb(0 0 0 / 0.1));
+}
+
+.hpb-lines > i {
+  position: absolute;
+  bottom: 0;
+}
+
+.hpb-value {
+  position: absolute;
+  top: calc(var(--u) * 5);
+  font-size: calc(var(--u) * 18);
+  font-weight: 700;
+  line-height: 1;
+  text-shadow:
+    0 0 calc(var(--u) * 2) #100f12,
+    0 0 calc(var(--u) * 2) #100f12,
+    0 0 calc(var(--u) * 1) #100f12;
+  transform: rotate(-3deg);
+}
+
+.hpb-critical {
+  position: absolute;
+  top: calc(100% + var(--u) * 5);
+  left: 50%;
+  color: #fff;
+  font-size: calc(var(--u) * 12);
+  font-weight: 700;
+  line-height: 1;
+  text-shadow:
+    0 0 calc(var(--u) * 4) var(--enemy),
+    0 0 calc(var(--u) * 2) #100f12;
+  text-transform: uppercase;
+  transform: translateX(-50%);
+}
+
+.hpb[data-wiggle] {
+  animation: hpb-wiggle 200ms linear infinite;
+}
+
+.hpb[data-pulse] .hpb-bar {
+  animation: hpb-pulse 300ms ease-in-out infinite alternate;
+}
+
+@keyframes hpb-wiggle {
+  50% {
+    transform: rotate(-3deg);
+  }
+}
+
+@keyframes hpb-pulse {
+  from {
+    filter: brightness(1);
+    transform: scale(1.1);
+  }
+  to {
+    filter: brightness(1.35);
+    transform: scale(1.15);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hpb[data-wiggle],
+  .hpb[data-pulse] .hpb-bar {
+    animation: none;
+  }
+}

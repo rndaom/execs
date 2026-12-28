@@ -28,38 +28,35 @@ User-facing changes only. The release workflow publishes the matching
   right beside the weapon it changes. execs names the weapons that share its animations.
 - Deadlock support. A game switcher in the header moves between Team Fortress 2 and Deadlock, each
   with its own profiles and colors. As with TF2, files change only while the game is closed.
-- Deadlock profiles: save your current setup, start from stock, and switch, rename or delete
-  setups. Settings you never touched stay as Deadlock has them, and a reset puts back only what
-  execs changed, separately for each Steam account. Mods you added to the game yourself are saved
-  into a profile before a change would replace them, and so are cfgs you edited in another program.
+- Deadlock has the same Home, search and Undo. It draws every hero from your own Deadlock with the
+  mods in your profile. Your view shows your hero from behind and an enemy in front,
+  in Midtown, with your crosshair, health bars, field of view and aspect ratio.
+- Deadlock heroes: click a hero to see the looks and sounds you have for them. Point at a look to
+  try it, turn it on with one click, and find more on GameBanana for exactly that hero.
+- Deadlock profiles: save your current setup or start an empty one, and switch, rename or delete
+  setups. Settings you never touched stay as Deadlock has them, and going back undoes only what
+  execs changed. Mods you added to the game yourself and files you edited in another program are
+  kept in a profile, never thrown away.
+- Deadlock HUD: change the shape, size, colors, ticks and damage feedback of the health bars, with a
+  colorblind-safe preset and one inspired by jcStani's CompLock. Play a hit, a heal or low health to
+  see the bar react, and install HUD mods from GameBanana.
+- Deadlock Crosshair: set lines, dot, outlines, spread and hitmarker, and share the result as a code.
+- Deadlock Graphics: start from Competitive or Competitive+ and change any setting, several with
+  before and after pictures, or import settings from someone else's config. Four optional mods made
+  from your own game files cut particle effects, brighten the lighting, lower map detail and cap
+  sound updates.
 - Deadlock Mods: install mods from GameBanana or your own VPK, ZIP, 7z and RAR files, up to 4 GB
-  each. You can pick several files from one listing, change the load order, and see which mod wins
-  when two change the same file. HUD mods missing parts that the current Deadlock needs are marked.
-- Deadlock Import: bring in setups from Deadlock Mod Manager and Grimoire, community packs, and
-  `mp1:` share codes. The other mod manager's files are never changed, and console commands in a
-  share code are left out unless you check them.
-- Deadlock Performance: Stock, Competitive and Competitive+ presets, plus graphics, upscaling,
-  field of view, frame rate, latency and network settings, many with a before/after preview. Four
-  optional mods made from your own game files cap sound updates, cut particle effects, brighten the
-  lighting and lower map detail. After a Deadlock update, one click rebuilds them. You can also
-  import settings from someone else's config or pack and review them first.
-- Deadlock Binds: change keys, mouse buttons, scroll wheel and combinations such as `Alt + 1`, with
-  a second key for most actions and a warning when a key is already used. Set quick cast for each
-  ability and active items, choose how alternate cast works, and bind your own console commands.
-- Deadlock Gameplay: mouse, camera, crouch and zoom toggles, auto-mantle, damage numbers, health
-  bar names and numbers, shop automation, FPS and ping readouts, streamer mode and the developer
-  console.
-- Deadlock HP bars: change the shape, size, colors, ticks and damage feedback of the bars above
-  heroes, with colorblind-safe presets and one inspired by jcStani's CompLock. A 3D preview shows
-  them above Wraith in the Hideout, built from your own Deadlock install.
-- Deadlock Crosshair: design one over different backgrounds, test firing spread and the hitmarker,
-  and share it as a code.
-- Deadlock HUD mods: browse and install them from GameBanana's HUD section.
-- Deadlock Sounds: listen to GameBanana sound mods on the card and install them, or replace the
-  body hit, headshot, kill, death, heavy melee, parry and soul orb sounds with your own file or a
-  comfig.app clip. Trim it, set volume and pitch, and test it before saving.
-- Deadlock Files and Launch: write your own cfgs with problem checks, look at the game's settings
-  files, and keep launch options per profile and in step with Steam.
+  each. They are grouped by hero, and execs shows which one wins when two have the same files and
+  lets you swap them. Mods that can break the menus of the current Deadlock are marked.
+- Deadlock import: bring in setups from Deadlock Mod Manager and Grimoire, setups someone shared and
+  `mp1:` share codes. The other mod manager's files are never changed.
+- Deadlock Binds, Gameplay and Sounds: keys, quick cast and your own console commands; mouse,
+  movement, shop and on-screen settings; and the hit, headshot, kill, death, heavy melee, parry and
+  soul orb sounds, from your own files or comfig.app.
+- Deadlock Files: write your own cfgs and edit `gameinfo.gi`, both checked for problems.
+- Deadlock updates: when an update stops your mods from loading, Launch Deadlock in execs or Repair
+  turns them on again and puts your own changes that still fit into the new `gameinfo.gi`.
+- Deadlock Launch options are kept per profile and in step with Steam.
 - Sounds: trim the start and end of a hit or kill sound, cut silence with one click, and hear how
   it sounds for a small hit, a normal shot, a crit or a rapid burst.
 - Graphics and Casual setup have before and after pictures from TF2 for presets, visual modules and
@@ -105,7 +102,7 @@ User-facing changes only. The release workflow publishes the matching
 - Settings follow a cfg you changed in another program as soon as you come back to execs.
 - While TF2 runs, choices that have to wait until you close it look switched off.
 - Setup and New profile look like the rest of the app: choices in columns, the buttons always in
-  sight at the bottom.
+  sight at the bottom. The dotted background is gone.
 
 ### Fixed
 
@@ -215,7 +212,6 @@ User-facing changes only. The release workflow publishes the matching
 - Restore points: a slow Compare no longer reopens over a Restore or Delete form
 - Mods: waiting for Steam to verify game files keeps checking after one failed read instead of
   staying on Verifying…
-- The dot background stays still as soon as Reduced motion is on
 - If the TF2 folder or profile changes while settings load, execs now asks you to retry instead of
   listing files as unreadable
 - Opening Files to review an unreadable cfg no longer shows a false save error for the page you

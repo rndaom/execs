@@ -3,52 +3,80 @@ import { sourceKeyFromCode } from "./binds-ui";
 import type {
   DeadlockCfgFile,
   DeadlockGameInfoMode,
+  DeadlockKeptEdits,
   DeadlockKeptMods,
   DeadlockLaunchSyncStatus,
+  DeadlockLibrary,
   DeadlockModSource,
   DeadlockModView,
   ModRecord,
 } from "./bridge";
 import type { CompletionCatalog, CompletionEntry } from "./files-completion";
 import type { LintBundleResult } from "./files-ui";
+import type { SettingsTab } from "./settings-ui";
 
-export const DEADLOCK_TABS = [
-  "performance",
-  "binds",
-  "gameplay",
-  "hud",
-  "sounds",
-  "mods",
-  "files",
-  "launch",
-] as const;
-export type DeadlockTab = (typeof DEADLOCK_TABS)[number];
-export type DeadlockHudTask = "hpbars" | "crosshair" | "mods";
-export type DeadlockModsTask = "browse" | "installed" | "import" | "setup";
+export type DeadlockTab =
+  | "home"
+  | "hud"
+  | "crosshair"
+  | "camera"
+  | "graphics"
+  | "binds"
+  | "gameplay"
+  | "sounds"
+  | "mods"
+  | "files"
+  | "launch";
+export type DeadlockModsTask = "browse" | "installed" | "import";
 
 /** GameBanana's root HUD category for Deadlock (`https://gamebanana.com/mods/cats/31713`). */
 export const DEADLOCK_HUD_CATEGORY_ID = 31713;
 
-export const DEADLOCK_TAB_GROUPS: readonly (readonly DeadlockTab[])[] = [
-  ["performance", "binds", "gameplay"],
-  ["hud", "sounds"],
-  ["mods", "files", "launch"],
-];
-
 export const DEADLOCK_TAB_LABELS: Record<DeadlockTab, string> = {
-  performance: "Performance",
+  home: "Home",
+  hud: "HUD",
+  crosshair: "Crosshair",
+  camera: "Camera",
+  graphics: "Graphics",
   binds: "Binds",
   gameplay: "Gameplay",
-  hud: "HUD",
   sounds: "Sounds",
   mods: "Mods",
   files: "Files",
-  launch: "Launch",
+  launch: "Launch options",
 };
+
+/** All settings; Home itself is always in the row below. */
+export const DEADLOCK_TAB_GROUPS: readonly (readonly DeadlockTab[])[] = [
+  ["hud", "crosshair", "camera", "graphics"],
+  ["binds", "gameplay", "sounds"],
+  ["mods", "files", "launch"],
+];
+
+/** The panel or page of a draft; the draft store names them by TF2's tabs. */
+export function draftPage(tab: SettingsTab): { page: DeadlockTab; label: string } {
+  const named = tab === "comfig" ? "graphics" : tab;
+  const page = named in DEADLOCK_TAB_LABELS ? (named as DeadlockTab) : "home";
+  return { page, label: DEADLOCK_TAB_LABELS[page] };
+}
+
+/** Settings that are made on Home, in a list beside your own view. */
+export type DeadlockPanel = "hud" | "crosshair" | "camera" | "graphics";
+
+export const DEADLOCK_PANELS = (["hud", "crosshair", "camera", "graphics"] as const).map((id) => ({
+  id,
+  label: DEADLOCK_TAB_LABELS[id],
+  tab: id,
+}));
+
+/** The panel that opens for a tab, or null for Home itself and pages of their own. */
+export function deadlockPanel(tab: DeadlockTab): DeadlockPanel | null {
+  return DEADLOCK_PANELS.find(({ id }) => id === tab)?.id ?? null;
+}
 
 export function deadlockLaunchSyncWarning(sync: DeadlockLaunchSyncStatus | null): string | null {
   if (sync && sync.steamOptions !== null && !sync.inSync) {
-    return "Launch options differ from Steam";
+    return "Steam has different launch options";
   }
   return null;
 }
@@ -325,6 +353,7 @@ export function deadlockModAsBrowseRecord(mod: DeadlockModView): ModRecord {
     files: mod.filesCount,
     bytes: mod.bytes,
     installedAt: new Date(mod.installedAt * 1000).toISOString(),
+    inactivePack: mod.enabled ? undefined : mod.originalName,
   };
 }
 
@@ -346,13 +375,23 @@ export function deadlockInstalledFileIds(
   return byMod;
 }
 
-/** The notice for files saved from the game folder, or null when a change saved none. */
-export function keptModsMessage(result: unknown): string | null {
-  const kept = (result as { keptMods?: DeadlockKeptMods } | null | undefined)?.keptMods;
-  if (!kept) return null;
+/** The notice for what was found in the game folder and kept, or null when there was nothing. */
+export function keptMessage(result: unknown): string | null {
+  const { keptMods, keptEdits } = (result ?? {}) as Pick<DeadlockLibrary, "keptMods" | "keptEdits">;
+  const told = [keptMods && keptModsText(keptMods), keptEdits && keptEditsText(keptEdits)];
+  return told.filter(Boolean).join(". ") || null;
+}
+
+function keptModsText(kept: DeadlockKeptMods): string {
   if (kept.count === 0) return `Saved your existing setup as ${kept.profileName}`;
   const mods = kept.count === 1 ? "mod" : "mods";
   return kept.newProfile
     ? `Saved ${kept.count} existing ${mods} as ${kept.profileName}`
     : `Added ${kept.count} ${mods} from the game folder to ${kept.profileName}`;
+}
+
+function keptEditsText({ files, profileName }: DeadlockKeptEdits): string | null {
+  if (files.length === 0) return null;
+  const names = files.length > 2 ? `${files.length} files` : files.join(" and ");
+  return `Saved your edits to ${names} in ${profileName}`;
 }

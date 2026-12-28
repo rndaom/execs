@@ -57,7 +57,10 @@ export type SoundPlayer = {
 };
 
 /** One audio element for the whole pane, so sounds never overlap. */
-export function useSoundPlayer(api: Api, installedIdentity: string): SoundPlayer {
+export function useSoundPlayer(
+  api: Pick<Api, "hitsoundBytes">,
+  installedIdentity: string,
+): SoundPlayer {
   const active = useContext(AutosaveActivity);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const requestRef = useRef(0);

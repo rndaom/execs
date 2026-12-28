@@ -12,23 +12,19 @@ import {
   appendLaunchOption,
   buildLaunchPreset,
   forbiddenLaunchNotice,
-  forbiddenLaunchTokens,
-  LAUNCH_PRESETS,
-  type LaunchPresetId,
+  type LaunchGame,
   type LaunchPresetValues,
   type LaunchSteamSync,
   launchOptionGroups,
-  launchPresetConflict,
-  launchPresetPresent,
   launchSteamCopy,
   launchSteamState,
-  REMEMBERED_LAUNCH_PRESETS,
   rememberedLaunchOptions,
   removeLaunchOption,
   type SteamWriteStatus,
   searchLaunchPresets,
   strippedLaunchNotice,
   strippedLaunchTokens,
+  TF2_LAUNCH,
 } from "./lib/launch-ui";
 import { useFoundSetting } from "./scene/panel/found";
 import { Page, PageColumn, PageColumns } from "./scene/panel/Page";
@@ -42,6 +38,7 @@ import {
 } from "./scene/panel/Panel";
 
 export function LaunchPane({
+  game = TF2_LAUNCH,
   profileId = null,
   active = true,
   value,
@@ -51,9 +48,13 @@ export function LaunchPane({
   lastSave,
   onChange,
   onSave,
+  savesItself = false,
+  onRefresh,
+  locked = false,
   onWriteSteam,
   onAdoptSteam,
 }: {
+  game?: LaunchGame;
   profileId?: string | null;
   active?: boolean;
   value: string;
@@ -67,13 +68,19 @@ export function LaunchPane({
   onChange: (value: string) => void;
   /** The existing queued save reports its outcome and owns the error toast. */
   onSave: () => Promise<boolean>;
+  /** Whoever holds the options saves them a moment later, so this page doesn't. */
+  savesItself?: boolean;
+  /** Reads again what Steam has. Without it a save does that. */
+  onRefresh?: () => Promise<boolean>;
+  /** The options can't be changed at the moment. */
+  locked?: boolean;
   onWriteSteam?: (reviewToken: string) => Promise<boolean>;
   onAdoptSteam?: (reviewToken: string) => Promise<boolean>;
 }) {
   const { running, busy } = useAppStatus();
   const [composer, setComposer] = useSeededDraft<{
     open: boolean;
-    presetId: LaunchPresetId | null;
+    presetId: string | null;
     values: LaunchPresetValues;
   }>(
     { open: false, presetId: null, values: { refresh: "", width: "", height: "" } },
@@ -82,7 +89,7 @@ export function LaunchPane({
   );
   const { open: adding, presetId, values } = composer;
   const [catalogQuery, setCatalogQuery] = useState("");
-  const selectedPreset = LAUNCH_PRESETS.find((preset) => preset.id === presetId) ?? null;
+  const selectedPreset = game.options.find((preset) => preset.id === presetId) ?? null;
   const composerPending = presetId !== null;
   useExplicitDraft(composerPending);
   const [steamReview, setSteamReview] = useState<LaunchSteamSync | null>(null);
@@ -114,8 +121,8 @@ export function LaunchPane({
   const found = useFoundSetting("Launch options");
   // biome-ignore lint/correctness/useExhaustiveDependencies: opens once for each found option.
   useEffect(() => {
-    const preset = LAUNCH_PRESETS.find(({ label }) => label === found?.name);
-    if (!preset || launchPresetPresent(value, preset) || launchOptionGroups(value) === null) return;
+    const preset = game.options.find(({ label }) => label === found?.name);
+    if (!preset || game.present(value, preset) || launchOptionGroups(value) === null) return;
     setCatalogQuery("");
     if (!adding) setComposer({ ...composer, open: true });
   }, [found]);
@@ -152,7 +159,7 @@ export function LaunchPane({
   const { feedback, copy } = useCopyFeedback();
   // Typing is a draft: the lock defers the write, it does not lock the field.
   const { flush } = useAutosave({
-    dirty: value !== saved,
+    dirty: !savesItself && value !== saved,
     locked: running,
     token: value,
     save: onSave,
@@ -160,16 +167,14 @@ export function LaunchPane({
 
   // The backend strips these on save; flagging them as you type means the
   // textarea never silently changes under the user.
-  const forbidden = forbiddenLaunchTokens(value);
-  const stripped = lastSave ? strippedLaunchTokens(lastSave.sent, lastSave.saved) : [];
+  const forbidden = game.forbidden(value);
+  const stripped = lastSave ? strippedLaunchTokens(lastSave.sent, lastSave.saved, game) : [];
   const groups = launchOptionGroups(value);
-  const offered = searchLaunchPresets(catalogQuery).filter(
-    (preset) => !launchPresetPresent(value, preset),
+  const offered = searchLaunchPresets(catalogQuery, game).filter(
+    (preset) => !game.present(value, preset),
   );
-  const remembered = rememberedLaunchOptions(value);
-  const firstAvailablePresetId = LAUNCH_PRESETS.find(
-    (preset) => !launchPresetPresent(value, preset),
-  )?.id;
+  const remembered = rememberedLaunchOptions(value, game);
+  const firstAvailablePresetId = game.options.find((preset) => !game.present(value, preset))?.id;
   const closeComposer = () =>
     setComposer({
       open: false,
@@ -195,7 +200,9 @@ export function LaunchPane({
       current.current.profileId === owner && current.current.value === sent;
     try {
       const applied =
-        onWriteSteam && reviewToken ? await onWriteSteam(reviewToken) : await onSave();
+        onWriteSteam && reviewToken
+          ? await onWriteSteam(reviewToken)
+          : await (onRefresh ?? onSave)();
       if (stillCurrent()) setRetryFailed(applied !== true);
     } catch {
       // SettingsHost owns the detailed error. Do not publish a second toast.
@@ -206,9 +213,10 @@ export function LaunchPane({
     }
   }
 
-  const checking = steamOpen || retryFailed || steamState === "write-failed";
+  const readsAgain = steamOpen || (steamState === "no-account" && onRefresh !== undefined);
+  const checking = readsAgain || retryFailed || steamState === "write-failed";
   const writeSteam =
-    steamSettled && !retryFailed ? null : (
+    steamSettled && !readsAgain && !retryFailed ? null : (
       <button
         type="button"
         data-testid="launch-steam-retry"
@@ -216,7 +224,7 @@ export function LaunchPane({
         disabled={running || busy || retrying || value !== saved || composerPending}
         title={
           running
-            ? "Available after TF2 closes."
+            ? `Available after ${game.name} closes.`
             : composerPending
               ? "Add or cancel the option first."
               : value !== saved
@@ -227,13 +235,13 @@ export function LaunchPane({
         }
         onClick={() => {
           // With Steam open nothing can be written: only re-read its state.
-          if (onWriteSteam && steamSync && !steamOpen) setSteamReview(steamSync);
+          if (onWriteSteam && steamSync && !readsAgain) setSteamReview(steamSync);
           else void retrySteamWrite();
         }}
       >
         {retrying ? (
           <Loading>Checking Steam…</Loading>
-        ) : steamOpen ? (
+        ) : readsAgain ? (
           "Refresh"
         ) : checking ? (
           "Try again"
@@ -314,7 +322,7 @@ export function LaunchPane({
                 ref={addButton}
                 data-testid="launch-add-open"
                 className="panel-link"
-                disabled={adding || groups === null || !firstAvailablePresetId}
+                disabled={locked || adding || groups === null || !firstAvailablePresetId}
                 title={
                   groups === null
                     ? "Edit this command sequence in the launch string below."
@@ -343,8 +351,8 @@ export function LaunchPane({
               <div ref={tokenContainer}>
                 <PanelRows testId="launch-current">
                   {groups.map((group, index) => {
-                    const label = LAUNCH_PRESETS.find((preset) =>
-                      launchPresetPresent(group.text, preset),
+                    const label = game.options.find((preset) =>
+                      game.present(group.text, preset),
                     )?.label;
                     return (
                       <PanelItem
@@ -357,6 +365,7 @@ export function LaunchPane({
                             className="btn btn-quiet p-2"
                             aria-label={`Remove ${label ?? group.text}`}
                             title="Remove"
+                            disabled={locked}
                             onClick={() => {
                               focusAfterRemove.current = index;
                               onChange(removeLaunchOption(value, group));
@@ -373,8 +382,8 @@ export function LaunchPane({
             )}
             {remembered.length > 0 ? (
               <p className="panel-note" data-testid="launch-remembered">
-                TF2 remembers {remembered.join(", ")} after removal. Change{" "}
-                {remembered.length === 1 ? "it" : "them"} back in TF2.
+                {game.name} remembers {remembered.join(", ")} after removal. Change{" "}
+                {remembered.length === 1 ? "it" : "them"} back in {game.name}.
               </p>
             ) : null}
           </PanelGroup>
@@ -394,8 +403,8 @@ export function LaunchPane({
                 if (
                   !builtOption ||
                   !selectedPreset ||
-                  launchPresetPresent(value, selectedPreset) ||
-                  launchPresetConflict(value, selectedPreset)
+                  game.present(value, selectedPreset) ||
+                  game.conflict(value, selectedPreset)
                 )
                   return;
                 onChange(appendLaunchOption(value, builtOption));
@@ -414,7 +423,7 @@ export function LaunchPane({
                 <div className="max-h-[max(220px,42vh)] overflow-y-auto pr-3">
                   <PanelRows testId="launch-catalog">
                     {offered.map((preset) => {
-                      const conflict = launchPresetConflict(value, preset);
+                      const conflict = game.conflict(value, preset);
                       const blocked = conflict ? `Remove ${conflict} first` : null;
                       const token = preset.kind === "resolution" ? "-w / -h" : preset.token;
                       return (
@@ -478,9 +487,9 @@ export function LaunchPane({
                   </PanelLine>
                 ) : null}
                 {selectedPreset ? <p className="panel-note">{selectedPreset.detail}</p> : null}
-                {selectedPreset && REMEMBERED_LAUNCH_PRESETS[selectedPreset.id] ? (
+                {selectedPreset && game.remembered[selectedPreset.id] ? (
                   <p className="panel-note" data-testid="launch-remembered-preset">
-                    {REMEMBERED_LAUNCH_PRESETS[selectedPreset.id]}
+                    {game.remembered[selectedPreset.id]}
                   </p>
                 ) : null}
                 <div className="mt-3 flex gap-2">
@@ -489,10 +498,11 @@ export function LaunchPane({
                     data-testid="launch-add-submit"
                     className="btn btn-primary"
                     disabled={
+                      locked ||
                       !builtOption ||
                       !selectedPreset ||
-                      launchPresetPresent(value, selectedPreset) ||
-                      launchPresetConflict(value, selectedPreset) !== null
+                      game.present(value, selectedPreset) ||
+                      game.conflict(value, selectedPreset) !== null
                     }
                   >
                     Add option
@@ -523,7 +533,8 @@ export function LaunchPane({
               aria-label="Launch string"
               value={value}
               onChange={(event) => onChange(event.target.value)}
-              onBlur={flush}
+              onBlur={savesItself ? () => void onSave() : flush}
+              disabled={locked}
               aria-describedby={forbidden.length > 0 ? "launch-forbidden" : undefined}
               aria-invalid={forbidden.length > 0 ? true : undefined}
               rows={3}
@@ -558,7 +569,7 @@ export function LaunchPane({
                 ? "Checking whether Steam can be updated…"
                 : retryFailed
                   ? "Could not confirm the Steam update. Try again, or paste the options into Steam yourself."
-                  : launchSteamCopy(steamState, running)}
+                  : launchSteamCopy(steamState, running, game)}
             </p>
             {steamDiffers ? (
               <PanelRows testId="launch-steam-compare">
@@ -590,7 +601,7 @@ export function LaunchPane({
                 className="panel-note mt-0 list-decimal space-y-1 pl-4"
                 data-testid="launch-steps"
               >
-                <li>Open Team Fortress 2 in your Steam Library.</li>
+                <li>Open {game.title} in your Steam Library.</li>
                 <li>Open Properties, then General → Launch Options.</li>
                 <li>Paste the launch string.</li>
               </ol>

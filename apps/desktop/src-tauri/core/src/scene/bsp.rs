@@ -3,6 +3,7 @@
 //! so every index and offset is checked and missing parts simply read as empty.
 
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::io::{Cursor, Read};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -103,17 +104,27 @@ pub(super) fn index(v: i32) -> usize {
 }
 
 /// Whole rows of `N`; a cut-off last one is left out.
-pub(super) fn rows<const N: usize, T>(list: &[T]) -> std::slice::Iter<'_, [T; N]> {
+pub(crate) fn rows<const N: usize, T>(list: &[T]) -> std::slice::Iter<'_, [T; N]> {
     list.as_chunks().0.iter()
 }
 
+thread_local! {
+    static ALONE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether `spread` leaves all the work to the thread that calls it, for work
+/// that nobody is waiting for. Holds for the calling thread only.
+pub(crate) fn work_alone(alone: bool) {
+    ALONE.set(alone);
+}
+
 /// Runs `work` on every item with a few threads and keeps the order.
-pub(super) fn spread<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
+pub(crate) fn spread<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
     let threads = std::thread::available_parallelism()
         .map_or(4, usize::from)
         .min(8)
         .min(items.len());
-    if threads < 2 {
+    if threads < 2 || ALONE.get() {
         return items.iter().map(work).collect();
     }
     let next = AtomicUsize::new(0);

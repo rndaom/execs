@@ -1,4 +1,6 @@
 import * as THREE from "three";
+import { decodeBc6h } from "./bc6h";
+import { decodeBc7, decodeRgtc } from "./bc7";
 
 /**
  * A pack is one binary glTF. Shapes, skeletons and clips are plain glTF.
@@ -6,8 +8,8 @@ import * as THREE from "three";
  * scene's extras, and materials name them by number in their extras.
  */
 export type TextureInfo = {
-  /** `rgb9e5` is linear light, with values above 1. */
-  format: "bc1" | "bc2" | "bc3" | "rgba8" | "rgb9e5";
+  /** `rgb9e5` and `bc6h` are linear light, with values above 1. */
+  format: "bc1" | "bc2" | "bc3" | "bc4" | "bc5" | "bc6h" | "bc7" | "rgba8" | "rgb9e5";
   width: number;
   height: number;
   /** Buffer views, largest picture first. */
@@ -97,7 +99,35 @@ function chunks(bytes: Uint8Array): { json: Json; bin: Uint8Array } {
   return { json: json as Json, bin: bytes.subarray(start, start + length) };
 }
 
-export function readPack(input: ArrayBuffer | Uint8Array): Pack {
+/** Reads entries that lie further apart than they are long. */
+function spaced(
+  Kind: (typeof COMPONENTS)[keyof typeof COMPONENTS],
+  width: number,
+  step: number,
+  items: number,
+  data: Uint8Array,
+  skip: number,
+): { array: Typed; width: number } {
+  const each = Kind.BYTES_PER_ELEMENT;
+  if (step < width * each || step > 252 || step % each !== 0) throw broken();
+  if (items && skip + (items - 1) * step + width * each > data.length) throw broken();
+  // Graphics cards want entries of whole four bytes, so three single bytes keep their gap.
+  const wide = each === 1 && width === 3 ? 4 : width;
+  const array = new Kind(items * wide);
+  const bytes = new Uint8Array(array.buffer);
+  for (let i = 0; i < items; i++) {
+    const from = skip + i * step;
+    bytes.set(data.subarray(from, from + width * each), i * wide * each);
+  }
+  return { array, width: wide };
+}
+
+/**
+ * `bptc: false` is for a graphics card that cannot read BC4 to BC7. Such a
+ * picture is empty until `unpack` has run through, piece by piece, because all
+ * of them together would hold up the page.
+ */
+export function readPack(input: ArrayBuffer | Uint8Array, { bptc = true } = {}): Pack {
   let bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
   // Numbers are read in place, which needs them on their own boundaries.
   if (bytes.byteOffset % 4 !== 0) bytes = bytes.slice();
@@ -119,13 +149,18 @@ export function readPack(input: ArrayBuffer | Uint8Array): Pack {
     const Kind = COMPONENTS[item.componentType as keyof typeof COMPONENTS];
     const width = WIDTH[item.type as string];
     if (!Kind || !width) throw broken();
+    const normalized = item.normalized === true;
     const data = view(whole(item.bufferView));
     const skip = whole(item.byteOffset ?? 0);
     const count = whole(item.count) * width;
+    const size = width * Kind.BYTES_PER_ELEMENT;
+    const step = whole(pick(views, item.bufferView).byteStride ?? size);
+    if (step !== size)
+      return { ...spaced(Kind, width, step, count / width, data, skip), normalized };
     if (skip + count * Kind.BYTES_PER_ELEMENT > data.length) throw broken();
     if ((data.byteOffset + skip) % Kind.BYTES_PER_ELEMENT !== 0) throw broken();
     const array = new Kind(data.buffer as ArrayBuffer, data.byteOffset + skip, count);
-    return { array, width, normalized: item.normalized === true };
+    return { array, width, normalized };
   };
 
   const materials = list(json, "materials").map((m) => ({
@@ -146,7 +181,7 @@ export function readPack(input: ArrayBuffer | Uint8Array): Pack {
       const key = `${index} ${use.srgb} ${clamp}`;
       let texture = textures.get(key);
       if (!texture) {
-        texture = makeTexture(info, view);
+        texture = makeTexture(bptc ? info : unpackable(info), view, bptc);
         texture.colorSpace = use.srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
         texture.wrapS = clamp[0] ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
         texture.wrapT = clamp[1] ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
@@ -303,11 +338,15 @@ function readScene(json: Json, materials: number, accessors: Json[], numbers: Nu
   return { scene, animations };
 }
 
-const BLOCK = { bc1: 8, bc2: 16, bc3: 16 } as const;
+const BLOCK = { bc1: 8, bc2: 16, bc3: 16, bc4: 8, bc5: 16, bc6h: 16, bc7: 16 } as const;
 const COMPRESSED = {
   bc1: THREE.RGBA_S3TC_DXT1_Format,
   bc2: THREE.RGBA_S3TC_DXT3_Format,
   bc3: THREE.RGBA_S3TC_DXT5_Format,
+  bc4: THREE.RED_RGTC1_Format,
+  bc5: THREE.RED_GREEN_RGTC2_Format,
+  bc6h: THREE.RGB_BPTC_UNSIGNED_Format,
+  bc7: THREE.RGBA_BPTC_Format,
 } as const;
 
 type View = (index: number) => Uint8Array;
@@ -326,13 +365,88 @@ function light(data: Uint8Array): Uint32Array<ArrayBuffer> {
   return new Uint32Array(at.buffer as ArrayBuffer, at.byteOffset, at.length >> 2);
 }
 
-function makeTexture(info: TextureInfo, view: View): THREE.Texture {
+/** Unpacked pictures take four times the room, so the largest sizes are left out. */
+function unpackable(info: TextureInfo): TextureInfo {
+  if (info.format !== "bc7") return info;
+  let { width, height, mips } = info;
+  while (Math.max(width, height) > 1024 && Array.isArray(mips) && mips.length > 1) {
+    width = Math.max(1, width >> 1);
+    height = Math.max(1, height >> 1);
+    mips = mips.slice(1);
+  }
+  return { ...info, width, height, mips };
+}
+
+const STRIP = 32;
+type Level = { width: number; height: number; data: Uint8Array | Uint16Array };
+
+/** The picture to come, with the work that is left in its `userData`. */
+function emptyPicture(info: TextureInfo, view: View): THREE.DataTexture {
+  const { format, width, height } = info;
+  const light = format === "bc6h";
+  // Baked light is smooth, and in full size it would take 40 MB.
+  const half = light && info.mips.length === 1 && Math.max(width, height) > 1024;
+  const size = BLOCK[format as keyof typeof BLOCK];
+  const sources = info.mips.map((mip, level) => {
+    const w = Math.max(1, width >> level);
+    const h = Math.max(1, height >> level);
+    const row = Math.ceil(w / 4) * size;
+    const data = view(mip).subarray(0, Math.ceil(h / 4) * row);
+    if (data.length < Math.ceil(h / 4) * row) throw broken();
+    return { w, h, row, data };
+  });
+  const read = (data: Uint8Array, w: number, h: number) =>
+    light
+      ? decodeBc6h(data, w, h, half)
+      : format === "bc7"
+        ? decodeBc7(data, w, h)
+        : decodeRgtc(data, w, h, format === "bc4" ? 1 : 2);
+  const [wide, high] = half ? [width >> 1, height >> 1] : [width, height];
+  const type = light ? THREE.HalfFloatType : THREE.UnsignedByteType;
+  const texture = new THREE.DataTexture(null, wide, high, THREE.RGBAFormat, type);
+  texture.userData.unpack = (function* () {
+    const levels: Level[] = [];
+    for (const { w, h, row, data } of sources) {
+      const [across, down] = half ? [w >> 1, h >> 1] : [w, h];
+      const all = new (light ? Uint16Array : Uint8Array)(across * down * 4);
+      for (let y = 0; y < h; y += STRIP) {
+        const part = data.subarray((y / 4) * row, ((y + STRIP) / 4) * row);
+        const at = (half ? y >> 1 : y) * across * 4;
+        all.set(read(part, w, Math.min(STRIP, h - y)).subarray(0, all.length - at), at);
+        yield;
+      }
+      levels.push({ width: across, height: down, data: all });
+    }
+    texture.image.data = (levels[0]?.data ?? null) as typeof texture.image.data;
+    if (levels.length > 1) texture.mipmaps = levels as unknown as THREE.Texture["mipmaps"];
+    texture.needsUpdate = true;
+  })();
+  setUp(texture, info.mips.length);
+  texture.onUpdate = dropPicture;
+  return texture;
+}
+
+/** Fills a picture that `bptc: false` left empty, a small piece at each step. */
+export function* unpack(texture: THREE.Texture): Generator<void> {
+  const work = texture.userData.unpack as Generator<void> | undefined;
+  if (!work) return;
+  yield* work;
+  delete texture.userData.unpack;
+}
+
+function makeTexture(info: TextureInfo, view: View, bptc: boolean): THREE.Texture {
   const { format, width, height } = info;
   if (!(width > 0 && height > 0 && width <= 16384 && height <= 16384)) throw broken();
   if (!Array.isArray(info.mips) || !info.mips.length || info.mips.length > 16) throw broken();
   const block = BLOCK[format as keyof typeof BLOCK];
   // The graphics card takes compressed pictures only in whole blocks of four.
-  const packed = block !== undefined && width % 4 === 0 && height % 4 === 0;
+  const readable = block !== undefined && (bptc || /^bc[123]$/.test(format));
+  const packed = readable && width % 4 === 0 && height % 4 === 0;
+  if (block && !packed && /^bc[4-7]h?$/.test(format)) {
+    const texture = emptyPicture(info, view);
+    if (bptc) for (const _ of unpack(texture));
+    return texture;
+  }
   const mipmaps = info.mips.map((mip, level) => {
     const w = Math.max(1, width >> level);
     const h = Math.max(1, height >> level);
@@ -341,10 +455,11 @@ function makeTexture(info: TextureInfo, view: View): THREE.Texture {
     if (data.length < need) throw broken();
     if (format === "rgb9e5") return { width: w, height: h, data: light(data) };
     const plain = packed || !block;
+    if (plain) return { width: w, height: h, data };
     return {
       width: w,
       height: h,
-      data: plain ? data : decodeBlocks(data, w, h, format as keyof typeof BLOCK),
+      data: decodeBlocks(data, w, h, format as "bc1" | "bc2" | "bc3"),
     };
   });
   const first = mipmaps[0]?.data as Uint8Array<ArrayBuffer>;

@@ -21,12 +21,10 @@ const GAME_BADGE_STYLE: Record<GameId, { backgroundColor: string; borderColor: s
 export function GameSwitcher({
   game,
   disabled = false,
-  align = "left",
   onChange,
 }: {
   game: GameId;
   disabled?: boolean;
-  align?: "left" | "right";
   onChange: (next: GameId) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -117,9 +115,7 @@ export function GameSwitcher({
           aria-label="Game"
           data-testid="game-switch-menu"
           onKeyDown={onMenuKeyDown}
-          className={`game-menu-panel overlay absolute top-[calc(100%+6px)] z-50 min-w-[224px] p-1.5 text-left ${
-            align === "right" ? "right-0" : "left-0"
-          }`}
+          className="game-menu-panel overlay absolute top-[calc(100%+6px)] left-0 z-50 min-w-[224px] p-1.5 text-left"
         >
           {GAMES.map((id) => {
             const active = id === game;

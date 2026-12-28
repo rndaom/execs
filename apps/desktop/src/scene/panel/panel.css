@@ -176,6 +176,21 @@
   font-weight: 600;
 }
 
+.panel-group h2 img {
+  display: inline-block;
+  width: 26px;
+  height: 26px;
+  margin-right: 8px;
+  border-radius: var(--radius-sm);
+  object-fit: cover;
+  vertical-align: -8px;
+}
+
+.panel-group h2 > button:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .panel-link {
   color: var(--color-brand);
   font-size: 13.5px;

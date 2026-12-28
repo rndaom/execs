@@ -1,21 +1,34 @@
-import { FileCode, FilePlus, MagnifyingGlass, WarningCircle, X } from "@phosphor-icons/react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { X } from "@phosphor-icons/react";
+import {
+  type KeyboardEvent as ReactKeyboardEvent,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { FindingRow, FormTitle, findingKey } from "../../FilesPane";
 import type { DeadlockCfgFile, DeadlockProfileDetail } from "../../lib/bridge";
+import { lintDeadlockGameinfo } from "../../lib/deadlock-gameinfo-lint";
 import {
   DEADLOCK_COMPLETION_CATALOG,
   lintDeadlockCfgFiles,
   normalizeNewDeadlockCfgName,
   validateDeadlockCfgPath,
 } from "../../lib/deadlock-ui";
-import { blockingFindingsForFile, findingTierClass } from "../../lib/files-ui";
+import { blockingFindingsForFile } from "../../lib/files-ui";
+import { useFoundSetting } from "../../scene/panel/found";
+import { Page } from "../../scene/panel/Page";
+import { PanelFind, PanelGroup } from "../../scene/panel/Panel";
 import { FilesEditor } from "../FilesEditor";
 import { Modal } from "../ui/Modal";
+import { GameinfoNotice, UseDeadlocksGameinfo } from "./Gameinfo";
+import "../../files.css";
 
-/**
- * Deadlock user `.cfg` workspace matching TF2's Files pane: unified split
- * surface with file filter rail, inline New cfg form, CodeMirror editor,
- * bottom Problems toggle/drawer, and Modal delete confirmation.
- */
+const isCfg = (file: DeadlockCfgFile) => file.path.toLowerCase().endsWith(".cfg");
+const GAMEINFO = "gameinfo.gi";
+const isGameinfo = (file: DeadlockCfgFile) => file.path === GAMEINFO;
+const fileName = (path: string) => path.split("/").pop() ?? path;
+
 export function DeadlockFilesPane({
   detail,
   active,
@@ -24,6 +37,9 @@ export function DeadlockFilesPane({
   onSaveFile,
   onDeleteFile,
   onDirtyChange,
+  open = null,
+  onRepairGameinfo,
+  onResetGameinfo,
 }: {
   detail: DeadlockProfileDetail;
   active: boolean;
@@ -32,6 +48,10 @@ export function DeadlockFilesPane({
   onSaveFile: (path: string, text: string) => Promise<boolean>;
   onDeleteFile: (path: string) => Promise<boolean>;
   onDirtyChange?: (dirty: boolean) => void;
+  /** A file to open, asked for on another page. */
+  open?: { path: string } | null;
+  onRepairGameinfo: () => Promise<void>;
+  onResetGameinfo: () => Promise<void>;
 }) {
   const cfgFiles: DeadlockCfgFile[] = detail.cfgFiles;
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
@@ -76,6 +96,15 @@ export function DeadlockFilesPane({
     if (!active) setConfirmDeletePath(null);
   }, [active]);
 
+  const found = useFoundSetting("Files");
+  useEffect(() => {
+    const path = found?.name === GAMEINFO ? GAMEINFO : open?.path;
+    if (!path) return;
+    setPanel(null);
+    setQuery("");
+    setSelectedPath(path);
+  }, [found, open]);
+
   const anyDirty = useMemo(
     () => cfgFiles.some((file) => !file.readOnly && (drafts[file.path] ?? file.text) !== file.text),
     [cfgFiles, drafts],
@@ -88,6 +117,7 @@ export function DeadlockFilesPane({
   const currentFile =
     (selectedPath ? cfgFiles.find((f) => f.path === selectedPath) : undefined) ??
     cfgFiles.find((f) => !f.readOnly && f.path.toLowerCase() === "autoexec.cfg") ??
+    cfgFiles.find((f) => !f.readOnly && isCfg(f)) ??
     cfgFiles.find((f) => !f.readOnly) ??
     cfgFiles.find((f) => f.path.toLowerCase() === "user_convars_0_slot0.vcfg") ??
     cfgFiles[0] ??
@@ -103,24 +133,23 @@ export function DeadlockFilesPane({
         : cfgFiles,
     [cfgFiles, trimmedQuery],
   );
-  const profileCfgs = useMemo(
-    () => filteredFiles.filter((file) => !file.readOnly),
-    [filteredFiles],
-  );
-  const gameSettingsFiles = useMemo(
-    () =>
-      filteredFiles.filter((file) => file.readOnly && !file.path.toLowerCase().endsWith(".cfg")),
-    [filteredFiles],
-  );
-  const valveCfgs = useMemo(
-    () => filteredFiles.filter((file) => file.readOnly && file.path.toLowerCase().endsWith(".cfg")),
-    [filteredFiles],
-  );
+  const groups = [
+    { title: "Your files", files: filteredFiles.filter((file) => !file.readOnly) },
+    {
+      title: "Game settings",
+      files: filteredFiles.filter((file) => file.readOnly && !isCfg(file)),
+    },
+    {
+      title: "Deadlock's own",
+      files: filteredFiles.filter((file) => file.readOnly && isCfg(file)),
+    },
+  ];
+  const listed = groups.flatMap(({ files }) => files.map((file) => file.path));
 
   const lintInput = useMemo(
     () =>
       cfgFiles
-        .filter((file) => !file.readOnly && file.path.toLowerCase().endsWith(".cfg"))
+        .filter((file) => !file.readOnly && isCfg(file))
         .map((file) => ({
           ...file,
           text: drafts[file.path] ?? file.text,
@@ -128,19 +157,15 @@ export function DeadlockFilesPane({
     [cfgFiles, drafts],
   );
   const lintResult = useMemo(() => lintDeadlockCfgFiles(lintInput), [lintInput]);
+  const visibleFindings = useMemo(() => {
+    if (!currentFile || currentFile.readOnly) return [];
+    return isGameinfo(currentFile)
+      ? lintDeadlockGameinfo(currentFile.path, currentText)
+      : lintResult.findings.filter((f) => f.file === currentFile.path);
+  }, [lintResult.findings, currentFile, currentText]);
   const currentBlocking = useMemo(
-    () =>
-      currentFile && !currentFile.readOnly
-        ? blockingFindingsForFile(lintResult.findings, currentFile.path)
-        : [],
-    [lintResult.findings, currentFile],
-  );
-  const visibleFindings = useMemo(
-    () =>
-      currentFile && !currentFile.readOnly
-        ? lintResult.findings.filter((f) => f.file === currentFile.path)
-        : [],
-    [lintResult.findings, currentFile],
+    () => blockingFindingsForFile(visibleFindings, currentFile?.path ?? null),
+    [visibleFindings, currentFile],
   );
 
   const locked = running || busy;
@@ -150,15 +175,25 @@ export function DeadlockFilesPane({
     !locked &&
     isDirty &&
     currentBlocking.length === 0;
+  // Both write the file again, so what is typed in it is saved or discarded first.
+  const gameinfoBlocked = running
+    ? "Close Deadlock first"
+    : busy
+      ? "Saving…"
+      : isDirty
+        ? "Save or discard your changes first"
+        : null;
   const existingPaths = cfgFiles.map((f) => f.path);
   const newPathProblem =
     panel === "new" ? validateDeadlockCfgPath(newPathInput, existingPaths) : null;
 
-  const lintStatus = currentBlocking.length
-    ? `${currentBlocking.length} blocking ${currentBlocking.length === 1 ? "issue" : "issues"}`
-    : visibleFindings.length
-      ? `${visibleFindings.length} advisory ${visibleFindings.length === 1 ? "note" : "notes"}`
-      : "No blocking issues";
+  const status = running
+    ? "Deadlock running · Save locked"
+    : currentFile?.readOnly
+      ? "Read-only"
+      : currentBlocking.length
+        ? `${currentBlocking.length} blocking ${currentBlocking.length === 1 ? "issue" : "issues"}`
+        : "No blocking issues";
 
   async function handleSaveCurrent() {
     if (!currentFile || !canSaveCurrent) return;
@@ -206,356 +241,348 @@ export function DeadlockFilesPane({
     });
   }
 
-  const showProblems = panel === "problems" && Boolean(currentFile && !currentFile.readOnly);
-
-  function renderFileButton(file: DeadlockCfgFile) {
-    const selected = file.path === currentFile?.path;
-    const dirty = !file.readOnly && (drafts[file.path] ?? file.text) !== file.text;
-    const name = file.path.split("/").pop() ?? file.path;
-    return (
-      <button
-        type="button"
-        key={file.path}
-        data-testid={`deadlock-file-${file.path}`}
-        data-active={selected}
-        aria-current={selected ? "true" : undefined}
-        title={file.path}
-        onClick={() => {
-          setConfirmDeletePath(null);
-          setSelectedPath(file.path);
-        }}
-        className={`flex w-full min-w-0 items-center gap-2 px-3 py-1.5 text-left transition-colors duration-150 hover:bg-panel-raised ${
-          selected ? "bg-panel-raised text-ink" : "text-ink-muted"
-        }`}
-      >
-        <FileCode size={15} className="shrink-0" aria-hidden="true" />
-        <span className="min-w-0 flex-1 truncate text-sm text-ink">
-          {name}
-          {dirty ? (
-            <>
-              <span aria-hidden="true"> •</span>
-              <span className="sr-only"> Unsaved</span>
-            </>
-          ) : null}
-        </span>
-      </button>
+  function openNew() {
+    if (locked) return;
+    setNewPathInput(
+      existingPaths.some((path) => path.toLowerCase() === "autoexec.cfg")
+        ? "custom.cfg"
+        : "autoexec.cfg",
     );
+    setPanel("new");
   }
 
+  function pick(path: string) {
+    setConfirmDeletePath(null);
+    setSelectedPath(path);
+  }
+
+  function moveFileFocus(event: ReactKeyboardEvent<HTMLButtonElement>, path: string) {
+    const at = listed.indexOf(path);
+    const next = {
+      ArrowDown: listed[Math.min(at + 1, listed.length - 1)],
+      ArrowUp: listed[Math.max(at - 1, 0)],
+      Home: listed[0],
+      End: listed[listed.length - 1],
+    }[event.key];
+    if (!next) return;
+    event.preventDefault();
+    pick(next);
+    const rows = event.currentTarget.closest(".files-list")?.querySelectorAll("button");
+    rows?.[listed.indexOf(next)]?.focus();
+  }
+
+  const shortcuts = useRef<(event: KeyboardEvent) => void>(() => {});
+  shortcuts.current = (event) => {
+    if (
+      event.defaultPrevented ||
+      !(event.ctrlKey || event.metaKey) ||
+      event.altKey ||
+      event.shiftKey ||
+      document.querySelector('[aria-modal="true"]')
+    )
+      return;
+    const key = event.key.toLowerCase();
+    if (key !== "s" && key !== "n") return;
+    event.preventDefault();
+    if (key === "s") void handleSaveCurrent();
+    else openNew();
+  };
+  // The editor handles these itself while it has focus.
+  useEffect(() => {
+    if (!active) return;
+    const onKeyDown = (event: KeyboardEvent) => shortcuts.current(event);
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [active]);
+
+  const editable = Boolean(currentFile && !currentFile.readOnly);
+  const showProblems = panel === "problems" && editable;
+
   return (
-    <section
-      data-testid="deadlock-settings-files"
-      className="flex min-h-0 min-w-0 flex-col gap-3 text-left"
-    >
-      <header className="flex min-h-8 flex-wrap items-center justify-between gap-2">
-        <h1 className="t-pane" data-pane-heading tabIndex={-1}>
-          Files
-        </h1>
-      </header>
-
-      <div className="surface grid min-w-0 overflow-hidden min-[720px]:grid-cols-[200px_minmax(0,1fr)]">
-        <aside
-          aria-label="Profile files"
-          className="min-w-0 border-edge border-b min-[720px]:border-r min-[720px]:border-b-0"
+    <Page
+      fill
+      title="Files"
+      testId="deadlock-settings-files"
+      actions={
+        <button
+          type="button"
+          data-testid="deadlock-files-new"
+          className="panel-link"
+          aria-expanded={panel === "new"}
+          title="New cfg (Ctrl+N)"
+          disabled={locked}
+          onClick={() => (panel === "new" ? setPanel(null) : openNew())}
         >
-          <div className="flex items-center gap-1.5 border-edge border-b p-2">
-            <label className="sr-only" htmlFor="deadlock-files-search">
-              Filter files by path
-            </label>
-            <div className="relative min-w-0 flex-1">
-              <MagnifyingGlass
-                size={14}
-                aria-hidden="true"
-                className="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-ink-muted"
-              />
-              <input
-                id="deadlock-files-search"
-                type="search"
-                className="input w-full py-1.5 pr-2 pl-7"
-                placeholder="Filter files"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Escape") setQuery("");
-                }}
-              />
-            </div>
-            <button
-              type="button"
-              data-testid="deadlock-files-new"
-              disabled={locked}
-              className={`flex shrink-0 items-center gap-1 rounded px-2 py-1.5 text-xs transition-colors duration-150 hover:bg-panel-raised hover:text-ink focus-visible:outline disabled:opacity-50 ${
-                panel === "new" ? "bg-panel-raised text-ink" : "text-ink-muted"
-              }`}
-              aria-label="New cfg"
-              aria-expanded={panel === "new"}
-              onClick={() => {
-                setNewPathInput(
-                  existingPaths.some((p) => p.toLowerCase() === "autoexec.cfg")
-                    ? "custom.cfg"
-                    : "autoexec.cfg",
-                );
-                setPanel(panel === "new" ? null : "new");
-              }}
-            >
-              <FilePlus size={15} aria-hidden="true" />
-              <span>New cfg</span>
-            </button>
-          </div>
-
+          New cfg
+        </button>
+      }
+    >
+      <div className="files">
+        <aside aria-label="Profile files" className="files-side">
           {panel === "new" ? (
             <form
               data-testid="deadlock-files-new-form"
-              className="p-3"
+              className="files-form"
               aria-label="New cfg"
               onSubmit={(event) => {
                 event.preventDefault();
                 void handleCreateNew();
               }}
             >
-              <div className="mb-3 flex items-center justify-between gap-2">
-                <h3 className="t-row">New cfg</h3>
-                <button
-                  type="button"
-                  className="rounded p-1.5 text-ink-muted hover:bg-panel-raised hover:text-ink focus-visible:outline"
-                  aria-label="Close new cfg"
-                  onClick={() => setPanel(null)}
-                >
-                  <X size={16} aria-hidden="true" />
-                </button>
-              </div>
-              <label className="sr-only" htmlFor="deadlock-new-cfg-name">
-                Cfg file path
+              <FormTitle title="New cfg" close="Close new cfg" onClose={() => setPanel(null)} />
+              <label className="panel-titled" htmlFor="deadlock-new-cfg-name">
+                File name
+                <input
+                  id="deadlock-new-cfg-name"
+                  data-testid="deadlock-new-cfg-name"
+                  className="panel-field"
+                  value={newPathInput}
+                  disabled={locked}
+                  placeholder="autoexec.cfg"
+                  spellCheck={false}
+                  onChange={(event) => setNewPathInput(event.target.value)}
+                />
               </label>
-              <input
-                id="deadlock-new-cfg-name"
-                data-testid="deadlock-new-cfg-name"
-                type="text"
-                value={newPathInput}
-                disabled={locked}
-                onChange={(event) => setNewPathInput(event.target.value)}
-                placeholder="autoexec.cfg"
-                className="input w-full font-mono text-xs"
-              />
               {newPathProblem ? (
                 <p
                   data-testid="deadlock-new-cfg-error"
-                  className="t-meta mt-2 break-words text-error"
+                  className="panel-note break-words text-danger"
                 >
                   {newPathProblem}
                 </p>
               ) : (
-                <p className="t-meta mt-2">
-                  game/citadel/cfg — citadel_*.cfg and *.vcfg stay untouched.
-                </p>
+                <>
+                  <p className="panel-note break-all">
+                    game/citadel/cfg/{normalizeNewDeadlockCfgName(newPathInput)}
+                  </p>
+                  {normalizeNewDeadlockCfgName(newPathInput).toLowerCase() === "autoexec.cfg" ? (
+                    <p className="panel-note">Runs when Deadlock starts.</p>
+                  ) : null}
+                </>
               )}
               <button
                 type="submit"
                 data-testid="deadlock-new-cfg-create"
                 disabled={locked || Boolean(newPathProblem)}
-                className="btn btn-primary mt-3 w-full"
+                className="btn btn-ghost"
               >
                 Create
               </button>
             </form>
           ) : (
-            <div className="py-2">
-              {(!trimmedQuery || profileCfgs.length > 0) && (
-                <div className="mb-2 last:mb-0">
-                  <h3 className="px-3 py-1 text-[11px] font-medium text-ink-muted">Profile cfgs</h3>
-                  {profileCfgs.length > 0 ? (
-                    profileCfgs.map(renderFileButton)
-                  ) : (
-                    <p className="t-meta px-3 py-2" data-testid="deadlock-files-empty">
-                      No user cfg files yet.
-                    </p>
-                  )}
-                </div>
-              )}
-              {gameSettingsFiles.length > 0 ? (
-                <div className="mb-2 last:mb-0">
-                  <h3 className="px-3 py-1 text-[11px] font-medium text-ink-muted">
-                    Game settings
-                  </h3>
-                  {gameSettingsFiles.map(renderFileButton)}
-                </div>
-              ) : null}
-              {valveCfgs.length > 0 ? (
-                <div className="mb-2 last:mb-0">
-                  <h3 className="px-3 py-1 text-[11px] font-medium text-ink-muted">Deadlock</h3>
-                  {valveCfgs.map(renderFileButton)}
-                </div>
-              ) : null}
-              {trimmedQuery && filteredFiles.length === 0 ? (
-                <p className="t-meta px-3 py-2" data-testid="deadlock-files-empty">
-                  No matching files.
-                </p>
-              ) : null}
-            </div>
+            <>
+              <PanelFind term={query} placeholder="Search files" onTerm={setQuery} />
+              <div className="files-list">
+                {groups.map(({ title, files }) =>
+                  files.length > 0 ? (
+                    <PanelGroup key={title} title={title}>
+                      {files.map((file) => {
+                        const selected = file.path === currentFile?.path;
+                        const dirty =
+                          !file.readOnly && (drafts[file.path] ?? file.text) !== file.text;
+                        const detail = [
+                          file.path.split("/").slice(0, -1).join("/"),
+                          dirty ? "Unsaved" : "",
+                        ].filter(Boolean);
+                        return (
+                          <button
+                            type="button"
+                            key={file.path}
+                            data-testid={`deadlock-file-${file.path}`}
+                            data-active={selected}
+                            data-setting={isGameinfo(file) ? GAMEINFO : undefined}
+                            className="files-row"
+                            aria-label={`${fileName(file.path)}${dirty ? ", unsaved" : ""}${file.readOnly ? ", read-only" : ""}. ${file.path}`}
+                            aria-current={selected ? "true" : undefined}
+                            tabIndex={
+                              selected ||
+                              (!listed.includes(currentFile?.path ?? "") && listed[0] === file.path)
+                                ? 0
+                                : -1
+                            }
+                            title={file.path}
+                            onClick={() => pick(file.path)}
+                            onKeyDown={(event) => moveFileFocus(event, file.path)}
+                          >
+                            <span>{fileName(file.path)}</span>
+                            {detail.length > 0 ? <small>{detail.join(" · ")}</small> : null}
+                          </button>
+                        );
+                      })}
+                    </PanelGroup>
+                  ) : title === "Your files" && !trimmedQuery ? (
+                    <PanelGroup key={title} title={title}>
+                      <p className="panel-note" data-testid="deadlock-files-empty">
+                        No cfg files yet.
+                      </p>
+                    </PanelGroup>
+                  ) : null,
+                )}
+                {trimmedQuery && filteredFiles.length === 0 ? (
+                  <p className="panel-note" data-testid="deadlock-files-empty">
+                    Nothing found for "{query.trim()}".
+                  </p>
+                ) : null}
+              </div>
+            </>
           )}
         </aside>
 
-        <div className="min-w-0">
-          <div className="flex min-h-11 min-w-0 items-center gap-2 border-edge border-b bg-bg px-3">
-            <div className="flex min-w-0 flex-1 items-center gap-2 text-sm">
-              <FileCode size={15} className="shrink-0 text-ink-muted" aria-hidden="true" />
-              <span className="truncate">
-                {currentFile?.path.split("/").pop() ?? "No file open"}
-              </span>
-              {isDirty ? (
+        {currentFile ? (
+          <FilesEditor
+            profileId={detail.id}
+            path={currentFile.path}
+            value={currentText}
+            readOnly={currentFile.readOnly || busy}
+            active={active}
+            files={lintInput}
+            catalog={DEADLOCK_COMPLETION_CATALOG}
+            target={jumpTarget}
+            canSave={canSaveCurrent}
+            canSaveShortcut={canSaveCurrent}
+            onNewCfg={openNew}
+            onShowProblems={() => {
+              if (editable) setPanel("problems");
+            }}
+            onChange={(nextText) =>
+              setDrafts((curr) => ({ ...curr, [currentFile.path]: nextText }))
+            }
+            onSave={() => void handleSaveCurrent()}
+            title={
+              <>
+                <h2 title={currentFile.path}>{fileName(currentFile.path)}</h2>
+                {isDirty ? <small>Unsaved</small> : editable ? null : <small>Read-only</small>}
+              </>
+            }
+            actions={
+              editable ? (
                 <>
-                  <span className="text-ink-muted" aria-hidden="true">
-                    •
-                  </span>
-                  <span className="sr-only">Unsaved</span>
-                </>
-              ) : null}
-              {currentFile?.readOnly ? <span className="t-meta shrink-0">Read-only</span> : null}
-            </div>
-
-            {currentFile && !currentFile.readOnly ? (
-              <div className="flex shrink-0 gap-1">
-                <button
-                  type="button"
-                  data-testid="deadlock-file-delete"
-                  disabled={locked}
-                  onClick={() => setConfirmDeletePath(currentFile.path)}
-                  className="btn btn-ghost"
-                >
-                  Delete
-                </button>
-                {isDirty ? (
-                  <button
-                    type="button"
-                    className="btn btn-ghost"
-                    disabled={locked}
-                    onClick={discardCurrent}
-                  >
-                    Discard
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  data-testid="deadlock-file-save"
-                  disabled={!canSaveCurrent}
-                  onClick={() => void handleSaveCurrent()}
-                  className="btn btn-primary"
-                >
-                  Save
-                </button>
-              </div>
-            ) : null}
-          </div>
-
-          {currentFile ? (
-            <FilesEditor
-              profileId={detail.id}
-              path={currentFile.path}
-              value={currentText}
-              readOnly={currentFile.readOnly || locked}
-              active={active}
-              compact={showProblems}
-              files={lintInput}
-              catalog={DEADLOCK_COMPLETION_CATALOG}
-              target={jumpTarget}
-              canSave={canSaveCurrent}
-              canSaveShortcut={canSaveCurrent}
-              onShowProblems={() => {
-                if (!currentFile.readOnly) setPanel("problems");
-              }}
-              onChange={(nextText) =>
-                setDrafts((curr) => ({ ...curr, [currentFile.path]: nextText }))
-              }
-              onSave={() => void handleSaveCurrent()}
-              statusStart={
-                currentFile.readOnly ? (
-                  <span className="px-1 text-ink-muted">Read-only</span>
-                ) : (
-                  <div className="flex min-w-0 items-center gap-1">
+                  {isGameinfo(currentFile) ? (
+                    detail.gameinfo.state === "game" ? null : (
+                      <UseDeadlocksGameinfo
+                        className="page-word"
+                        blocked={gameinfoBlocked}
+                        onReset={onResetGameinfo}
+                      />
+                    )
+                  ) : (
                     <button
                       type="button"
-                      data-testid="deadlock-files-problems-toggle"
-                      className={`flex items-center gap-1.5 rounded px-1.5 py-0.5 transition-colors duration-150 hover:bg-panel-raised hover:text-ink focus-visible:outline ${
-                        showProblems ? "bg-panel-raised text-ink" : "text-ink-muted"
-                      }`}
-                      aria-pressed={showProblems}
-                      onClick={() => setPanel(showProblems ? null : "problems")}
+                      data-testid="deadlock-file-delete"
+                      className="page-word"
+                      disabled={locked}
+                      onClick={() => setConfirmDeletePath(currentFile.path)}
                     >
-                      <WarningCircle size={14} aria-hidden="true" />
-                      <span>
-                        Problems{visibleFindings.length ? ` ${visibleFindings.length}` : ""}
-                      </span>
+                      Delete
                     </button>
-                    <span
-                      role="status"
-                      className={
-                        lintStatus === "No blocking issues"
-                          ? "sr-only"
-                          : "truncate px-1 text-ink-muted"
-                      }
+                  )}
+                  {isDirty ? (
+                    <button
+                      type="button"
+                      className="page-word"
+                      aria-label="Discard file"
+                      disabled={busy}
+                      onClick={discardCurrent}
                     >
-                      {lintStatus}
-                    </span>
-                  </div>
-                )
-              }
-            />
-          ) : (
-            <p className="t-meta min-h-80 p-4">No cfg files in this profile.</p>
-          )}
-
-          {showProblems ? (
-            <section
-              className="border-edge border-t bg-bg px-3 py-2"
-              data-testid="deadlock-files-findings"
-              aria-label="Problems"
-            >
-              {visibleFindings.length === 0 ? (
-                <p className="t-meta">No problems in this file.</p>
-              ) : (
-                <ul className="m-0 max-h-40 list-none space-y-1.5 overflow-y-auto p-0">
-                  {visibleFindings.map((finding, idx) => (
-                    <li
-                      key={`${finding.ruleId}-${finding.file}-${finding.line}-${finding.col}-${finding.message}`}
-                      className="flex flex-wrap items-center justify-between gap-2 py-1"
-                    >
-                      <div className="flex min-w-0 items-center gap-2">
-                        <span className={`badge shrink-0 ${findingTierClass(finding.tier)}`}>
-                          {finding.tier}
-                        </span>
-                        <span className="t-meta text-ink">{finding.message}</span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() =>
+                      Discard
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    data-testid="deadlock-file-save"
+                    className="btn btn-primary"
+                    disabled={!canSaveCurrent}
+                    onClick={() => void handleSaveCurrent()}
+                  >
+                    Save
+                  </button>
+                </>
+              ) : null
+            }
+            statusStart={
+              <div className="files-tools">
+                {editable ? (
+                  <button
+                    type="button"
+                    data-testid="deadlock-files-problems-toggle"
+                    className="page-word"
+                    aria-pressed={showProblems}
+                    onClick={() => setPanel(showProblems ? null : "problems")}
+                  >
+                    Problems{visibleFindings.length ? ` ${visibleFindings.length}` : ""}
+                  </button>
+                ) : null}
+                <span
+                  role="status"
+                  className={
+                    status === "No blocking issues"
+                      ? "sr-only"
+                      : `truncate ${currentBlocking.length ? "text-warn" : ""}`
+                  }
+                >
+                  {status}
+                </span>
+              </div>
+            }
+          >
+            {isGameinfo(currentFile) && !showProblems ? (
+              <GameinfoNotice
+                gameinfo={detail.gameinfo}
+                blocked={gameinfoBlocked}
+                onRepair={onRepairGameinfo}
+              />
+            ) : null}
+            {showProblems ? (
+              <section
+                aria-label="Problems"
+                data-testid="deadlock-files-findings"
+                className="files-tool"
+              >
+                <button
+                  type="button"
+                  className="files-close"
+                  aria-label="Close Problems"
+                  onClick={() => setPanel(null)}
+                >
+                  <X size={15} aria-hidden="true" />
+                </button>
+                {visibleFindings.length === 0 ? (
+                  <p className="panel-note">No issues here.</p>
+                ) : (
+                  <ul className="panel-rows">
+                    {visibleFindings.map((finding) => (
+                      <FindingRow
+                        key={findingKey(finding)}
+                        finding={finding}
+                        selected={currentFile.path}
+                        onOpen={() =>
                           setJumpTarget({
-                            id: Date.now() + idx,
+                            id: Date.now(),
                             line: finding.line,
                             from: finding.from,
                             to: finding.to,
                           })
                         }
-                        className="t-meta shrink-0 font-mono text-brand hover:underline"
-                      >
-                        L{finding.line}:{finding.col}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
-          ) : null}
-        </div>
+                      />
+                    ))}
+                  </ul>
+                )}
+              </section>
+            ) : null}
+          </FilesEditor>
+        ) : (
+          <p className="panel-note">No cfg files in this profile.</p>
+        )}
       </div>
 
       <Modal
         open={confirmDeletePath !== null && active}
-        title={confirmDeletePath ? `Delete ${confirmDeletePath.split("/").pop()}?` : ""}
+        title={confirmDeletePath ? `Delete ${fileName(confirmDeletePath)}?` : ""}
         onClose={() => setConfirmDeletePath(null)}
       >
         <p className="t-body text-ink-muted">
           Removes <span className="font-mono text-ink">{confirmDeletePath}</span> from this profile
-          and your live Deadlock folder.
+          and your Deadlock folder.
         </p>
         <div className="mt-6 flex justify-end gap-2">
           <button
@@ -576,6 +603,6 @@ export function DeadlockFilesPane({
           </button>
         </div>
       </Modal>
-    </section>
+    </Page>
   );
 }

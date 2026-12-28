@@ -23,10 +23,11 @@ const LAST_PAUSE: Duration = Duration::from_millis(400);
 static BUILDS: Mutex<usize> = Mutex::new(0);
 static BUILT: Condvar = Condvar::new();
 
-struct Turn;
+/// One of the few builds that may run at once, for as long as it is held.
+pub(crate) struct Turn;
 
 impl Turn {
-    fn wait() -> Self {
+    pub(crate) fn wait() -> Self {
         let builds = BUILDS.lock().unwrap_or_else(PoisonError::into_inner);
         let mut builds = BUILT
             .wait_while(builds, |builds| *builds >= MAX_BUILDS)
@@ -70,7 +71,7 @@ pub struct Source<'a> {
     pub memory: &'a Memory,
 }
 
-enum Attempt<T> {
+pub(crate) enum Attempt<T> {
     Done(Result<T, String>),
     /// The files changed meanwhile, so this may be half of each.
     Changed(Result<T, String>),
@@ -195,7 +196,7 @@ impl Source<'_> {
     }
 }
 
-fn until_done<T>(
+pub(crate) fn until_done<T>(
     saving: &impl Fn() -> bool,
     attempt: impl Fn(bool) -> Attempt<T>,
 ) -> Result<T, String> {

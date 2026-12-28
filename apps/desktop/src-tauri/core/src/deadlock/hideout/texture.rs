@@ -11,6 +11,8 @@ pub struct Header {
     pub mips: u32,
     /// 0 none, 1 LZ4, 2 zstd.
     pub mip_compression: u32,
+    /// Whether it repeats sideways and downwards or ends at its edge.
+    pub clamp: [bool; 2],
 }
 
 pub struct Image {
@@ -29,7 +31,7 @@ fn u32_at(b: &[u8], at: usize) -> Option<u32> {
 
 /// Header, per-mip compressed sizes (smallest index = largest mip) and the pixel
 /// stream that follows the resource.
-fn parse(raw: &[u8]) -> Option<(Header, Vec<u32>, &[u8])> {
+pub(in crate::deadlock) fn parse(raw: &[u8]) -> Option<(Header, Vec<u32>, &[u8])> {
     let file_size = u32_at(raw, 0)? as usize;
     let block_offset = u32_at(raw, 8)? as usize;
     let block_count = u32_at(raw, 12)? as usize;
@@ -51,10 +53,12 @@ fn parse(raw: &[u8]) -> Option<(Header, Vec<u32>, &[u8])> {
         format: *d.get(26)?,
         mips: u32::from(*d.get(27)?).max(1),
         mip_compression: 0,
+        clamp: [false; 2],
     };
     let flags = u16_at(d, 2)?;
-    // Cube maps and volume textures are not drawn by the preview.
-    if flags & 0x4 != 0 || header.depth != 1 {
+    header.clamp = [flags & 0x1 != 0, flags & 0x2 != 0];
+    // Cube maps, volumes and lists of textures are not drawn by the preview.
+    if flags & 0x70 != 0 || header.depth != 1 || header.mips > 16 {
         return None;
     }
     let extra_offset = u32_at(d, 32)? as usize;
@@ -74,6 +78,10 @@ fn parse(raw: &[u8]) -> Option<(Header, Vec<u32>, &[u8])> {
         }
     }
     Some((header, sizes, raw.get(file_size..)?))
+}
+
+pub fn header(raw: &[u8]) -> Option<Header> {
+    parse(raw).map(|(header, ..)| header)
 }
 
 fn block_bytes(format: u8) -> Option<usize> {

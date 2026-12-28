@@ -33,7 +33,7 @@ it("reports a link the system cannot open until one opens", async () => {
   await act(async () =>
     root.render(
       <ToastProvider>
-        <AppFooter api={createPreviewApi("settings-hud-installed")} update={update} pinned />
+        <AppFooter api={createPreviewApi("settings-hud-installed")} update={update} />
       </ToastProvider>,
     ),
   );

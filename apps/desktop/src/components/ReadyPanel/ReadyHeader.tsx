@@ -1,7 +1,5 @@
-import { Check, Copy, Play } from "@phosphor-icons/react";
+import { Play } from "@phosphor-icons/react";
 import { type ReactNode, useId } from "react";
-import { useCopyFeedback } from "../../hooks/useCopyFeedback";
-import { formatInstallLabel } from "../../lib/finder-ui";
 import { SaveStatusSlot, useSaveActivity } from "../ui/Toast";
 
 /**
@@ -9,7 +7,6 @@ import { SaveStatusSlot, useSaveActivity } from "../ui/Toast";
  * or the game-running dot.
  */
 export function ReadyHeader({
-  path,
   running,
   launching,
   disabled,
@@ -19,15 +16,14 @@ export function ReadyHeader({
   launchWarning,
   launchLabel = "Launch TF2",
   launchTestId = "launch-tf2",
-  copyPathTestId,
   launchWarningTitle = "Choose which launch options to use before launching TF2.",
+  launchWarningShort = "Options",
+  launchWarningAction,
   gameSwitcher,
   menu,
   onLaunch,
   onCancelLaunch,
 }: {
-  /** Shows the install's folder name with a button that copies the whole path. */
-  path?: string;
   running: boolean;
   launching: boolean;
   disabled: boolean;
@@ -38,14 +34,15 @@ export function ReadyHeader({
   launchWarning?: string | null;
   launchLabel?: string;
   launchTestId?: string;
-  copyPathTestId?: string;
   launchWarningTitle?: string;
+  /** What is left of the warning in a narrow window beside Undo. */
+  launchWarningShort?: string;
+  launchWarningAction?: { label: string; onClick: () => void };
   gameSwitcher?: ReactNode;
   menu: ReactNode;
   onLaunch: () => void;
   onCancelLaunch: () => void;
 }) {
-  const { feedback, copy } = useCopyFeedback();
   const activity = useSaveActivity();
   const reasonId = useId();
 
@@ -69,38 +66,13 @@ export function ReadyHeader({
 
       {gameSwitcher}
 
-      {menu}
+      {/* In a narrow window the active profile's label and long name give way before Undo. */}
+      <div className="min-w-0 max-[1080px]:[&_summary_.badge]:hidden max-[1080px]:[&_summary>span:first-child]:hidden">
+        {menu}
+      </div>
 
-      {path === undefined ? null : (
-        <>
-          <div className="mx-1 hidden h-7 w-px bg-edge md:block" />
-          <div className="hidden min-w-0 items-center gap-1.5 group-has-[.save-status]/header:shrink-[8] md:flex">
-            <span className="t-meta truncate" title={path}>
-              {formatInstallLabel(path)}
-            </span>
-            <button
-              type="button"
-              data-testid={copyPathTestId}
-              title={feedback === "copied" ? "Copied" : `Copy install path — ${path}`}
-              aria-label={feedback === "copied" ? "Copied install path" : "Copy install path"}
-              onClick={() => void copy(path)}
-              className={`flex shrink-0 items-center gap-1.5 rounded-md p-1.5 transition-colors duration-150 ${
-                feedback === "copied"
-                  ? "text-ok"
-                  : "text-ink-faint hover:bg-panel-raised hover:text-ink"
-              }`}
-            >
-              {feedback === "copied" ? <Check size={14} weight="bold" /> : <Copy size={14} />}
-              <span aria-live="polite" className={feedback === "idle" ? "sr-only" : "text-[11px]"}>
-                {feedback === "copied" ? "Copied" : feedback === "failed" ? "Copy failed" : ""}
-              </span>
-            </button>
-          </div>
-        </>
-      )}
-
-      {/* Quiet save progress sits just before the launch controls. The install label
-          shortens first, and the launch note steps aside while a message shows. */}
+      {/* Quiet save progress sits just before the launch controls. The launch
+          note steps aside while a message shows. */}
       <SaveStatusSlot className="mr-1 ml-auto" />
 
       {/* A pane can place its own action beside Launch TF2. */}
@@ -117,11 +89,30 @@ export function ReadyHeader({
             <p
               data-testid="launch-sync-warning"
               className="t-meta flex min-w-0 items-center gap-1.5 text-warn group-has-[.save-status]/header:hidden"
-              title={launchWarningTitle}
+              title={`${launchWarning}. ${launchWarningTitle}`}
             >
               <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-warn" />
-              <span className="truncate">{launchWarning}</span>
+              {/* Undo is the only way back, so in a narrow window this one shortens. */}
+              <span className="truncate max-[1240px]:group-has-[.scene-undo]/header:sr-only">
+                {launchWarning}
+              </span>
+              <span
+                aria-hidden="true"
+                className="hidden max-[1240px]:group-has-[.scene-undo]/header:inline"
+              >
+                {launchWarningShort}
+              </span>
             </p>
+          ) : null}
+          {launchWarning && launchWarningAction && !launching && !disabled ? (
+            <button
+              type="button"
+              data-testid="launch-warning-action"
+              className="panel-link mr-2 shrink-0 text-[13px]! underline underline-offset-4 group-has-[.save-status]/header:hidden"
+              onClick={launchWarningAction.onClick}
+            >
+              {launchWarningAction.label}
+            </button>
           ) : null}
           <button
             type="button"

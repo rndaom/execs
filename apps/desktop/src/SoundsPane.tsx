@@ -24,11 +24,13 @@ import {
 } from "./lib/gameplay-ui";
 import {
   boostOf,
+  choiceLabel,
   packChangeNeeded,
   pickForChoice,
   type SlotDraft,
   type SoundChoice,
   type SoundsDraft,
+  sameChoice,
   seedSoundsDraft,
   slotChange,
   soundParts,
@@ -49,9 +51,9 @@ import {
 import { Page, PageColumn, PageColumns } from "./scene/panel/Page";
 import { PanelFind, PanelGroup, PanelSlide } from "./scene/panel/Panel";
 import { SoundFiles } from "./sounds/SoundFiles";
-import { SoundLibrary } from "./sounds/SoundLibrary";
+import { type LibrarySlot, SoundLibrary } from "./sounds/SoundLibrary";
 import { PreviewLevel } from "./sounds/SoundPlay";
-import { SoundSlot } from "./sounds/SoundSlot";
+import { ROLE_NOUNS, SLOT_TITLES, SoundSlot } from "./sounds/SoundSlot";
 import { type AddedSounds, useSoundLibrary } from "./sounds/useSoundLibrary";
 
 const TABS = [
@@ -438,7 +440,17 @@ export function SoundsPane({
       <div hidden={view !== "library"} id="sound-library" data-testid="sounds-view-library">
         <SoundLibrary
           library={library}
-          draft={draft}
+          slots={(["hit", "kill"] as const).map(
+            (kind): LibrarySlot<HitsoundKind> => ({
+              id: kind,
+              title: SLOT_TITLES[kind],
+              name: `${kind} sound`,
+              noun: ROLE_NOUNS[kind],
+              sound: choiceLabel(draft[kind].choice),
+              has: (entry) => sameChoice(draft[kind].choice, entry.choiceFor(kind)),
+              suits: kind,
+            }),
+          )}
           target={target}
           onTarget={setTarget}
           player={player}

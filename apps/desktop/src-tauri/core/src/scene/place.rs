@@ -52,7 +52,7 @@ mod look;
 mod mesh;
 mod model;
 mod scenery;
-mod sight;
+pub(crate) mod sight;
 
 use look::Look;
 use mesh::{Detail, Key, Kind, Light, Mesh, Room, Sheet};

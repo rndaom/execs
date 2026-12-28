@@ -544,7 +544,7 @@ describe("GameBananaBrowser presentation", () => {
     expect(document.activeElement).toBe(input);
   });
 
-  it("supports checkbox multi-select and Files… reopening for Deadlock listings", async () => {
+  it("installs several files of a Deadlock listing, also after it is installed", async () => {
     const onInstall = vi.fn(async () => true as const);
     const onInstallMany = vi.fn(async () => true as const);
     await act(async () => {
@@ -575,27 +575,26 @@ describe("GameBananaBrowser presentation", () => {
     await act(async () => Promise.resolve());
 
     const filesBtn = box.querySelector<HTMLButtonElement>('[data-testid="mods-gb-files-11"]');
-    expect(filesBtn?.textContent).toBe("Files…");
+    expect(filesBtn?.textContent).toBe("Files");
     expect(box.querySelector('[data-testid="mods-gb-manage-11"]')).not.toBeNull();
 
     await act(async () => filesBtn?.click());
     await act(async () => Promise.resolve());
 
-    const first = box.querySelector<HTMLInputElement>('[data-testid="mods-gb-file-111"]');
-    const second = box.querySelector<HTMLInputElement>('[data-testid="mods-gb-file-112"]');
-    expect(first?.type).toBe("checkbox");
-    expect(first?.checked).toBe(false);
-    expect(second?.checked).toBe(true);
-    expect(box.querySelector('[data-testid="mods-gb-file-choice"]')?.textContent).toContain(
-      "Installed",
-    );
+    const file = (id: number) =>
+      document.querySelector<HTMLButtonElement>(`[data-testid="scene-file-${id}"]`);
+    const submit = () =>
+      document.querySelector<HTMLButtonElement>('[data-testid="scene-get-several"]');
+    expect(file(111)?.textContent).toContain("Installed");
+    expect(file(112)?.textContent).not.toContain("Installed");
+    expect(submit()?.disabled).toBe(true);
 
-    await act(async () => {
-      first?.click();
-    });
-    const submit = box.querySelector<HTMLButtonElement>('[data-testid="mods-gb-install-selected"]');
-    expect(submit?.textContent).toBe("Download and install (2)");
-    await act(async () => submit?.click());
+    await act(async () => file(112)?.click());
+    expect(file(112)?.getAttribute("aria-pressed")).toBe("true");
+    expect(submit()?.textContent).toBe("Install");
+    await act(async () => file(111)?.click());
+    expect(submit()?.textContent).toBe("Install 2 files");
+    await act(async () => submit()?.click());
     await act(async () => Promise.resolve());
     expect(onInstallMany).toHaveBeenCalledWith(11, [112, 111], "mod");
   });
@@ -607,6 +606,15 @@ describe("GameBananaBrowser presentation", () => {
         fileName: "respawn_dances_dir_32ee0.rar",
         description: "",
         sizeBytes: 710.8 * 1024 * 1024,
+        addedAt: 1_764_201_600,
+        supported: true,
+        splitPart: false,
+      },
+      {
+        id: 213,
+        fileName: "portraits.rar",
+        description: "",
+        sizeBytes: 1_000,
         addedAt: 1_764_201_600,
         supported: true,
         splitPart: false,
@@ -641,19 +649,94 @@ describe("GameBananaBrowser presentation", () => {
     await act(async () => Promise.resolve());
 
     expect(variants).toHaveBeenCalledWith(11, "mod", "pack", "deadlock");
-    const playableOption = box.querySelector('[data-testid="mods-gb-file-211"]');
-    expect(playableOption).not.toBeNull();
-    expect(playableOption?.hasAttribute("aria-disabled")).toBe(false);
-    expect((box.querySelector('input[value="211"]') as HTMLInputElement | null)?.disabled).toBe(
-      false,
-    );
+    const files = [...document.querySelectorAll<HTMLButtonElement>(".scene-files button")];
+    expect(files.map(({ disabled }) => disabled)).toEqual([false, false, true]);
 
-    const notice = box.querySelector('[data-testid="mods-gb-oversized-notice"]')?.textContent ?? "";
+    const notice =
+      document.querySelector('[data-testid="mods-gb-oversized-notice"]')?.textContent ?? "";
     expect(notice).toContain("execs installs mods up to 4 GB.");
     expect(notice).toContain("Deadlock");
     expect(notice).toContain("game/citadel/addons");
     expect(notice).not.toContain("TF2");
     expect(notice).not.toContain("tf/custom");
+  });
+
+  it.each([
+    // Deadlock can bring several files; the one on its way is stopped, also while it is unpacked.
+    { game: "deadlock" as const, running: 112, whileUnpacked: true },
+    { game: "tf2" as const, running: 111, whileUnpacked: false },
+  ])("stops the download that runs for $game", async ({ game, running, whileUnpacked }) => {
+    let report: (progress: GameBananaInstallProgress) => void = () => {};
+    let finish: (result: ModInstallResult) => void = () => {};
+    const stops = { deadlock: vi.fn(async () => {}), tf2: vi.fn(async () => {}) };
+    const customApi = {
+      ...api(),
+      cancelDeadlockDownload: stops.deadlock,
+      cancelGameBananaDownload: stops.tf2,
+      onGameBananaInstallProgress: vi.fn(async (handler: typeof report) => {
+        report = handler;
+        return () => {};
+      }),
+    } as unknown as Api;
+    const install = () =>
+      new Promise<ModInstallResult>((resolve) => {
+        finish = resolve;
+      });
+    await act(async () =>
+      root.render(
+        <GameBananaBrowser
+          api={customApi}
+          active
+          game={game}
+          installed={[]}
+          locked={false}
+          running={false}
+          onInstall={install}
+          onInstallMany={game === "deadlock" ? install : undefined}
+        />,
+      ),
+    );
+    await act(async () => Promise.resolve());
+    const button = (id: string) =>
+      document.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`);
+    const press = (id: string) => act(async () => button(id)?.click());
+    const card = document.querySelector('[data-testid="mods-gb-card-11"]');
+    await act(async () => card?.querySelector("img")?.dispatchEvent(new Event("error")));
+    expect(card?.textContent).toContain("No preview");
+    await press("mods-gb-install-11");
+    await act(async () => Promise.resolve());
+    if (game === "deadlock") {
+      await press("scene-file-111");
+      await press("scene-file-112");
+      await press("scene-get-several");
+    } else {
+      await act(async () =>
+        document.querySelector<HTMLButtonElement>(".scene-files button")?.click(),
+      );
+    }
+    expect(button("mods-gb-cancel-11")).toBeNull();
+    const at = (stage: GameBananaInstallProgress["stage"]) =>
+      act(async () =>
+        report({
+          section: "mod",
+          id: 11,
+          fileId: running,
+          stage,
+          downloadedBytes: 1,
+          totalBytes: 2,
+        }),
+      );
+    await at("extracting");
+    expect(button("mods-gb-cancel-11") !== null).toBe(whileUnpacked);
+    await at("downloading");
+    expect(card?.textContent).not.toContain("No preview");
+    await press("mods-gb-cancel-11");
+    expect(stops[game]).toHaveBeenCalledExactlyOnceWith(11, running, "mod");
+    expect(stops[game === "tf2" ? "deadlock" : "tf2"]).not.toHaveBeenCalled();
+    await at("installing");
+    expect(button("mods-gb-cancel-11")).toBeNull();
+    await act(async () => finish("superseded"));
+    expect(button("mods-gb-install-11")?.textContent).toBe("Install");
   });
 
   it("shows live downloading, extracting, and installing progress on the card", async () => {
@@ -695,11 +778,10 @@ describe("GameBananaBrowser presentation", () => {
       box.querySelector<HTMLButtonElement>('[data-testid="mods-gb-install-11"]')?.click(),
     );
     await act(async () => Promise.resolve());
-    await act(async () => {
-      box.querySelector<HTMLInputElement>('[data-testid="mods-gb-file-111"]')?.click();
-    });
     await act(async () =>
-      box.querySelector<HTMLButtonElement>('[data-testid="mods-gb-install-selected"]')?.click(),
+      [...document.querySelectorAll<HTMLButtonElement>(".scene-files button")]
+        .find((button) => button.textContent?.includes("Main version"))
+        ?.click(),
     );
     await act(async () => Promise.resolve());
 
@@ -866,11 +948,11 @@ describe("GameBananaBrowser presentation", () => {
     expect(search).toHaveBeenLastCalledWith("", "new", 44745, 1, false, false, "mod", "deadlock");
 
     // Returning to All restores the cached rootCategory scope (31713), never null.
-    const allBtn = box.querySelector<HTMLInputElement>('[data-testid="mods-gb-category-all"]');
+    const allBtn = box.querySelector<HTMLButtonElement>('[data-testid="mods-gb-category-all"]');
     await act(async () => allBtn?.click());
     await act(async () => Promise.resolve());
     expect(search).toHaveBeenCalledTimes(2);
-    expect(allBtn?.checked).toBe(true);
+    expect(allBtn?.getAttribute("aria-pressed")).toBe("true");
 
     const refreshBtn = box.querySelector<HTMLButtonElement>('[data-testid="mods-gb-refresh"]');
     await act(async () => refreshBtn?.click());

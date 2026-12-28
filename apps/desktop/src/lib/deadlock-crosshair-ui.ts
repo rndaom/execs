@@ -1,7 +1,4 @@
-import aaAfter from "../assets/deadlock-previews/aa-after.webp";
-import fovWide from "../assets/deadlock-previews/fov-wide.webp";
-import postbloomBefore from "../assets/deadlock-previews/postbloom-before.webp";
-import type { DeadlockCrosshairConfig, DeadlockCrosshairStatus } from "./bridge";
+import type { DeadlockCrosshairConfig } from "./bridge";
 import { normalizeHexInput } from "./deadlock-hpbars-ui";
 
 export const DEADLOCK_CROSSHAIR_LIMITS = {
@@ -17,41 +14,27 @@ export const DEADLOCK_CROSSHAIR_LIMITS = {
 
 export const DEFAULT_DEADLOCK_HITMARKER_MS = 100;
 
-export type DeadlockCrosshairTab = "presets" | "lines" | "dot";
-export type CrosshairBackdropId = "bright" | "dark" | "busy" | "neutral";
-export type CrosshairPreviewZoom = 1 | 2;
-
-export type CrosshairBackdrop = {
-  id: CrosshairBackdropId;
-  label: string;
-  imageSrc?: string;
-  objectPosition?: string;
-};
-
-export const CROSSHAIR_STAGE_BACKDROPS: readonly CrosshairBackdrop[] = [
-  {
-    id: "bright",
-    label: "Bright lane",
-    imageSrc: aaAfter,
-    objectPosition: "52% 40%",
-  },
-  {
-    id: "dark",
-    label: "Dark alley",
-    imageSrc: fovWide,
-    objectPosition: "50% 48%",
-  },
-  {
-    id: "busy",
-    label: "Busy fight",
-    imageSrc: postbloomBefore,
-    objectPosition: "56% 50%",
-  },
-  {
-    id: "neutral",
-    label: "Neutral",
-  },
-];
+/** What the Crosshair panel is searched by. */
+export const CROSSHAIR_SETTINGS: readonly { part: null; name: string; also?: string }[] = [
+  { name: "Color" },
+  { name: "Line length" },
+  { name: "Line thickness" },
+  { name: "Line gap" },
+  { name: "Line opacity" },
+  { name: "Line outline" },
+  { name: "Line outline gap" },
+  { name: "Line outline opacity" },
+  { name: "Spread while shooting", also: "static dynamic bloom" },
+  { name: "Same gap for every hero", also: "collapse" },
+  { name: "Dot size" },
+  { name: "Dot opacity" },
+  { name: "Dot outline" },
+  { name: "Dot outline gap" },
+  { name: "Dot outline opacity" },
+  { name: "Outline color", also: "border" },
+  { name: "Hitmarker" },
+  { name: "Heroes' own crosshairs", also: "themed reticle" },
+].map((setting) => ({ part: null, ...setting }));
 
 export const CROSSHAIR_FILL_SWATCHES = [
   "#FFFFFF",
@@ -94,21 +77,18 @@ export type DeadlockCrosshairPresetId =
 export type DeadlockCrosshairPreset = {
   id: DeadlockCrosshairPresetId;
   label: string;
-  detail: string;
   config: DeadlockCrosshairConfig;
 };
 
 export const DEADLOCK_CROSSHAIR_PRESETS: readonly DeadlockCrosshairPreset[] = [
   {
     id: "stock",
-    label: "Stock",
-    detail: "Valve defaults. Restores your original reticle.",
+    label: "Deadlock's own",
     config: stockDeadlockCrosshairConfig(),
   },
   {
     id: "static-cross",
     label: "Static cross",
-    detail: "Crisp cyan cross, zero spread bloom, no center dot.",
     config: {
       ...stockDeadlockCrosshairConfig(),
       enabled: true,
@@ -132,7 +112,6 @@ export const DEADLOCK_CROSSHAIR_PRESETS: readonly DeadlockCrosshairPreset[] = [
   {
     id: "green-dot",
     label: "Green dot",
-    detail: "High-visibility neon dot with a crisp dark border.",
     config: {
       ...stockDeadlockCrosshairConfig(),
       enabled: true,
@@ -157,7 +136,6 @@ export const DEADLOCK_CROSSHAIR_PRESETS: readonly DeadlockCrosshairPreset[] = [
   {
     id: "pro-hybrid",
     label: "Compact hybrid",
-    detail: "Tight static green cross + fine dot, hitmarker off.",
     config: {
       ...stockDeadlockCrosshairConfig(),
       enabled: true,
@@ -183,7 +161,6 @@ export const DEADLOCK_CROSSHAIR_PRESETS: readonly DeadlockCrosshairPreset[] = [
   {
     id: "high-contrast",
     label: "High contrast",
-    detail: "Bold magenta lines and thick frame for loud fights.",
     config: {
       ...stockDeadlockCrosshairConfig(),
       enabled: true,
@@ -286,45 +263,6 @@ export function matchingCrosshairPresetId(
     }
   }
   return null;
-}
-
-export function deadlockCrosshairSummary(config: DeadlockCrosshairConfig): string {
-  if (!config.enabled) return "Stock";
-  const presetId = matchingCrosshairPresetId(config);
-  const presetLabel = DEADLOCK_CROSSHAIR_PRESETS.find((p) => p.id === presetId)?.label;
-  const parts: string[] = [];
-  if (presetLabel) {
-    parts.push(presetLabel);
-  } else if (config.pipOpacityPct === 0 || config.pipWidth === 0 || config.pipHeight === 0) {
-    parts.push(`Dot ${config.dotSize}px`);
-  } else {
-    parts.push(`${config.pipWidth}×${config.pipHeight} gap ${config.pipGap}`);
-  }
-  parts.push(config.pipGapStatic ? "Static" : "Dynamic");
-  if (config.hitMarkerDurationMs === 0) {
-    parts.push("No hitmarker");
-  }
-  return parts.join(" · ");
-}
-
-export function deadlockCrosshairApplyStatus(
-  draft: DeadlockCrosshairConfig,
-  saved: DeadlockCrosshairConfig,
-  status: DeadlockCrosshairStatus,
-): string {
-  if (deadlockCrosshairConfigsEqual(draft, saved)) {
-    return draft.enabled ? "Active in this profile." : "Using stock Deadlock reticle.";
-  }
-  if (!draft.enabled) {
-    return "Restores your original citadel_hero_settings.lst reticle and default hitmarker.";
-  }
-  if (!status.heroSettingsFound) {
-    return "Saves to this profile. Launch Deadlock once on this Steam account to write live reticle files.";
-  }
-  if (draft.hitMarkerDurationMs !== DEFAULT_DEADLOCK_HITMARKER_MS) {
-    return "Patches citadel_hero_settings.lst and machine_convars.vcfg (hitmarker).";
-  }
-  return "Patches citadel_hero_settings.lst in place.";
 }
 
 // ---------------------------------------------------------------------------

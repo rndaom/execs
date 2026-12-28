@@ -6,15 +6,14 @@ import {
   cloneHitsoundConfig,
   customHitsoundCount,
   DEADLOCK_HITSOUND_SLOTS,
-  deadlockHitsoundsSummary,
   emptyHitsoundConfig,
   formatDb,
   formatMs,
-  hitsoundConfigsEqual,
+  importedHitsoundSlot,
 } from "./deadlock-sounds-ui";
 
 describe("deadlock-sounds-ui", () => {
-  it("covers all 7 shared Deadlock cues and formats summaries cleanly", () => {
+  it("covers all 7 shared Deadlock cues and counts the ones with their own sound", () => {
     expect(DEADLOCK_HITSOUND_SLOTS.map((slot) => slot.kind)).toEqual([
       "body",
       "headshot",
@@ -27,7 +26,6 @@ describe("deadlock-sounds-ui", () => {
 
     const stock = emptyHitsoundConfig();
     expect(customHitsoundCount(stock)).toBe(0);
-    expect(deadlockHitsoundsSummary(stock)).toContain("Browse GameBanana sound mods");
 
     const edited = {
       ...cloneHitsoundConfig(stock),
@@ -45,14 +43,33 @@ describe("deadlock-sounds-ui", () => {
         pitchPct: 95,
       },
     };
-    expect(hitsoundConfigsEqual(stock, edited)).toBe(false);
-    expect(hitsoundConfigsEqual(edited, cloneHitsoundConfig(edited))).toBe(true);
     expect(customHitsoundCount(edited)).toBe(2);
-    expect(deadlockHitsoundsSummary(edited, "pak01_dir.vpk")).toBe("2 custom cues · pak01_dir.vpk");
     expect(formatDb(6)).toBe("+6 dB");
     expect(formatDb(-3)).toBe("-3 dB");
     expect(formatMs(140)).toBe("140 ms");
     expect(formatMs(1250)).toBe("1.25 s");
+  });
+
+  it("trims the silence off an added clip and keeps the level of the one it replaces", () => {
+    const waveform = {
+      ...buildPreviewHitsoundWaveform("custom:sample"),
+      durationMs: 400,
+      suggestedTrimStartMs: 20,
+      suggestedTrimEndMs: 300,
+    };
+    const asset = { sha256: "c".repeat(64), name: "ping.wav", waveform };
+    const first = importedHitsoundSlot(emptyHitsoundConfig().body, asset);
+    expect(first).toEqual({
+      source: { kind: "custom", sha256: asset.sha256, name: "ping.wav" },
+      trimStartMs: 20,
+      trimEndMs: 300,
+      gainDb: 0,
+      pitchPct: 100,
+    });
+    expect(importedHitsoundSlot({ ...first, gainDb: 4, pitchPct: 120 }, asset)).toMatchObject({
+      gainDb: 4,
+      pitchPct: 120,
+    });
   });
 
   it("clamps trim bounds to at least 10 ms and clears end at full length", () => {

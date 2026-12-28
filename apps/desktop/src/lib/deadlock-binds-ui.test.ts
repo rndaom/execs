@@ -3,12 +3,14 @@ import {
   cloneDeadlockBindsConfig,
   countManagedDeadlockBinds,
   DEADLOCK_BIND_ACTIONS,
-  deadlockBindsConfigsEqual,
+  deadlockBindParts,
+  deadlockBindsFromParts,
   effectiveActionBind,
   emptyDeadlockBindsConfig,
   findDeadlockActionConflicts,
   formatDeadlockKeyChord,
   hasQuickCastPressAndHoldConflict,
+  searchDeadlockBindActions,
   toDeadlockKeyName,
   validateDeadlockConsoleCommand,
 } from "./deadlock-binds-ui";
@@ -59,16 +61,40 @@ describe("deadlock-binds-ui", () => {
     ).toBe(false);
   });
 
-  it("counts, clones, compares configs and validates console commands", () => {
+  it("counts, clones and validates console commands", () => {
     const cfg = {
       actions: { Ability1: { key: "Q" } },
       abilityQuickCast1: 3,
       consoleBinds: { F8: "disconnect" },
     };
     expect(countManagedDeadlockBinds(cfg)).toBe(3);
-    expect(deadlockBindsConfigsEqual(cfg, cloneDeadlockBindsConfig(cfg))).toBe(true);
+    expect(cloneDeadlockBindsConfig(cfg)).toEqual(cfg);
     expect(validateDeadlockConsoleCommand("disconnect").problem).toBeNull();
     expect(validateDeadlockConsoleCommand("").problem).not.toBeNull();
     expect(validateDeadlockConsoleCommand("echo a\necho b").problem).not.toBeNull();
+  });
+
+  it("puts binds together again from the parts that save on their own", () => {
+    const config = {
+      actions: { Ability1: { key: "Q", modifier: "SHIFT" }, Reload: { key: "NONE" } },
+      consoleBinds: { F8: "disconnect" },
+      abilityQuickCast1: 3,
+      altCastMode: 0,
+    };
+    const parts = deadlockBindParts(config);
+    expect(Object.keys(parts)).toHaveLength(5);
+    expect(deadlockBindsFromParts(parts)).toEqual(config);
+    expect(deadlockBindsFromParts({})).toEqual(emptyDeadlockBindsConfig());
+  });
+
+  it("finds an action by its name, its group and its key", () => {
+    const ids = (query: string) =>
+      searchDeadlockBindActions(query, ({ id }) => (id === "Reload" ? ["Mouse 4"] : [])).map(
+        ({ id }) => id,
+      );
+    expect(ids("")).toHaveLength(DEADLOCK_BIND_ACTIONS.length);
+    expect(ids("mouse 4")).toEqual(["Reload"]);
+    expect(ids("rel")).toContain("Reload");
+    expect(ids("reload nothing")).toEqual([]);
   });
 });

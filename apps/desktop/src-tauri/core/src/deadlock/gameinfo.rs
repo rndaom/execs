@@ -9,10 +9,9 @@ use crate::hash::{read_small_text_bounded, sha256_hex, validate_file_within, wri
 use crate::profile::ProfileError;
 
 pub const MAX_GAMEINFO_BYTES: usize = 2 * 1024 * 1024;
-pub const PGI_MISMATCH_PREFIX: &str = "Deadlock updated gameinfo.gi (PGIVersion changed)";
 pub const EXECS_PERF_MARKER: &str = "// execs:perf";
-const EXECS_CONVARS_BEGIN: &str = "// >>> execs-convars";
-const EXECS_CONVARS_END: &str = "// <<< execs-convars";
+pub(super) const EXECS_CONVARS_BEGIN: &str = "// >>> execs-convars";
+pub(super) const EXECS_CONVARS_END: &str = "// <<< execs-convars";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -496,20 +495,6 @@ pub fn load_stock_snapshot(stock_dir: &Path, pgi: &str) -> Option<String> {
     read_small_text_bounded(&path, MAX_GAMEINFO_BYTES).ok()
 }
 
-pub fn verify_custom_gameinfo_pgi(live_text: &str, profile_text: &str) -> Result<(), ProfileError> {
-    if let (Some(live_pgi), Some(profile_pgi)) = (
-        parse_pgi_version(live_text),
-        parse_pgi_version(profile_text),
-    ) {
-        if live_pgi != profile_pgi {
-            return Err(ProfileError::Io(format!(
-                "{PGI_MISMATCH_PREFIX}: installed is {live_pgi}, profile expects {profile_pgi}. Update gameinfo.gi to match the new Deadlock patch or switch this profile back to stock SearchPaths."
-            )));
-        }
-    }
-    Ok(())
-}
-
 pub fn text_digest(text: &str) -> String {
     sha256_hex(text.as_bytes())
 }
@@ -570,20 +555,13 @@ mod tests {
     }
 
     #[test]
-    fn detects_custom_complock_gameinfo_and_refuses_pgi_mismatch() {
+    fn detects_custom_complock_gameinfo() {
         let custom = format!(
             "// deadlockconfig.com - by jcStani and HoppCX\n{}",
             sample_stock_gi("\n", "OLDHASH")
         );
         let custom_enabled = patch_addons_search_path(&custom, true).unwrap();
         assert!(is_custom_gameinfo(&custom_enabled));
-
-        let live_patched = sample_stock_gi("\n", "NEWHASH");
-        let err = verify_custom_gameinfo_pgi(&live_patched, &custom_enabled).unwrap_err();
-        assert!(err.message().contains(PGI_MISMATCH_PREFIX));
-
-        let live_same = sample_stock_gi("\n", "OLDHASH");
-        verify_custom_gameinfo_pgi(&live_same, &custom_enabled).unwrap();
     }
 
     #[test]

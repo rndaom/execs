@@ -10,8 +10,8 @@ use super::deadlock_blobs_dir;
 use super::gameplay::resolve_deadlock_user_convars_files;
 use super::perf::{deadlock_user_baselines_dir, resolve_deadlock_user_cfg_file};
 use crate::hash::{
-    copy_verified_atomic_within, read_small_file_bounded, remove_file_force_within, sha256_file,
-    validate_file_within, write_atomic_within,
+    copy_verified_atomic_within, part_path, read_small_file_bounded, remove_file_force_within,
+    sha256_file, validate_file_within, write_atomic_within,
 };
 
 /// More than any file kept here may hold: cfgs, settings files, saved originals and records.
@@ -74,6 +74,8 @@ pub(super) struct LiveUndo {
     files: Vec<SmallFile>,
     originals: Vec<SmallFile>,
     records: Vec<SmallFile>,
+    /// The note about a change that isn't finished.
+    note: Option<SmallFile>,
 }
 
 impl LiveUndo {
@@ -87,6 +89,7 @@ impl LiveUndo {
             files: Vec::new(),
             originals: Vec::new(),
             records: Vec::new(),
+            note: None,
         }
     }
 
@@ -100,6 +103,11 @@ impl LiveUndo {
 
     pub(super) fn keep_record(&mut self, dir: &Path, path: PathBuf) -> io::Result<()> {
         self.records.push(SmallFile::read(dir, path)?);
+        Ok(())
+    }
+
+    pub(super) fn keep_note(&mut self, dir: &Path, path: PathBuf) -> io::Result<()> {
+        self.note = Some(SmallFile::read(dir, path)?);
         Ok(())
     }
 
@@ -131,6 +139,16 @@ impl LiveUndo {
                 .push(SmallFile::read(&self.originals_dir, path)?);
         }
         Ok(())
+    }
+
+    /// Removes what a write that was cut off left beside the files kept here.
+    pub(super) fn remove_leftovers(&self) {
+        for file in &self.files {
+            let part = part_path(&file.path);
+            if part.is_file() {
+                let _ = remove_file_force_within(&file.base, &part);
+            }
+        }
     }
 
     /// Puts back all it can, then reports the first failure.
@@ -165,7 +183,8 @@ impl LiveUndo {
                 }
             }
         }
-        self.records.iter().try_for_each(SmallFile::put_back)
+        self.records.iter().try_for_each(SmallFile::put_back)?;
+        self.note.iter().try_for_each(SmallFile::put_back)
     }
 }
 

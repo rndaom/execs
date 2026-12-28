@@ -23,7 +23,7 @@ use super::kv::{
     apply_edits, canonical_kv_value, remove_block_keys, resolve_versioned_key, scan_kv,
     set_block_values,
 };
-use super::originals::{backup_file_name, SavedOriginal, SavedOriginals};
+use super::originals::{backup_file_name, ChangedFile, SavedOriginal, SavedOriginals};
 use super::perf::resolve_deadlock_user_cfg_file;
 
 pub const LOCAL_USER_CONVARS_FILE_NAME: &str = "user_convars_0_slot0.vcfg";
@@ -780,15 +780,14 @@ fn apply_single_user_convars_file(
 
 /// Apply or revert the profile's `per_user` gameplay convars identically to
 /// `local/cfg/user_convars_0_slot0.vcfg` and Steam Cloud `remote/user_convars.vcfg`.
-pub fn apply_gameplay_user_convars(
+pub(super) fn apply_user_convars(
     data_dir: &Path,
     root: &Path,
     steam_roots: &[PathBuf],
-    config: &DeadlockGameplayConfig,
+    wanted: &BTreeMap<String, String>,
 ) -> Result<(bool, bool), ProfileError> {
     let baselines_dir = deadlock_user_baselines_dir(data_dir);
     let mut state = load_user_convars_baselines(&baselines_dir)?;
-    let wanted = resolve_gameplay_user_convars(config);
     let (local_loc, remote_loc) = resolve_deadlock_user_convars_files(root, steam_roots);
 
     let local_ok = apply_single_user_convars_file(
@@ -796,7 +795,7 @@ pub fn apply_gameplay_user_convars(
         LOCAL_USER_CONVARS_FILE_NAME,
         &mut state.local,
         local_loc.as_ref(),
-        &wanted,
+        wanted,
     )?;
     // The Cloud copy can still fail; the local file must stay restorable.
     save_user_convars_baselines(&baselines_dir, &state)?;
@@ -805,11 +804,36 @@ pub fn apply_gameplay_user_convars(
         REMOTE_USER_CONVARS_FILE_NAME,
         &mut state.remote,
         remote_loc.as_ref(),
-        &wanted,
+        wanted,
     )?;
 
     save_user_convars_baselines(&baselines_dir, &state)?;
     Ok((local_ok, remote_ok))
+}
+
+/// The user convars with other values than execs wrote. Deadlock keeps the Cloud copy the same as
+/// the local one, so that copy only counts alone.
+pub(super) fn changed_user_convars(
+    data_dir: &Path,
+    root: &Path,
+    steam_roots: &[PathBuf],
+) -> Option<ChangedFile> {
+    let state = load_user_convars_baselines(&deadlock_user_baselines_dir(data_dir)).ok()?;
+    let ((base, path), mut originals) = match resolve_deadlock_user_convars_files(root, steam_roots)
+    {
+        (Some(local), _) => (local, state.local),
+        (None, remote) => (remote?, state.remote),
+    };
+    let record = originals.take(&path.to_string_lossy())?;
+    let text = read_regular_file_if_safe(&base, &path)?;
+    let live = scan_kv(&text).ok()?.values_of(&["config", "convars"]);
+    let written = record.managed_keys.values();
+    Some(ChangedFile::new(
+        LOCAL_USER_CONVARS_FILE_NAME,
+        &path,
+        written.filter_map(|r| Some((r.key.as_str(), r.last_written.as_deref()?))),
+        |key| live.get(key)?.first().cloned(),
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -1108,6 +1132,16 @@ mod tests {
         fs::write(&hero_cfg, SAMPLE_HERO_SETTINGS).unwrap();
 
         (data_dir, game_root, steam_root, local_uc, remote_uc)
+    }
+
+    fn apply_gameplay_user_convars(
+        data_dir: &Path,
+        root: &Path,
+        steam_roots: &[PathBuf],
+        config: &DeadlockGameplayConfig,
+    ) -> Result<(bool, bool), ProfileError> {
+        let wanted = resolve_gameplay_user_convars(config);
+        apply_user_convars(data_dir, root, steam_roots, &wanted)
     }
 
     #[test]

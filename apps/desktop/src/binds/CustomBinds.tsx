@@ -7,6 +7,7 @@ import { PanelGroup, PanelRows } from "../scene/panel/Panel";
 export function CustomBinds({
   titled,
   command,
+  placeholder = "say gg; voicemenu 2 6",
   validation,
   onCommand,
   recorder,
@@ -15,6 +16,7 @@ export function CustomBinds({
   /** Needed below the other categories; the page's own tab says it otherwise. */
   titled: boolean;
   command: string;
+  placeholder?: string;
   validation: ReturnType<typeof validateCustomBind>;
   onCommand: (command: string) => void;
   /** The row that records the key for `command`. */
@@ -39,7 +41,7 @@ export function CustomBinds({
               spellCheck={false}
               value={command}
               maxLength={1024}
-              placeholder="say gg; voicemenu 2 6"
+              placeholder={placeholder}
               onChange={(event) => onCommand(event.target.value)}
             />
             <div id="bind-custom-feedback" aria-live="polite">

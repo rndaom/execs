@@ -9,9 +9,19 @@ let box: HTMLDivElement;
 const onClick = vi.fn();
 const onLate = vi.fn();
 
-function Page({ blocked, words, active }: { blocked: boolean; words: string; active: boolean }) {
+function Page({
+  blocked,
+  words,
+  active,
+  record,
+}: {
+  blocked: boolean;
+  words: string;
+  active: boolean;
+  record?: string;
+}) {
   const surface = useRef<HTMLDivElement>(null);
-  useHeldClick(surface, { active, blocked, onLate });
+  useHeldClick(surface, { active, blocked, onLate, record });
   return (
     <div ref={surface} inert={blocked}>
       <button type="button" onClick={onClick}>
@@ -20,8 +30,17 @@ function Page({ blocked, words, active }: { blocked: boolean; words: string; act
     </div>
   );
 }
-const render = (blocked: boolean, { words = "Use this HUD", active = true } = {}) =>
-  act(async () => root.render(<Page blocked={blocked} words={words} active={active} />));
+const render = (
+  blocked: boolean,
+  {
+    words = "Use this HUD",
+    active = true,
+    record,
+  }: { words?: string; active?: boolean; record?: string } = {},
+) =>
+  act(async () =>
+    root.render(<Page blocked={blocked} words={words} active={active} record={record} />),
+  );
 const button = () => box.querySelector("button") as HTMLElement;
 /** What the pointer is over, which skips whatever is inert. */
 const over = () => (button().closest("[inert]") ? box : button());
@@ -114,4 +133,29 @@ it("says so when it takes too long, and forgets the click", async () => {
   expect(onLate).toHaveBeenCalledOnce();
   await render(false);
   expect(onClick).not.toHaveBeenCalled();
+});
+
+it("makes a held click in the same profile, but drops it once another is shown", async () => {
+  await render(false, { record: "main" });
+  await render(true, { record: "main" });
+  await down();
+  await up();
+  await render(false, { record: "main" });
+  expect(onClick).toHaveBeenCalledOnce();
+  expect(onLate).not.toHaveBeenCalled();
+
+  await render(true, { record: "main" });
+  await down();
+  await up();
+  // The other profile and its free controls arrive together.
+  await render(false, { record: "second" });
+  expect(onClick).toHaveBeenCalledOnce();
+  expect(onLate).toHaveBeenCalledOnce();
+
+  await render(true, { record: "second" });
+  await down();
+  await render(false, { record: "main" });
+  await up(box);
+  expect(onClick).toHaveBeenCalledOnce();
+  expect(onLate).toHaveBeenCalledTimes(2);
 });

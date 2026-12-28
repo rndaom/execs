@@ -22,9 +22,13 @@ use super::kv::{
     set_block_values, KvSpan,
 };
 use super::live_cfg_dir;
-use super::originals::{backup_file_name, SavedOriginal, SavedOriginals};
+use super::originals::{
+    backup_file_name, is_same_value, ChangedFile, SavedOriginal, SavedOriginals,
+};
 use super::profiles::DeadlockArchiveVpkEntry;
 
+pub(super) const VIDEO_FILE_NAME: &str = "video.txt";
+pub(super) const ARCHIVE_FILE_NAME: &str = "machine_convars.vcfg";
 const MAX_USER_CFG_BYTES: usize = 2 * 1024 * 1024;
 const MAX_EXTRA_CONVARS: usize = 128;
 
@@ -306,7 +310,7 @@ pub struct DeadlockPerfConfig {
     pub extra_convars: BTreeMap<String, String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeadlockPerfStatus {
     pub video_file_found: bool,
@@ -316,6 +320,10 @@ pub struct DeadlockPerfStatus {
     pub video_key_count: usize,
     pub archive_convar_count: usize,
     pub has_baseline_backup: bool,
+    /// What `video.txt` and `machine_convars.vcfg` hold now, for settings the
+    /// profile leaves to the game.
+    #[serde(default)]
+    pub live: DeadlockPerfOverrides,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
 }
@@ -787,6 +795,9 @@ struct UserFileBaseline {
     last_written_sha256: Option<String>,
     #[serde(default)]
     managed_keys: BTreeMap<String, ManagedKeyRecord>,
+    /// The graphics card `video.txt` was for when execs last wrote it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    made_for: Option<String>,
 }
 
 impl SavedOriginal for UserFileBaseline {
@@ -870,8 +881,8 @@ enum UserCfgKind {
 impl UserCfgKind {
     fn file_name(self) -> &'static str {
         match self {
-            UserCfgKind::Video => "video.txt",
-            UserCfgKind::Archive => "machine_convars.vcfg",
+            UserCfgKind::Video => VIDEO_FILE_NAME,
+            UserCfgKind::Archive => ARCHIVE_FILE_NAME,
         }
     }
 }
@@ -964,6 +975,7 @@ fn apply_user_file_targets(
             backup_file,
             last_written_sha256: None,
             managed_keys: BTreeMap::new(),
+            made_for: None,
         });
     }
 
@@ -1061,11 +1073,77 @@ fn apply_user_file_targets(
         }
     } else {
         baseline.last_written_sha256 = untouched.then(|| sha256_hex(next_text.as_bytes()));
+        baseline.made_for = match kind {
+            UserCfgKind::Video => graphics_card_of(&next_text),
+            UserCfgKind::Archive => None,
+        };
         originals.put(slot);
     }
 
     save_baselines_state(baselines_dir, &state)?;
     Ok(true)
+}
+
+/// Deadlock makes a new `video.txt` when one of these is different.
+fn graphics_card_of(video: &str) -> Option<String> {
+    let root = scan_kv(video).ok()?;
+    let values = root.values_of(&[root.single_root_key().ok()?]);
+    let id = ["version", "vendorid", "deviceid"].map(|key| {
+        let value = values.get(key).and_then(|found| found.first());
+        value.map(String::as_str).unwrap_or_default()
+    });
+    Some(id.join(" "))
+}
+
+/// The files with other values than execs wrote. A `video.txt` Deadlock made anew isn't one.
+pub(super) fn changed_perf_files(
+    data_dir: &Path,
+    root: &Path,
+    steam_roots: &[PathBuf],
+) -> Vec<ChangedFile> {
+    let state = load_baselines_state(&deadlock_user_baselines_dir(data_dir)).unwrap_or_default();
+    let changed = |kind: UserCfgKind, mut originals: SavedOriginals<UserFileBaseline>| {
+        let (base, path) = resolve_deadlock_user_cfg_file(root, steam_roots, kind.file_name())?;
+        let record = originals.take(&path.to_string_lossy())?;
+        let text = read_regular_file_if_safe(&base, &path)?;
+        let block = validate_user_cfg_block(kind, &text).ok()?;
+        let block: Vec<&str> = block.iter().map(String::as_str).collect();
+        let live = scan_kv(&text).ok()?.values_of(&block);
+        let now = |key: &str| live.get(key)?.first().cloned();
+        let written: Vec<(&str, &str)> = record
+            .managed_keys
+            .values()
+            .filter_map(|r| Some((r.key.as_str(), r.last_written.as_deref()?)))
+            .collect();
+        if matches!(kind, UserCfgKind::Video) {
+            let same_file = match &record.made_for {
+                Some(card) => graphics_card_of(&text).as_ref() == Some(card),
+                // Older records don't have the card. In a new file most values are different.
+                None => {
+                    let kept = written.iter().filter(|(key, value)| {
+                        now(&key.to_ascii_lowercase()).is_some_and(|now| is_same_value(&now, value))
+                    });
+                    kept.count() * 2 > written.len()
+                }
+            };
+            if !same_file {
+                return None;
+            }
+        }
+        Some(ChangedFile::new(
+            kind.file_name(),
+            &path,
+            written.into_iter(),
+            now,
+        ))
+    };
+    [
+        changed(UserCfgKind::Video, state.video),
+        changed(UserCfgKind::Archive, state.archive),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 pub fn apply_perf_user_files(
@@ -1183,8 +1261,16 @@ pub fn inspect_perf_status(
     let archive_loc = resolve_deadlock_user_cfg_file(root, steam_roots, "machine_convars.vcfg");
     let mut dead_video_keys = Vec::new();
 
+    let live_values = |name: &str, text: &str| {
+        inspect_deadlock_config_import(name, text, None, config)
+            .map(|review| review.overrides_patch)
+            .unwrap_or_default()
+    };
+    let mut live = DeadlockPerfOverrides::default();
+
     if let Some((base, path)) = &video_loc {
         if let Some(text) = read_regular_file_if_safe(base, path) {
+            live = live_values("video.txt", &text);
             if let Ok(span) = scan_kv(&text) {
                 if let Ok(root_key) = span.single_root_key() {
                     if let Some(block) = span.path(&[root_key]) {
@@ -1200,6 +1286,14 @@ pub fn inspect_perf_status(
                     }
                 }
             }
+        }
+    }
+
+    if let Some((base, path)) = &archive_loc {
+        if let Some(text) = read_regular_file_if_safe(base, path) {
+            let archive = live_values("machine_convars.vcfg", &text);
+            live.fps_max = archive.fps_max;
+            live.network_rate = archive.network_rate;
         }
     }
 
@@ -1233,6 +1327,7 @@ pub fn inspect_perf_status(
         video_key_count: resolved.video.len(),
         archive_convar_count: resolved.archive.len(),
         has_baseline_backup,
+        live,
         note,
     }
 }
@@ -1310,6 +1405,56 @@ fn extract_convar_entries(gi_root: &KvSpan) -> Vec<(String, String)> {
         }
     }
     out
+}
+
+/// The settings with a `gameinfo.gi` ConVar at a value the player gave it there, or without it.
+/// `None` when no setting is about it.
+pub(super) fn hold_gameinfo_convar(
+    config: &DeadlockPerfConfig,
+    key: &str,
+    value: Option<&str>,
+) -> Option<DeadlockPerfConfig> {
+    let mut next = config.clone();
+    if next.extra_convars.contains_key(key) {
+        match value {
+            Some(value) => next
+                .extra_convars
+                .insert(key.to_string(), value.to_string()),
+            None => next.extra_convars.remove(key),
+        };
+        validate_perf_config(&next).ok()?;
+        return Some(next);
+    }
+    let value = value.unwrap_or(match key {
+        "r_aspectratio" => "0",
+        "panorama_min_comp_layer_cache_cost" => "4096",
+        "citadel_death_ragdoll_duration" => "5",
+        "citadel_unit_status_breakpoint_line_small_amt" => "250",
+        _ => "true",
+    });
+    hold_perf_value(config, false, key, value)
+}
+
+/// The settings with a value found in `video.txt` or as a convar. `None` when no setting is about
+/// it or can take it.
+pub(super) fn hold_perf_value(
+    config: &DeadlockPerfConfig,
+    is_video: bool,
+    key: &str,
+    value: &str,
+) -> Option<DeadlockPerfConfig> {
+    let mut patch = DeadlockPerfOverrides::default();
+    let import = if is_video {
+        apply_known_video_import
+    } else {
+        apply_known_convar_import
+    };
+    if !import(key, value, &BTreeMap::new(), &mut patch, &mut Vec::new()) {
+        return None;
+    }
+    let next = merge_perf_import(config, &patch, &BTreeMap::new()).ok()?;
+    validate_perf_config(&next).ok()?;
+    Some(next)
 }
 
 fn apply_known_convar_import(
@@ -2277,6 +2422,27 @@ mod tests {
         assert!(!after.contains("setting.r_citadel_motion_blur"));
         assert!(after.contains("\"VendorID\"\t\t\"4098\""));
         assert!(after.contains("\"setting.r_citadel_shadow_quality\"\t\t\"2\""));
+
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn status_reports_the_values_the_game_holds() {
+        let dir = crate::test_temp_dir();
+        let (root, steam_roots, _, _) = setup_userdata_fixture(&dir);
+
+        let status = inspect_perf_status(
+            &dir.join("data"),
+            &root,
+            &steam_roots,
+            &DeadlockPerfConfig::default(),
+        );
+        assert_eq!(status.live.shadow_quality, Some(2));
+        assert_eq!(status.live.upscaling, Some(4));
+        assert_eq!(status.live.render_scale, Some(100));
+        assert_eq!(status.live.fps_max, Some(400));
+        assert_eq!(status.live.network_rate, Some(196_608));
+        assert_eq!(status.live.ssao_quality, None);
 
         fs::remove_dir_all(dir).unwrap();
     }

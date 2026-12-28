@@ -1,13 +1,17 @@
 import type {
   DeadlockCriticalPulse,
   DeadlockDamageTrailSpeed,
+  DeadlockGameplayConfig,
   DeadlockHeroNameMode,
   DeadlockHpBarConfig,
   DeadlockHpBarShape,
   DeadlockHpBarTickStyle,
   DeadlockHpValueMode,
   DeadlockModConflict,
+  DeadlockPerfConfig,
 } from "./bridge";
+import { effectiveGameplayValue, GAMEPLAY_NAMES } from "./deadlock-gameplay-ui";
+import { HEALTH_BAR_TICKS_OFF, perfValue } from "./deadlock-perf-ui";
 
 export const EXECS_DEADLOCK_HPBARS_MOD_ID = "execs-deadlock-hpbars";
 export const DEADLOCK_HPBAR_MIN_WIDTH_PCT = 80;
@@ -16,39 +20,31 @@ export const DEADLOCK_HPBAR_MIN_HEIGHT_PCT = 70;
 export const DEADLOCK_HPBAR_MAX_HEIGHT_PCT = 160;
 export const DEADLOCK_HPBAR_MAX_BORDER_PX = 3;
 
-export type DeadlockHpBarTab = "style" | "colors" | "feedback";
-export type CombatStageBackdropId = "bright" | "dark" | "busy" | "neutral";
-export type CombatStageViewMode = "lineup" | "closeup";
-export type CombatStageHpPool = 900 | 3200;
-
-export type CombatStageBackdrop = {
-  id: CombatStageBackdropId;
-  label: string;
-  description: string;
-};
-
-export const COMBAT_STAGE_BACKDROPS: readonly CombatStageBackdrop[] = [
-  {
-    id: "bright",
-    label: "Bright",
-    description: "Bright daylight.",
-  },
-  {
-    id: "dark",
-    label: "Dim",
-    description: "Cool shadows.",
-  },
-  {
-    id: "busy",
-    label: "Warm",
-    description: "Warm side light.",
-  },
-  {
-    id: "neutral",
-    label: "Neutral",
-    description: "Even white light.",
-  },
-];
+/** What the HUD panel is searched by. */
+export const HUD_SETTINGS: readonly { part: "bars" | "mods"; name: string; also?: string }[] = [
+  { name: GAMEPLAY_NAMES.heroNameMode, also: "hero player nameplate" },
+  { name: GAMEPLAY_NAMES.showHealthValue, also: "hp" },
+  { name: GAMEPLAY_NAMES.showAllyHealthValue, also: "hp team" },
+  { name: "Stamina", also: "pips" },
+  { name: "Enemy color" },
+  { name: "Ally color", also: "team" },
+  { name: "Trooper color", also: "neutral" },
+  { name: "Shield color" },
+  { name: "Damage color" },
+  { name: "Healing color" },
+  { name: "Empty part color", also: "background" },
+  { name: "Bar shape" },
+  { name: "Bar width", also: "size" },
+  { name: "Bar height", also: "size" },
+  { name: "Plain fill", also: "flat texture" },
+  { name: "Bar outline", also: "border" },
+  { name: "Outline color", also: "border" },
+  { name: "Health bar ticks" },
+  { name: "Tick style" },
+  { name: "Shake when hit", also: "wiggle" },
+  { name: "Damage flash fades", also: "trail" },
+  { name: "Low health", also: "critical pulse" },
+].map((setting) => ({ part: "bars", ...setting }));
 
 export type DeadlockHpBarPresetId =
   "stock" | "jcstani" | "flat-clean" | "high-contrast" | "minimal" | "colorblind-safe";
@@ -56,7 +52,6 @@ export type DeadlockHpBarPresetId =
 export type DeadlockHpBarPreset = {
   id: DeadlockHpBarPresetId;
   label: string;
-  detail: string;
   config: DeadlockHpBarConfig;
 };
 
@@ -91,14 +86,12 @@ export function stockHpBarConfig(): DeadlockHpBarConfig {
 export const DEADLOCK_HPBAR_PRESETS: readonly DeadlockHpBarPreset[] = [
   {
     id: "stock",
-    label: "Stock",
-    detail: "Valve defaults. No addon pack.",
+    label: "Deadlock's own",
     config: stockHpBarConfig(),
   },
   {
     id: "flat-clean",
     label: "Flat clean",
-    detail: "Crisp rectangle, solid fill, steady under fire.",
     config: {
       ...stockHpBarConfig(),
       enabled: true,
@@ -129,7 +122,6 @@ export const DEADLOCK_HPBAR_PRESETS: readonly DeadlockHpBarPreset[] = [
   {
     id: "jcstani",
     label: "jcStani style",
-    detail: "Yellow enemies, white allies, no ticks.",
     config: {
       ...stockHpBarConfig(),
       enabled: true,
@@ -149,7 +141,6 @@ export const DEADLOCK_HPBAR_PRESETS: readonly DeadlockHpBarPreset[] = [
   {
     id: "high-contrast",
     label: "High contrast",
-    detail: "Bold frame, bright teams, 500 HP ticks.",
     config: {
       ...stockHpBarConfig(),
       enabled: true,
@@ -180,7 +171,6 @@ export const DEADLOCK_HPBAR_PRESETS: readonly DeadlockHpBarPreset[] = [
   {
     id: "minimal",
     label: "Minimal",
-    detail: "Slim borderless bar, no ticks or shake.",
     config: {
       ...stockHpBarConfig(),
       enabled: true,
@@ -211,7 +201,6 @@ export const DEADLOCK_HPBAR_PRESETS: readonly DeadlockHpBarPreset[] = [
   {
     id: "colorblind-safe",
     label: "Colorblind safe",
-    detail: "Vermilion enemies, sky-blue allies, bold outline.",
     config: {
       ...stockHpBarConfig(),
       enabled: true,
@@ -259,7 +248,7 @@ export type ColorPalettePreset = {
 export const HPBAR_COLOR_PALETTES: readonly ColorPalettePreset[] = [
   {
     id: "deadlock",
-    label: "Deadlock",
+    label: "Deadlock's own",
     colors: {
       enemyColor: "#FD4949",
       allyColor: "#FFEFD7",
@@ -312,7 +301,7 @@ export const HPBAR_COLOR_PALETTES: readonly ColorPalettePreset[] = [
 ];
 
 export const HPBAR_SHAPE_OPTIONS: readonly { value: DeadlockHpBarShape; label: string }[] = [
-  { value: "stock", label: "Stock" },
+  { value: "stock", label: "Deadlock's own" },
   { value: "flat", label: "Flat" },
   { value: "beveled", label: "Beveled" },
   { value: "slanted", label: "Slanted" },
@@ -329,7 +318,7 @@ export const HPBAR_TICK_AMOUNT_OPTIONS: readonly { value: number; label: string 
 
 export const HPBAR_TICK_STYLE_OPTIONS: readonly { value: DeadlockHpBarTickStyle; label: string }[] =
   [
-    { value: "stock", label: "Stock" },
+    { value: "stock", label: "Deadlock's own" },
     { value: "full", label: "Full" },
     { value: "subtle", label: "Subtle" },
     { value: "hidden", label: "Hidden" },
@@ -351,7 +340,7 @@ export const HPBAR_TRAIL_SPEED_OPTIONS: readonly {
   value: DeadlockDamageTrailSpeed;
   label: string;
 }[] = [
-  { value: "stock", label: "Stock" },
+  { value: "stock", label: "Deadlock's own" },
   { value: "fast", label: "Fast" },
   { value: "instant", label: "Instant" },
 ];
@@ -374,6 +363,48 @@ export function normalizeHexInput(raw: string): string | null {
   const hex = trimmed.startsWith("#") ? trimmed.slice(1) : trimmed;
   if (!/^[0-9a-fA-F]{6}$/.test(hex)) return null;
   return `#${hex.toUpperCase()}`;
+}
+
+/** The game's own number for each choice of the name above the bars. */
+export const HPBAR_NAME_NUMBERS: readonly DeadlockHeroNameMode[] = ["player", "hero", "hidden"];
+
+const PACK_TICKS = [0, 100, 250, 500, 1000];
+
+/**
+ * The bars as the game draws them. Without the pack it still has names, numbers and
+ * ticks, from its own settings.
+ */
+export function shownHpBars({
+  hpBars,
+  gameplay,
+  live,
+  performance,
+}: {
+  hpBars: DeadlockHpBarConfig;
+  gameplay: DeadlockGameplayConfig;
+  live: DeadlockGameplayConfig;
+  performance: DeadlockPerfConfig;
+}): DeadlockHpBarConfig {
+  if (hpBars.enabled) return hpBars;
+  const ticks = perfValue(performance, undefined, "healthBarTickAmount");
+  return {
+    ...stockHpBarConfig(),
+    heroNameMode:
+      HPBAR_NAME_NUMBERS[effectiveGameplayValue(gameplay, live, "heroNameMode")] ?? "player",
+    hpValueMode: effectiveGameplayValue(gameplay, live, "showHealthValue") ? "on_damage" : "hidden",
+    showAllyHpValue: effectiveGameplayValue(gameplay, live, "showAllyHealthValue"),
+    tickAmount: ticks >= HEALTH_BAR_TICKS_OFF ? 0 : ticks,
+  };
+}
+
+/** The same bars as a pack, which allows only some distances between ticks. */
+export function hpBarsAsPack(shown: DeadlockHpBarConfig): DeadlockHpBarConfig {
+  const tickAmount = PACK_TICKS.includes(shown.tickAmount)
+    ? shown.tickAmount
+    : PACK_TICKS.slice(1).reduce((best, amount) =>
+        Math.abs(amount - shown.tickAmount) < Math.abs(best - shown.tickAmount) ? amount : best,
+      );
+  return { ...shown, enabled: true, tickAmount };
 }
 
 export function hpBarConfigsEqual(a: DeadlockHpBarConfig, b: DeadlockHpBarConfig): boolean {
@@ -413,75 +444,6 @@ export function matchingHpBarPresetId(config: DeadlockHpBarConfig): DeadlockHpBa
     }
   }
   return null;
-}
-
-export function countHpBarGameinfoConvars(config: DeadlockHpBarConfig): number {
-  if (!config.enabled) return 0;
-  let count = 0;
-  if (config.tickStyle === "hidden" || config.tickAmount === 0 || config.tickAmount !== 250) {
-    count += 2;
-  }
-  if (config.damageTrailSpeed !== "stock") {
-    count += 3;
-  }
-  if (config.heroNameMode !== "player") {
-    count += 1;
-  }
-  if (config.hpValueMode === "hidden") {
-    count += 2;
-  }
-  if (config.showAllyHpValue && config.hpValueMode !== "hidden") {
-    count += 1;
-  }
-  if (config.criticalPulse === "off") {
-    count += 1;
-  }
-  return count;
-}
-
-export function hpBarShapeLabel(shape: DeadlockHpBarShape): string {
-  return HPBAR_SHAPE_OPTIONS.find((o) => o.value === shape)?.label ?? "Stock";
-}
-
-export function deadlockHpBarsSummary(
-  config: DeadlockHpBarConfig,
-  pakName?: string | null,
-): string {
-  if (!config.enabled) return "Stock";
-  const presetId = matchingHpBarPresetId(config);
-  const presetLabel =
-    DEADLOCK_HPBAR_PRESETS.find((p) => p.id === presetId)?.label ?? hpBarShapeLabel(config.shape);
-  const parts = [presetLabel];
-  if (config.tickStyle === "hidden" || config.tickAmount === 0) {
-    parts.push("No ticks");
-  } else {
-    parts.push(`${config.tickAmount} HP ticks`);
-  }
-  if (pakName) parts.push(pakName);
-  return parts.join(" · ");
-}
-
-export function hpBarApplyStatus(
-  draft: DeadlockHpBarConfig,
-  saved: DeadlockHpBarConfig,
-  outdated = false,
-): string {
-  if (hpBarConfigsEqual(draft, saved)) {
-    if (outdated) return "This pack is out of date. Apply to rebuild it.";
-    return draft.enabled ? "Active in this profile." : "Using stock Deadlock health bars.";
-  }
-  if (!draft.enabled) {
-    return "Removes execs HP Bars pack and restores Valve defaults.";
-  }
-  const convarCount = countHpBarGameinfoConvars(draft);
-  const shapeMasks = draft.shape === "beveled" || draft.shape === "slanted";
-  const packDetail = shapeMasks
-    ? "execs HP Bars pack (styles + shape masks)"
-    : "execs HP Bars pack";
-  if (convarCount === 0) {
-    return `Writes ${packDetail}.`;
-  }
-  return `Writes ${packDetail} and ${convarCount} gameinfo.gi ${convarCount === 1 ? "ConVar" : "ConVars"}.`;
 }
 
 export type HpBarTickMark = {

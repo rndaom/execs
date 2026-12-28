@@ -1,18 +1,31 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { DeadlockHitsoundConfig } from "../../lib/bridge";
+import { useConfigDraft } from "../../deadlock-scene/useConfigDraft";
+import type { Api } from "../../lib/api";
+import type { DeadlockHitsoundConfig, DeadlockProfileDetail } from "../../lib/bridge";
 import { emptyHitsoundConfig } from "../../lib/deadlock-sounds-ui";
 import { createPreviewApi } from "../../lib/preview-bridge";
 import { DeadlockSoundsPane } from "./DeadlockSoundsPane";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+const KINDS = ["body", "headshot", "kill", "death", "heavyMelee", "parry", "soulOrb"];
 let box: HTMLDivElement;
 let root: Root;
+let api: Api;
+let detail: DeadlockProfileDetail;
+const saved = vi.fn<(config: DeadlockHitsoundConfig) => void>();
+const openMods = vi.fn();
 
-beforeEach(() => {
+beforeEach(async () => {
+  saved.mockReset();
+  openMods.mockReset();
+  api = createPreviewApi("deadlock-sounds");
+  const read = await api.getDeadlockProfileDetail();
+  if (!read) throw new Error("no profile in the preview");
+  detail = { ...read, hitsounds: emptyHitsoundConfig() };
   box = document.createElement("div");
   document.body.appendChild(box);
   root = createRoot(box);
@@ -23,121 +36,89 @@ afterEach(async () => {
   box.remove();
 });
 
-async function flushUi() {
-  await act(async () => {
-    await new Promise((r) => setTimeout(r, 25));
+function Shown({ running }: { running: boolean }) {
+  const [hitsounds, setHitsounds] = useState(detail.hitsounds);
+  const draft = useConfigDraft({
+    profileId: detail.id,
+    tab: "sounds",
+    seed: hitsounds,
+    locked: running,
+    save: async (action) => Boolean(await action()),
+    write: async (config: DeadlockHitsoundConfig) => {
+      saved(config);
+      setHitsounds(config);
+      return { ...detail, hitsounds: config };
+    },
+    name: () => "sound",
   });
+  return (
+    <DeadlockSoundsPane
+      api={api}
+      detail={{ ...detail, hitsounds }}
+      draft={draft}
+      active
+      running={running}
+      busy={false}
+      onInstallGameBanana={vi.fn()}
+      onOpenInstalledMods={openMods}
+    />
+  );
 }
 
+const settle = (ms = 25) =>
+  act(async () => {
+    await new Promise((done) => setTimeout(done, ms));
+  });
+async function show(running = false) {
+  await act(async () => root.render(<Shown running={running} />));
+  await settle();
+}
+const at = (id: string) => box.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+async function click(target: HTMLElement | null | undefined) {
+  if (!target) throw new Error("nothing to click");
+  await act(async () => target.click());
+  await settle();
+}
+const tab = (id: string) => click(box.querySelector<HTMLElement>(`[data-tab="${id}"]`));
+
 describe("DeadlockSoundsPane", () => {
-  it("opens on GameBanana sound mods by default with section switcher hidden", async () => {
-    const api = createPreviewApi("deadlock-sounds");
-    const detail = await api.getDeadlockProfileDetail();
-    expect(detail).not.toBeNull();
-    if (!detail) return;
-
-    await act(async () =>
-      root.render(
-        <DeadlockSoundsPane
-          api={api}
-          detail={detail}
-          active
-          running={false}
-          busy={false}
-          onSaveHitsounds={vi.fn(async () => {})}
-        />,
-      ),
-    );
-    await flushUi();
-
-    expect(box.querySelector('[data-testid="mods-gb-section-mod"]')).toBeNull();
-    expect(box.textContent).toContain("Heavy Melee Impact Overhaul");
-    expect(box.textContent).toContain("Seven Storm Cloud Thunder Ultimate");
-    expect(box.querySelector('[data-testid="deadlock-sounds-save"]')).toBeNull();
+  it("shows every sound the game can play another one for", async () => {
+    await show();
+    for (const kind of KINDS) {
+      expect(at(`deadlock-sounds-name-${kind}`)?.textContent).toBe("Deadlock's own");
+      expect(at(`deadlock-sounds-remove-${kind}`)).toBeNull();
+    }
   });
 
-  it("imports a comfig.app clip and a local file across the 7 cues and saves custom sounds", async () => {
-    const api = createPreviewApi("deadlock-sounds");
-    const detail = await api.getDeadlockProfileDetail();
-    expect(detail).not.toBeNull();
-    if (!detail) return;
+  it("lists GameBanana sound mods without the switch between sections", async () => {
+    await show();
+    await tab("mods");
+    expect(at("mods-gb-section-mod")).toBeNull();
+    expect(box.textContent).toContain("Heavy Melee Impact Overhaul");
+    expect(box.textContent).toContain("Seven Storm Cloud Thunder Ultimate");
+  });
 
-    let savedConfig: DeadlockHitsoundConfig | null = null;
-    const saveSpy = vi.fn(async (config: DeadlockHitsoundConfig) => {
-      savedConfig = config;
-    });
-    const dirtySpy = vi.fn();
-
-    await act(async () =>
-      root.render(
-        <DeadlockSoundsPane
-          api={api}
-          detail={detail}
-          active
-          running={false}
-          busy={false}
-          onSaveHitsounds={saveSpy}
-          onDirtyChange={dirtySpy}
-        />,
-      ),
+  it("uses a comfig.app sound and a file, and saves both by itself", async () => {
+    await show();
+    await click(at("deadlock-sounds-browse-body"));
+    const row = [...box.querySelectorAll('[data-testid^="sounds-row-"]')].find((entry) =>
+      entry.textContent?.includes("Soft click"),
     );
-    await flushUi();
+    await click(row?.querySelector<HTMLElement>('[data-testid^="sounds-assign-body-"]'));
 
-    // Switch to Custom audio view.
-    await act(async () => {
-      box.querySelector<HTMLButtonElement>("#deadlock-sounds-view-custom")?.click();
-    });
-    await flushUi();
+    await tab("sounds");
+    expect(at("deadlock-sounds-name-body")?.textContent).toBe("Soft click");
+    expect(box.querySelector('[data-testid="deadlock-sounds-waveform-body-range"]')).not.toBeNull();
 
-    // All 7 cue selectors exist and there are no synthetic presets.
-    for (const kind of ["body", "headshot", "kill", "death", "heavyMelee", "parry", "soulOrb"]) {
-      expect(box.querySelector(`[data-testid="deadlock-sounds-slot-${kind}"]`)).not.toBeNull();
-    }
-    expect(box.querySelector('[data-testid^="deadlock-sounds-preset-"]')).toBeNull();
+    await click(at("deadlock-sounds-browse-heavyMelee"));
+    await click(at("deadlock-sounds-pick-file"));
+    await tab("sounds");
+    expect(at("deadlock-sounds-name-heavyMelee")?.textContent).toBe("custom-ding.wav");
 
-    const saveBtn = () =>
-      box.querySelector('[data-testid="deadlock-sounds-save"]') as HTMLButtonElement;
-    expect(saveBtn().disabled).toBe(true);
-
-    // Pick the first comfig.app clip for Body hit.
-    const firstUse = box.querySelector<HTMLButtonElement>(
-      '[data-testid^="deadlock-sounds-comfig-use-"]',
-    );
-    expect(firstUse).not.toBeNull();
-    await act(async () => firstUse?.click());
-    await flushUi();
-
-    expect(dirtySpy).toHaveBeenLastCalledWith(true);
-    expect(saveBtn().disabled).toBe(false);
-    expect(box.querySelector('[data-testid="waveform-range"]')).not.toBeNull();
-
-    // Switch to Heavy melee cue and import a local audio file via dialog.
-    await act(async () => {
-      box
-        .querySelector<HTMLButtonElement>('[data-testid="deadlock-sounds-slot-heavyMelee"]')
-        ?.click();
-    });
-    await flushUi();
-
-    const pickBtn = box.querySelector(
-      '[data-testid="deadlock-sounds-pick-file"]',
-    ) as HTMLButtonElement;
-    await act(async () => pickBtn.click());
-    await flushUi();
-
-    expect(box.textContent).toContain("Selected clip: custom-ding.wav");
-
-    await act(async () => saveBtn().click());
-    await flushUi();
-
-    expect(saveSpy).toHaveBeenCalledTimes(1);
+    await settle(800);
     const expected = emptyHitsoundConfig();
     expected.body = {
-      source: {
-        kind: "custom",
-        sha256: "00".repeat(32),
-        name: "Soft click",
-      },
+      source: { kind: "custom", sha256: "00".repeat(32), name: "Soft click" },
       trimStartMs: 0,
       gainDb: 0,
       pitchPct: 100,
@@ -148,38 +129,52 @@ describe("DeadlockSoundsPane", () => {
       gainDb: 0,
       pitchPct: 100,
     };
-    expect(savedConfig).toEqual(expected);
+    expect(saved).toHaveBeenLastCalledWith(expected);
+
+    await click(at("deadlock-sounds-remove-body"));
+    expect(at("deadlock-sounds-name-body")?.textContent).toBe("Deadlock's own");
+    await click(at("deadlock-sounds-reset-all"));
+    expect(at("deadlock-sounds-name-heavyMelee")?.textContent).toBe("Deadlock's own");
   });
 
-  it("blocks saving while Deadlock is running while still allowing clip selection", async () => {
-    const api = createPreviewApi("deadlock-sounds");
-    const detail = await api.getDeadlockProfileDetail();
-    expect(detail).not.toBeNull();
-    if (!detail) return;
-
-    await act(async () =>
-      root.render(
-        <DeadlockSoundsPane
-          api={api}
-          detail={detail}
-          active
-          running
-          busy={false}
-          initialView="custom"
-          onSaveHitsounds={vi.fn(async () => {})}
-        />,
-      ),
+  it("takes a sound file dropped on the sound it is for, and nothing else", async () => {
+    await show();
+    const drop = async (kind: string, name: string) => {
+      const event = new Event("drop", { bubbles: true, cancelable: true });
+      const file = { name, size: 4, arrayBuffer: async () => new ArrayBuffer(4) };
+      Object.assign(event, { dataTransfer: { files: [file] } });
+      await act(async () => at(`deadlock-sounds-slot-${kind}`)?.dispatchEvent(event));
+      await settle();
+    };
+    await drop("parry", "notes.txt");
+    expect(at("deadlock-sounds-slot-parry")?.textContent).toContain(
+      "Drop a .wav, .mp3, or .ogg audio file.",
     );
-    await flushUi();
+    await drop("parry", "ping.wav");
+    expect(at("deadlock-sounds-name-parry")?.textContent).toBe("ping.wav");
+    expect(at("deadlock-sounds-slot-parry")?.textContent).not.toContain("Drop a");
+  });
 
-    const pickBtn = box.querySelector(
-      '[data-testid="deadlock-sounds-pick-file"]',
-    ) as HTMLButtonElement;
-    await act(async () => pickBtn.click());
-    await flushUi();
+  it("says when its pack is off and leads to it", async () => {
+    detail = {
+      ...detail,
+      mods: [{ ...detail.mods[0], id: "execs-deadlock-hitsounds", enabled: false }],
+    };
+    await show();
+    expect(at("deadlock-sounds-disabled-warning")).not.toBeNull();
+    await click(at("deadlock-sounds-open-mods"));
+    expect(openMods).toHaveBeenCalledOnce();
+  });
 
-    const saveBtn = box.querySelector('[data-testid="deadlock-sounds-save"]') as HTMLButtonElement;
-    expect(saveBtn.disabled).toBe(true);
-    expect(saveBtn.textContent).toContain("Close Deadlock to save");
+  it("lets a sound be chosen while Deadlock runs and saves it once the game is closed", async () => {
+    await show(true);
+    await tab("library");
+    await click(at("deadlock-sounds-pick-file"));
+    await settle(800);
+    expect(at("deadlock-sounds-name-body")?.textContent).toBe("custom-ding.wav");
+    expect(saved).not.toHaveBeenCalled();
+    await show(false);
+    await settle(800);
+    expect(saved).toHaveBeenCalledOnce();
   });
 });

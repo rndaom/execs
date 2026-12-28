@@ -1,14 +1,14 @@
 import { CheckCircle } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
-import type { Tf2Install } from "../lib/bridge";
 import { formatInstallLabel } from "../lib/finder-ui";
 import { Page, PageColumn, PageColumns } from "../scene/panel/Page";
 import { PanelGroup, PanelRow, PanelRows } from "../scene/panel/Panel";
 import { SetupFrame } from "./SetupFrame";
 import { Loading } from "./ui/Spinner";
 
-/** Choose the folder TF2 is in. Nothing is saved before the main button. */
+/** Choose the folder the game is in. Nothing is saved before the main button. */
 export function FindTf2({
+  game = "TF2",
   gameSwitcher,
   scanning,
   installs,
@@ -23,16 +23,17 @@ export function FindTf2({
   onRetryMissing,
   onKeepCurrent,
 }: {
+  game?: string;
   gameSwitcher?: ReactNode;
   scanning: boolean;
-  installs: Tf2Install[];
+  installs: readonly { path: string }[];
   selected: string | null;
   busy: boolean;
   /** The selected folder is saved; setup continues after a short beat. */
   confirmed?: boolean;
   /** The read setup is still waiting for once that beat has passed. */
   waitingFor?: string | null;
-  /** The saved folder when it no longer holds TF2, such as a disconnected drive. */
+  /** The saved folder when it no longer holds the game, such as a disconnected drive. */
   missing?: string | null;
   onSelect: (path: string) => void;
   onBrowse: () => void;
@@ -94,7 +95,7 @@ export function FindTf2({
       }
     >
       <Page
-        title={missing && !confirmed ? "TF2 isn't where it was" : "Find TF2"}
+        title={missing && !confirmed ? `${game} isn't where it was` : `Find ${game}`}
         note="Nothing is written until you confirm."
       >
         <PageColumns>
@@ -115,17 +116,17 @@ export function FindTf2({
               >
                 <div data-testid="finder-missing" className="setup-folders">
                   <p className="[overflow-wrap:anywhere]">{missing}</p>
-                  <p className="panel-note">Connect the drive, or choose where TF2 is now.</p>
+                  <p className="panel-note">{`Connect the drive, or choose where ${game} is now.`}</p>
                 </div>
               </PanelGroup>
             ) : null}
-            <PanelGroup title="TF2 folder">
+            <PanelGroup title={`${game} folder`}>
               {scanning ? (
                 <p role="status" className="panel-note">
                   <Loading>Looking in your Steam libraries…</Loading>
                 </p>
               ) : empty ? (
-                <p className="panel-note">TF2 wasn't found. Choose its folder.</p>
+                <p className="panel-note">{`${game} wasn't found. Choose its folder.`}</p>
               ) : (
                 <div className="setup-folders">
                   <PanelRows testId="finder-folders">

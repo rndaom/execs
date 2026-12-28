@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use execs_core::{DeadlockInstall, GameId, Tf2Install, WriteLock};
+use execs_core::{DeadlockInstall, GameId, ProfileError, Tf2Install, WriteLock};
 use tauri::AppHandle;
 use tauri_plugin_dialog::DialogExt;
 
@@ -140,22 +140,36 @@ pub async fn deadlock_write_lock() -> Result<WriteLock, CommandError> {
 pub async fn launch_deadlock(gate: tauri::State<'_, WriteGate>) -> Result<(), CommandError> {
     let data_dir = execs_core::try_execs_data_dir().map_err(CommandError::unknown)?;
     let operation = gate.begin_deadlock_launch().await?;
-    let ready = blocking(|| {
-        if execs_core::remembered_deadlock_root().is_none() {
-            return Err(CommandError::new(
-                "NoConfirmedRoot",
-                "Choose your Deadlock folder first.",
-            ));
-        }
-        execs_core::refuse_if_deadlock_running()?;
-        Ok(())
-    })
-    .await;
-    if let Err(error) = ready {
+    if let Err(error) = ready_deadlock().await {
         operation.finish();
         return Err(error);
     }
     open_game_and_wait(operation, data_dir).await
+}
+
+/// Everything before Deadlock opens.
+pub(super) async fn ready_deadlock() -> Result<(), CommandError> {
+    blocking(|| {
+        let Some(root) = execs_core::remembered_deadlock_root() else {
+            return Err(CommandError::new(
+                "NoConfirmedRoot",
+                "Choose your Deadlock folder first.",
+            ));
+        };
+        execs_core::refuse_if_deadlock_running()?;
+        // After an update the game would start without the profile's mods.
+        execs_core::restore_deadlock_gameinfo(&root).map_err(|err| {
+            let reason = match &err {
+                ProfileError::Io(reason) => reason.clone(),
+                err => err.message(),
+            };
+            let message =
+                format!("Deadlock wasn't started: its gameinfo.gi can't be updated. {reason}");
+            CommandError::new(err.code(), message)
+        })?;
+        Ok(())
+    })
+    .await
 }
 
 /// Release the launch wait after the player cancelled the launch in Steam.

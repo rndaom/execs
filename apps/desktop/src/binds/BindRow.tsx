@@ -1,14 +1,26 @@
-import { Mouse, Plus, X } from "@phosphor-icons/react";
+import { ArrowCounterClockwise, Mouse, Plus, X } from "@phosphor-icons/react";
 import { type actionBindings, bindActionForCommand, bindKeyLabel } from "../lib/binds-ui";
 import "./binds.css";
 
-export type RowBinding = ReturnType<typeof actionBindings>[number];
+export type RowBinding = ReturnType<typeof actionBindings>[number] & {
+  /** What the key cap says, where the key's own name isn't enough. */
+  label?: string;
+  /** Where the key comes from, in place of the cfg it is set in. */
+  title?: string;
+};
+
+const capLabel = ({ key, label }: Pick<RowBinding, "key" | "label">) => label ?? bindKeyLabel(key);
 
 /** A recorded key that already does something else. */
 export type BindConflict = {
   key: string;
   command: string;
-  source: string;
+  source?: string;
+  /** What the key cap says, and what the key does already, when `command` can't tell. */
+  label?: string;
+  taken?: string;
+  /** The two answers, where the key stays with what it does already. */
+  words?: { assign: string; keep: string };
   onAssign: () => void;
   onKeep: () => void;
 };
@@ -29,6 +41,8 @@ export function BindRow({
   onRemove,
   keyNotice,
   conflict,
+  full = false,
+  onReset,
 }: {
   id: string;
   label: string;
@@ -42,13 +56,18 @@ export function BindRow({
   onRemove: (binding: RowBinding) => void;
   keyNotice: string | null;
   conflict: BindConflict | null;
+  /** The game takes no more keys for this action. */
+  full?: boolean;
+  /** Back to the game's own keys, while the row has others. */
+  onReset?: () => void;
 }) {
   // The row changes its first key, which is marked while it waits for another.
   const first = keys.length > 0 ? keys[0].key : null;
   const adding = listening && replaces === null;
+  const replaced = keys.find(({ key }) => key === replaces);
   const spoken = first
-    ? `Change ${bindKeyLabel(first)} for ${label}${
-        keys.length > 1 ? `. Keys: ${keys.map(({ key }) => bindKeyLabel(key)).join(", ")}` : ""
+    ? `Change ${capLabel(keys[0])} for ${label}${
+        keys.length > 1 ? `. Keys: ${keys.map(capLabel).join(", ")}` : ""
       }`
     : `Set a key for ${label}`;
   const taken = conflict ? takenBy(conflict) : null;
@@ -79,31 +98,45 @@ export function BindRow({
             id={`bind-hint-${id}`}
             data-testid={listening && notice ? "bind-recorder-notice" : undefined}
             aria-live="polite"
-            title={conflict ? `${taken} Set in ${conflict.source}` : undefined}
+            title={conflict?.source ? `${taken} Set in ${conflict.source}` : (taken ?? undefined)}
           >
             {listening
               ? (notice ??
-                `Press a key${replaces ? ` instead of ${bindKeyLabel(replaces)}` : ""} · Esc cancels`)
+                `Press a key${replaced ? ` instead of ${capLabel(replaced)}` : ""} · Esc cancels`)
               : taken}
           </small>
         </span>
+        {onReset && !listening && !conflict ? (
+          <button
+            type="button"
+            data-bind-navigation
+            data-testid={`bind-reset-${id}`}
+            disabled={!canRecord}
+            aria-label={`Reset ${label}`}
+            title="Back to the game's own"
+            className="bind-reset"
+            onClick={onReset}
+          >
+            <ArrowCounterClockwise size={14} />
+          </button>
+        ) : null}
         {conflict ? (
           <span key="choice" data-testid={`bind-conflict-${id}`} className="bind-choice">
             <button
               type="button"
               className="panel-link"
-              aria-label={`Use ${bindKeyLabel(conflict.key)} for ${label}`}
+              aria-label={`Use ${capLabel(conflict)} for ${label}`}
               onClick={conflict.onAssign}
             >
-              Use here
+              {conflict.words?.assign ?? "Use here"}
             </button>
             <button type="button" className="panel-link" onClick={conflict.onKeep}>
-              Keep
+              {conflict.words?.keep ?? "Keep"}
             </button>
           </span>
         ) : (
           <span key="keys" data-testid={`bind-key-${id}`} className="bind-keys">
-            {adding || (first && canRecord) ? (
+            {adding || (first && canRecord && !full) ? (
               <button
                 type="button"
                 // While it records, a click on it is Mouse 1.
@@ -150,7 +183,8 @@ export function BindRow({
   );
 }
 
-function takenBy({ key, command }: BindConflict): string {
+function takenBy({ key, command, taken }: BindConflict): string {
+  if (taken) return taken;
   const action = bindActionForCommand(command);
   return action
     ? `${bindKeyLabel(key)} is bound to ${action.label}.`
@@ -176,7 +210,7 @@ function KeyCap({
   onRecord: () => void;
   onRemove: (binding: RowBinding) => void;
 }) {
-  const name = bindKeyLabel(binding.key);
+  const name = capLabel(binding);
   const origin = binding.source
     ? `${binding.source.file}, line ${binding.source.line}`
     : "a startup cfg";
@@ -196,9 +230,10 @@ function KeyCap({
         title={
           recording
             ? "Click here for Mouse 1"
-            : binding.owned
-              ? `Added in execs (${origin})`
-              : `Set in ${origin}. Changing it adds an unbind to the execs binds file.`
+            : (binding.title ??
+              (binding.owned
+                ? `Added in execs (${origin})`
+                : `Set in ${origin}. Changing it adds an unbind to the execs binds file.`))
         }
         className="bind-change"
         onClick={onRecord}

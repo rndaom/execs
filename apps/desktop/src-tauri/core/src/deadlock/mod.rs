@@ -4,8 +4,9 @@
 pub mod binds;
 pub mod crosshair;
 pub mod gameinfo;
+mod gameinfo_edits;
 pub mod gameplay;
-pub mod hideout;
+mod hideout;
 pub mod hitsounds;
 pub mod hpbars;
 pub mod importers;
@@ -16,6 +17,8 @@ mod originals;
 pub mod perf;
 pub mod perf_mods;
 pub mod profiles;
+pub mod scene;
+pub mod steam_files;
 pub mod vpk_meta;
 pub mod vsnd;
 
@@ -38,11 +41,12 @@ pub use crosshair::{
 };
 pub use gameinfo::{
     has_addons_search_path, has_execs_perf_marker, is_custom_gameinfo, parse_pgi_version,
-    patch_addons_search_path, patch_gameinfo_convars, snapshot_stock_gameinfo,
-    verify_custom_gameinfo_pgi, GameInfoCheck, GameInfoMode,
+    patch_addons_search_path, patch_gameinfo_convars, snapshot_stock_gameinfo, GameInfoCheck,
+    GameInfoMode,
 };
+pub use gameinfo_edits::DeadlockGameinfoChange;
 pub use gameplay::{
-    apply_gameplay_user_convars, inspect_gameplay_status, resolve_gameplay_archive_convars,
+    inspect_gameplay_status, resolve_gameplay_archive_convars,
     resolve_gameplay_hero_settings_entries, resolve_gameplay_user_convars,
     validate_and_normalize_gameplay_config, DeadlockGameplayConfig, DeadlockGameplayStatus,
 };
@@ -76,7 +80,6 @@ pub use perf_mods::{
     EXECS_PERF_LOW_DETAIL_MAP_MOD_ID, EXECS_PERF_PARTICLES_MOD_ID, EXECS_PERF_SOUND_CAP_MOD_ID,
 };
 pub use profiles::{
-    adopt_deadlock_live_gameinfo, adopt_deadlock_live_gameinfo_in,
     adopt_deadlock_steam_launch_options, adopt_deadlock_steam_launch_options_in,
     apply_deadlock_config_import, apply_deadlock_config_import_in,
     apply_deadlock_config_import_with_staged_vpks, apply_deadlock_setup_import,
@@ -86,28 +89,33 @@ pub use profiles::{
     create_deadlock_download_scratch, create_deadlock_download_scratch_in, create_deadlock_profile,
     create_deadlock_profile_in, deadlock_launch_sync_status, deadlock_launch_sync_status_in,
     delete_deadlock_cfg_file, delete_deadlock_cfg_file_in, delete_deadlock_profile,
-    delete_deadlock_profile_in, import_deadlock_hitsound_audio, import_deadlock_hitsound_audio_in,
+    delete_deadlock_profile_in, finish_deadlock_change, finish_deadlock_change_in,
+    import_deadlock_hitsound_audio, import_deadlock_hitsound_audio_in,
     inspect_deadlock_config_import_for_profile, inspect_deadlock_config_import_for_profile_in,
     inspect_deadlock_hitsound_source, inspect_deadlock_hitsound_source_in,
     inspect_deadlock_mod_download, inspect_deadlock_mod_download_in, inspect_deadlock_mod_file,
     inspect_deadlock_mod_file_in, inspect_deadlock_mod_payload, inspect_deadlock_pack_archive,
     inspect_deadlock_pack_archive_in, install_deadlock_mod_bytes, install_deadlock_mod_bytes_in,
-    install_deadlock_staged_vpks, install_deadlock_staged_vpks_in, load_deadlock_library,
-    load_deadlock_library_in, load_deadlock_profile_detail, load_deadlock_profile_detail_in,
-    read_deadlock_cfg_files, read_deadlock_cfg_files_in, rebuild_deadlock_perf_mods,
-    rebuild_deadlock_perf_mods_in, remove_deadlock_mod, remove_deadlock_mod_in,
+    install_deadlock_staged_vpks, install_deadlock_staged_vpks_in, is_deadlock_updating,
+    load_deadlock_library, load_deadlock_library_in, load_deadlock_profile_detail,
+    load_deadlock_profile_detail_in, read_deadlock_cfg_files, read_deadlock_cfg_files_in,
+    rebuild_deadlock_perf_mods, rebuild_deadlock_perf_mods_in, refuse_inactive_deadlock_profile,
+    refuse_inactive_deadlock_profile_in, remove_deadlock_mod, remove_deadlock_mod_in,
     rename_deadlock_profile, rename_deadlock_profile_in, render_deadlock_hitsound_preview_wav,
-    render_deadlock_hitsound_preview_wav_in, reorder_deadlock_mods, reorder_deadlock_mods_in,
+    render_deadlock_hitsound_preview_wav_in, repair_deadlock_gameinfo, repair_deadlock_gameinfo_in,
     reset_deadlock_profile_gameinfo_to_stock, reset_deadlock_profile_gameinfo_to_stock_in,
-    save_deadlock_cfg_file, save_deadlock_cfg_file_in, set_deadlock_binds_config,
-    set_deadlock_binds_config_in, set_deadlock_crosshair_config, set_deadlock_crosshair_config_in,
-    set_deadlock_gameplay_config, set_deadlock_gameplay_config_in, set_deadlock_hitsounds_config,
+    restore_deadlock_gameinfo, restore_deadlock_gameinfo_in, save_deadlock_cfg_file,
+    save_deadlock_cfg_file_in, set_deadlock_binds_config, set_deadlock_binds_config_in,
+    set_deadlock_crosshair_config, set_deadlock_crosshair_config_in, set_deadlock_gameplay_config,
+    set_deadlock_gameplay_config_in, set_deadlock_hitsounds_config,
     set_deadlock_hitsounds_config_in, set_deadlock_hpbars_config, set_deadlock_hpbars_config_in,
-    set_deadlock_launch_options, set_deadlock_launch_options_in, set_deadlock_mod_enabled,
-    set_deadlock_mod_enabled_in, set_deadlock_perf_config, set_deadlock_perf_config_in,
-    switch_deadlock_profile, switch_deadlock_profile_in, DeadlockArchiveVpkEntry, DeadlockCfgFile,
-    DeadlockDownloadScratch, DeadlockLaunchSyncStatus, DeadlockLibrary, DeadlockModRecord,
-    DeadlockModSource, DeadlockModView, DeadlockProfileDetail, DeadlockProfileSummary,
+    set_deadlock_launch_options, set_deadlock_launch_options_in, set_deadlock_mods,
+    set_deadlock_mods_in, set_deadlock_perf_config, set_deadlock_perf_config_in,
+    switch_deadlock_profile, switch_deadlock_profile_in, take_in_deadlock_edits,
+    take_in_deadlock_edits_in, DeadlockArchiveVpkEntry, DeadlockCfgFile, DeadlockDownloadScratch,
+    DeadlockGameinfo, DeadlockGameinfoState, DeadlockKeptEdits, DeadlockKeptMods,
+    DeadlockLaunchSyncStatus, DeadlockLibrary, DeadlockModRecord, DeadlockModSource,
+    DeadlockModSwitch, DeadlockModView, DeadlockProfileDetail, DeadlockProfileSummary,
     DeadlockSetLaunchResult, DeadlockSetupImportCommit, DeadlockSetupImportResult,
     DeadlockStagedPackImport, DeadlockStagedSource, DeadlockStagedVpk, DeadlockVideoCleanupResult,
 };

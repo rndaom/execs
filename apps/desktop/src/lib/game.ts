@@ -26,7 +26,7 @@ export const GAME_LABELS: Record<GameId, GameCopy> = {
   deadlock: {
     name: "Deadlock",
     shortName: "Deadlock",
-    installSection: "Deadlock installation",
+    installSection: "Deadlock folder",
     noInstall: "No Deadlock folder confirmed yet.",
     findAction: "Find Deadlock",
   },

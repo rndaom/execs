@@ -129,6 +129,8 @@ export function ToastProvider({ children }: { children?: ReactNode }) {
   const [savedCount, setSavedCount] = useState(0);
   const toast = feedback.toast;
   const [inFlight, setInFlight] = useState<Record<string, number>>({});
+  /** The same without waiting for the next render. */
+  const running = useRef(inFlight);
   const [labels, setLabels] = useState<Record<string, string>>({});
 
   const send = useCallback((event: ToastEvent) => {
@@ -136,12 +138,12 @@ export function ToastProvider({ children }: { children?: ReactNode }) {
   }, []);
 
   const changeInFlight = useCallback((source: string | undefined, delta: number) => {
-    setInFlight((current) => {
-      const key = source ?? "default";
-      const next = { ...current, [key]: Math.max(0, (current[key] ?? 0) + delta) };
-      if (next[key] === 0) delete next[key];
-      return next;
-    });
+    const key = source ?? "default";
+    const { current } = running;
+    const next = { ...current, [key]: Math.max(0, (current[key] ?? 0) + delta) };
+    if (next[key] === 0) delete next[key];
+    running.current = next;
+    setInFlight(next);
   }, []);
 
   const setLabel = useCallback((source: string | undefined, label: string | undefined) => {
@@ -193,10 +195,10 @@ export function ToastProvider({ children }: { children?: ReactNode }) {
       send({ type: "cancel" });
       return;
     }
-    const timer = window.setTimeout(
-      () => send({ type: "slow", message: activeLabel }),
-      TOAST_SAVING_DELAY_MS,
-    );
+    const timer = window.setTimeout(() => {
+      // A save that ended just now has told its result, which would be replaced.
+      if (Object.keys(running.current).length > 0) send({ type: "slow", message: activeLabel });
+    }, TOAST_SAVING_DELAY_MS);
     return () => window.clearTimeout(timer);
   }, [activeSaves, activeLabel, send]);
 
@@ -312,7 +314,7 @@ export function ToastProvider({ children }: { children?: ReactNode }) {
       <div
         role="status"
         aria-live="polite"
-        className="pointer-events-none fixed inset-x-0 bottom-12 z-50 flex justify-center px-4 min-[761px]:pl-(--sidebar-width)"
+        className="pointer-events-none fixed inset-x-0 bottom-12 z-50 flex justify-center px-4"
       >
         {slot ? null : message}
       </div>

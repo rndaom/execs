@@ -27,6 +27,8 @@ sevenz-rust2 = { version = "0.29.0", default-features = false }
 unrar-ng-sys = "=0.7.7"
 # Already in the graph through sevenz-rust2. Opens the compressed parts of maps.
 lzma-rust2 = { version = "0.26.1", default-features = false, features = ["std"] }
+# Pure Rust, reading only: some of Deadlock's own model files use Zstandard.
+ruzstd = { version = "0.9.1", default-features = false, features = ["std"] }
 tempfile = "3"
 # Pure Rust MP3 and Ogg Vorbis decoding for hit and kill sounds; the decoded
 # samples go through the existing WAV preparation. ID3v2 tags start most MP3s.
@@ -107,4 +109,16 @@ required-features = ["probes"]
 
 [[example]]
 name = "scene_cast_export"
+required-features = ["probes"]
+
+[[example]]
+name = "deadlock_scene_state_export"
+required-features = ["probes"]
+
+[[example]]
+name = "deadlock_scene_hero_export"
+required-features = ["probes"]
+
+[[example]]
+name = "deadlock_scene_place_export"
 required-features = ["probes"]

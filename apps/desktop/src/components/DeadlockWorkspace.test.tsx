@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 import { EditorView } from "@codemirror/view";
-import { act, useState } from "react";
+import { act, type ComponentProps, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { pass } from "../clock-test-helpers";
+import { AUTOSAVE_DELAY_MS } from "../hooks/useAutosave";
 import { useFilesExitGuard } from "../hooks/useFilesExitGuard";
+import { READ_AGAIN_MS } from "../hooks/useReadOnReturn";
 import { createFilesDraftStore } from "../lib/files-drafts";
 import { createPreviewApi } from "../lib/preview-bridge";
 import { createSettingsDraftStore } from "../lib/settings-drafts";
@@ -21,6 +24,7 @@ const SAMPLE_INSTALL = {
 };
 
 beforeEach(() => {
+  vi.useFakeTimers();
   Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
   Range.prototype.getBoundingClientRect = () =>
     ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0 }) as DOMRect;
@@ -32,12 +36,18 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   box.remove();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+  Reflect.deleteProperty(document, "elementFromPoint");
 });
 
-async function flushUi() {
-  await act(async () => {
-    await new Promise((r) => setTimeout(r, 15));
-  });
+const flushUi = () => pass(40);
+
+/** Coming back to execs, long enough after the last read of the profile. */
+async function comeBack() {
+  const now = performance.now.bind(performance);
+  vi.spyOn(performance, "now").mockImplementation(() => now() + READ_AGAIN_MS);
+  await act(async () => window.dispatchEvent(new Event("focus")));
 }
 
 const click = async (selector: string) => {
@@ -45,15 +55,13 @@ const click = async (selector: string) => {
   await flushUi();
 };
 
-describe("DeadlockWorkspace", () => {
-  it("shows PGI mismatch actions in Mod setup and switches profiles via header menu", async () => {
-    const api = createPreviewApi("deadlock-gameinfo-mismatch");
-    const adoptGi = vi.spyOn(api, "adoptDeadlockLiveGameinfo");
-    const resetGi = vi.spyOn(api, "resetDeadlockProfileGameinfoToStock");
-    const switchProfile = vi.spyOn(api, "switchDeadlockProfile");
-
-    await act(async () =>
-      root.render(
+async function show(
+  api: ReturnType<typeof createPreviewApi>,
+  props: Partial<ComponentProps<typeof DeadlockWorkspace>> = {},
+) {
+  await act(async () =>
+    root.render(
+      <ToastProvider>
         <DeadlockWorkspace
           api={api}
           install={SAMPLE_INSTALL}
@@ -63,24 +71,82 @@ describe("DeadlockWorkspace", () => {
           onDismissError={() => {}}
           gameSwitcher={<div />}
           appSettingsOpen={false}
-          initialTab="mods"
-          initialModsTask="setup"
           onLaunch={() => {}}
           onChangeInstall={() => {}}
           onOpenAppSettings={() => {}}
           onCloseAppSettings={() => {}}
-        />,
-      ),
-    );
-    await flushUi();
+          {...props}
+        />
+      </ToastProvider>,
+    ),
+  );
+  await flushUi();
+}
 
-    expect(box.querySelector('[data-testid="deadlock-pgi-mismatch"]')).not.toBeNull();
-    await act(async () => {
-      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-adopt-gameinfo"]')?.click();
-    });
-    await flushUi();
-    expect(adoptGi).toHaveBeenCalledOnce();
-    expect(box.querySelector('[data-testid="deadlock-pgi-mismatch"]')).toBeNull();
+/** Long enough for a change to be saved by itself. */
+const SAVED = AUTOSAVE_DELAY_MS + 150;
+
+const button = (name: string) =>
+  [...box.querySelectorAll<HTMLButtonElement>("button")].find(
+    (entry) => (entry.getAttribute("aria-label") ?? entry.textContent?.trim()) === name,
+  );
+
+async function press(name: string) {
+  const found = button(name);
+  if (!found) throw new Error(`no button "${name}"`);
+  await act(async () => found.click());
+  await flushUi();
+}
+
+const shownTabs = () =>
+  [...box.querySelectorAll<HTMLButtonElement>(".page-bar button")].filter(
+    (entry) => !entry.closest("[hidden]"),
+  );
+
+async function pageTab(name: string) {
+  await act(async () =>
+    shownTabs()
+      .find((tab) => tab.textContent?.startsWith(name))
+      ?.click(),
+  );
+  await flushUi();
+}
+
+/** A setting on the page that is open; a bind can have the same name. */
+const setting = (name: string) =>
+  [...box.querySelectorAll<HTMLButtonElement>(`[data-setting="${name}"] button`)].find(
+    (entry) => !entry.closest("[hidden]"),
+  ) ?? null;
+
+const frame = () => box.querySelector<HTMLElement>(".scene-frame");
+
+/** Leaves a change on Gameplay that Deadlock's folder refused. */
+async function failToSave(api: ReturnType<typeof createPreviewApi>) {
+  vi.spyOn(api, "setDeadlockGameplayConfig").mockRejectedValue(new Error("The disk is full."));
+  await act(async () => setting("Invert up and down")?.click());
+  await pass(SAVED);
+}
+
+describe("DeadlockWorkspace", () => {
+  it("offers to repair gameinfo.gi on Mods and switches profiles via header menu", async () => {
+    const api = createPreviewApi("deadlock-gameinfo-mismatch");
+    const resetGi = vi.spyOn(api, "resetDeadlockProfileGameinfoToStock");
+    const switchProfile = vi.spyOn(api, "switchDeadlockProfile");
+
+    await show(api, { initialTab: "mods", initialModsTask: "installed" });
+
+    await click('[data-testid="deadlock-repair-gameinfo"]');
+    expect(box.querySelector('[data-testid="toast"]')?.textContent).toBe("Your mods are back on");
+    expect(box.querySelector('[data-testid="deadlock-repair-gameinfo"]')).toBeNull();
+    expect(box.querySelector('[data-testid="deadlock-gameinfo-changes"]')?.textContent).toBe(
+      "minConVars/rate200000",
+    );
+
+    // What is left is put in by hand.
+    await click('[data-testid="deadlock-gameinfo-notice"] .panel-link');
+    expect(box.querySelector(".files-open h2")?.textContent).toBe("gameinfo.gi");
+    const files = await api.getDeadlockCfgFiles();
+    expect(files.find(({ path }) => path === "gameinfo.gi")?.text).toContain('"r_farz"');
 
     // Switch to Vanilla profile via header profile menu
     await act(async () => {
@@ -101,110 +167,18 @@ describe("DeadlockWorkspace", () => {
     expect(resetGi).toHaveBeenCalledTimes(0);
   });
 
-  it("renders installed mods slots, conflicts, build mismatch, reorder, toggle, and modal remove", async () => {
-    const api = createPreviewApi("deadlock-mods");
-    const toggleSpy = vi.spyOn(api, "setDeadlockModEnabled");
-    const reorderSpy = vi.spyOn(api, "reorderDeadlockMods");
-    const removeSpy = vi.spyOn(api, "removeDeadlockMod");
-
-    await act(async () =>
-      root.render(
-        <DeadlockWorkspace
-          api={api}
-          install={SAMPLE_INSTALL}
-          running={false}
-          busy={false}
-          error={null}
-          onDismissError={() => {}}
-          gameSwitcher={<div />}
-          appSettingsOpen={false}
-          initialTab="mods"
-          initialModsTask="installed"
-          onLaunch={() => {}}
-          onChangeInstall={() => {}}
-          onOpenAppSettings={() => {}}
-          onCloseAppSettings={() => {}}
-        />,
-      ),
-    );
-    await flushUi();
-
-    expect(box.querySelector('[data-testid="deadlock-mod-slot-dl-mod-1"]')?.textContent).toBe(
-      "pak01",
-    );
-    expect(box.querySelector('[data-testid="deadlock-mod-slot-dl-mod-2"]')?.textContent).toBe(
-      "pak02",
-    );
-    expect(box.querySelector('[data-testid="deadlock-mod-slot-dl-mod-3"]')?.textContent).toBe(
-      "Off",
-    );
-    expect(
-      box.querySelector('[data-testid="deadlock-mod-mismatch-dl-mod-3"]')?.textContent,
-    ).toContain("6400");
-    expect(box.querySelector('[data-testid="deadlock-mod-conflicts"] .badge')?.textContent).toBe(
-      "1 overlap",
-    );
-
-    // Move mod 2 up into slot 1
-    await act(async () => {
-      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-mod-up-dl-mod-2"]')?.click();
-    });
-    await flushUi();
-    expect(reorderSpy).toHaveBeenCalledWith(["dl-mod-2", "dl-mod-1", "dl-mod-3"]);
-
-    // Enable mod 3
-    await act(async () => {
-      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-mod-toggle-dl-mod-3"]')?.click();
-    });
-    await flushUi();
-    expect(toggleSpy).toHaveBeenCalledWith("dl-mod-3", true);
-
-    // Remove mod 3 through shared Modal confirmation
-    await act(async () => {
-      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-mod-remove-dl-mod-3"]')?.click();
-    });
-    await flushUi();
-    await act(async () => {
-      box
-        .querySelector<HTMLButtonElement>('[data-testid="deadlock-mod-confirm-remove-dl-mod-3"]')
-        ?.click();
-    });
-    await flushUi();
-    expect(removeSpy).toHaveBeenCalledWith("dl-mod-3");
-  });
-
   it("loads Deadlock GameBanana listings under Mods -> Browse and installs multiple files + reopening Files", async () => {
     const api = createPreviewApi("deadlock-browse");
     const installSpy = vi.spyOn(api, "installDeadlockGameBananaMod");
 
-    await act(async () =>
-      root.render(
-        <DeadlockWorkspace
-          api={api}
-          install={SAMPLE_INSTALL}
-          running={false}
-          busy={false}
-          error={null}
-          onDismissError={() => {}}
-          gameSwitcher={<div />}
-          appSettingsOpen={false}
-          initialTab="mods"
-          initialModsTask="browse"
-          onLaunch={() => {}}
-          onChangeInstall={() => {}}
-          onOpenAppSettings={() => {}}
-          onCloseAppSettings={() => {}}
-        />,
-      ),
-    );
-    await flushUi();
+    await show(api, { initialTab: "mods", initialModsTask: "browse" });
 
     expect(box.querySelector('[data-testid="mods-gb-card-900003"]')).not.toBeNull();
     expect(box.querySelector('[data-testid="mods-gb-installed-900001"]')).not.toBeNull();
     // Already-installed Deadlock cards expose Files… alongside Manage so companion uploads remain reachable.
     expect(
       box.querySelector<HTMLButtonElement>('[data-testid="mods-gb-files-900001"]')?.textContent,
-    ).toBe("Files…");
+    ).toBe("Files");
     expect(
       box.querySelector<HTMLButtonElement>('[data-testid="mods-gb-manage-900001"]')?.textContent,
     ).toBe("Manage");
@@ -215,32 +189,46 @@ describe("DeadlockWorkspace", () => {
     await act(async () => installBtn?.click());
     await flushUi();
 
+    const file = (id: number) =>
+      document.querySelector<HTMLButtonElement>(`[data-testid="scene-file-${id}"]`);
     // Select both the primary skin and companion voicelines uploads.
-    await act(async () => {
-      box.querySelector<HTMLInputElement>('[data-testid="mods-gb-file-9000031"]')?.click();
-      box.querySelector<HTMLInputElement>('[data-testid="mods-gb-file-9000032"]')?.click();
-    });
-    const confirmBtn = box.querySelector<HTMLButtonElement>(
-      '[data-testid="mods-gb-install-selected"]',
+    for (const id of [9_000_031, 9_000_032]) await act(async () => file(id)?.click());
+    const confirmBtn = document.querySelector<HTMLButtonElement>(
+      '[data-testid="scene-get-several"]',
     );
-    expect(confirmBtn?.textContent).toBe("Download and install (2)");
+    expect(confirmBtn?.textContent).toBe("Install 2 files");
     await act(async () => confirmBtn?.click());
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 950));
-    });
-    expect(installSpy).toHaveBeenNthCalledWith(1, 900_003, 9_000_031, "mod");
-    expect(installSpy).toHaveBeenNthCalledWith(2, 900_003, 9_000_032, "mod");
+    await pass(950);
+    expect(installSpy).toHaveBeenNthCalledWith(1, 900_003, 9_000_031, "mod", "dl-main");
+    expect(installSpy).toHaveBeenNthCalledWith(2, 900_003, 9_000_032, "mod", "dl-main");
+    // Neither of the two is left behind as still running.
+    const message = () => box.querySelector('[data-testid="toast"]')?.textContent;
+    for (let turn = 0; turn < 40 && message(); turn += 1) await pass(100);
+    await pass(500);
+    expect(message()).toBeUndefined();
 
-    // Reopening Files… on the now-installed card marks both uploads Installed.
-    await act(async () => {
-      box.querySelector<HTMLButtonElement>('[data-testid="mods-gb-files-900003"]')?.click();
-    });
+    // The files of the card that is installed now are marked as such.
+    await click('[data-testid="mods-gb-files-900003"]');
+    for (const id of [9_000_031, 9_000_032]) expect(file(id)?.textContent).toContain("Installed");
+  });
+
+  it("goes back to the card when a mod's download is stopped", async () => {
+    const api = createPreviewApi("deadlock-browse");
+    vi.spyOn(api, "installDeadlockGameBananaMod").mockResolvedValue({ kind: "cancelled" });
+    await show(api, { initialTab: "mods", initialModsTask: "browse" });
+    await click('[data-testid="mods-gb-install-900003"]');
     await flushUi();
-    const modal = document.querySelector('[data-testid="mods-gb-file-choice"]');
-    expect(modal?.textContent).toContain("Installed");
-    await act(async () => {
-      modal?.querySelector<HTMLButtonElement>("button.btn-quiet")?.click();
-    });
+    await click('[data-testid="scene-file-9000031"]');
+    await click('[data-testid="scene-get-several"]');
+    await pass(950);
+    expect(box.querySelector('[data-testid="toast"]')).toBeNull();
+    expect(box.textContent).not.toContain("could not be installed");
+    expect(box.querySelector('[data-testid="mods-gb-install-900003"]')).not.toBeNull();
+    expect(
+      (await api.getDeadlockProfileDetail())?.mods.some(
+        (mod) => mod.source.kind === "gameBanana" && mod.source.id === 900_003,
+      ),
+    ).toBe(false);
   });
 
   it("prompts for .vpk selection when an imported Deadlock archive contains multiple .vpk files", async () => {
@@ -276,27 +264,7 @@ describe("DeadlockWorkspace", () => {
     });
     const confirmStagedSpy = vi.spyOn(api, "confirmDeadlockStagedMod");
 
-    await act(async () =>
-      root.render(
-        <DeadlockWorkspace
-          api={api}
-          install={SAMPLE_INSTALL}
-          running={false}
-          busy={false}
-          error={null}
-          onDismissError={() => {}}
-          gameSwitcher={<div />}
-          appSettingsOpen={false}
-          initialTab="mods"
-          initialModsTask="installed"
-          onLaunch={() => {}}
-          onChangeInstall={() => {}}
-          onOpenAppSettings={() => {}}
-          onCloseAppSettings={() => {}}
-        />,
-      ),
-    );
-    await flushUi();
+    await show(api, { initialTab: "mods", initialModsTask: "installed" });
 
     await act(async () => {
       box.querySelector<HTMLButtonElement>('[data-testid="deadlock-mods-import"]')?.click();
@@ -317,92 +285,18 @@ describe("DeadlockWorkspace", () => {
         ?.click();
     });
     await flushUi();
-    expect(confirmStagedSpy).toHaveBeenCalledWith("stage-123", [
-      "Blue/pak01_dir.vpk",
-      "Voicelines/pak02_dir.vpk",
-    ]);
-  });
-
-  it("handles Launch token chips, Add option composer, autosave blur, and Steam adopt", async () => {
-    const api = createPreviewApi("deadlock-launch");
-    const setLaunch = vi.spyOn(api, "setDeadlockLaunchOptions");
-    const adoptSteam = vi.spyOn(api, "adoptDeadlockSteamLaunchOptions");
-
-    await act(async () =>
-      root.render(
-        <DeadlockWorkspace
-          api={api}
-          install={SAMPLE_INSTALL}
-          running={false}
-          busy={false}
-          error={null}
-          onDismissError={() => {}}
-          gameSwitcher={<div />}
-          appSettingsOpen={false}
-          initialTab="launch"
-          onLaunch={() => {}}
-          onChangeInstall={() => {}}
-          onOpenAppSettings={() => {}}
-          onCloseAppSettings={() => {}}
-        />,
-      ),
+    expect(confirmStagedSpy).toHaveBeenCalledWith(
+      "stage-123",
+      ["Blue/pak01_dir.vpk", "Voicelines/pak02_dir.vpk"],
+      "dl-main",
     );
-    await flushUi();
-
-    expect(box.querySelector('[data-testid="deadlock-launch-sync"]')?.textContent).toContain(
-      "differ",
-    );
-
-    // Add -vulkan via Add option composer, then blur Launch string to flush autosave
-    await act(async () => {
-      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-launch-add-open"]')?.click();
-    });
-    await act(async () => {
-      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-preset-vulkan"]')?.click();
-    });
-    await act(async () => {
-      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-launch-add-submit"]')?.click();
-    });
-    const input = box.querySelector<HTMLTextAreaElement>('[data-testid="deadlock-launch-input"]');
-    expect(input?.value).toBe("-console -novid -vulkan");
-    await act(async () => {
-      input?.focus();
-      input?.blur();
-    });
-    await flushUi();
-    expect(setLaunch).toHaveBeenCalledWith("-console -novid -vulkan", false);
-
-    await act(async () => {
-      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-launch-adopt-steam"]')?.click();
-    });
-    await flushUi();
-    expect(adoptSteam).toHaveBeenCalledOnce();
   });
 
   it("lints Deadlock cfg files cleanly, toggles Problems, and blocks citadel_* file creation", async () => {
     const api = createPreviewApi("deadlock-files");
     const saveCfg = vi.spyOn(api, "saveDeadlockCfgFile");
 
-    await act(async () =>
-      root.render(
-        <DeadlockWorkspace
-          api={api}
-          install={SAMPLE_INSTALL}
-          running={false}
-          busy={false}
-          error={null}
-          onDismissError={() => {}}
-          gameSwitcher={<div />}
-          appSettingsOpen={false}
-          initialTab="files"
-          onLaunch={() => {}}
-          onChangeInstall={() => {}}
-          onOpenAppSettings={() => {}}
-          onCloseAppSettings={() => {}}
-        />,
-      ),
-    );
-    await flushUi();
+    await show(api, { initialTab: "files" });
 
     expect(box.querySelector('[data-testid="deadlock-file-autoexec.cfg"]')).not.toBeNull();
     expect(
@@ -417,7 +311,7 @@ describe("DeadlockWorkspace", () => {
         ?.click();
     });
     expect(box.querySelector('[data-testid="deadlock-files-findings"]')?.textContent).toContain(
-      "No problems",
+      "No issues here.",
     );
 
     // Selecting a live read-only Deadlock config hides Save/Delete and shows Read-only
@@ -460,33 +354,18 @@ describe("DeadlockWorkspace", () => {
     const api = createPreviewApi("deadlock-locked");
     const openAppSettings = vi.fn();
 
-    await act(async () =>
-      root.render(
-        <DeadlockWorkspace
-          api={api}
-          install={SAMPLE_INSTALL}
-          running={true}
-          busy={false}
-          error={null}
-          onDismissError={() => {}}
-          gameSwitcher={<div />}
-          appSettingsOpen={false}
-          initialTab="mods"
-          initialModsTask="installed"
-          onLaunch={() => {}}
-          onChangeInstall={() => {}}
-          onOpenAppSettings={openAppSettings}
-          onCloseAppSettings={() => {}}
-        />,
-      ),
-    );
-    await flushUi();
+    await show(api, {
+      running: true,
+      initialTab: "mods",
+      initialModsTask: "installed",
+      onOpenAppSettings: openAppSettings,
+    });
 
     expect(
       box.querySelector<HTMLButtonElement>('[data-testid="deadlock-mods-import"]')?.disabled,
     ).toBe(true);
     expect(
-      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-mod-toggle-dl-mod-1"]')
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-mods-list"] [role="switch"]')
         ?.disabled,
     ).toBe(true);
     expect(box.querySelector('[data-testid="deadlock-guide-open"]')).not.toBeNull();
@@ -496,293 +375,44 @@ describe("DeadlockWorkspace", () => {
     expect(openAppSettings).toHaveBeenCalledOnce();
   });
 
-  it("handles Performance preset selection, FOV overlay, cleanup, and import flow", async () => {
-    const api = createPreviewApi("deadlock-performance");
-    const savePerfSpy = vi.spyOn(api, "setDeadlockPerfConfig");
-    const cleanSpy = vi.spyOn(api, "cleanDeadlockVideoDeadKeys");
-    const applyImportSpy = vi.spyOn(api, "applyDeadlockConfigImport");
-
-    await act(async () =>
-      root.render(
-        <DeadlockWorkspace
-          api={api}
-          install={SAMPLE_INSTALL}
-          running={false}
-          busy={false}
-          error={null}
-          onDismissError={() => {}}
-          gameSwitcher={<div />}
-          appSettingsOpen={false}
-          initialTab="performance"
-          onLaunch={() => {}}
-          onChangeInstall={() => {}}
-          onOpenAppSettings={() => {}}
-          onCloseAppSettings={() => {}}
-        />,
-      ),
-    );
-    await flushUi();
-
-    expect(box.querySelector('[data-testid="deadlock-settings-performance"]')).not.toBeNull();
-
-    await act(async () => {
-      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-fov-wide"]')?.click();
-    });
-    await act(async () => {
-      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-perf-apply"]')?.click();
-    });
-    await flushUi();
-    expect(savePerfSpy).toHaveBeenCalledOnce();
-
-    await act(async () => {
-      box.querySelector<HTMLButtonElement>("#deadlock-perf-view-tools")?.click();
-    });
-    expect(box.querySelector('[data-testid="deadlock-dead-keys-status"]')?.textContent).toContain(
-      "3 ignored",
-    );
-
-    await act(async () => {
-      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-clean-dead-video"]')?.click();
-    });
-    await flushUi();
-    expect(cleanSpy).toHaveBeenCalledOnce();
-    expect(box.querySelector('[data-testid="deadlock-dead-keys-status"]')?.textContent).toContain(
-      "No dead",
-    );
-
-    await act(async () => {
-      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-import-config"]')?.click();
-    });
-    await flushUi();
-    await act(async () => {
-      document.querySelector<HTMLButtonElement>('[data-testid="deadlock-import-confirm"]')?.click();
-    });
-    await flushUi();
-    expect(applyImportSpy).toHaveBeenCalledOnce();
-  });
-
-  it("browses Deadlock sound mods, saves custom sounds, and jumps to Installed mods", async () => {
+  it("saves a picked sound by itself and lists the sound pack in Mods", async () => {
     const api = createPreviewApi("deadlock-sounds");
-    const saveHitsoundsSpy = vi.spyOn(api, "setDeadlockHitsoundsConfig");
-
-    await act(async () =>
-      root.render(
-        <DeadlockWorkspace
-          api={api}
-          install={SAMPLE_INSTALL}
-          running={false}
-          busy={false}
-          error={null}
-          onDismissError={() => {}}
-          gameSwitcher={<div />}
-          appSettingsOpen={false}
-          initialTab="sounds"
-          onLaunch={() => {}}
-          onChangeInstall={() => {}}
-          onOpenAppSettings={() => {}}
-          onCloseAppSettings={() => {}}
-        />,
-      ),
-    );
-    await flushUi();
-
+    const save = vi.spyOn(api, "setDeadlockHitsoundsConfig");
+    await show(api, { initialTab: "sounds" });
     expect(box.querySelector('[data-testid="deadlock-sounds-pane"]')).not.toBeNull();
-    expect(box.textContent).toContain("Heavy Melee Impact Overhaul");
 
-    await act(async () => {
-      box.querySelector<HTMLButtonElement>("#deadlock-sounds-view-custom")?.click();
-    });
-    await flushUi();
+    await pageTab("Sound library");
+    await click('[data-testid="deadlock-sounds-pick-file"]');
+    await click('[data-testid^="sounds-assign-body-"]');
+    await pass(SAVED);
+    expect(save).toHaveBeenCalled();
 
-    await act(async () => {
-      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-sounds-pick-file"]')?.click();
-    });
-    await flushUi();
-    await act(async () => {
-      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-sounds-save"]')?.click();
-    });
-    await flushUi();
-    expect(saveHitsoundsSpy).toHaveBeenCalledOnce();
-
-    const showModsBtn = box.querySelector<HTMLButtonElement>(
-      '[data-testid="deadlock-sounds-open-mods"]',
-    );
-    expect(showModsBtn).not.toBeNull();
-    await act(async () => showModsBtn?.click());
-    await flushUi();
+    await pageTab("Game sounds");
+    await click('[data-testid="deadlock-sounds-open-mods"]');
     expect(box.textContent).toContain("execs Custom Sounds");
   });
 
-  it("saves Deadlock HP bars from HUD tab and lists execs HP Bars in Installed mods", async () => {
+  it("saves HP bars from the list beside your own view and lists their pack in Mods", async () => {
     const api = createPreviewApi("deadlock-hud");
-    const saveHpBarsSpy = vi.spyOn(api, "setDeadlockHpBarsConfig");
+    const save = vi.spyOn(api, "setDeadlockHpBarsConfig");
+    await show(api, { initialTab: "hud" });
+    expect(frame()?.dataset.view).toBe("eye");
 
-    await act(async () =>
-      root.render(
-        <DeadlockWorkspace
-          api={api}
-          install={SAMPLE_INSTALL}
-          running={false}
-          busy={false}
-          error={null}
-          onDismissError={() => {}}
-          gameSwitcher={<div />}
-          appSettingsOpen={false}
-          initialTab="hud"
-          onLaunch={() => {}}
-          onChangeInstall={() => {}}
-          onOpenAppSettings={() => {}}
-          onCloseAppSettings={() => {}}
-        />,
-      ),
-    );
-    await flushUi();
+    await click('[data-testid="hp-bar-presets"] button:not([data-on])');
+    await pass(SAVED);
+    expect(save).toHaveBeenCalledOnce();
 
-    expect(box.querySelector('[data-testid="deadlock-hud-pane"]')).not.toBeNull();
-    expect(box.querySelector('[data-testid="deadlock-hpbars-pane"]')).not.toBeNull();
-    await act(async () => {
-      box
-        .querySelector<HTMLInputElement>('[data-testid="deadlock-hpbar-preset-flat-clean"]')
-        ?.click();
-    });
-    await flushUi();
-    await act(async () => {
-      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-hpbars-apply"]')?.click();
-    });
-    await flushUi();
-    expect(saveHpBarsSpy).toHaveBeenCalledOnce();
-
-    await act(async () => {
-      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-tab-mods"]')?.click();
-    });
-    await flushUi();
-    await act(async () => {
-      box.querySelector<HTMLButtonElement>("#deadlock-mods-tab-installed")?.click();
-    });
-    await flushUi();
+    await click('[data-testid="deadlock-tab-mods"]');
+    await pageTab("Installed");
     expect(box.textContent).toContain("execs HP Bars");
   });
 
-  it("reports Steam write failures, disables Write to Steam with no account, and refreshes on focus / Check again", async () => {
-    const api = createPreviewApi("deadlock-launch");
-    let syncState = {
-      profileOptions: "-console -novid",
-      steamOptions: null as string | null,
-      inSync: false,
-      steamRunning: false,
-    };
-    const getSyncSpy = vi
-      .spyOn(api, "getDeadlockLaunchSyncStatus")
-      .mockImplementation(async () => ({ ...syncState }));
-    vi.spyOn(api, "setDeadlockLaunchOptions").mockResolvedValue({
-      launchOptions: "-console -novid",
-      steamWrite: "steam_open",
-    });
-
-    await act(async () =>
-      root.render(
-        <DeadlockWorkspace
-          api={api}
-          install={SAMPLE_INSTALL}
-          running={false}
-          busy={false}
-          error={null}
-          onDismissError={() => {}}
-          gameSwitcher={<div />}
-          appSettingsOpen={false}
-          initialTab="launch"
-          onLaunch={() => {}}
-          onChangeInstall={() => {}}
-          onOpenAppSettings={() => {}}
-          onCloseAppSettings={() => {}}
-        />,
-      ),
-    );
-    await flushUi();
-
-    // No Steam account detected -> Write to Steam is disabled, Check again is shown.
-    const writeBtn = box.querySelector<HTMLButtonElement>(
-      '[data-testid="deadlock-launch-write-steam"]',
-    );
-    expect(writeBtn?.disabled).toBe(true);
-    const checkAgain = box.querySelector<HTMLButtonElement>(
-      '[data-testid="deadlock-launch-check-again"]',
-    );
-    expect(checkAgain).not.toBeNull();
-
-    // Steam appears open -> clicking Check again updates state; closing Steam and focusing window enables Write to Steam.
-    syncState = {
-      profileOptions: "-console -novid",
-      steamOptions: "-novid",
-      inSync: false,
-      steamRunning: true,
-    };
-    await act(async () => {
-      checkAgain?.click();
-    });
-    await flushUi();
-    expect(
-      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-launch-write-steam"]')?.disabled,
-    ).toBe(true);
-
-    syncState = {
-      profileOptions: "-console -novid",
-      steamOptions: "-novid",
-      inSync: false,
-      steamRunning: false,
-    };
-    const callsBeforeFocus = getSyncSpy.mock.calls.length;
-    await act(async () => {
-      window.dispatchEvent(new Event("focus"));
-    });
-    await flushUi();
-    expect(getSyncSpy.mock.calls.length).toBeGreaterThan(callsBeforeFocus);
-    const enabledWriteBtn = box.querySelector<HTMLButtonElement>(
-      '[data-testid="deadlock-launch-write-steam"]',
-    );
-    expect(enabledWriteBtn?.disabled).toBe(false);
-
-    // Clicking Write to Steam when backend returns steamOpen shows an error instead of Written to Steam.
-    await act(async () => {
-      enabledWriteBtn?.click();
-    });
-    await flushUi();
-    await act(async () => {
-      document
-        .querySelector<HTMLButtonElement>('[data-testid="deadlock-launch-confirm-steam"]')
-        ?.click();
-    });
-    await flushUi();
-    expect(box.textContent).toContain("Close Steam, then write to Steam again");
-    expect(box.textContent).not.toContain("Written to Steam");
-  });
-
-  it("disables gameinfo Adopt and profile Rename controls while Deadlock is running", async () => {
+  it("disables gameinfo Repair and profile Rename controls while Deadlock is running", async () => {
     const api = createPreviewApi("deadlock-gameinfo-mismatch");
-    await act(async () =>
-      root.render(
-        <DeadlockWorkspace
-          api={api}
-          install={SAMPLE_INSTALL}
-          running
-          busy={false}
-          error={null}
-          onDismissError={() => {}}
-          gameSwitcher={<div />}
-          appSettingsOpen={false}
-          initialTab="mods"
-          initialModsTask="setup"
-          onLaunch={() => {}}
-          onChangeInstall={() => {}}
-          onOpenAppSettings={() => {}}
-          onCloseAppSettings={() => {}}
-        />,
-      ),
-    );
-    await flushUi();
+    await show(api, { running: true, initialTab: "mods", initialModsTask: "installed" });
 
     expect(
-      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-adopt-gameinfo"]')?.disabled,
+      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-repair-gameinfo"]')?.disabled,
     ).toBe(true);
 
     // Open profile menu and open More actions for the first profile -> Rename… is disabled while running.
@@ -830,40 +460,17 @@ describe("DeadlockWorkspace", () => {
       message: "Close Deadlock before installing mods.",
     });
 
-    await act(async () =>
-      root.render(
-        <DeadlockWorkspace
-          api={api}
-          install={SAMPLE_INSTALL}
-          running={false}
-          busy={false}
-          error={null}
-          onDismissError={() => {}}
-          gameSwitcher={<div />}
-          appSettingsOpen={false}
-          initialTab="performance"
-          settingsDraftStore={store}
-          requestExit={requestExit}
-          onBusyChange={onBusyChange}
-          onLaunch={() => {}}
-          onChangeInstall={() => {}}
-          onOpenAppSettings={() => {}}
-          onCloseAppSettings={() => {}}
-        />,
-      ),
-    );
-    await flushUi();
+    await show(api, {
+      initialTab: "gameplay",
+      settingsDraftStore: store,
+      requestExit,
+      onBusyChange,
+    });
 
-    // Dirty the Performance pane -> registered in settingsDraftStore.
-    await act(async () => {
-      box.querySelector<HTMLButtonElement>("#deadlock-perf-view-mods")?.click();
-    });
-    await act(async () => {
-      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-perf-mod-sound-cap"]')?.click();
-    });
-    await flushUi();
+    // A change that could not be saved stays a draft.
+    await failToSave(api);
     expect(
-      store.getSnapshot().some((d) => d.game === "deadlock" && d.label === "Performance"),
+      store.getSnapshot().some((draft) => draft.game === "deadlock" && draft.label === "Gameplay"),
     ).toBe(true);
 
     // Switching profile goes through requestExit instead of silently dropping drafts.
@@ -882,14 +489,8 @@ describe("DeadlockWorkspace", () => {
     expect(store.getSnapshot()).toHaveLength(0);
 
     // Open staged VPK modal -> reports busy, stays open on retryable error, and cancels on unmount.
-    await act(async () => {
-      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-tab-mods"]')?.click();
-    });
-    await flushUi();
-    await act(async () => {
-      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-mods-import"]')?.click();
-    });
-    await flushUi();
+    await click('[data-testid="deadlock-tab-mods"]');
+    await click('[data-testid="deadlock-mods-import"]');
     expect(document.querySelector('[data-testid="deadlock-vpk-choice"]')).not.toBeNull();
     expect(onBusyChange).toHaveBeenLastCalledWith(true);
 
@@ -911,6 +512,21 @@ describe("DeadlockWorkspace", () => {
     expect(onBusyChange).toHaveBeenLastCalledWith(false);
     // Re-create root so afterEach unmount succeeds cleanly.
     root = createRoot(box);
+  });
+
+  it("stops saying that it saves once the launch options are saved", async () => {
+    const api = createPreviewApi("deadlock-launch");
+    const save = vi.spyOn(api, "setDeadlockLaunchOptions");
+    await show(api, { initialTab: "launch" });
+    const field = box.querySelector<HTMLTextAreaElement>('[data-testid="launch-options"]');
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+      setter?.call(field, "-novid -high");
+      field?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await pass(3000);
+    expect(save).toHaveBeenCalledOnce();
+    expect(document.body.textContent).not.toContain("Saving…");
   });
 
   it("flushes a pending Launch draft through useFilesExitGuard and lets staged VPK modal cancel while Deadlock runs", async () => {
@@ -961,9 +577,7 @@ describe("DeadlockWorkspace", () => {
     await flushUi();
 
     // Edit Launch options so autosave draft is pending, then trigger exit before debounce settles.
-    const textarea = box.querySelector<HTMLTextAreaElement>(
-      '[data-testid="deadlock-launch-input"]',
-    );
+    const textarea = box.querySelector<HTMLTextAreaElement>('[data-testid="launch-options"]');
     expect(textarea).not.toBeNull();
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
@@ -977,7 +591,7 @@ describe("DeadlockWorkspace", () => {
     });
     await flushUi();
 
-    expect(setLaunchSpy).toHaveBeenCalledWith("-novid -high", false);
+    expect(setLaunchSpy).toHaveBeenCalledWith("-novid -high", false, "dl-main");
     expect(onExited).toHaveBeenCalledOnce();
     expect(document.querySelector('[data-testid="files-exit-guard"]')).toBeNull();
 
@@ -989,14 +603,8 @@ describe("DeadlockWorkspace", () => {
       displayName: "Pack",
       entries: [{ archivePath: "a.vpk", title: "Mod A", filesCount: 3, bytes: 1024 }],
     });
-    await act(async () => {
-      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-tab-mods"]')?.click();
-    });
-    await flushUi();
-    await act(async () => {
-      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-mods-import"]')?.click();
-    });
-    await flushUi();
+    await click('[data-testid="deadlock-tab-mods"]');
+    await click('[data-testid="deadlock-mods-import"]');
     await act(async () => root.render(<Harness running={true} />));
     await flushUi();
 
@@ -1019,62 +627,7 @@ describe("DeadlockWorkspace", () => {
     expect(document.querySelector('[data-testid="deadlock-vpk-choice"]')).toBeNull();
   });
 
-  it("flags enabled mods whose Panorama layouts are missing stock panels", async () => {
-    const api = createPreviewApi("deadlock-mods");
-    const baseGet = api.getDeadlockProfileDetail.bind(api);
-    vi.spyOn(api, "getDeadlockProfileDetail").mockImplementation(async () => {
-      const detail = await baseGet();
-      if (!detail) return detail;
-      return {
-        ...detail,
-        mods: detail.mods.map((mod, idx) =>
-          idx === 0
-            ? {
-                ...mod,
-                layoutIssues: [
-                  {
-                    layoutPath: "panorama/layout/citadel_hud_top_bar_player.vxml_c",
-                    missingIds: ["mod_christmas_broker"],
-                  },
-                ],
-              }
-            : mod,
-        ),
-      };
-    });
-
-    await act(async () =>
-      root.render(
-        <DeadlockWorkspace
-          api={api}
-          install={SAMPLE_INSTALL}
-          running={false}
-          busy={false}
-          error={null}
-          onDismissError={() => {}}
-          gameSwitcher={<div />}
-          appSettingsOpen={false}
-          initialTab="mods"
-          initialModsTask="installed"
-          onLaunch={() => {}}
-          onChangeInstall={() => {}}
-          onOpenAppSettings={() => {}}
-          onCloseAppSettings={() => {}}
-        />,
-      ),
-    );
-    await flushUi();
-
-    expect(box.querySelector('[data-testid="deadlock-outdated-layouts"]')?.textContent).toContain(
-      "disable or update it before launching",
-    );
-    expect(
-      box.querySelector('[data-testid="deadlock-mod-layout-issues-dl-mod-1"]')?.textContent,
-    ).toContain("mod_christmas_broker");
-    expect(box.querySelector("#deadlock-mods-task-installed")?.textContent).toContain("Outdated");
-  });
-
-  it("reopens Mods -> Installed mods on every Show in Mods click even after visiting Browse or Mod setup", async () => {
+  it("opens the installed mods from Sounds again after a visit to Browse", async () => {
     const api = createPreviewApi("deadlock-sounds");
     const baseGetDetail = api.getDeadlockProfileDetail.bind(api);
     vi.spyOn(api, "getDeadlockProfileDetail").mockImplementation(async () => {
@@ -1095,88 +648,47 @@ describe("DeadlockWorkspace", () => {
       };
     });
 
-    await act(async () =>
-      root.render(
-        <DeadlockWorkspace
-          api={api}
-          install={SAMPLE_INSTALL}
-          running={false}
-          busy={false}
-          error={null}
-          onDismissError={() => {}}
-          gameSwitcher={<div />}
-          appSettingsOpen={false}
-          initialTab="sounds"
-          initialModsTask="browse"
-          onLaunch={() => {}}
-          onChangeInstall={() => {}}
-          onOpenAppSettings={() => {}}
-          onCloseAppSettings={() => {}}
-        />,
-      ),
-    );
-    await flushUi();
+    await show(api, { initialTab: "sounds", initialModsTask: "browse" });
 
     const showInMods = () =>
       box.querySelector<HTMLButtonElement>('[data-testid="deadlock-sounds-open-mods"]');
-    const modsTab = (task: "browse" | "installed" | "setup") =>
-      box.querySelector<HTMLButtonElement>(`#deadlock-mods-task-${task}`);
+    const chosen = () =>
+      shownTabs().find((tab) => tab.getAttribute("aria-pressed") === "true")?.textContent;
 
-    // First click opens Mods -> Installed mods.
     expect(showInMods()).not.toBeNull();
     await act(async () => showInMods()?.click());
     await flushUi();
-    expect(modsTab("installed")?.getAttribute("aria-selected")).toBe("true");
+    expect(chosen()).toContain("Installed");
 
-    // Switching to Browse, returning to Sounds, and clicking Show in Mods again must reopen Installed mods.
-    await act(async () => modsTab("browse")?.click());
-    await flushUi();
-    expect(modsTab("browse")?.getAttribute("aria-selected")).toBe("true");
-
-    await act(async () => {
-      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-tab-sounds"]')?.click();
-    });
-    await flushUi();
+    await pageTab("Browse");
+    expect(chosen()).toBe("Browse");
+    await click('[data-testid="deadlock-tab-sounds"]');
     await act(async () => showInMods()?.click());
     await flushUi();
-    expect(modsTab("installed")?.getAttribute("aria-selected")).toBe("true");
+    expect(chosen()).toContain("Installed");
+  });
 
-    // Same after visiting Mod setup.
-    await act(async () => modsTab("setup")?.click());
+  it("takes back a sound mod that was installed from Sounds", async () => {
+    const api = createPreviewApi("deadlock-sounds");
+    const remove = vi.spyOn(api, "removeDeadlockMod");
+    const listed = async () =>
+      (await api.getDeadlockProfileDetail())?.mods.map(({ id, enabled }) => ({ id, enabled }));
+    const before = await listed();
+    await show(api, { initialTab: "sounds" });
+    await pageTab("Sound mods");
+    await click('[data-testid="mods-gb-install-910001"]');
+    await pass(950);
+    const id = "dl-gb-910001-9100011";
+    expect(await listed()).toContainEqual({ id, enabled: true });
+    await click("button.scene-undo");
     await flushUi();
-    expect(modsTab("setup")?.getAttribute("aria-selected")).toBe("true");
-
-    await act(async () => {
-      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-tab-sounds"]')?.click();
-    });
-    await flushUi();
-    await act(async () => showInMods()?.click());
-    await flushUi();
-    expect(modsTab("installed")?.getAttribute("aria-selected")).toBe("true");
+    expect(remove).toHaveBeenCalledExactlyOnceWith(id, "dl-main");
+    expect(await listed()).toEqual(before);
   });
 
   it("clears an unsaved cfg draft on delete so recreating the same filename opens fresh and clean", async () => {
     const api = createPreviewApi("deadlock-files");
-    await act(async () =>
-      root.render(
-        <DeadlockWorkspace
-          api={api}
-          install={SAMPLE_INSTALL}
-          running={false}
-          busy={false}
-          error={null}
-          onDismissError={() => {}}
-          gameSwitcher={<div />}
-          appSettingsOpen={false}
-          initialTab="files"
-          onLaunch={() => {}}
-          onChangeInstall={() => {}}
-          onOpenAppSettings={() => {}}
-          onCloseAppSettings={() => {}}
-        />,
-      ),
-    );
-    await flushUi();
+    await show(api, { initialTab: "files" });
 
     const editorEl = box.querySelector<HTMLElement>(".cm-editor");
     if (!editorEl) throw new Error("expected CodeMirror editor");
@@ -1235,34 +747,16 @@ describe("DeadlockWorkspace", () => {
     const requestExit = vi.fn((next: () => void | Promise<void>) => {
       proceed = next;
     });
-    await act(async () =>
-      root.render(
-        <DeadlockWorkspace
-          api={api}
-          install={SAMPLE_INSTALL}
-          running={false}
-          busy={false}
-          error={null}
-          onDismissError={() => {}}
-          gameSwitcher={<div />}
-          appSettingsOpen={false}
-          initialTab="mods"
-          initialModsTask="import"
-          settingsDraftStore={store}
-          requestExit={requestExit}
-          onLaunch={() => {}}
-          onChangeInstall={() => {}}
-          onOpenAppSettings={() => {}}
-          onCloseAppSettings={() => {}}
-        />,
-      ),
-    );
-    await flushUi();
+    await show(api, {
+      initialTab: "gameplay",
+      initialModsTask: "import",
+      settingsDraftStore: store,
+      requestExit,
+    });
+    await failToSave(api);
+    expect(store.getSnapshot().map((entry) => entry.label)).toEqual(["Gameplay"]);
 
-    await click("#deadlock-perf-view-mods");
-    await click('[data-testid="deadlock-perf-mod-sound-cap"]');
-    expect(store.getSnapshot().map((entry) => entry.label)).toEqual(["Performance"]);
-
+    await click('[data-testid="deadlock-tab-mods"]');
     await click('[data-testid="deadlock-inspect-manager-deadlockModManager"]');
     await click('[data-testid="deadlock-import-confirm"]');
     expect(requestExit).toHaveBeenCalledOnce();
@@ -1276,35 +770,39 @@ describe("DeadlockWorkspace", () => {
 
     await act(async () => {
       store.discard();
-      await proceed?.();
+      void proceed?.();
     });
     await flushUi();
     expect(applyImport).toHaveBeenCalledOnce();
     expect(document.querySelector('[data-testid="deadlock-setup-import-modal"]')).toBeNull();
   });
 
+  it("goes straight from saving the first profile to Home", async () => {
+    const api = createPreviewApi("deadlock-first-profile");
+    await show(api);
+    const seen = new Set<string>();
+    const watch = new MutationObserver(() => {
+      const title = box.querySelector("h1")?.textContent;
+      if (title) seen.add(title);
+    });
+    watch.observe(box, { childList: true, subtree: true, characterData: true });
+    const real = api.getDeadlockProfileDetail;
+    vi.spyOn(api, "getDeadlockProfileDetail").mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      return real();
+    });
+    await click('[data-testid="deadlock-first-capture"]');
+    await pass(600);
+    watch.disconnect();
+    expect(await real()).not.toBeNull();
+    expect(box.querySelector('[data-testid="deadlock-first-profile-name"]')).toBeNull();
+    expect(seen).not.toContain("Choose a profile");
+  });
+
   it("offers Retry when the first profile load fails", async () => {
     const api = createPreviewApi("deadlock-ready");
     vi.spyOn(api, "getDeadlockLibrary").mockRejectedValueOnce(new Error("Library is damaged."));
-    await act(async () =>
-      root.render(
-        <DeadlockWorkspace
-          api={api}
-          install={SAMPLE_INSTALL}
-          running={false}
-          busy={false}
-          error={null}
-          onDismissError={() => {}}
-          gameSwitcher={<div />}
-          appSettingsOpen={false}
-          onLaunch={() => {}}
-          onChangeInstall={() => {}}
-          onOpenAppSettings={() => {}}
-          onCloseAppSettings={() => {}}
-        />,
-      ),
-    );
-    await flushUi();
+    await show(api);
     expect(box.textContent).toContain("Library is damaged.");
     expect(box.textContent).not.toContain("Loading profiles");
 
@@ -1402,7 +900,7 @@ describe("DeadlockWorkspace", () => {
       root.render(
         <DeadlockWorkspace
           {...workspace(api, false).props}
-          initialTab="performance"
+          initialTab="gameplay"
           settingsDraftStore={store}
           requestExit={(next) => {
             proceed = next;
@@ -1411,8 +909,7 @@ describe("DeadlockWorkspace", () => {
       ),
     );
     await flushUi();
-    await click("#deadlock-perf-view-mods");
-    await click('[data-testid="deadlock-perf-mod-sound-cap"]');
+    await failToSave(api);
     expect(store.getSnapshot()).toHaveLength(1);
 
     await click('[data-testid="deadlock-menu-new-open"]');
@@ -1429,7 +926,7 @@ describe("DeadlockWorkspace", () => {
 
     await act(async () => {
       store.discard();
-      await proceed?.();
+      void proceed?.();
     });
     await flushUi();
     expect((await api.getDeadlockLibrary()).profiles.map((p) => p.name)).toContain("Fresh");
@@ -1438,9 +935,9 @@ describe("DeadlockWorkspace", () => {
 
   it("says when a change saved mods it found in the game folder", async () => {
     const api = createPreviewApi("deadlock-ready");
-    const setEnabled = api.setDeadlockModEnabled.bind(api);
-    vi.spyOn(api, "setDeadlockModEnabled").mockImplementation(async (id, enabled) => ({
-      ...(await setEnabled(id, enabled)),
+    const setMods = api.setDeadlockMods.bind(api);
+    vi.spyOn(api, "setDeadlockMods").mockImplementation(async (change, id) => ({
+      ...(await setMods(change, id)),
       keptMods: { count: 2, profileName: "Main", newProfile: false },
     }));
     await act(async () =>
@@ -1455,26 +952,695 @@ describe("DeadlockWorkspace", () => {
       ),
     );
     await flushUi();
-    await click('[data-testid="deadlock-mod-toggle-dl-mod-3"]');
+    await click('[data-testid="deadlock-mods-list"] [role="switch"]');
     expect(document.body.textContent).toContain("Added 2 mods from the game folder to Main");
   });
 
-  it("shows cfgs edited in another program when the window is focused again", async () => {
+  it("says when a read found an edit made outside execs", async () => {
+    const api = createPreviewApi("deadlock-ready");
+    const detail = await api.getDeadlockProfileDetail();
+    if (!detail) throw new Error("no profile");
+    vi.spyOn(api, "getDeadlockProfileDetail").mockResolvedValueOnce({
+      ...detail,
+      keptEdits: { files: ["gameinfo.gi"], profileName: "Main", newProfile: false },
+    });
+    await act(async () =>
+      root.render(
+        <ToastProvider>
+          <DeadlockWorkspace {...workspace(api, false).props} initialTab="files" />
+        </ToastProvider>,
+      ),
+    );
+    await flushUi();
+    expect(document.body.textContent).toContain("Saved your edits to gameinfo.gi in Main");
+  });
+
+  it("saves edits made outside execs after a read, and says so", async () => {
+    const api = createPreviewApi("deadlock-ready");
+    const save = vi.spyOn(api, "takeInDeadlockEdits").mockResolvedValueOnce({
+      files: ["gameinfo.gi", "autoexec.cfg"],
+      profileName: "Main",
+      newProfile: false,
+    });
+    await act(async () =>
+      root.render(
+        <ToastProvider>
+          <DeadlockWorkspace {...workspace(api, false).props} initialTab="files" />
+        </ToastProvider>,
+      ),
+    );
+    await flushUi();
+    expect(save).toHaveBeenCalledWith((await api.getDeadlockProfileDetail())?.id);
+    expect(document.body.textContent).toContain(
+      "Saved your edits to gameinfo.gi and autoexec.cfg in Main",
+    );
+    save.mockRejectedValue(new Error("Deadlock is starting"));
+    await comeBack();
+    await flushUi();
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(document.body.textContent).not.toContain("Deadlock is starting");
+  });
+
+  /** A preview where the switch to Practice was cut off. */
+  async function cutOff() {
+    const api = createPreviewApi("deadlock-ready");
+    const detail = await api.getDeadlockProfileDetail();
+    if (!detail) throw new Error("no profile");
+    let now: typeof detail = {
+      ...detail,
+      gameinfo: { ...detail.gameinfo, unfinished: "Practice" },
+    };
+    vi.spyOn(api, "getDeadlockProfileDetail").mockImplementation(async () => now);
+    const finish = vi.spyOn(api, "finishDeadlockChange").mockImplementation(async () => {
+      now = { ...detail, id: "practice", name: "Practice" };
+      return true;
+    });
+    return { api, finish, save: vi.spyOn(api, "takeInDeadlockEdits"), was: detail.id };
+  }
+  const shown = async (api: ReturnType<typeof createPreviewApi>, props = {}) => {
+    await act(async () =>
+      root.render(
+        <ToastProvider>
+          <DeadlockWorkspace {...workspace(api, false).props} {...props} />
+        </ToastProvider>,
+      ),
+    );
+    await flushUi();
+  };
+
+  it("finishes a change that was cut off before it looks for edits", async () => {
+    const { api, finish, save, was } = await cutOff();
+    await shown(api);
+    expect(finish).toHaveBeenCalledOnce();
+    expect(document.body.textContent).toContain("Finished the switch to Practice");
+    expect(save).not.toHaveBeenCalledWith(was);
+  });
+
+  it("waits with a change that was cut off until Deadlock is closed", async () => {
+    const { api, finish, save, was } = await cutOff();
+    await shown(api, { running: true });
+    expect(finish).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("Finishing Practice once Deadlock is closed");
+    await shown(api);
+    expect(finish).toHaveBeenCalledOnce();
+    expect(save).not.toHaveBeenCalledWith(was);
+  });
+
+  it("does not start Deadlock with a change it could not finish", async () => {
+    const { api, finish, save } = await cutOff();
+    finish.mockRejectedValue(new Error("disk full"));
+    const ready: boolean[] = [];
+    const onLaunch = async (prepare: () => Promise<boolean>) => {
+      ready.push(await prepare());
+    };
+    await shown(api, { onLaunch });
+    expect(finish).toHaveBeenCalledOnce();
+    expect(document.body.textContent).toContain("Could not finish the change to Practice");
+    const press = async (label: string) => {
+      const button = [...document.querySelectorAll("button")].find((b) =>
+        b.textContent?.includes(label),
+      );
+      if (!button) throw new Error(`no ${label}`);
+      await act(async () => button.click());
+      await flushUi();
+    };
+    await press("Launch Deadlock");
+    expect(finish).toHaveBeenCalledTimes(2);
+    expect(ready).toEqual([false]);
+    expect(save).not.toHaveBeenCalled();
+    await press("Finish");
+    expect(finish).toHaveBeenCalledTimes(3);
+  });
+
+  it("leaves edits alone while the game runs", async () => {
+    const api = createPreviewApi("deadlock-ready");
+    const save = vi.spyOn(api, "takeInDeadlockEdits");
+    const { props } = workspace(api, false);
+    await act(async () => root.render(<DeadlockWorkspace {...props} running />));
+    await flushUi();
+    expect(save).not.toHaveBeenCalled();
+    await act(async () => root.render(<DeadlockWorkspace {...props} />));
+    await flushUi();
+    expect(save).toHaveBeenCalledOnce();
+  });
+
+  it("reads the whole profile again when the window is focused again", async () => {
     const api = createPreviewApi("deadlock-ready");
     await act(async () =>
       root.render(<DeadlockWorkspace {...workspace(api, false).props} initialTab="files" />),
     );
     await flushUi();
-    const files = await api.getDeadlockCfgFiles();
-    vi.spyOn(api, "getDeadlockCfgFiles").mockResolvedValue([
-      { path: "by-hand.cfg", text: "fps_max 300\n", readOnly: false },
-      ...files,
-    ]);
+    const detail = await api.getDeadlockProfileDetail();
+    if (!detail) throw new Error("no profile");
+    const read = vi.spyOn(api, "getDeadlockProfileDetail").mockResolvedValue({
+      ...detail,
+      gameplay: { ...detail.gameplay, invertY: !detail.gameplay.invertY },
+      cfgFiles: [
+        { path: "by-hand.cfg", text: "fps_max 300\n", readOnly: false },
+        ...detail.cfgFiles,
+      ],
+    });
     expect(box.textContent).not.toContain("by-hand.cfg");
-
     await act(async () => window.dispatchEvent(new Event("focus")));
     await flushUi();
+    // It was read a moment ago.
+    expect(read).not.toHaveBeenCalled();
 
+    await comeBack();
+    await flushUi();
+
+    expect(read).toHaveBeenCalledOnce();
     expect(box.textContent).toContain("by-hand.cfg");
+    await click('[data-testid="deadlock-tab-gameplay"]');
+    const invert = [...box.querySelectorAll('[role="switch"]')].find((entry) =>
+      entry.textContent?.includes("Invert up and down"),
+    );
+    expect(invert?.getAttribute("aria-checked")).toBe(String(!detail.gameplay.invertY));
+  });
+
+  it("keeps what is shown and stays quiet when the read on return fails", async () => {
+    const api = createPreviewApi("deadlock-ready");
+    await show(api, { initialTab: "gameplay" });
+    vi.spyOn(api, "getDeadlockProfileDetail").mockRejectedValueOnce(new Error("Locked."));
+    await comeBack();
+    await flushUi();
+    expect(box.querySelector('[role="switch"]')).not.toBeNull();
+    expect(document.body.textContent).not.toContain("Locked.");
+  });
+
+  it("opens Home first and comes back to the page that was open", async () => {
+    window.sessionStorage.clear();
+    const api = createPreviewApi("deadlock-ready");
+    await show(api);
+    expect(frame()?.dataset.view).toBe("hero");
+    expect(button("Hero")?.getAttribute("aria-pressed")).toBe("true");
+
+    await click('[data-testid="deadlock-tab-gameplay"]');
+    await act(async () => root.unmount());
+    root = createRoot(box);
+    await show(api);
+    expect(setting("Invert up and down")).not.toBeNull();
+    // Something else under the same name leads Home.
+    await act(async () => root.unmount());
+    window.sessionStorage.setItem("execs:deadlock-open", '{"tab":"gone","at":"there"}');
+    root = createRoot(box);
+    await show(api);
+    expect(button("Hero")?.getAttribute("aria-pressed")).toBe("true");
+    expect(setting("Invert up and down")).toBeNull();
+    window.sessionStorage.clear();
+  });
+
+  it("keeps fast changes together, and Undo takes back one of them at a time", async () => {
+    const api = createPreviewApi("deadlock-ready");
+    const save = vi.spyOn(api, "setDeadlockGameplayConfig");
+    await show(api, { initialTab: "gameplay" });
+    const on = (name: string) => setting(name)?.getAttribute("aria-checked");
+    const before = { invert: on("Invert up and down"), crouch: on("Toggle crouch") };
+    await act(async () => setting("Invert up and down")?.click());
+    await act(async () => setting("Toggle crouch")?.click());
+    await pass(SAVED);
+    expect(on("Invert up and down")).not.toBe(before.invert);
+    expect(on("Toggle crouch")).not.toBe(before.crouch);
+
+    const calls = save.mock.calls.length;
+    await click("button.scene-undo");
+    await pass(SAVED);
+    expect(save.mock.calls.length).toBeGreaterThan(calls);
+    expect(on("Toggle crouch")).toBe(before.crouch);
+    expect(on("Invert up and down")).not.toBe(before.invert);
+  });
+
+  it("keeps a change made while another is still being saved", async () => {
+    const api = createPreviewApi("deadlock-ready");
+    const save = api.setDeadlockGameplayConfig.bind(api);
+    const waiting: (() => void)[] = [];
+    vi.spyOn(api, "setDeadlockGameplayConfig").mockImplementation(async (config, id) => {
+      await new Promise<void>((done) => waiting.push(done));
+      return save(config, id);
+    });
+    await show(api, { initialTab: "gameplay" });
+    const on = (name: string) => setting(name)?.getAttribute("aria-checked");
+    const before = { invert: on("Invert up and down"), crouch: on("Toggle crouch") };
+    await act(async () => setting("Invert up and down")?.click());
+    await pass(SAVED);
+    expect(waiting).toHaveLength(1);
+    expect(setting("Toggle crouch")?.disabled).toBe(false);
+    await act(async () => setting("Toggle crouch")?.click());
+
+    await act(async () => waiting.shift()?.());
+    await pass(SAVED);
+    expect(on("Toggle crouch")).not.toBe(before.crouch);
+    await act(async () => waiting.shift()?.());
+    await flushUi();
+    const kept = (await api.getDeadlockProfileDetail())?.gameplay;
+    expect(kept?.invertY).toBe(before.invert !== "true");
+    expect(kept?.crouchIsToggle).toBe(before.crouch !== "true");
+  });
+
+  it("puts a setting back when Undo is pressed while it is being saved", async () => {
+    const api = createPreviewApi("deadlock-ready");
+    const save = api.setDeadlockGameplayConfig.bind(api);
+    const waiting: (() => void)[] = [];
+    vi.spyOn(api, "setDeadlockGameplayConfig").mockImplementation(async (config, id) => {
+      await new Promise<void>((done) => waiting.push(done));
+      return save(config, id);
+    });
+    await show(api, { initialTab: "gameplay" });
+    const before = (await api.getDeadlockProfileDetail())?.gameplay.invertY;
+    const shown = setting("Invert up and down")?.getAttribute("aria-checked");
+    await act(async () => setting("Invert up and down")?.click());
+    await pass(SAVED);
+    await click("button.scene-undo");
+    for (let turn = 0; turn < 3; turn += 1) {
+      await act(async () => waiting.shift()?.());
+      await pass(SAVED);
+    }
+    expect(setting("Invert up and down")?.getAttribute("aria-checked")).toBe(shown);
+    expect((await api.getDeadlockProfileDetail())?.gameplay.invertY).toBe(before);
+  });
+
+  it("finds a setting by name and opens it where it stands", async () => {
+    await show(createPreviewApi("deadlock-ready"));
+    await press("All settings");
+    const field = box.querySelector<HTMLInputElement>(".frame-list input");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
+        field,
+        "invert up",
+      );
+      field?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click('[data-testid="settings-match"]');
+    expect(setting("Invert up and down")?.closest("[hidden]")).toBeNull();
+  });
+
+  /** Holds what `name` answers back until `go`; the write or read itself happens at once. */
+  function hold(api: ReturnType<typeof createPreviewApi>, name: keyof typeof api) {
+    let go!: () => void;
+    const opened = new Promise<void>((done) => {
+      go = done;
+    });
+    const calls = api as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+    const real = calls[name].bind(api);
+    calls[name] = async (...args) => {
+      const answer = await real(...args);
+      await opened;
+      return answer;
+    };
+    return go;
+  }
+
+  const locked = () => setting("Invert up and down")?.closest("[inert]") !== null;
+  const heldRead = (api: ReturnType<typeof createPreviewApi>) =>
+    hold(api, "getDeadlockProfileDetail");
+
+  async function named(field: string, submit: string) {
+    const input = box.querySelector<HTMLInputElement>(`[data-testid="${field}"]`);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
+        input,
+        "Fresh",
+      );
+      input?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click(`[data-testid="${submit}"]`);
+  }
+
+  it.each([
+    ["switch", async () => click('[data-testid="deadlock-profile-switch-dl-vanilla"]')],
+    [
+      "new profile",
+      async () => {
+        await click('[data-testid="deadlock-menu-new-open"]');
+        await named("deadlock-menu-new-name", "deadlock-menu-create");
+      },
+    ],
+    ["capture", () => named("deadlock-menu-profile-name", "deadlock-menu-capture")],
+  ] as const)(
+    "keeps the old profile's pages closed after a %s until the new one is read",
+    async (_, change) => {
+      const api = createPreviewApi("deadlock-ready");
+      const write = vi.spyOn(api, "setDeadlockGameplayConfig");
+      await show(api, { initialTab: "gameplay" });
+      expect(locked()).toBe(false);
+
+      const go = heldRead(api);
+      await change();
+      expect(locked()).toBe(true);
+      // The click of a program still gets through where a player's does not.
+      await act(async () => setting("Invert up and down")?.click());
+      await pass(SAVED);
+      go();
+      await pass(SAVED);
+
+      expect(write).not.toHaveBeenCalled();
+      expect(locked()).toBe(false);
+    },
+  );
+
+  it("offers Retry instead of the old profile's pages when the new one cannot be read", async () => {
+    const api = createPreviewApi("deadlock-ready");
+    await show(api, { initialTab: "gameplay" });
+    const read = vi
+      .spyOn(api, "getDeadlockProfileDetail")
+      .mockRejectedValue(new Error("The profile could not be read."));
+
+    await click('[data-testid="deadlock-profile-switch-dl-vanilla"]');
+    expect(setting("Invert up and down")).toBeNull();
+    expect(box.textContent).toContain("The profile could not be read.");
+
+    read.mockRestore();
+    await click('[data-testid="deadlock-load-retry"]');
+    expect(setting("Invert up and down")).not.toBeNull();
+  });
+
+  it("reads the profile first when the read before a save had failed", async () => {
+    const api = createPreviewApi("deadlock-ready");
+    await show(api, { initialTab: "gameplay", running: true });
+    const before = (await api.getDeadlockProfileDetail())?.gameplay;
+    if (!before) throw new Error("no profile");
+    const read = vi
+      .spyOn(api, "getDeadlockProfileDetail")
+      .mockRejectedValueOnce(new Error("The profile could not be read."));
+    // Something else of the profile was written, and what came of it is not on screen.
+    await api.setDeadlockGameplayConfig(
+      { ...before, crouchIsToggle: !before.crouchIsToggle },
+      "dl-main",
+    );
+    await show(api, { initialTab: "gameplay", running: false });
+    expect(read).toHaveBeenCalledOnce();
+
+    await act(async () => setting("Invert up and down")?.click());
+    await pass(SAVED);
+
+    const after = (await api.getDeadlockProfileDetail())?.gameplay;
+    expect(after?.invertY).toBe(!before.invertY);
+    expect(after?.crouchIsToggle).toBe(!before.crouchIsToggle);
+  });
+
+  it("takes the click that brings the window back, however slow the backend answers", async () => {
+    const api = createPreviewApi("deadlock-ready");
+    const write = vi.spyOn(api, "setDeadlockGameplayConfig");
+    await show(api, { initialTab: "gameplay" });
+    const held = [
+      hold(api, "getDeadlockLaunchSyncStatus"),
+      hold(api, "getDeadlockLibrary"),
+      heldRead(api),
+    ];
+
+    await act(async () => window.dispatchEvent(new Event("blur")));
+    await act(async () => {
+      setting("Invert up and down")?.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    });
+    await comeBack();
+    await flushUi();
+    expect(locked()).toBe(false);
+    expect(setting("Invert up and down")?.disabled).toBe(false);
+    await act(async () => setting("Invert up and down")?.click());
+    await pass(SAVED);
+    expect(write).toHaveBeenCalledOnce();
+    for (const go of held) go();
+    await flushUi();
+    expect(setting("Invert up and down")?.getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("keeps a cfg saved while the window's return still reads the files", async () => {
+    const api = createPreviewApi("deadlock-files");
+    const save = vi.spyOn(api, "saveDeadlockCfgFile");
+    await show(api, { initialTab: "files" });
+    const path = "autoexec.cfg";
+    const go = heldRead(api);
+    await comeBack();
+
+    await click(`[data-testid="deadlock-file-${path}"]`);
+    const view = EditorView.findFromDOM(
+      box.querySelector<HTMLElement>(".cm-editor") as HTMLElement,
+    );
+    const text = "// saved meanwhile\n";
+    await act(async () =>
+      view?.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } }),
+    );
+    await click('[data-testid="deadlock-file-save"]');
+    expect(save).toHaveBeenCalledWith(path, text, "dl-main");
+    go();
+    await flushUi();
+    expect(
+      EditorView.findFromDOM(
+        box.querySelector<HTMLElement>(".cm-editor") as HTMLElement,
+      )?.state.doc.toString(),
+    ).toBe(text);
+  });
+
+  describe("a change to one profile never reaches another", () => {
+    const A = "dl-main";
+    const B = "dl-vanilla";
+    type PreviewApi = ReturnType<typeof createPreviewApi>;
+
+    /** The app's own guard in front of a switch. */
+    function Guarded({ api }: { api: PreviewApi }) {
+      const [files] = useState(createFilesDraftStore);
+      const [settings] = useState(createSettingsDraftStore);
+      const exit = useFilesExitGuard(files, false, false, settings, () => {}, "deadlock");
+      return (
+        <>
+          {exit.modal}
+          <DeadlockWorkspace
+            {...workspace(api, false).props}
+            initialTab="gameplay"
+            settingsDraftStore={settings}
+            requestExit={exit.request}
+          />
+        </>
+      );
+    }
+
+    /** What is stored for each profile; reading goes past what a test holds back. */
+    function storage(api: PreviewApi) {
+      const switchTo = api.switchDeadlockProfile.bind(api);
+      const read = api.getDeadlockProfileDetail.bind(api);
+      const library = api.getDeadlockLibrary.bind(api);
+      const strip = async () => JSON.stringify({ ...(await read()), updatedAt: null });
+      return async () => {
+        const was = (await library()).activeProfileId ?? A;
+        await switchTo(A);
+        const a = await strip();
+        await switchTo(B);
+        const b = await strip();
+        await switchTo(was);
+        return { a, b };
+      };
+    }
+
+    const flip = () => act(async () => setting("Invert up and down")?.click());
+    const isOn = () => setting("Invert up and down")?.getAttribute("aria-checked");
+    const goTo = (id: string) => click(`[data-testid="deadlock-profile-switch-${id}"]`);
+
+    /** Back in the first profile, a change is saved there and only there. */
+    async function backInFirst(stored: () => Promise<{ a: string; b: string }>) {
+      if (box.querySelector(`[data-testid="deadlock-profile-switch-${A}"]`)) await goTo(A);
+      await pass(SAVED);
+      const before = await stored();
+      const was = isOn();
+      await flip();
+      await pass(SAVED);
+      const after = await stored();
+      expect(isOn()).not.toBe(was);
+      expect(after.a).not.toBe(before.a);
+      expect(after.b).toBe(before.b);
+    }
+
+    it("when the change still waits: it is saved first, in its own profile and unasked", async () => {
+      const api = createPreviewApi("deadlock-ready");
+      const stored = storage(api);
+      const before = await stored();
+      await act(async () => root.render(<Guarded api={api} />));
+      await flushUi();
+
+      await flip();
+      await goTo(B);
+      expect(document.querySelector('[data-testid="files-exit-guard"]')).toBeNull();
+      await pass(SAVED);
+
+      const after = await stored();
+      expect((await api.getDeadlockLibrary()).activeProfileId).toBe(B);
+      expect(after.a).not.toBe(before.a);
+      expect(after.b).toBe(before.b);
+      await backInFirst(stored);
+    });
+
+    it("when its save runs while the profile is switched", async () => {
+      const api = createPreviewApi("deadlock-ready");
+      const stored = storage(api);
+      const before = await stored();
+      await show(api, { initialTab: "gameplay" });
+      const go = hold(api, "setDeadlockGameplayConfig");
+
+      await flip();
+      await pass(SAVED);
+      // The switch waits: a click on it does nothing until the save has ended.
+      await goTo(B);
+      expect((await api.getDeadlockLibrary()).activeProfileId).toBe(A);
+      go();
+      await flushUi();
+      await goTo(B);
+      await pass(SAVED);
+
+      const after = await stored();
+      expect((await api.getDeadlockLibrary()).activeProfileId).toBe(B);
+      expect(after.a).not.toBe(before.a);
+      expect(after.b).toBe(before.b);
+      await backInFirst(stored);
+    });
+
+    it("when it is clicked while the switch runs", async () => {
+      const api = createPreviewApi("deadlock-ready");
+      const stored = storage(api);
+      const before = await stored();
+      const write = vi.spyOn(api, "setDeadlockGameplayConfig");
+      await show(api, { initialTab: "gameplay" });
+      const surface = box.querySelector<HTMLElement>('[data-testid="settings-surface-home"]');
+      const control = setting("Invert up and down") as HTMLElement;
+      const over = () => (surface?.hasAttribute("inert") ? surface.parentElement : control);
+      document.elementFromPoint = () => over() ?? null;
+      const mouse = (kind: string) =>
+        act(async () => {
+          over()?.dispatchEvent(new MouseEvent(kind, { bubbles: true, detail: 1 }));
+        });
+
+      const go = heldRead(api);
+      await goTo(B);
+      expect(locked()).toBe(true);
+      await mouse("pointerdown");
+      await mouse("click");
+      go();
+      await pass(SAVED);
+
+      expect(locked()).toBe(false);
+      expect(write).not.toHaveBeenCalled();
+      expect(await stored()).toEqual(before);
+      expect(document.body.textContent).toContain("Try again in a moment");
+    });
+
+    it.each([
+      ["before", A],
+      ["after", B],
+    ])("when the switch fails %s the other profile became active", async (_, active) => {
+      const api = createPreviewApi("deadlock-ready");
+      const stored = storage(api);
+      const before = await stored();
+      const switchTo = api.switchDeadlockProfile.bind(api);
+      vi.spyOn(api, "switchDeadlockProfile").mockImplementationOnce(async (id) => {
+        if (active === B) await switchTo(id);
+        throw new Error("The disk is full.");
+      });
+      await show(api, { initialTab: "gameplay" });
+
+      const go = heldRead(api);
+      await goTo(B);
+      expect(locked()).toBe(true);
+      go();
+      await pass(SAVED);
+
+      expect(await stored()).toEqual(before);
+      expect(document.body.textContent).toContain("Could not switch profile — The disk is full");
+      await backInFirst(stored);
+    });
+
+    it.each(["ends well", "breaks off"])(
+      "when an import that made another profile active %s",
+      async (end) => {
+        const api = createPreviewApi("deadlock-import");
+        const stored = storage(api);
+        const before = await stored();
+        const bring = api.applyDeadlockSetupImport.bind(api);
+        let made = "";
+        vi.spyOn(api, "applyDeadlockSetupImport").mockImplementation(async (selection, id) => {
+          const result = await bring(
+            { ...selection, target: { kind: "createNew", name: "Brought", activate: true } },
+            id,
+          );
+          made = result.detail.id;
+          if (end === "breaks off") throw new Error("The disk is full.");
+          return result;
+        });
+        await show(api, { initialTab: "mods", initialModsTask: "import" });
+        await click('[data-testid="deadlock-inspect-manager-deadlockModManager"]');
+        await click('[data-testid="deadlock-import-confirm"]');
+        await pass(SAVED);
+
+        expect(api.applyDeadlockSetupImport).toHaveBeenCalledOnce();
+        expect((await api.getDeadlockLibrary()).activeProfileId).toBe(made);
+        if (end === "breaks off")
+          await act(async () =>
+            [...document.querySelectorAll("button")]
+              .find((b) => b.textContent === "Cancel")
+              ?.click(),
+          );
+        await click('[data-testid="deadlock-tab-gameplay"]');
+        const write = vi.spyOn(api, "setDeadlockGameplayConfig");
+        await flip();
+        await pass(SAVED);
+        expect(write).toHaveBeenCalledOnce();
+        expect(write.mock.calls[0][1]).toBe(made);
+        expect(await stored()).toEqual(before);
+        await backInFirst(stored);
+      },
+    );
+
+    it("when a read from before an import ends after it", async () => {
+      const api = createPreviewApi("deadlock-import");
+      await act(async () =>
+        root.render(
+          <DeadlockWorkspace
+            {...workspace(api, true).props}
+            initialTab="mods"
+            initialModsTask="import"
+          />,
+        ),
+      );
+      await flushUi();
+      const go = heldRead(api);
+      await act(async () =>
+        root.render(
+          <DeadlockWorkspace
+            {...workspace(api, false).props}
+            initialTab="mods"
+            initialModsTask="import"
+          />,
+        ),
+      );
+      await click('[data-testid="deadlock-inspect-manager-deadlockModManager"]');
+      const bring = api.applyDeadlockSetupImport.bind(api);
+      vi.spyOn(api, "applyDeadlockSetupImport").mockImplementation((selection, id) =>
+        bring({ ...selection, target: { kind: "createNew", name: "Brought", activate: true } }, id),
+      );
+      await click('[data-testid="deadlock-import-confirm"]');
+      go();
+      await pass(SAVED);
+      const write = vi.spyOn(api, "setDeadlockGameplayConfig");
+      await click('[data-testid="deadlock-tab-gameplay"]');
+      await flip();
+      await pass(SAVED);
+      expect(write.mock.calls[0]?.[1]).toBe((await api.getDeadlockLibrary()).activeProfileId);
+      expect(write.mock.calls[0]?.[1]).not.toBe(A);
+    });
+
+    it("when the page cannot know that the profile changed: the change stays and says why", async () => {
+      const api = createPreviewApi("deadlock-ready");
+      const stored = storage(api);
+      const before = await stored();
+      await show(api, { initialTab: "gameplay" });
+      await api.switchDeadlockProfile(B);
+      vi.spyOn(api, "getDeadlockLibrary").mockRejectedValue(new Error("Could not be read."));
+
+      const was = isOn();
+      await flip();
+      await pass(SAVED);
+
+      expect(isOn()).not.toBe(was);
+      expect(document.body.textContent).toContain("Your change to Gameplay was not saved in Main");
+      vi.mocked(api.getDeadlockLibrary).mockRestore();
+      expect(await stored()).toEqual(before);
+    });
   });
 });

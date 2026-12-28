@@ -35,5 +35,14 @@ pub fn return_freed_memory() {
     }
 }
 
+/// What is freed between memory still in use stays with the process until this.
+fn return_scattered_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: malloc_trim only gives unused pages back.
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
 /// Raise when any pack's content changes, so cached packs are rebuilt.
 pub const BUILDER_VERSION: u32 = 3;

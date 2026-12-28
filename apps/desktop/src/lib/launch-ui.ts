@@ -186,22 +186,57 @@ export const REMEMBERED_LAUNCH_PRESETS: Partial<Record<LaunchPresetId, string>> 
     "TF2 keeps the console enabled after you remove the option or switch profiles. Turn it off in TF2's Advanced options.",
 };
 
-/** Labels of options in `raw` whose effect TF2 keeps after they are removed. */
-export function rememberedLaunchOptions(raw: string): string[] {
-  return LAUNCH_PRESETS.filter(
-    (preset) => REMEMBERED_LAUNCH_PRESETS[preset.id] && launchPresetPresent(raw, preset),
-  ).map((preset) => preset.label);
+/** An option the page offers, of either game. */
+export type LaunchOption = Pick<LaunchPreset, "kind"> & {
+  id: string;
+  label: string;
+  token: string;
+  detail: string;
+};
+
+/** What the page needs to know about the game whose options these are. */
+export type LaunchGame = {
+  name: string;
+  /** Its name in the Steam Library. */
+  title: string;
+  options: readonly LaunchOption[];
+  present: (raw: string, option: LaunchOption) => boolean;
+  conflict: (raw: string, option: LaunchOption) => string | null;
+  /** What the game keeps after an option is removed, by its id. */
+  remembered: Readonly<Partial<Record<string, string>>>;
+  /** Tokens that saving removes. */
+  forbidden: (raw: string) => string[];
+  /** Added where Steam is open: how launching the game deals with that. */
+  steamOpen: string;
+};
+
+export const TF2_LAUNCH: LaunchGame = {
+  name: "TF2",
+  title: "Team Fortress 2",
+  options: LAUNCH_PRESETS,
+  present: launchPresetPresent,
+  conflict: launchPresetConflict,
+  remembered: REMEMBERED_LAUNCH_PRESETS,
+  forbidden: forbiddenLaunchTokens,
+  steamOpen: ", or Launch TF2 restarts Steam and writes them",
+};
+
+/** Labels of options in `raw` whose effect the game keeps after they are removed. */
+export function rememberedLaunchOptions(raw: string, game = TF2_LAUNCH): string[] {
+  return game.options
+    .filter((option) => game.remembered[option.id] && game.present(raw, option))
+    .map((option) => option.label);
 }
 
-export function searchLaunchPresets(query: string): LaunchPreset[] {
+export function searchLaunchPresets(query: string, game = TF2_LAUNCH): LaunchOption[] {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  return LAUNCH_PRESETS.filter((preset) => {
+  return game.options.filter((preset) => {
     const haystack = `${preset.label} ${preset.token} ${preset.detail}`.toLowerCase();
     return words.every((word) => haystack.includes(word));
   });
 }
 
-export function launchPresetPresent(raw: string, preset: LaunchPreset): boolean {
+export function launchPresetPresent(raw: string, preset: LaunchOption): boolean {
   const groups = launchOptionGroups(raw);
   if (!groups) return false;
   const tokens = groups.map((group) => group.text.split(/\s+/, 1)[0].toLowerCase());
@@ -218,7 +253,7 @@ export function launchPresetPresent(raw: string, preset: LaunchPreset): boolean 
   return tokens.includes(preset.token.split(" ", 1)[0].toLowerCase());
 }
 
-export function launchPresetConflict(raw: string, preset: LaunchPreset): string | null {
+export function launchPresetConflict(raw: string, preset: LaunchOption): string | null {
   const tokens = launchOptionGroups(raw)?.map((group) =>
     group.text.split(/\s+/, 1)[0].toLowerCase(),
   );
@@ -235,7 +270,7 @@ export function launchPresetConflict(raw: string, preset: LaunchPreset): string 
 
 /** Only known options and bounded decimal values can enter the guided composer. */
 export function buildLaunchPreset(
-  preset: LaunchPreset,
+  preset: LaunchOption,
   values: LaunchPresetValues,
   allowSmall = false,
 ): string | null {
@@ -397,19 +432,19 @@ export function forbiddenLaunchTokens(options: string): ForbiddenLaunchToken[] {
 }
 
 /** What the backend actually removed, comparing the sent and echoed strings. */
-export function strippedLaunchTokens(sent: string, saved: string): ForbiddenLaunchToken[] {
-  const kept = new Set(forbiddenLaunchTokens(saved));
-  return forbiddenLaunchTokens(sent).filter((token) => !kept.has(token));
+export function strippedLaunchTokens(sent: string, saved: string, game = TF2_LAUNCH): string[] {
+  const kept = new Set(game.forbidden(saved));
+  return game.forbidden(sent).filter((token) => !kept.has(token));
 }
 
-export function forbiddenLaunchNotice(tokens: ForbiddenLaunchToken[]): string {
+export function forbiddenLaunchNotice(tokens: string[]): string {
   if (tokens.length === 0) {
     return "";
   }
   return `${tokens.join(", ")} will be removed on save.`;
 }
 
-export function strippedLaunchNotice(tokens: ForbiddenLaunchToken[]): string {
+export function strippedLaunchNotice(tokens: string[]): string {
   if (tokens.length === 0) {
     return "";
   }
@@ -486,16 +521,20 @@ export function launchSteamState(
   }
 }
 
-export function launchSteamCopy(state: LaunchSteamState, running: boolean): string {
+export function launchSteamCopy(
+  state: LaunchSteamState,
+  running: boolean,
+  game = TF2_LAUNCH,
+): string {
   switch (state) {
     case "unsaved":
       return running
-        ? "Not saved yet. Saves to this profile after TF2 closes."
+        ? `Not saved yet. Saves to this profile after ${game.name} closes.`
         : "Saving to this profile…";
     case "in-steam":
       return "Saved to this profile and in Steam.";
     case "steam-open":
-      return "Steam has different options and is open. Close Steam to use this profile's options, or Launch TF2 restarts Steam and writes them.";
+      return `Steam has different options and is open. Close Steam to use this profile's options${game.steamOpen}.`;
     case "steam-closed":
       return "Steam has different options. Choose which ones to keep.";
     case "write-failed":

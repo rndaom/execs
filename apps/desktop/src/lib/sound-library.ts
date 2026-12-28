@@ -47,7 +47,8 @@ export const SOUND_SORTS: { id: SoundSort; label: string }[] = [
   { id: "name-desc", label: "Z to A" },
 ];
 
-export type SoundFilter = "all" | "favorites" | "stock" | "comfig";
+/** `hit` and `kill` are the clips made for one of them. */
+export type SoundFilter = "all" | "favorites" | "stock" | "comfig" | HitsoundKind;
 
 export const SOUND_FILTERS: { id: SoundFilter; label: string }[] = [
   { id: "all", label: "All" },
@@ -263,6 +264,7 @@ export function filterSoundLibrary(
   const needle = query.trim().toLowerCase();
   const kept = entries.filter((entry) => {
     if (filter === "favorites" && !favorites.has(entry.id)) return false;
+    if ((filter === "hit" || filter === "kill") && entry.madeFor !== filter) return false;
     // Your own file stays at hand under every source filter.
     if (
       (filter === "stock" || filter === "comfig") &&

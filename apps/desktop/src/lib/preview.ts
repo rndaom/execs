@@ -1,5 +1,5 @@
 import type { DeadlockInstall, FirstRunKind, ProfileLibrary, Tf2Install } from "./bridge";
-import type { DeadlockHudTask, DeadlockModsTask, DeadlockTab } from "./deadlock-ui";
+import type { DeadlockModsTask, DeadlockTab } from "./deadlock-ui";
 import type { GameId } from "./game";
 import {
   emptyLibrary,
@@ -239,9 +239,12 @@ export function previewDeadlockTab(state: PreviewState): DeadlockTab {
     case "deadlock-gameplay":
       return "gameplay";
     case "deadlock-hud":
-    case "deadlock-crosshair":
     case "deadlock-hud-mods":
       return "hud";
+    case "deadlock-crosshair":
+      return "crosshair";
+    case "deadlock-performance":
+      return "graphics";
     case "deadlock-sounds":
       return "sounds";
     case "deadlock-mods":
@@ -256,28 +259,18 @@ export function previewDeadlockTab(state: PreviewState): DeadlockTab {
     case "deadlock-files":
       return "files";
     default:
-      return "performance";
+      return "home";
   }
-}
-
-export function previewDeadlockHudTask(state: PreviewState): DeadlockHudTask {
-  if (state === "deadlock-hud-mods") return "mods";
-  if (state === "deadlock-crosshair") return "crosshair";
-  return "hpbars";
 }
 
 export function previewDeadlockModsTask(state: PreviewState): DeadlockModsTask {
   switch (state) {
-    case "deadlock-mods":
-    case "deadlock-locked":
-    case "deadlock-choose-mods":
-      return "installed";
+    case "deadlock-browse":
+      return "browse";
     case "deadlock-import":
       return "import";
-    case "deadlock-gameinfo-mismatch":
-      return "setup";
     default:
-      return "browse";
+      return "installed";
   }
 }
 

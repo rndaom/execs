@@ -3,7 +3,7 @@ import {
   deadlockForbiddenTokens,
   deadlockInstalledFileIds,
   hasLaunchToken,
-  keptModsMessage,
+  keptMessage,
   lintDeadlockCfgFiles,
   moveModId,
   toggleLaunchToken,
@@ -114,15 +114,22 @@ describe("deadlock-ui helpers", () => {
 
   it("says where mods found in the game folder were saved", () => {
     expect(
-      keptModsMessage({ keptMods: { count: 3, profileName: "Previous setup", newProfile: true } }),
+      keptMessage({ keptMods: { count: 3, profileName: "Previous setup", newProfile: true } }),
     ).toBe("Saved 3 existing mods as Previous setup");
     expect(
-      keptModsMessage({ keptMods: { count: 0, profileName: "Previous setup", newProfile: true } }),
+      keptMessage({ keptMods: { count: 0, profileName: "Previous setup", newProfile: true } }),
     ).toBe("Saved your existing setup as Previous setup");
-    expect(
-      keptModsMessage({ keptMods: { count: 1, profileName: "Main", newProfile: false } }),
-    ).toBe("Added 1 mod from the game folder to Main");
-    expect(keptModsMessage({})).toBeNull();
-    expect(keptModsMessage(undefined)).toBeNull();
+    expect(keptMessage({ keptMods: { count: 1, profileName: "Main", newProfile: false } })).toBe(
+      "Added 1 mod from the game folder to Main",
+    );
+    expect(keptMessage({})).toBeNull();
+    const edited = (...files: string[]) =>
+      keptMessage({ keptEdits: { files, profileName: "Main", newProfile: false } });
+    expect(edited("gameinfo.gi")).toBe("Saved your edits to gameinfo.gi in Main");
+    expect(edited("gameinfo.gi", "autoexec.cfg")).toBe(
+      "Saved your edits to gameinfo.gi and autoexec.cfg in Main",
+    );
+    expect(edited("a.cfg", "b.cfg", "c.cfg")).toBe("Saved your edits to 3 files in Main");
+    expect(keptMessage(undefined)).toBeNull();
   });
 });

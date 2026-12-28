@@ -1,207 +1,119 @@
+import { BookOpen, GearSix, VideoCamera } from "@phosphor-icons/react";
 import {
-  BookOpen,
-  FolderOpen,
-  GameController,
-  GearSix,
-  Keyboard,
-  Monitor,
-  Package,
-  Play,
-  Plus,
-  SlidersHorizontal,
-  SpeakerHigh,
-} from "@phosphor-icons/react";
-import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { AutosaveActivity, AutosaveDiscard, AutosavePending } from "../hooks/useAutosave";
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { DeadlockSurface } from "../deadlock-scene/DeadlockPages";
+import { type HomeView, readOpen, writeOpen } from "../deadlock-scene/memory";
+import type { DeadlockPageHost } from "../deadlock-scene/panel/host";
+import type { SaveDetail } from "../deadlock-scene/useConfigDraft";
+import { AppStatusProvider } from "../hooks/useAppStatus";
+import { useCommitted } from "../hooks/useCommitted";
 import { useOpenLink } from "../hooks/useOpenLink";
+import { useReadOnReturn } from "../hooks/useReadOnReturn";
 import type { Api } from "../lib/api";
 import {
-  type DeadlockBindsConfig,
-  type DeadlockConfigImportReview,
-  type DeadlockCrosshairConfig,
-  type DeadlockGameplayConfig,
-  type DeadlockHitsoundConfig,
-  type DeadlockHpBarConfig,
+  BridgeError,
   type DeadlockInstall,
   type DeadlockLaunchSyncStatus,
   type DeadlockLibrary,
   type DeadlockModInstallOutcome,
-  type DeadlockPerfConfig,
-  type DeadlockPerfOverrides,
   type DeadlockProfileDetail,
   type DeadlockSetupImportResult,
   type GameBananaSection,
   invokeErrorMessage,
   parseInvokeError,
 } from "../lib/bridge";
+import { gameinfoTrouble } from "../lib/deadlock-gameinfo-ui";
+import { searchDeadlock } from "../lib/deadlock-search";
 import {
+  DEADLOCK_PANELS,
   DEADLOCK_TAB_GROUPS,
   DEADLOCK_TAB_LABELS,
-  type DeadlockHudTask,
   type DeadlockModsTask,
   type DeadlockTab,
   deadlockLaunchSyncWarning,
-  keptModsMessage,
+  deadlockPanel,
+  draftPage,
+  keptMessage,
 } from "../lib/deadlock-ui";
 import { guideUrl } from "../lib/guide";
 import type { ModInstallResult } from "../lib/mods-ui";
-import type { PendingSave, SettingsDraftStore } from "../lib/settings-drafts";
+import { SettingsBusyQueue } from "../lib/settings-busy-ui";
+import { createSettingsDraftStore, type SettingsDraftStore } from "../lib/settings-drafts";
 import type { SettingsTab } from "../lib/settings-ui";
-import { WorkspaceShell } from "../SettingsLayout";
-import { DeadlockBindsPane } from "./deadlock/DeadlockBindsPane";
-import { DeadlockFilesPane } from "./deadlock/DeadlockFilesPane";
-import { DeadlockGameplayPane } from "./deadlock/DeadlockGameplayPane";
-import { DeadlockHpBarsPane } from "./deadlock/DeadlockHpBarsPane";
-import { DeadlockLaunchPane } from "./deadlock/DeadlockLaunchPane";
-import { DeadlockModsPane } from "./deadlock/DeadlockModsPane";
-import { DeadlockPerformancePane } from "./deadlock/DeadlockPerformancePane";
+import { type FrameGame, GameFrame } from "../SettingsLayout";
+import { Page } from "../scene/panel/Page";
+import { UndoButton } from "../scene/UndoButton";
+import { UndoContext, useSceneUndo } from "../scene/useSceneUndo";
 import { DeadlockProfileMenu } from "./deadlock/DeadlockProfileMenu";
-import { DeadlockSoundsPane } from "./deadlock/DeadlockSoundsPane";
 import {
   type DeadlockStagedPrompt,
   DeadlockStagedVpkModal,
 } from "./deadlock/DeadlockStagedVpkModal";
 import { ReadyHeader } from "./ReadyPanel/ReadyHeader";
-import { Alert } from "./ui/Alert";
+import { SetupPage } from "./SetupFrame";
 import { OperationError } from "./ui/OperationError";
 import { Loading } from "./ui/Spinner";
 import { SaveAlertSlot, useToast } from "./ui/Toast";
-import type { TabIcon } from "./ui/tabIcons";
+import { SETTINGS_TAB_ICONS } from "./ui/tabIcons";
 
-const DEADLOCK_TAB_ICONS: Record<DeadlockTab, TabIcon> = {
-  performance: SlidersHorizontal,
-  binds: Keyboard,
-  gameplay: GameController,
-  hud: Monitor,
-  sounds: SpeakerHigh,
-  mods: Package,
-  files: FolderOpen,
-  launch: Play,
+const DEADLOCK: FrameGame<DeadlockTab> = {
+  home: "home",
+  start: { at: "hero", label: "Hero" },
+  row: DEADLOCK_PANELS,
+  panel: deadlockPanel,
+  labels: DEADLOCK_TAB_LABELS,
+  groups: DEADLOCK_TAB_GROUPS,
+  icons: {
+    ...SETTINGS_TAB_ICONS,
+    camera: VideoCamera,
+    graphics: SETTINGS_TAB_ICONS.comfig,
+  },
+  search: searchDeadlock,
+  keepScroll: ["app"],
+  testId: "deadlock-tab",
 };
 
-function useDeadlockExplicitDraft({
-  store,
-  deadlockTab,
-  storeTab,
-  profile,
-  dirty,
-  generation,
-  onOpen,
-  onDiscard,
-}: {
-  store?: SettingsDraftStore;
-  deadlockTab: Exclude<DeadlockTab, "mods" | "launch">;
-  storeTab: SettingsTab;
-  profile: string | null;
-  dirty: boolean;
-  generation: number;
-  onOpen: () => void;
-  onDiscard: () => void;
-}) {
-  const id = useId();
-  const owner = `deadlock:${deadlockTab}:${id}:${generation}`;
-  const openRef = useRef(onOpen);
-  openRef.current = onOpen;
-  const stableOnOpen = useCallback(() => openRef.current(), []);
-  const discardRef = useRef(onDiscard);
-  discardRef.current = onDiscard;
+/** The file editor undoes its own steps. */
+const OWN_UNDO: ReadonlySet<DeadlockTab> = new Set(["files"]);
+/** The backend's code for a write that was meant for another profile. */
+const PROFILE_CHANGED = "ProfileChanged";
+/** The backend's code for a write that Steam's own update is in the way of. */
+const DEADLOCK_UPDATING = "DeadlockUpdating";
+const STEAM_UPDATES = "Deadlock is being updated by Steam";
+const STILL_SAVING = "another change is still saving";
 
-  useEffect(() => {
-    if (!store) return;
-    return store.register(owner, () => {
-      store.removeOwner(owner);
-      discardRef.current();
-    });
-  }, [store, owner]);
+const noError = () => {};
 
-  useEffect(() => {
-    if (!store) return;
-    store.report(
-      {
-        id: `deadlock:${deadlockTab}`,
-        owner,
-        profile,
-        tab: storeTab,
-        game: "deadlock",
-        label: DEADLOCK_TAB_LABELS[deadlockTab],
-        onOpen: stableOnOpen,
-      },
-      dirty,
-    );
-  }, [store, deadlockTab, owner, profile, storeTab, dirty, stableOnOpen]);
+function sessionMemory(): Storage | null {
+  try {
+    return window.sessionStorage;
+  } catch {
+    return null;
+  }
 }
 
-function DeadlockLaunchDraftBoundary({
-  store,
-  profile,
-  active,
-  blocked,
-  onOpen,
-  onDiscard,
-  children,
-}: {
-  store?: SettingsDraftStore;
-  profile: string | null;
-  active: boolean;
-  blocked: boolean;
-  onOpen: () => void;
-  onDiscard: () => void;
-  children: ReactNode;
-}) {
-  const id = useId();
-  const [generation, setGeneration] = useState(() => ({ id: 0, discard: { current: false } }));
-  const owner = `deadlock:launch:${id}:${generation.id}`;
-  const openRef = useRef(onOpen);
-  openRef.current = onOpen;
-  const stableOnOpen = useCallback(() => openRef.current(), []);
-  const discardRef = useRef(onDiscard);
-  discardRef.current = onDiscard;
+type Copy = {
+  source: string;
+  success?: string;
+  failure?: string;
+  quiet?: boolean;
+} & Target;
 
-  const report = useCallback(
-    (pendingId: string, pending: boolean, save?: PendingSave) => {
-      store?.report(
-        {
-          id: `deadlock:${pendingId}`,
-          owner,
-          profile,
-          tab: "launch",
-          game: "deadlock",
-          label: DEADLOCK_TAB_LABELS.launch,
-          onOpen: stableOnOpen,
-          save,
-        },
-        pending,
-      );
-    },
-    [store, owner, profile, stableOnOpen],
-  );
+type Target = {
+  /** The profile a change was made in, when that can be another than the one open by now. */
+  profile?: string | null;
+  /** What was changed, for when it could not be saved in that profile. */
+  what?: string;
+};
 
-  useEffect(() => {
-    if (!store) return;
-    return store.register(owner, () => {
-      generation.discard.current = true;
-      store.removeOwner(owner);
-      discardRef.current();
-      setGeneration({ id: generation.id + 1, discard: { current: false } });
-    });
-  }, [store, owner, generation]);
-
-  return (
-    <AutosaveDiscard.Provider value={generation.discard}>
-      <AutosavePending.Provider value={store ? report : null}>
-        <AutosaveActivity.Provider key={generation.id} value={active && !blocked}>
-          {children}
-        </AutosaveActivity.Provider>
-      </AutosavePending.Provider>
-    </AutosaveDiscard.Provider>
-  );
-}
-
-/**
- * The main Deadlock workspace once an install is confirmed: shared ReadyHeader,
- * profile menu, unified WorkspaceShell sidebar (Performance / Sounds / Mods / Files / Launch),
- * and utility links matching the TF2 workspace.
- */
+/** Deadlock once its install is confirmed: the header, and the frame TF2 has too. */
 export function DeadlockWorkspace({
   api,
   install,
@@ -213,13 +125,13 @@ export function DeadlockWorkspace({
   appSettingsOpen,
   appSettingsContent,
   appVersion = "",
-  initialTab = "performance",
-  initialHudTask = "hpbars",
-  initialModsTask = "browse",
+  initialTab,
+  initialModsTask = "installed",
   settingsDraftStore,
   requestExit,
   onBusyChange,
   launching = false,
+  launchWaits = false,
   onLaunch,
   onCancelLaunch = () => undefined,
   onChangeInstall,
@@ -237,45 +149,50 @@ export function DeadlockWorkspace({
   appSettingsContent?: ReactNode;
   appVersion?: string;
   initialTab?: DeadlockTab;
-  initialHudTask?: DeadlockHudTask;
   initialModsTask?: DeadlockModsTask;
   settingsDraftStore?: SettingsDraftStore;
-  requestExit?: (next: () => void | Promise<void>) => void;
+  requestExit?: (next: () => void | Promise<void>, native?: boolean, onCancel?: () => void) => void;
   onBusyChange?: (busy: boolean) => void;
   launching?: boolean;
-  onLaunch: () => void;
+  /** Launch was clicked and waits for the last change to be saved. */
+  launchWaits?: boolean;
+  /** Launches once what was just changed is saved and `ready` says that nothing else is in the way. */
+  onLaunch: (ready: () => Promise<boolean>) => void;
   onCancelLaunch?: () => void;
   onChangeInstall: () => void;
   onOpenAppSettings: () => void;
   onCloseAppSettings: () => void;
 }) {
   const toast = useToast();
+  const toastRef = useRef(toast);
+  toastRef.current = toast;
+  const committed = useCommitted();
   const openLink = useOpenLink();
-  const [tab, setTab] = useState<DeadlockTab>(initialTab);
+  const [opened] = useState(() =>
+    initialTab
+      ? { tab: initialTab, view: { at: deadlockPanel(initialTab) ? "eye" : "hero" } as HomeView }
+      : readOpen(sessionMemory()),
+  );
+  const [tab, setTab] = useState<DeadlockTab>(opened.tab);
+  const [view, setView] = useState<HomeView>(opened.view);
+  useEffect(() => writeOpen(sessionMemory(), tab, view), [tab, view]);
   const [modsTask, setModsTask] = useState<DeadlockModsTask>(initialModsTask);
   const [library, setLibrary] = useState<DeadlockLibrary | null>(null);
   const [detail, setDetail] = useState<DeadlockProfileDetail | null>(null);
   const [launchSync, setLaunchSync] = useState<DeadlockLaunchSyncStatus | null>(null);
-  const [localBusy, setLocalBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [queue] = useState(() => new SettingsBusyQueue(setSaving));
+  /** What goes on besides a page's own saves; a switch also takes the drafts' profile away. */
+  const [going, setGoing] = useState({ others: 0, switches: 0 });
   const [localError, setLocalError] = useState<string | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [profileMenuRequest, setProfileMenuRequest] = useState(0);
   const [setupName, setSetupName] = useState("Main");
-  const [perfDirty, setPerfDirty] = useState(false);
-  const [bindsDirty, setBindsDirty] = useState(false);
-  const [gameplayDirty, setGameplayDirty] = useState(false);
-  const [hpBarsDirty, setHpBarsDirty] = useState(false);
-  const [soundsDirty, setSoundsDirty] = useState(false);
-  const [filesDirty, setFilesDirty] = useState(false);
-  const [launchDirty, setLaunchDirty] = useState(false);
-  const [paneResetGen, setPaneResetGen] = useState({
-    performance: 0,
-    binds: 0,
-    gameplay: 0,
-    hud: 0,
-    sounds: 0,
-    files: 0,
-  });
+  const [filesReset, setFilesReset] = useState(0);
+  const [openFile, setOpenFile] = useState<{ path: string } | null>(null);
+  const [ownDrafts] = useState(createSettingsDraftStore);
+  const drafts = settingsDraftStore ?? ownDrafts;
+  const waiting = useSyncExternalStore(drafts.subscribe, drafts.getSnapshot);
   const [stagedPrompt, setStagedPrompt] = useState<DeadlockStagedPrompt | null>(null);
   const stagedPromptRef = useRef<DeadlockStagedPrompt | null>(null);
   stagedPromptRef.current = stagedPrompt;
@@ -283,56 +200,29 @@ export function DeadlockWorkspace({
     ((outcome: "installed" | "cancelled" | { failed: string }) => void) | null
   >(null);
   const stagedInFlightRef = useRef(false);
+  /** The profile that the staged files were picked for. */
+  const stagedForRef = useRef<string | null>(null);
   const installKeptRef = useRef<string | null>(null);
+  /** What a read during a write found in the game folder and kept. */
+  const foundRef = useRef<string | null>(null);
   const mountedRef = useRef(true);
-  const activeWriteCountRef = useRef(0);
   const launchSyncSeqRef = useRef(0);
   const stateSeqRef = useRef(0);
   const refreshingRef = useRef(false);
+  /** The last read failed, so what is shown may be older than what the profile holds. */
+  const staleRef = useRef(false);
   const refreshDueRef = useRef(false);
   const apiRef = useRef(api);
   apiRef.current = api;
 
-  const beginWrite = useCallback(() => {
-    // A read that started before this write would bring back the old values.
-    if (refreshingRef.current) {
-      refreshingRef.current = false;
-      stateSeqRef.current += 1;
-      refreshDueRef.current = true;
-    }
-    activeWriteCountRef.current += 1;
-    setLocalBusy(true);
-  }, []);
-
-  const endWrite = useCallback(() => {
-    activeWriteCountRef.current = Math.max(0, activeWriteCountRef.current - 1);
-    if (activeWriteCountRef.current === 0) {
-      setLocalBusy(false);
-    }
-  }, []);
+  const detailRef = useRef(detail);
+  detailRef.current = detail;
+  const outside = useRef(busy);
+  outside.current = busy;
 
   useEffect(() => {
-    setTab(initialTab);
-  }, [initialTab]);
-
-  useEffect(() => {
-    setModsTask(initialModsTask);
-  }, [initialModsTask]);
-
-  useEffect(() => {
-    if (detail !== null) return;
-    setPerfDirty(false);
-    setBindsDirty(false);
-    setGameplayDirty(false);
-    setHpBarsDirty(false);
-    setSoundsDirty(false);
-    setFilesDirty(false);
-    setLaunchDirty(false);
-  }, [detail]);
-
-  useEffect(() => {
-    onBusyChange?.(localBusy || stagedPrompt !== null);
-  }, [localBusy, stagedPrompt, onBusyChange]);
+    onBusyChange?.(saving || stagedPrompt !== null);
+  }, [saving, stagedPrompt, onBusyChange]);
 
   useEffect(() => {
     return () => {
@@ -341,11 +231,8 @@ export function DeadlockWorkspace({
   }, [onBusyChange]);
 
   useEffect(() => {
-    if (!settingsDraftStore) return;
-    return settingsDraftStore.registerWriteGuard(
-      () => activeWriteCountRef.current > 0 || stagedPromptRef.current !== null,
-    );
-  }, [settingsDraftStore]);
+    return drafts.registerWriteGuard(() => queue.active || stagedPromptRef.current !== null);
+  }, [drafts, queue]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -361,118 +248,117 @@ export function DeadlockWorkspace({
     };
   }, []);
 
-  const refreshState = useCallback(async () => {
-    const seq = ++stateSeqRef.current;
-    refreshingRef.current = true;
-    refreshDueRef.current = false;
-    try {
-      const [nextLib, nextDetail] = await Promise.all([
-        api.getDeadlockLibrary(),
-        api.getDeadlockProfileDetail(),
-      ]);
-      if (!mountedRef.current || stateSeqRef.current !== seq) return;
-      refreshingRef.current = false;
-      setLibrary(nextLib);
-      setDetail(nextDetail);
-      setLoadFailed(false);
-      const syncSeq = ++launchSyncSeqRef.current;
-      if (nextDetail) {
-        try {
-          const sync = await api.getDeadlockLaunchSyncStatus();
-          if (mountedRef.current && launchSyncSeqRef.current === syncSeq) {
-            setLaunchSync(sync);
-          }
-        } catch {
-          if (mountedRef.current && launchSyncSeqRef.current === syncSeq) {
-            setLaunchSync(null);
-          }
-        }
-      } else {
-        setLaunchSync(null);
+  const readLaunchSync = useCallback(
+    async (active: boolean) => {
+      const seq = ++launchSyncSeqRef.current;
+      const sync = active ? await api.getDeadlockLaunchSyncStatus().catch(() => null) : null;
+      if (mountedRef.current && launchSyncSeqRef.current === seq) setLaunchSync(sync);
+    },
+    [api],
+  );
+
+  const reading = useReadOnReturn({
+    blocked: running || busy || saving || !library,
+    saving: () => queue.active,
+    read: () => void refreshState(true),
+  });
+
+  /**
+   * Reads the profile again; "replaced" when a later read or write took its place.
+   * With `quiet` a failure isn't told, because nothing was asked for or changed.
+   */
+  const wasRunningRef = useRef(running);
+  /** Says what execs saved on its own. During a write, the write says it in place of its own line. */
+  const tellKept = useCallback(
+    (kept: string | null) => {
+      if (queue.active) foundRef.current ??= kept;
+      else if (kept) {
+        toastRef.current.startSave("deadlock:found");
+        toastRef.current.finishSave(kept, "deadlock:found");
       }
-    } catch (err) {
-      if (mountedRef.current && stateSeqRef.current === seq) {
+    },
+    [queue],
+  );
+  const finishRef = useRef((_from: DeadlockProfileDetail) => {});
+  const refreshState = useCallback(
+    async (quiet = false): Promise<"read" | "failed" | "replaced"> => {
+      reading();
+      const seq = ++stateSeqRef.current;
+      refreshingRef.current = true;
+      refreshDueRef.current = false;
+      try {
+        const [nextLib, nextDetail] = await Promise.all([
+          api.getDeadlockLibrary(),
+          api.getDeadlockProfileDetail(),
+        ]);
+        if (!mountedRef.current) return "failed";
+        if (stateSeqRef.current !== seq) return "replaced";
         refreshingRef.current = false;
+        staleRef.current = false;
+        setLibrary(nextLib);
+        setDetail(nextDetail);
+        setLoadFailed(false);
+        tellKept(keptMessage(nextLib) ?? keptMessage(nextDetail));
+        const { unfinished, updating } = nextDetail?.gameinfo ?? {};
+        if (unfinished && wasRunningRef.current)
+          tellKept(`Finishing ${unfinished} once Deadlock is closed`);
+        else if (nextDetail && unfinished && !updating && !queue.active)
+          finishRef.current(nextDetail);
+        // An update could replace them before the next change here saves them.
+        else if (nextDetail && !unfinished && !queue.active && !wasRunningRef.current) {
+          void api
+            .takeInDeadlockEdits(nextDetail.id)
+            .then((keptEdits) => mountedRef.current && tellKept(keptMessage({ keptEdits })))
+            .catch(() => null);
+        }
+        // Nothing that waits for the profile has to wait for Steam's files too.
+        void readLaunchSync(nextDetail !== null);
+        return "read";
+      } catch (err) {
+        if (!mountedRef.current) return "failed";
+        if (stateSeqRef.current !== seq) return "replaced";
+        refreshingRef.current = false;
+        if (quiet) return "failed";
+        staleRef.current = true;
         setLocalError(invokeErrorMessage(err));
         setLoadFailed(true);
+        return "failed";
       }
-    }
-  }, [api]);
+    },
+    [api, readLaunchSync, reading, queue, tellKept],
+  );
 
   const activeDetailId = detail?.id ?? null;
-  const refreshLaunchSync = useCallback(async () => {
-    const syncSeq = ++launchSyncSeqRef.current;
-    if (!activeDetailId) {
-      setLaunchSync(null);
-      return;
-    }
-    try {
-      const sync = await api.getDeadlockLaunchSyncStatus();
-      if (mountedRef.current && launchSyncSeqRef.current === syncSeq) {
-        setLaunchSync(sync);
-      }
-    } catch {
-      if (mountedRef.current && launchSyncSeqRef.current === syncSeq) {
-        setLaunchSync(null);
-      }
-    }
-  }, [api, activeDetailId]);
+  const refreshLaunchSync = useCallback(
+    () => readLaunchSync(activeDetailId !== null),
+    [readLaunchSync, activeDetailId],
+  );
 
   useEffect(() => {
     void install.path;
     void refreshState();
   }, [install.path, refreshState]);
 
-  const wasRunningRef = useRef(running);
   useEffect(() => {
     if (wasRunningRef.current && !running && library) refreshDueRef.current = true;
     wasRunningRef.current = running;
-    if (refreshDueRef.current && !localBusy) void refreshState();
-  }, [running, library, localBusy, refreshState]);
+    if (refreshDueRef.current && !saving) void refreshState();
+  }, [running, library, saving, refreshState]);
 
   useEffect(() => {
     if (tab !== "launch" || !activeDetailId) return;
     void refreshLaunchSync();
   }, [tab, activeDetailId, refreshLaunchSync]);
 
-  // Cfgs may have been edited in another program meanwhile.
-  const refreshCfgFiles = useCallback(async () => {
-    const seq = stateSeqRef.current;
-    try {
-      const cfgFiles = await api.getDeadlockCfgFiles();
-      if (!mountedRef.current || stateSeqRef.current !== seq || activeWriteCountRef.current > 0) {
-        return;
-      }
-      setDetail((curr) => (curr && curr.id === activeDetailId ? { ...curr, cfgFiles } : curr));
-    } catch {
-      // The next full refresh reports it.
-    }
-  }, [api, activeDetailId]);
+  const pending = useMemo(() => waiting.filter((entry) => entry.game === "deadlock"), [waiting]);
+  const changedTabs = useMemo(
+    () => new Set(pending.map((entry) => draftPage(entry.tab).page)),
+    [pending],
+  );
 
-  useEffect(() => {
-    if (!activeDetailId) return;
-    const onFocus = () => {
-      if (activeWriteCountRef.current > 0) return;
-      void refreshLaunchSync();
-      void refreshCfgFiles();
-    };
-    window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
-  }, [activeDetailId, refreshLaunchSync, refreshCfgFiles]);
-
-  const changedTabs = useMemo(() => {
-    const next = new Set<DeadlockTab>();
-    if (perfDirty) next.add("performance");
-    if (bindsDirty) next.add("binds");
-    if (gameplayDirty) next.add("gameplay");
-    if (hpBarsDirty) next.add("hud");
-    if (soundsDirty) next.add("sounds");
-    if (filesDirty) next.add("files");
-    if (launchDirty) next.add("launch");
-    return next;
-  }, [perfDirty, bindsDirty, gameplayDirty, hpBarsDirty, soundsDirty, filesDirty, launchDirty]);
-
-  const combinedBusy = busy || localBusy;
+  const switching = busy || going.switches > 0;
+  const otherBusy = switching || going.others > 0;
+  const combinedBusy = busy || saving;
   const combinedError = error ?? localError;
 
   function clearErrors() {
@@ -480,243 +366,415 @@ export function DeadlockWorkspace({
     setLocalError(null);
   }
 
-  function openTab(next: DeadlockTab) {
-    if (appSettingsOpen) onCloseAppSettings();
+  const settingsOpen = useRef(appSettingsOpen);
+  settingsOpen.current = appSettingsOpen;
+  const closeSettings = useRef(onCloseAppSettings);
+  closeSettings.current = onCloseAppSettings;
+  const openTab = useCallback((next: DeadlockTab) => {
+    if (settingsOpen.current) closeSettings.current();
     setTab(next);
-  }
+    // A panel is beside your own view.
+    if (deadlockPanel(next)) setView((now) => (now.at === "eye" ? now : { at: "eye" }));
+  }, []);
+  const openInFiles = useCallback(
+    (path: string) => {
+      setOpenFile({ path });
+      openTab("files");
+    },
+    [openTab],
+  );
+  const showHome = useCallback((at: HomeView["at"]) => {
+    if (settingsOpen.current) closeSettings.current();
+    setTab((now) => (at === "eye" && deadlockPanel(now) ? now : "home"));
+    setView({ at });
+  }, []);
 
-  const profileId = detail?.id ?? null;
-  useDeadlockExplicitDraft({
-    store: settingsDraftStore,
-    deadlockTab: "performance",
-    storeTab: "comfig",
-    profile: profileId,
-    dirty: detail !== null && perfDirty,
-    generation: paneResetGen.performance,
-    onOpen: () => openTab("performance"),
-    onDiscard: () => {
-      setPerfDirty(false);
-      setPaneResetGen((curr) => ({ ...curr, performance: curr.performance + 1 }));
-    },
-  });
-  useDeadlockExplicitDraft({
-    store: settingsDraftStore,
-    deadlockTab: "binds",
-    storeTab: "binds",
-    profile: profileId,
-    dirty: detail !== null && bindsDirty,
-    generation: paneResetGen.binds,
-    onOpen: () => openTab("binds"),
-    onDiscard: () => {
-      setBindsDirty(false);
-      setPaneResetGen((curr) => ({ ...curr, binds: curr.binds + 1 }));
-    },
-  });
-  useDeadlockExplicitDraft({
-    store: settingsDraftStore,
-    deadlockTab: "gameplay",
-    storeTab: "gameplay",
-    profile: profileId,
-    dirty: detail !== null && gameplayDirty,
-    generation: paneResetGen.gameplay,
-    onOpen: () => openTab("gameplay"),
-    onDiscard: () => {
-      setGameplayDirty(false);
-      setPaneResetGen((curr) => ({ ...curr, gameplay: curr.gameplay + 1 }));
-    },
-  });
-  useDeadlockExplicitDraft({
-    store: settingsDraftStore,
-    deadlockTab: "hud",
-    storeTab: "hud",
-    profile: profileId,
-    dirty: detail !== null && hpBarsDirty,
-    generation: paneResetGen.hud,
-    onOpen: () => openTab("hud"),
-    onDiscard: () => {
-      setHpBarsDirty(false);
-      setPaneResetGen((curr) => ({ ...curr, hud: curr.hud + 1 }));
-    },
-  });
-  useDeadlockExplicitDraft({
-    store: settingsDraftStore,
-    deadlockTab: "sounds",
-    storeTab: "sounds",
-    profile: profileId,
-    dirty: detail !== null && soundsDirty,
-    generation: paneResetGen.sounds,
-    onOpen: () => openTab("sounds"),
-    onDiscard: () => {
-      setSoundsDirty(false);
-      setPaneResetGen((curr) => ({ ...curr, sounds: curr.sounds + 1 }));
-    },
-  });
-  useDeadlockExplicitDraft({
-    store: settingsDraftStore,
-    deadlockTab: "files",
-    storeTab: "files",
-    profile: profileId,
-    dirty: detail !== null && filesDirty,
-    generation: paneResetGen.files,
-    onOpen: () => openTab("files"),
-    onDiscard: () => {
-      setFilesDirty(false);
-      setPaneResetGen((curr) => ({ ...curr, files: curr.files + 1 }));
-    },
-  });
-
-  function hasPendingDrafts(): boolean {
-    if (settingsDraftStore) {
-      return settingsDraftStore.getSnapshot().length > 0 || settingsDraftStore.isWriting();
-    }
-    return (
-      perfDirty ||
-      bindsDirty ||
-      gameplayDirty ||
-      hpBarsDirty ||
-      soundsDirty ||
-      filesDirty ||
-      launchDirty
-    );
-  }
+  const undo = useSceneUndo(activeDetailId, (label, reason) =>
+    toast.failSave(reason, `Could not undo ${label}`, "undo", false),
+  );
 
   function guardExit(next: () => void | Promise<void>) {
-    if (requestExit) {
-      requestExit(next);
-    } else {
-      void next();
-    }
+    if (requestExit) requestExit(next);
+    else void next();
   }
 
   async function guardExitBoolean(next: () => Promise<boolean>): Promise<boolean> {
-    if (requestExit && hasPendingDrafts()) {
-      return new Promise((resolve) => requestExit(async () => resolve(await next())));
-    }
-    return next();
+    if (!requestExit || (drafts.getSnapshot().length === 0 && !drafts.isWriting())) return next();
+    return new Promise((resolve) =>
+      requestExit(
+        async () => resolve(await next()),
+        false,
+        () => resolve(false),
+      ),
+    );
   }
 
-  async function runAction<T>(
-    fn: () => Promise<T>,
-    feedback?: { source: string; success?: string; failure?: string; quiet?: boolean },
-  ): Promise<T | null> {
-    setLocalError(null);
-    beginWrite();
-    if (feedback) toast.startSave(feedback.source);
+  /** A read that started before a write would bring back the old values. */
+  function dropRead() {
+    stateSeqRef.current += 1;
+    if (!refreshingRef.current) return;
+    refreshingRef.current = false;
+    refreshDueRef.current = true;
+  }
+
+  function count(kind: "other" | "switch", by: number) {
+    setGoing(({ others, switches }) => ({
+      others: others + (kind === "other" ? by : 0),
+      switches: switches + (kind === "switch" ? by : 0),
+    }));
+  }
+
+  /**
+   * Runs `work` once every write before it is done and what it left is on screen, so
+   * that it starts from the profile as it is by then. Only a switch may find another
+   * profile than the one it was asked for. Every write names that profile, and the
+   * backend refuses it for any other.
+   */
+  async function turn<T>(
+    work: (profileId: string) => Promise<T>,
+    kind: "other" | "switch" = "other",
+    { profile = detailRef.current?.id ?? null, what }: Target = {},
+  ): Promise<T> {
+    const name = library?.profiles.find((entry) => entry.id === profile)?.name;
+    const changed = what ?? (tab === "home" ? null : DEADLOCK_TAB_LABELS[tab]);
     try {
-      const result = await fn();
-      const kept = keptModsMessage(result);
-      if (feedback) {
-        if (kept) toast.finishSave(kept, feedback.source);
-        else if (feedback.quiet) toast.noteQuietSave();
-        else toast.finishSave(feedback.success, feedback.source);
+      return await queue.run(async () => {
+        await committed();
+        if (staleRef.current && kind !== "switch") {
+          // Built on the values from before, this one would take the last write back.
+          while (staleRef.current)
+            if ((await refreshState()) === "failed") throw new Error("The profile can't be read.");
+          await committed();
+        }
+        if (kind !== "switch" && (detailRef.current?.id ?? null) !== profile)
+          throw new BridgeError("The active profile changed.", PROFILE_CHANGED);
+        dropRead();
+        return work(profile ?? "");
+      });
+    } catch (err) {
+      if (kind === "switch" || parseInvokeError(err).code !== PROFILE_CHANGED) throw err;
+      throw new BridgeError(
+        `Your change${changed ? ` to ${changed}` : ""} was not saved in ${name ?? "its profile"}`,
+        PROFILE_CHANGED,
+      );
+    }
+  }
+
+  /** Tells in one line that something was not saved. */
+  function tellFailure(err: unknown, prefix: string, source: string, active = true) {
+    const { code, message } = parseInvokeError(err);
+    if (code === PROFILE_CHANGED) toast.failSave("", message, source, active);
+    else toast.failSave(message || "Operation failed.", prefix, source, active);
+  }
+
+  /** A step of an install; the player may choose files between two of them. */
+  async function step<T>(
+    work: (profileId: string) => Promise<T>,
+    profile?: string | null,
+  ): Promise<T> {
+    count("other", 1);
+    try {
+      return await turn(work, "other", { profile, what: DEADLOCK_TAB_LABELS.mods });
+    } finally {
+      count("other", -1);
+    }
+  }
+
+  /** After a switch: without the new profile, the old one's pages would save into it. */
+  async function readSwitched(active?: string | null) {
+    let read = await refreshState();
+    while (read === "replaced") read = await refreshState();
+    if (read === "read") return;
+    if (active !== undefined && active === detailRef.current?.id) return;
+    setLibrary(null);
+    setDetail(null);
+  }
+
+  /**
+   * The one write path: writes wait for each other and tell in one place what
+   * came of them. Resolves to null when it failed or there was nothing to do.
+   */
+  async function enqueue<T>(
+    work: (profileId: string) => Promise<T | null>,
+    copy: Copy,
+    kind?: "other" | "switch",
+  ): Promise<T | null> {
+    if (outside.current) {
+      toast.failSave(STILL_SAVING, copy.failure ?? "Could not save", copy.source, false);
+      return null;
+    }
+    if (!copy.quiet) toast.startSave(copy.source);
+    if (kind) count(kind, 1);
+    try {
+      const result = await turn(
+        async (profileId) => {
+          try {
+            return await work(profileId);
+          } catch (err) {
+            // Part of it may be written, and mods from the game folder may have joined the profile.
+            if (kind === "switch") await readSwitched();
+            else await refreshState();
+            throw err;
+          }
+        },
+        kind,
+        copy,
+      );
+      if (result === null) {
+        if (!copy.quiet) toast.cancelSave(copy.source);
+        return null;
       }
+      const kept = keptMessage(result) ?? foundRef.current;
+      foundRef.current = null;
+      if (kept) {
+        if (copy.quiet) toast.startSave(copy.source);
+        toast.finishSave(kept, copy.source);
+      } else if (copy.quiet) {
+        toast.clearSource(copy.source);
+        toast.noteQuietSave();
+      } else toast.finishSave(copy.success, copy.source);
       return result;
     } catch (err) {
-      const message = invokeErrorMessage(err) || "Operation failed.";
-      setLocalError(message);
-      if (feedback) {
-        toast.failSave(message, feedback.failure ?? "Could not save", feedback.source);
-      }
-      // Mods found in the game folder may already have joined the profile.
-      void refreshState();
+      tellFailure(err, copy.failure ?? "Could not save", copy.source, !copy.quiet);
       return null;
     } finally {
-      endWrite();
+      if (kind) count(kind, -1);
+    }
+  }
+
+  /** What is written comes back as the profile holds it; the rest is read once nothing waits. */
+  function keep(next: DeadlockProfileDetail) {
+    setDetail(next);
+    refreshDueRef.current = true;
+  }
+
+  const saveFor = (tab: SettingsTab, failure?: string): SaveDetail => {
+    const source = `${activeDetailId}:${tab}:save`;
+    return async (action) => {
+      let nothing = false;
+      const saved = await enqueue(
+        async () => {
+          const next = await action();
+          if (next) keep(next);
+          else nothing = true;
+          return next;
+        },
+        {
+          source,
+          profile: activeDetailId,
+          what: draftPage(tab).label,
+          quiet: true,
+          failure: failure ?? `Could not save ${draftPage(tab).label}`,
+        },
+      );
+      return saved !== null || nothing;
+    };
+  };
+
+  const write: DeadlockPageHost["write"] = async (action, text) => {
+    const saved = await enqueue(
+      async () => {
+        if ((await action()) === null) return null;
+        await refreshState();
+        return true;
+      },
+      { source: `${activeDetailId}:write`, profile: activeDetailId, ...text },
+    );
+    return saved !== null;
+  };
+
+  function runAction<T>(fn: (profileId: string) => Promise<T>, copy: Copy): Promise<T | null> {
+    setLocalError(null);
+    return enqueue(fn, copy, "other");
+  }
+
+  /** What can leave another profile active: its pages open once it is read. */
+  async function switchTo(change: () => Promise<DeadlockLibrary>, copy: Copy): Promise<boolean> {
+    setLocalError(null);
+    const next = await enqueue(
+      async () => {
+        const changed = await change();
+        // From the setup page, Home opens in one go once the profile is read.
+        if (detailRef.current) setLibrary(changed);
+        await readSwitched(changed.activeProfileId);
+        return changed;
+      },
+      copy,
+      "switch",
+    );
+    return next !== null;
+  }
+
+  /** An import that broke off can have left its new profile active. */
+  async function handleSetupImportFailed() {
+    count("switch", 1);
+    try {
+      await turn(() => readSwitched(), "switch");
+    } finally {
+      count("switch", -1);
     }
   }
 
   async function handleCaptureProfile(name: string): Promise<boolean> {
-    return guardExitBoolean(async () => {
-      const next = await runAction(() => api.captureDeadlockProfile(name), {
+    return guardExitBoolean(() =>
+      switchTo(() => api.captureDeadlockProfile(name), {
         source: "deadlock:profile-capture",
+        failure: "Could not save the profile",
         success: "Profile saved",
-      });
-      if (!next) return false;
-      setLibrary(next);
-      await refreshState();
-      return true;
-    });
+      }),
+    );
   }
 
   async function handleCreateProfile(name: string): Promise<boolean> {
-    return guardExitBoolean(async () => {
-      const next = await runAction(() => api.createDeadlockProfile(name, true), {
+    return guardExitBoolean(() =>
+      switchTo(() => api.createDeadlockProfile(name, true), {
         source: "deadlock:profile-create",
+        failure: "Could not create the profile",
         success: "Profile created",
-      });
-      if (!next) return false;
-      setLibrary(next);
-      await refreshState();
-      return true;
-    });
+      }),
+    );
   }
 
   async function handleSwitchProfile(id: string): Promise<void> {
     guardExit(async () => {
-      const next = await runAction(() => api.switchDeadlockProfile(id), {
+      await switchTo(() => api.switchDeadlockProfile(id), {
         source: "deadlock:profile-switch",
+        failure: "Could not switch profile",
         success: "Profile switched",
       });
-      if (next) setLibrary(next);
-      await refreshState();
     });
   }
 
   async function handleRenameProfile(id: string, name: string): Promise<boolean> {
-    const next = await runAction(() => api.renameDeadlockProfile(id, name), {
-      source: "deadlock:profile-rename",
-      success: "Profile renamed",
-    });
-    if (!next) return false;
-    setLibrary(next);
-    await refreshState();
-    return true;
+    const next = await runAction(
+      async () => {
+        const renamed = await api.renameDeadlockProfile(id, name);
+        setLibrary(renamed);
+        await refreshState();
+        return renamed;
+      },
+      {
+        source: "deadlock:profile-rename",
+        failure: "Could not rename the profile",
+        success: "Profile renamed",
+      },
+    );
+    return next !== null;
   }
 
   async function handleDeleteProfile(id: string): Promise<boolean> {
-    const runDelete = async () => {
-      const next = await runAction(() => api.deleteDeadlockProfile(id), {
+    const runDelete = () =>
+      switchTo(() => api.deleteDeadlockProfile(id), {
         source: "deadlock:profile-delete",
+        failure: "Could not delete the profile",
         success: "Profile deleted",
       });
-      if (!next) return false;
-      setLibrary(next);
-      await refreshState();
-      return true;
-    };
     if (id === detail?.id) {
       return guardExitBoolean(runDelete);
     }
     return runDelete();
   }
 
-  async function handleAdoptLiveGameinfo() {
-    const next = await runAction(() => api.adoptDeadlockLiveGameinfo(), {
-      source: "deadlock:gameinfo-adopt",
-      success: "Adopted gameinfo.gi",
-    });
-    if (next) {
-      setDetail(next);
-      await refreshState();
-    }
+  /** The profile as `change` left it, and what else that may have changed. */
+  async function shownAfter(change: Promise<DeadlockProfileDetail>) {
+    const next = await change;
+    setDetail(next);
+    await refreshState();
+    return next;
   }
 
-  async function handleResetGameinfoToStock() {
-    const next = await runAction(() => api.resetDeadlockProfileGameinfoToStock(), {
-      source: "deadlock:gameinfo-reset",
-      success: "Reset gameinfo.gi to stock",
-    });
-    if (next) {
-      setDetail(next);
-      await refreshState();
+  /** Finishes a change that a crash or a power cut stopped halfway. */
+  async function finishChange(from: DeadlockProfileDetail, failure?: string): Promise<boolean> {
+    const to = from.gameinfo.unfinished;
+    const copy: Copy = {
+      source: "deadlock:finish",
+      failure: failure ?? `Could not finish the change to ${to}`,
+    };
+    const finished = await enqueue(
+      async () => {
+        await api.finishDeadlockChange();
+        await readSwitched();
+        await committed();
+        const now = detailRef.current;
+        copy.success =
+          now && now.id !== from.id
+            ? `Finished the switch to ${now.name}`
+            : `${now?.name ?? to} is in the game again`;
+        return true;
+      },
+      copy,
+      "switch",
+    );
+    return finished !== null;
+  }
+  finishRef.current = (from) => void finishChange(from);
+
+  async function handleRepairGameinfo() {
+    await repairGameinfo("Could not repair gameinfo.gi");
+  }
+
+  /** Before a launch an update by Steam is no failure, because Steam starts the game after it. */
+  async function repairGameinfo(failure: string, launch = false): Promise<boolean> {
+    const copy: Copy = {
+      what: "gameinfo.gi",
+      source: "deadlock:gameinfo-repair",
+      failure,
+      success: "Repaired gameinfo.gi",
+    };
+    const repaired = await runAction(async (profileId) => {
+      const before = detailRef.current?.gameinfo;
+      try {
+        const next = await shownAfter(api.repairDeadlockGameinfo(profileId));
+        const { modsOff, state, changes } = next.gameinfo;
+        if (before?.modsOff && !modsOff) copy.success = "Your mods are back on";
+        else if (before?.state !== "game" && state === "yours" && changes.length === 0)
+          copy.success = "Your changes in gameinfo.gi are back";
+        return next;
+      } catch (err) {
+        if (!launch || parseInvokeError(err).code !== DEADLOCK_UPDATING) throw err;
+        copy.success = STEAM_UPDATES;
+        await refreshState();
+        return true;
+      }
+    }, copy);
+    return repaired !== null;
+  }
+
+  /** What an update took out of gameinfo.gi is put back before Deadlock starts. */
+  async function readyToLaunch(): Promise<boolean> {
+    const now = detailRef.current;
+    const fix = now && gameinfoTrouble(now.gameinfo)?.fix;
+    if (now && fix === "finish") {
+      const failure = "Deadlock wasn't started: the last change isn't finished";
+      return (await finishChange(now, failure)) && mountedRef.current;
     }
+    if (fix === "wait") {
+      toast.startSave("deadlock:gameinfo-repair");
+      toast.finishSave(STEAM_UPDATES, "deadlock:gameinfo-repair");
+    }
+    if (fix !== "repair") return true;
+    const repaired = await repairGameinfo(
+      "Deadlock wasn't started: its gameinfo.gi can't be updated",
+      true,
+    );
+    return repaired && mountedRef.current;
+  }
+
+  async function handleResetGameinfo() {
+    await runAction((profileId) => shownAfter(api.resetDeadlockProfileGameinfoToStock(profileId)), {
+      what: "gameinfo.gi",
+      source: "deadlock:gameinfo-reset",
+      success: "Using Deadlock's own gameinfo.gi",
+    });
   }
 
   function waitForStagedPrompt(
     outcome: Extract<DeadlockModInstallOutcome, { kind: "chooseVpks" }>,
+    profile: string | null,
   ): Promise<"installed" | "cancelled" | { failed: string }> {
     return new Promise((resolve) => {
       stagedResolverRef.current = resolve;
+      stagedForRef.current = profile;
       const nextPrompt: DeadlockStagedPrompt = {
         stagingId: outcome.stagingId,
         archiveName: outcome.archiveName,
@@ -733,12 +791,18 @@ export function DeadlockWorkspace({
     if (!prompt || stagedInFlightRef.current) return;
     stagedInFlightRef.current = true;
     setLocalError(null);
-    beginWrite();
     toast.startSave("deadlock:mod-install", "Installing selected mods…");
     try {
-      const next = await api.confirmDeadlockStagedMod(prompt.stagingId, selectedPaths);
-      setDetail(next);
-      installKeptRef.current ??= keptModsMessage(next);
+      const next = await step(async (profileId) => {
+        const installed = await api.confirmDeadlockStagedMod(
+          prompt.stagingId,
+          selectedPaths,
+          profileId,
+        );
+        setDetail(installed);
+        return installed;
+      }, stagedForRef.current);
+      installKeptRef.current ??= keptMessage(next);
       stagedPromptRef.current = null;
       setStagedPrompt(null);
       stagedResolverRef.current?.("installed");
@@ -746,9 +810,11 @@ export function DeadlockWorkspace({
     } catch (err) {
       const { code, message } = parseInvokeError(err);
       setLocalError(message);
-      toast.failSave(message, "Could not install", "deadlock:mod-install");
+      tellFailure(err, "Could not install", "deadlock:mod-install");
       void refreshState();
-      if (code === "ImportReviewExpired" || code === "ProfileChanged") {
+      if (["ImportReviewExpired", "InstallChanged", PROFILE_CHANGED].includes(code)) {
+        // It can't go anywhere any more, so nothing of it stays on the disk.
+        void api.cancelDeadlockStagedMod(prompt.stagingId).catch(() => {});
         stagedPromptRef.current = null;
         setStagedPrompt(null);
         stagedResolverRef.current?.({ failed: message });
@@ -756,7 +822,6 @@ export function DeadlockWorkspace({
       }
     } finally {
       stagedInFlightRef.current = false;
-      endWrite();
     }
   }
 
@@ -777,20 +842,20 @@ export function DeadlockWorkspace({
   async function handleImportMod() {
     setLocalError(null);
     installKeptRef.current = null;
-    let writing = true;
-    beginWrite();
+    const profile = detailRef.current?.id ?? null;
     try {
-      const outcome = await api.importDeadlockModDialog();
+      const outcome = await step(async (profileId) => {
+        const done = await api.importDeadlockModDialog(profileId);
+        if (done?.kind === "installed") setDetail(done.detail);
+        return done;
+      }, profile);
       if (!outcome || !mountedRef.current) return;
       if (outcome.kind === "installed") {
-        setDetail(outcome.detail);
         await refreshState();
-        toast.finishSave(keptModsMessage(outcome.detail) ?? "Mod imported", "deadlock:mod-import");
+        toast.finishSave(keptMessage(outcome.detail) ?? "Mod imported", "deadlock:mod-import");
         return;
       }
-      writing = false;
-      endWrite();
-      const picked = await waitForStagedPrompt(outcome);
+      const picked = await waitForStagedPrompt(outcome, profile);
       if (!mountedRef.current) return;
       if (picked === "installed") {
         await refreshState();
@@ -800,10 +865,8 @@ export function DeadlockWorkspace({
       if (!mountedRef.current) return;
       const message = invokeErrorMessage(err);
       setLocalError(message);
-      toast.failSave(message, "Could not import", "deadlock:mod-import");
+      tellFailure(err, "Could not import", "deadlock:mod-import");
       void refreshState();
-    } finally {
-      if (writing) endWrite();
     }
   }
 
@@ -815,8 +878,7 @@ export function DeadlockWorkspace({
     if (fileIds.length === 0) return true;
     setLocalError(null);
     installKeptRef.current = null;
-    let writing = true;
-    beginWrite();
+    const profile = detailRef.current?.id ?? null;
     let installedCount = 0;
     try {
       for (let index = 0; index < fileIds.length; index += 1) {
@@ -825,26 +887,34 @@ export function DeadlockWorkspace({
           "deadlock:mod-install",
           fileIds.length > 1 ? `Installing ${index + 1} of ${fileIds.length}…` : "Installing mod…",
         );
-        const outcome = await api.installDeadlockGameBananaMod(id, fileIds[index], section);
+        const outcome = await step(async (profileId) => {
+          const done = await api.installDeadlockGameBananaMod(
+            id,
+            fileIds[index],
+            section,
+            profileId,
+          );
+          if (done.kind === "installed") setDetail(done.detail);
+          return done;
+        }, profile);
         if (!mountedRef.current) {
           if (outcome.kind === "chooseVpks") {
             void apiRef.current.cancelDeadlockStagedMod(outcome.stagingId).catch(() => {});
           }
           return true;
         }
+        toast.cancelSave("deadlock:mod-install");
+        if (outcome.kind === "cancelled") {
+          if (installedCount > 0) await refreshState();
+          return "superseded";
+        }
         if (outcome.kind === "installed") {
-          setDetail(outcome.detail);
-          installKeptRef.current ??= keptModsMessage(outcome.detail);
+          installKeptRef.current ??= keptMessage(outcome.detail);
           installedCount += 1;
           continue;
         }
-        toast.cancelSave("deadlock:mod-install");
-        writing = false;
-        endWrite();
-        const picked = await waitForStagedPrompt(outcome);
+        const picked = await waitForStagedPrompt(outcome, profile);
         if (!mountedRef.current) return true;
-        writing = true;
-        beginWrite();
         if (picked === "installed") {
           installedCount += 1;
         } else if (typeof picked === "object") {
@@ -860,141 +930,34 @@ export function DeadlockWorkspace({
             (installedCount > 1 ? `Installed ${installedCount} files` : "Mod installed"),
           "deadlock:mod-install",
         );
-      } else {
-        toast.cancelSave("deadlock:mod-install");
       }
-      return true;
+      return installedCount > 0 ? true : "superseded";
     } catch (err) {
       if (!mountedRef.current) return { failed: invokeErrorMessage(err) };
       const message = invokeErrorMessage(err);
       setLocalError(message);
-      toast.failSave(message, "Could not install", "deadlock:mod-install");
+      tellFailure(err, "Could not install", "deadlock:mod-install");
       await refreshState();
       return { failed: message };
-    } finally {
-      if (writing) endWrite();
-    }
-  }
-
-  async function handleInstallGameBanana(
-    id: number,
-    fileId: number,
-    section: GameBananaSection,
-  ): Promise<ModInstallResult> {
-    return handleInstallGameBananaMany(id, [fileId], section);
-  }
-
-  async function handleToggleMod(modId: string, enabled: boolean) {
-    const next = await runAction(() => api.setDeadlockModEnabled(modId, enabled), {
-      source: "deadlock:mod-toggle",
-      success: enabled ? "Mod enabled" : "Mod disabled",
-    });
-    if (next) {
-      setDetail(next);
-      await refreshState();
-    }
-  }
-
-  async function handleReorderMods(modIds: string[]) {
-    const next = await runAction(() => api.reorderDeadlockMods(modIds), {
-      source: "deadlock:mod-reorder",
-      quiet: true,
-    });
-    if (!next) return;
-    setDetail(next);
-    if (next.keptMods) await refreshState();
-  }
-
-  async function handleRemoveMod(modId: string) {
-    const next = await runAction(() => api.removeDeadlockMod(modId), {
-      source: "deadlock:mod-remove",
-      success: "Mod removed",
-    });
-    if (next) {
-      setDetail(next);
-      await refreshState();
-    }
-  }
-
-  async function handleSavePerfConfig(config: DeadlockPerfConfig): Promise<boolean> {
-    const next = await runAction(() => api.setDeadlockPerfConfig(config), {
-      source: "deadlock:perf-save",
-      success: "Applied performance settings",
-    });
-    if (!next) return false;
-    setDetail(next);
-    await refreshState();
-    return true;
-  }
-
-  async function handleRebuildPerfMods(): Promise<boolean> {
-    const next = await runAction(() => api.rebuildDeadlockPerfMods(), {
-      source: "deadlock:perf-rebuild-mods",
-      success: "Rebuilt performance packs",
-    });
-    if (!next) return false;
-    setDetail(next);
-    await refreshState();
-    return true;
-  }
-
-  async function handleCleanDeadVideoKeys(): Promise<string[] | null> {
-    const res = await runAction(() => api.cleanDeadlockVideoDeadKeys(), {
-      source: "deadlock:video-clean",
-      success: "Cleaned dead video.txt lines",
-    });
-    if (!res) return null;
-    setDetail(res.detail);
-    await refreshState();
-    return res.removedKeys;
-  }
-
-  async function handleImportConfigDialog(): Promise<DeadlockConfigImportReview | null> {
-    return runAction(() => api.importDeadlockConfigDialog(), {
-      source: "deadlock:config-import-inspect",
-      quiet: true,
-    });
-  }
-
-  async function handleApplyConfigImport(
-    overrides: DeadlockPerfOverrides,
-    extraConvars: Record<string, string>,
-    packStagingId?: string | null,
-    selectedPackVpks?: string[],
-  ): Promise<boolean> {
-    const next = await runAction(
-      () => api.applyDeadlockConfigImport(overrides, extraConvars, packStagingId, selectedPackVpks),
-      {
-        source: "deadlock:config-import-apply",
-        success:
-          selectedPackVpks && selectedPackVpks.length > 0
-            ? "Imported pack mods and overrides"
-            : "Applied imported overrides",
-      },
-    );
-    if (!next) return false;
-    setDetail(next);
-    await refreshState();
-    return true;
-  }
-
-  async function handleCancelConfigImport(stagingId: string): Promise<void> {
-    try {
-      await api.cancelDeadlockStagedMod(stagingId);
-    } catch {
-      // Staged archive may already have expired or been cleared.
     }
   }
 
   async function handleSaveLaunchOptions(options: string, writeSteam: boolean): Promise<boolean> {
     setLocalError(null);
-    beginWrite();
-    toast.startSave("deadlock:launch-save");
+    if (writeSteam) toast.startSave("deadlock:launch-save");
     try {
-      const res = await api.setDeadlockLaunchOptions(options, writeSteam);
-      setDetail((curr) => (curr ? { ...curr, launchOptions: res.launchOptions } : curr));
-      await refreshState();
+      const res = await turn(
+        async (profileId) => {
+          const written = await api.setDeadlockLaunchOptions(options, writeSteam, profileId);
+          setDetail((curr) => (curr ? { ...curr, launchOptions: written.launchOptions } : curr));
+          await refreshState();
+          return written;
+        },
+        "other",
+        { what: DEADLOCK_TAB_LABELS.launch },
+      );
       if (!writeSteam) {
+        toast.clearSource("deadlock:launch-save");
         toast.noteQuietSave();
         return true;
       }
@@ -1014,121 +977,61 @@ export function DeadlockWorkspace({
     } catch (err) {
       const message = invokeErrorMessage(err) || "Operation failed.";
       setLocalError(message);
-      toast.failSave(message, "Could not save", "deadlock:launch-save");
+      tellFailure(err, "Could not save", "deadlock:launch-save", writeSteam);
+      void refreshState();
       return false;
-    } finally {
-      endWrite();
     }
   }
 
   async function handleAdoptSteamLaunchOptions(): Promise<boolean> {
-    const res = await runAction(() => api.adoptDeadlockSteamLaunchOptions(), {
-      source: "deadlock:launch-adopt",
-      success: "Adopted Steam options",
-    });
-    if (!res) return false;
-    setDetail((curr) => (curr ? { ...curr, launchOptions: res.launchOptions } : curr));
-    await refreshState();
-    return true;
+    const res = await runAction(
+      async (profileId) => {
+        const adopted = await api.adoptDeadlockSteamLaunchOptions(profileId);
+        setDetail((curr) => (curr ? { ...curr, launchOptions: adopted.launchOptions } : curr));
+        await refreshState();
+        return adopted;
+      },
+      {
+        what: DEADLOCK_TAB_LABELS.launch,
+        source: "deadlock:launch-adopt",
+        success: "Using Steam's options",
+      },
+    );
+    return res !== null;
   }
 
   async function handleSaveCfgFile(path: string, text: string): Promise<boolean> {
-    const nextFiles = await runAction(() => api.saveDeadlockCfgFile(path, text), {
-      source: "deadlock:cfg-save",
-      success: `Saved ${path}`,
-    });
-    if (!nextFiles) return false;
-    setDetail((curr) => (curr ? { ...curr, cfgFiles: nextFiles } : curr));
-    return true;
+    const files = await runAction(
+      async (profileId) => {
+        const cfgFiles = await api.saveDeadlockCfgFile(path, text, profileId);
+        setDetail((curr) => (curr ? { ...curr, cfgFiles } : curr));
+        // Some settings are kept in it.
+        if (path === "gameinfo.gi") await refreshState();
+        return cfgFiles;
+      },
+      { what: path, source: "deadlock:cfg-save", success: `Saved ${path}` },
+    );
+    return files !== null;
   }
 
   async function handleDeleteCfgFile(path: string): Promise<boolean> {
-    const nextFiles = await runAction(() => api.deleteDeadlockCfgFile(path), {
-      source: "deadlock:cfg-delete",
-      success: `Deleted ${path}`,
-    });
-    if (!nextFiles) return false;
-    setDetail((curr) => (curr ? { ...curr, cfgFiles: nextFiles } : curr));
-    return true;
-  }
-
-  async function handleSaveHitsounds(config: DeadlockHitsoundConfig): Promise<void> {
-    const nextDetail = await runAction(() => api.setDeadlockHitsoundsConfig(config), {
-      source: "deadlock:hitsounds-save",
-      success: "Custom sounds saved",
-    });
-    if (nextDetail) {
-      setDetail(nextDetail);
-      await refreshState();
-    }
-  }
-
-  async function handleSaveHpBars(config: DeadlockHpBarConfig): Promise<void> {
-    const nextDetail = await runAction(() => api.setDeadlockHpBarsConfig(config), {
-      source: "deadlock:hpbars-save",
-      success: config.enabled ? "Applied HP bars" : "Restored stock HP bars",
-    });
-    if (nextDetail) {
-      setDetail(nextDetail);
-      await refreshState();
-    }
-  }
-
-  async function handleSaveCrosshair(config: DeadlockCrosshairConfig): Promise<void> {
-    const nextDetail = await runAction(() => api.setDeadlockCrosshairConfig(config), {
-      source: "deadlock:crosshair-save",
-      success: config.enabled ? "Applied crosshair" : "Restored stock crosshair",
-    });
-    if (nextDetail) {
-      setDetail(nextDetail);
-      await refreshState();
-    }
-  }
-
-  async function handleSaveGameplay(config: DeadlockGameplayConfig): Promise<void> {
-    const hasOverrides = Object.values(config).some((value) => value !== undefined);
-    const nextDetail = await runAction(() => api.setDeadlockGameplayConfig(config), {
-      source: "deadlock:gameplay-save",
-      success: hasOverrides ? "Applied gameplay settings" : "Restored stock gameplay settings",
-    });
-    if (nextDetail) {
-      setDetail(nextDetail);
-      await refreshState();
-    }
-  }
-
-  async function handleSaveBinds(config: DeadlockBindsConfig): Promise<void> {
-    const hasOverrides =
-      Object.keys(config.actions ?? {}).length > 0 ||
-      Object.keys(config.consoleBinds ?? {}).length > 0 ||
-      config.abilityQuickCast1 !== undefined ||
-      config.abilityQuickCast2 !== undefined ||
-      config.abilityQuickCast3 !== undefined ||
-      config.abilityQuickCast4 !== undefined ||
-      config.itemQuickCast !== undefined ||
-      config.altCastMode !== undefined;
-    const nextDetail = await runAction(() => api.setDeadlockBindsConfig(config), {
-      source: "deadlock:binds-save",
-      success: hasOverrides ? "Applied keybinds" : "Restored stock keybinds",
-    });
-    if (nextDetail) {
-      setDetail(nextDetail);
-      await refreshState();
-    }
+    const files = await runAction(
+      async (profileId) => {
+        const cfgFiles = await api.deleteDeadlockCfgFile(path, profileId);
+        setDetail((curr) => (curr ? { ...curr, cfgFiles } : curr));
+        return cfgFiles;
+      },
+      { what: path, source: "deadlock:cfg-delete", success: `Deleted ${path}` },
+    );
+    return files !== null;
   }
 
   function handleSetupImported(result: DeadlockSetupImportResult) {
+    dropRead();
     setLibrary(result.library);
     if (result.library.activeProfileId === result.detail.id) {
       setDetail(result.detail);
-      setPaneResetGen((prev) => ({
-        performance: prev.performance + 1,
-        binds: prev.binds + 1,
-        gameplay: prev.gameplay + 1,
-        hud: prev.hud + 1,
-        sounds: prev.sounds + 1,
-        files: prev.files + 1,
-      }));
+      setFilesReset((times) => times + 1);
     } else {
       void refreshState();
     }
@@ -1138,14 +1041,57 @@ export function DeadlockWorkspace({
       ? `Imported into ${result.detail.name}: ${sections}`
       : `Imported into ${result.detail.name}`;
     const imported = skipped > 0 ? `${summary} (${skipped} mod(s) skipped)` : summary;
-    const kept = keptModsMessage(result.library);
+    const kept = keptMessage(result.library);
     toast.finishSave(kept ? `${imported}. ${kept}` : imported, "deadlock:setup-import");
   }
+
+  const labels = (entries: typeof pending) =>
+    [...new Set(entries.map((entry) => entry.label))].join(", ");
+  const unsaved = pending.filter((entry) => entry.profile === activeDetailId);
+  const failedLabels = labels(unsaved.filter((entry) => entry.save?.failed));
+  // What only waits for its moment is saved by the launch itself.
+  const needsReview = unsaved.some(({ save }) => !save || save.failed);
+  const savingItself = unsaved.some(({ save }) => save?.saving);
+  const launchBlock =
+    launchWaits || (saving && !savingItself)
+      ? "Saving…"
+      : busy
+        ? "Wait for the current operation to finish."
+        : needsReview
+          ? `${failedLabels || labels(unsaved)}: ${failedLabels ? "save failed" : "unsaved changes"}. Review changes before launching Deadlock.`
+          : null;
+  const review = needsReview && requestExit !== undefined;
+
+  const trouble = detail && gameinfoTrouble(detail.gameinfo);
+  const notice = trouble
+    ? {
+        launchWarning: trouble.text,
+        launchWarningShort: trouble.short,
+        launchWarningTitle: {
+          finish: "Launch finishes the last change first.",
+          repair: "Launch repairs it first.",
+          files: "Open the file to see what is missing.",
+          wait: "Launch waits for Steam.",
+        }[trouble.fix],
+        launchWarningAction: {
+          finish: { label: "Finish", onClick: () => detail && void finishChange(detail) },
+          repair: { label: "Repair", onClick: () => void handleRepairGameinfo() },
+          files: { label: "Open", onClick: () => openInFiles("gameinfo.gi") },
+          wait: undefined,
+        }[trouble.fix],
+      }
+    : {
+        launchWarning: deadlockLaunchSyncWarning(launchSync),
+        launchWarningTitle: "Deadlock starts with those.",
+        launchWarningAction:
+          tab === "launch" ? undefined : { label: "Choose", onClick: () => openTab("launch") },
+      };
 
   const trimmedSetup = setupName.trim();
   const canCreateFirst =
     trimmedSetup.length > 0 && trimmedSetup.length <= 80 && !running && !combinedBusy;
-  const gameinfo = library?.gameinfo ?? null;
+  const inactive = (library?.profiles.length ?? 0) > 0;
+  const found = library?.liveAddonCount ?? 0;
 
   return (
     <section
@@ -1153,18 +1099,17 @@ export function DeadlockWorkspace({
       className="flex min-h-0 w-full flex-1 flex-col overflow-hidden"
     >
       <ReadyHeader
-        path={install.path}
         running={running}
         launching={launching}
-        disabled={combinedBusy}
-        blockedReason={combinedBusy ? "Wait for the current operation to finish." : undefined}
-        launchWarning={deadlockLaunchSyncWarning(launchSync)}
+        disabled={launchBlock !== null}
+        blockedReason={launchBlock}
+        blockedAction={review ? "Review changes" : undefined}
+        onBlocked={review ? () => requestExit?.(() => {}) : undefined}
         launchLabel="Launch Deadlock"
         launchTestId="launch-deadlock"
-        copyPathTestId="deadlock-install-path-copy"
-        launchWarningTitle="Steam's launch options differ from this profile."
+        {...notice}
         gameSwitcher={gameSwitcher}
-        onLaunch={onLaunch}
+        onLaunch={() => onLaunch(readyToLaunch)}
         onCancelLaunch={onCancelLaunch}
         menu={
           <DeadlockProfileMenu
@@ -1191,221 +1136,114 @@ export function DeadlockWorkspace({
       <OperationError message={combinedError} onDismiss={clearErrors} />
 
       {library && detail ? (
-        <WorkspaceShell
-          tab={tab}
-          groups={DEADLOCK_TAB_GROUPS}
-          labels={DEADLOCK_TAB_LABELS}
-          icons={DEADLOCK_TAB_ICONS}
-          navLabel="Deadlock"
-          tabTestIdPrefix="deadlock-tab"
-          onTab={openTab}
-          scrollIdentity={`${install.path}:${detail.id}`}
-          page={appSettingsOpen ? "app" : null}
-          changed={changedTabs}
-          utility={
-            <>
-              <button
-                type="button"
-                data-testid="deadlock-guide-open"
-                className="settings-nav-item"
-                title={`Guide for ${appSettingsOpen ? "App settings" : DEADLOCK_TAB_LABELS[tab]}`}
-                onClick={() =>
-                  void openLink(
-                    guideUrl(
-                      appSettingsOpen ? "app-settings" : "deadlock",
-                      appVersion,
-                      import.meta.env.DEV,
-                    ),
-                  )
-                }
-              >
-                <BookOpen size={16} aria-hidden="true" />
-                <span className="settings-nav-label">Guide</span>
-              </button>
-              <button
-                type="button"
-                data-testid="deadlock-app-settings"
-                data-active={appSettingsOpen ? "true" : "false"}
-                aria-current={appSettingsOpen ? "page" : undefined}
-                onClick={onOpenAppSettings}
-                className="settings-nav-item"
-              >
-                <GearSix size={16} aria-hidden="true" />
-                <span className="settings-nav-label">App settings</span>
-              </button>
-            </>
-          }
-        >
-          <div hidden={appSettingsOpen}>
-            <div hidden={tab !== "performance"}>
-              <DeadlockPerformancePane
-                key={paneResetGen.performance}
-                detail={detail}
-                active={!appSettingsOpen && tab === "performance"}
-                running={running}
-                busy={combinedBusy}
-                onSavePerfConfig={handleSavePerfConfig}
-                onRebuildPerfMods={handleRebuildPerfMods}
-                onCleanDeadVideoKeys={handleCleanDeadVideoKeys}
-                onImportConfigDialog={handleImportConfigDialog}
-                onApplyConfigImport={handleApplyConfigImport}
-                onCancelConfigImport={handleCancelConfigImport}
-                onOpenInstalledMods={() => {
-                  setModsTask("installed");
-                  openTab("mods");
-                }}
-                onDirtyChange={setPerfDirty}
-              />
-            </div>
-
-            <div hidden={tab !== "binds"}>
-              <DeadlockBindsPane
-                key={paneResetGen.binds}
-                detail={detail}
-                active={!appSettingsOpen && tab === "binds"}
-                running={running}
-                busy={combinedBusy}
-                onSaveBinds={handleSaveBinds}
-                onDirtyChange={setBindsDirty}
-              />
-            </div>
-
-            <div hidden={tab !== "gameplay"}>
-              <DeadlockGameplayPane
-                key={paneResetGen.gameplay}
-                detail={detail}
-                active={!appSettingsOpen && tab === "gameplay"}
-                running={running}
-                busy={combinedBusy}
-                onSaveGameplay={handleSaveGameplay}
-                onDirtyChange={setGameplayDirty}
-              />
-            </div>
-
-            <div hidden={tab !== "hud"}>
-              <DeadlockHpBarsPane
-                key={paneResetGen.hud}
-                api={api}
-                detail={detail}
-                active={!appSettingsOpen && tab === "hud"}
-                running={running}
-                busy={combinedBusy}
-                initialTask={initialHudTask}
-                onSaveHpBars={handleSaveHpBars}
-                onSaveCrosshair={handleSaveCrosshair}
-                onInstallGameBanana={handleInstallGameBanana}
-                onInstallGameBananaMany={handleInstallGameBananaMany}
-                onReorderMods={handleReorderMods}
-                onOpenInstalledMods={() => {
-                  setModsTask("installed");
-                  openTab("mods");
-                }}
-                onDirtyChange={setHpBarsDirty}
-              />
-            </div>
-
-            <div hidden={tab !== "sounds"}>
-              <DeadlockSoundsPane
-                key={paneResetGen.sounds}
-                api={api}
-                detail={detail}
-                active={!appSettingsOpen && tab === "sounds"}
-                running={running}
-                busy={combinedBusy}
-                onSaveHitsounds={handleSaveHitsounds}
-                onInstallGameBanana={handleInstallGameBanana}
-                onInstallGameBananaMany={handleInstallGameBananaMany}
-                onOpenInstalledMods={() => {
-                  setModsTask("installed");
-                  openTab("mods");
-                }}
-                onDirtyChange={setSoundsDirty}
-              />
-            </div>
-
-            <div hidden={tab !== "mods"}>
-              <DeadlockModsPane
-                api={api}
-                active={!appSettingsOpen && tab === "mods"}
-                install={install}
-                library={library}
-                detail={detail}
-                running={running}
-                busy={combinedBusy}
-                task={modsTask}
-                onTaskChange={setModsTask}
-                onImportMod={handleImportMod}
-                onToggleMod={handleToggleMod}
-                onReorderMods={handleReorderMods}
-                onRemoveMod={handleRemoveMod}
-                onInstallGameBanana={handleInstallGameBanana}
-                onInstallGameBananaMany={handleInstallGameBananaMany}
-                onAdoptLiveGameinfo={handleAdoptLiveGameinfo}
-                onResetGameinfoToStock={handleResetGameinfoToStock}
-                onChangeInstall={() => guardExit(onChangeInstall)}
-                onBeforeSetupReplace={guardExit}
-                onSetupImported={handleSetupImported}
-                onSetupImportFailed={() => void refreshState()}
-              />
-            </div>
-
-            <div hidden={tab !== "files"}>
-              <DeadlockFilesPane
-                key={paneResetGen.files}
-                detail={detail}
-                active={!appSettingsOpen && tab === "files"}
-                running={running}
-                busy={combinedBusy}
-                onSaveFile={handleSaveCfgFile}
-                onDeleteFile={handleDeleteCfgFile}
-                onDirtyChange={setFilesDirty}
-              />
-            </div>
-
-            <div hidden={tab !== "launch"}>
-              <DeadlockLaunchDraftBoundary
-                store={settingsDraftStore}
-                profile={detail.id}
-                active={!appSettingsOpen && tab === "launch"}
-                blocked={running || combinedBusy}
-                onOpen={() => openTab("launch")}
-                onDiscard={() => setLaunchDirty(false)}
-              >
-                <DeadlockLaunchPane
+        <AppStatusProvider value={{ error: null, setError: noError, busy: otherBusy, running }}>
+          <UndoContext.Provider value={undo}>
+            {!appSettingsOpen && !OWN_UNDO.has(tab) ? <UndoButton /> : null}
+            <GameFrame
+              game={DEADLOCK}
+              tab={tab}
+              view={view}
+              onView={(at) => showHome(at === "eye" ? "eye" : "hero")}
+              onTab={openTab}
+              onBack={onCloseAppSettings}
+              onAppSettings={onOpenAppSettings}
+              scrollIdentity={`${install.path}:${detail.id}`}
+              page={appSettingsOpen ? "app" : null}
+              changed={changedTabs}
+              utility={
+                <>
+                  <button
+                    type="button"
+                    data-testid="deadlock-guide-open"
+                    className="settings-nav-item"
+                    title={`Guide for ${appSettingsOpen ? "App settings" : DEADLOCK_TAB_LABELS[tab]}`}
+                    onClick={() =>
+                      void openLink(
+                        guideUrl(
+                          appSettingsOpen ? "app-settings" : "deadlock",
+                          appVersion,
+                          import.meta.env.DEV,
+                        ),
+                      )
+                    }
+                  >
+                    <BookOpen size={16} aria-hidden="true" />
+                    <span className="settings-nav-label">Guide</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="deadlock-app-settings"
+                    data-active={appSettingsOpen ? "true" : "false"}
+                    aria-current={appSettingsOpen ? "page" : undefined}
+                    onClick={onOpenAppSettings}
+                    className="settings-nav-item"
+                  >
+                    <GearSix size={16} aria-hidden="true" />
+                    <span className="settings-nav-label">App settings</span>
+                  </button>
+                </>
+              }
+            >
+              <div className="settings-profile" hidden={appSettingsOpen}>
+                <DeadlockSurface
+                  active={!appSettingsOpen}
+                  api={api}
+                  store={drafts}
+                  install={install}
+                  library={library}
                   detail={detail}
-                  active={!appSettingsOpen && tab === "launch"}
                   launchSync={launchSync}
                   running={running}
-                  busy={combinedBusy}
+                  switching={switching}
+                  busy={otherBusy}
+                  tab={tab}
+                  onTab={openTab}
+                  view={view}
+                  onView={showHome}
+                  undo={undo}
+                  saveFor={saveFor}
+                  write={write}
+                  modsTask={modsTask}
+                  onModsTask={setModsTask}
+                  filesReset={filesReset}
+                  onDiscardFiles={() => setFilesReset((times) => times + 1)}
+                  onInstall={handleInstallGameBananaMany}
+                  onImport={handleImportMod}
                   onSaveLaunchOptions={handleSaveLaunchOptions}
                   onAdoptSteamLaunchOptions={handleAdoptSteamLaunchOptions}
                   onRefreshLaunchSync={refreshLaunchSync}
-                  onDirtyChange={setLaunchDirty}
+                  onSaveCfgFile={handleSaveCfgFile}
+                  onDeleteCfgFile={handleDeleteCfgFile}
+                  onRepairGameinfo={handleRepairGameinfo}
+                  openFile={openFile}
+                  onOpenFile={openInFiles}
+                  onResetGameinfo={handleResetGameinfo}
+                  onChangeInstall={() => guardExit(onChangeInstall)}
+                  onBeforeSetupReplace={guardExit}
+                  onSetupImported={handleSetupImported}
+                  onSetupImportFailed={() => void handleSetupImportFailed()}
                 />
-              </DeadlockLaunchDraftBoundary>
-            </div>
-          </div>
-
-          {appSettingsOpen ? appSettingsContent : null}
-
-          <DeadlockStagedVpkModal
-            open={!appSettingsOpen}
-            prompt={stagedPrompt}
-            locked={combinedBusy}
-            running={running}
-            onConfirm={handleConfirmStaged}
-            onCancel={handleCancelStaged}
-          />
-        </WorkspaceShell>
+              </div>
+              {appSettingsOpen ? appSettingsContent : null}
+            </GameFrame>
+            <DeadlockStagedVpkModal
+              open={!appSettingsOpen}
+              prompt={stagedPrompt}
+              locked={combinedBusy}
+              running={running}
+              onConfirm={handleConfirmStaged}
+              onCancel={handleCancelStaged}
+            />
+          </UndoContext.Provider>
+        </AppStatusProvider>
       ) : appSettingsOpen && appSettingsContent ? (
         <div className="settings-scroll">
           <div className="settings-content">{appSettingsContent}</div>
         </div>
       ) : (
-        <div className="flex flex-1 flex-col items-center justify-center p-6 text-center">
-          {!library && loadFailed ? (
-            <>
-              <h1 className="t-pane">Could not load profiles</h1>
+        <SetupPage
+          actions={
+            !library && loadFailed ? (
               <button
                 type="button"
                 data-testid="deadlock-load-retry"
@@ -1414,54 +1252,54 @@ export function DeadlockWorkspace({
                   setLoadFailed(false);
                   void refreshState();
                 }}
-                className="btn btn-primary mt-6"
+                className="btn btn-primary"
               >
                 Retry
               </button>
-            </>
-          ) : !library ? (
-            <p className="t-meta" role="status">
-              <Loading>Loading profiles…</Loading>
-            </p>
-          ) : library.profiles.length > 0 ? (
-            <>
-              <p className="eyebrow">No active profile</p>
-              <h1 className="t-pane mt-3">Choose a profile</h1>
-              <p className="t-body mt-3 max-w-md text-ink-muted">
-                {running
-                  ? "Close Deadlock before switching to a saved profile."
-                  : "Switching profiles replaces your installed Deadlock addons and cfg files."}
-              </p>
+            ) : inactive ? (
               <button
                 type="button"
-                onClick={() => setProfileMenuRequest((r) => r + 1)}
+                onClick={() => setProfileMenuRequest((request) => request + 1)}
                 disabled={combinedBusy}
-                className="btn btn-primary mt-6"
+                className="btn btn-primary"
               >
                 Choose profile
               </button>
-            </>
-          ) : (
-            <div className="flex w-full max-w-lg flex-col items-center">
-              <p className="eyebrow">Profile library</p>
-              <h1 className="t-pane mt-3">Save your first profile</h1>
-              <p className="t-body mt-2 max-w-md text-ink-muted">
-                {library.liveAddonCount} live addon VPK(s) found in game/citadel/addons.
+            ) : library ? (
+              <button
+                type="button"
+                data-testid="deadlock-change-install"
+                onClick={onChangeInstall}
+                disabled={combinedBusy || running}
+                className="btn btn-ghost"
+              >
+                Change Deadlock folder
+              </button>
+            ) : null
+          }
+        >
+          {!library ? (
+            <Page title="Profiles">
+              <p className="mt-5 text-ink-muted" role="status">
+                {loadFailed ? "Could not load profiles." : <Loading>Loading profiles…</Loading>}
               </p>
-
-              {gameinfo?.pgiMismatch ? (
-                <Alert tone="warn" testId="deadlock-pgi-mismatch" className="mt-4 w-full text-left">
-                  <span>
-                    Deadlock updated gameinfo.gi (live PGIVersion{" "}
-                    <code className="font-mono text-ink">
-                      {gameinfo.livePgiVersion ?? "unknown"}
-                    </code>
-                    ).
-                  </span>
-                </Alert>
-              ) : null}
-
-              <div className="mt-5 flex w-full flex-wrap items-center justify-center gap-2">
+            </Page>
+          ) : inactive ? (
+            <Page title="Choose a profile">
+              <p className="mt-5 text-ink-muted">
+                {running
+                  ? "Close Deadlock before switching to a saved profile."
+                  : "Switching profiles replaces your installed Deadlock mods and cfg files."}
+              </p>
+            </Page>
+          ) : (
+            <Page title="Save your first profile">
+              <p className="mt-5 text-ink-muted">
+                {found === 0
+                  ? "No mods found in Deadlock's folder."
+                  : `${found} ${found === 1 ? "mod" : "mods"} found in Deadlock's folder.`}
+              </p>
+              <div className="mt-5 flex max-w-xl flex-wrap items-center gap-2">
                 <label className="sr-only" htmlFor="deadlock-first-profile-name">
                   Profile name
                 </label>
@@ -1491,22 +1329,12 @@ export function DeadlockWorkspace({
                   onClick={() => void handleCreateProfile(trimmedSetup)}
                   className="btn btn-ghost"
                 >
-                  <Plus size={14} aria-hidden="true" />
                   New empty profile
                 </button>
               </div>
-              <button
-                type="button"
-                data-testid="deadlock-change-install"
-                onClick={onChangeInstall}
-                disabled={combinedBusy || running}
-                className="btn btn-quiet mt-4"
-              >
-                Change install
-              </button>
-            </div>
+            </Page>
           )}
-        </div>
+        </SetupPage>
       )}
     </section>
   );

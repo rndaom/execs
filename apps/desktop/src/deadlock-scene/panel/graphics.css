@@ -1,0 +1,17 @@
+/* A note under a control stays with it and away from the next one. */
+.panel-note.graphics-note {
+  margin: 0 0 12px;
+}
+
+.panel-titled + .graphics-note {
+  margin-top: -6px;
+}
+
+/* The longest names stay on one line. */
+.graphics-details .panel-slide[data-wide] {
+  grid-template-columns: 124px 1fr 76px;
+}
+
+.camera-view .panel-slide {
+  grid-template-columns: 96px 1fr 34px;
+}

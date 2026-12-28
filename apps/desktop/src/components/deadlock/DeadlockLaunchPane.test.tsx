@@ -3,7 +3,7 @@ import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AUTOSAVE_DELAY_MS } from "../../hooks/useAutosave";
-import type { DeadlockProfileDetail } from "../../lib/bridge";
+import type { DeadlockLaunchSyncStatus, DeadlockProfileDetail } from "../../lib/bridge";
 import { createPreviewApi } from "../../lib/preview-bridge";
 import { DeadlockLaunchPane } from "./DeadlockLaunchPane";
 
@@ -26,7 +26,7 @@ afterEach(async () => {
 });
 
 function field() {
-  const input = box.querySelector<HTMLTextAreaElement>('[data-testid="deadlock-launch-input"]');
+  const input = box.querySelector<HTMLTextAreaElement>('[data-testid="launch-options"]');
   if (!input) throw new Error("expected the launch field");
   return input;
 }
@@ -41,10 +41,18 @@ async function type(value: string) {
 }
 
 describe("DeadlockLaunchPane", () => {
-  async function mount() {
+  const adopt = vi.fn(async () => true);
+  const refresh = vi.fn(async () => {});
+  beforeEach(() => {
+    adopt.mockClear();
+    refresh.mockClear();
+  });
+
+  async function mount(launchSync: DeadlockLaunchSyncStatus | null = null) {
     const base = await createPreviewApi("deadlock-launch").getDeadlockProfileDetail();
     if (!base) throw new Error("expected a preview profile");
-    const saves: { options: string; finish: (kept: string) => Promise<void> }[] = [];
+    const saves: { options: string; steam: boolean; finish: (kept: string) => Promise<void> }[] =
+      [];
     let setBusy: (busy: boolean) => void = () => {};
 
     function Host() {
@@ -58,14 +66,15 @@ describe("DeadlockLaunchPane", () => {
         <DeadlockLaunchPane
           detail={detail}
           active
-          launchSync={null}
+          launchSync={launchSync}
           running={false}
           busy={busy}
-          onSaveLaunchOptions={(options) => {
+          onSaveLaunchOptions={(options, steam) => {
             setHostBusy(true);
             return new Promise((resolve) => {
               saves.push({
                 options,
+                steam,
                 finish: async (kept) => {
                   await act(async () => {
                     setDetail((current) => ({ ...current, launchOptions: kept }));
@@ -76,7 +85,8 @@ describe("DeadlockLaunchPane", () => {
               });
             });
           }}
-          onAdoptSteamLaunchOptions={async () => true}
+          onAdoptSteamLaunchOptions={adopt}
+          onRefreshLaunchSync={refresh}
         />
       );
     }
@@ -115,5 +125,60 @@ describe("DeadlockLaunchPane", () => {
     const { setBusy } = await mount();
     await setBusy(true);
     expect(field().disabled).toBe(true);
+  });
+
+  const at = (id: string) => box.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`);
+  const steam = (more: Partial<DeadlockLaunchSyncStatus>): DeadlockLaunchSyncStatus => ({
+    profileOptions: "-novid",
+    steamOptions: "-high",
+    inSync: false,
+    steamRunning: false,
+    ...more,
+  });
+
+  it("offers Deadlock's options and warns only about what Deadlock's saves remove", async () => {
+    await mount();
+    await act(async () => at("launch-add-open")?.click());
+    const offered = [...(at("launch-catalog")?.querySelectorAll(".panel-row b") ?? [])].map(
+      (name) => name.textContent,
+    );
+    expect(offered).toContain("High CPU priority");
+    expect(offered).not.toContain("Skip intro video");
+    expect(offered).not.toContain("Mute menu music");
+    await type("-novid -dxlevel 95");
+    expect(at("launch-forbidden")).toBeNull();
+    await type("-novid -autoconfig");
+    expect(at("launch-forbidden")?.textContent).toBe("-autoconfig will be removed on save.");
+  });
+
+  it("asks before the profile's options replace Steam's", async () => {
+    const { saves } = await mount(steam({}));
+    expect(at("launch-steam-compare")?.textContent).toContain("-high");
+    await act(async () => at("launch-steam-retry")?.click());
+    expect(saves).toHaveLength(0);
+    const confirm = [...document.querySelectorAll("button")].find(
+      (button) => button.textContent === "Replace Steam options",
+    );
+    await act(async () => confirm?.click());
+    expect(saves).toMatchObject([{ options: "-novid", steam: true }]);
+    await saves[0].finish("-novid");
+  });
+
+  it("takes Steam's options over", async () => {
+    await mount(steam({}));
+    await act(async () => at("launch-steam-adopt")?.click());
+    expect(adopt).toHaveBeenCalledOnce();
+  });
+
+  it("writes nothing while Steam is open or has no account, and looks again when asked", async () => {
+    const { saves } = await mount(steam({ steamRunning: true }));
+    expect(box.textContent).not.toContain("TF2");
+    await act(async () => at("launch-steam-retry")?.click());
+    expect(refresh).toHaveBeenCalledTimes(1);
+
+    await mount(steam({ steamOptions: null }));
+    await act(async () => at("launch-steam-retry")?.click());
+    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(saves).toHaveLength(0);
   });
 });

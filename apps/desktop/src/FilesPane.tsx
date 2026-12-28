@@ -1104,7 +1104,7 @@ function ProfileFilesPane({
   );
 }
 
-function FormTitle({
+export function FormTitle({
   title,
   close,
   onClose,
@@ -1231,7 +1231,7 @@ function owningPane(path: string): { tab: SettingsTab; label: string } {
   return { tab: "comfig", label: "Open Graphics" };
 }
 
-function FindingRow({
+export function FindingRow({
   finding,
   selected,
   onOpen,
@@ -1266,7 +1266,7 @@ function FindingRow({
   );
 }
 
-function findingKey(finding: CfgFinding) {
+export function findingKey(finding: CfgFinding) {
   return `${finding.file}:${finding.line}:${finding.col}:${finding.ruleId}:${finding.via ?? ""}`;
 }
 function findingMessage(message: string) {

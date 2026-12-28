@@ -1,4 +1,4 @@
-//! Source 2 Resource v12 block reader/writer, pure-Rust LZ4 block decompressor,
+//! Source 2 Resource v12 block reader/writer, LZ4 and Zstandard unpacking,
 //! and Binary KV3 (v4/v5 decode, canonical uncompressed v5 encode).
 //!
 //! Used by local Deadlock performance pack builders (`perf_mods.rs`) to read
@@ -7,6 +7,7 @@
 //! resources without external tools or vendored assets.
 
 use std::collections::HashMap;
+use std::io::Read;
 
 use crate::profile::ProfileError;
 
@@ -21,8 +22,14 @@ pub const KV3_FORMAT_GENERIC_GUID: [u8; 16] = [
 ];
 
 const MAX_KV3_UNCOMPRESSED_BYTES: usize = 32 * 1024 * 1024;
+/// The most a Zstandard frame may ask to look back, which is set aside up front.
+const MAX_ZSTD_WINDOW_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_KV3_DEPTH: usize = 64;
 const MAX_KV3_NODES: usize = 1_000_000;
+/// Large models have several hundred.
+const MAX_BLOCKS: usize = 1024;
+/// Every value that names a string gets its own copy.
+const MAX_KV3_STRING_BYTES: usize = 64 * 1024 * 1024;
 
 // Binary KV3 node type tags (Source 2 v4/v5).
 const KV3_TYPE_NULL: u8 = 1;
@@ -88,7 +95,7 @@ impl Source2Resource {
                 "Source 2 resource header file_size exceeds payload length.".into(),
             ));
         }
-        if block_count > 64 {
+        if block_count > MAX_BLOCKS {
             return Err(ProfileError::Io(
                 "Source 2 resource has too many blocks.".into(),
             ));
@@ -107,6 +114,7 @@ impl Source2Resource {
         }
 
         let mut blocks = Vec::with_capacity(block_count);
+        let mut left = raw.len();
         for i in 0..block_count {
             let entry = dir_start + i * 12;
             let mut kind = [0u8; 4];
@@ -124,6 +132,9 @@ impl Source2Resource {
                     "Source 2 block payload extends past end of file.".into(),
                 ));
             }
+            left = left
+                .checked_sub(size)
+                .ok_or_else(|| ProfileError::Io("Source 2 blocks overlap.".into()))?;
             blocks.push(Source2Block {
                 kind,
                 data: raw[abs_off..abs_end].to_vec(),
@@ -424,10 +435,43 @@ fn lz4_decompress_block_into(
     Ok(())
 }
 
+/// Unpacks one Zstandard frame of exactly `len` bytes.
+pub fn zstd_decompress(src: &[u8], len: usize) -> Result<Vec<u8>, ProfileError> {
+    let failed = || ProfileError::Io("Zstandard data could not be unpacked.".into());
+    if len > MAX_KV3_UNCOMPRESSED_BYTES {
+        return Err(ProfileError::Io(
+            "Zstandard data exceeds maximum supported size.".into(),
+        ));
+    }
+    let frame =
+        ruzstd::decoding::StreamingDecoder::new_with_max_window_size(src, MAX_ZSTD_WINDOW_BYTES)
+            .map_err(|_| failed())?;
+    // One byte more than expected tells a longer frame from a whole one.
+    let mut out = Vec::new();
+    frame
+        .take(len as u64 + 1)
+        .read_to_end(&mut out)
+        .map_err(|_| failed())?;
+    if out.len() == len {
+        Ok(out)
+    } else {
+        Err(failed())
+    }
+}
+
+fn decompress(method: u32, src: &[u8], len: usize) -> Result<Vec<u8>, ProfileError> {
+    if method == 2 {
+        zstd_decompress(src, len)
+    } else {
+        lz4_decompress_block(src, len)
+    }
+}
+
 fn decode_kv3_blobs(
     blob_slice: &[u8],
     comp_method: u32,
     blobs_bytes: usize,
+    blob_lens: &[u32],
     frame_size: usize,
     chunk_sizes: &[u16],
 ) -> Result<Vec<u8>, ProfileError> {
@@ -445,12 +489,12 @@ fn decode_kv3_blobs(
             if !chunk_sizes.is_empty() && frame_size > 0 {
                 let mut out = Vec::with_capacity(blobs_bytes);
                 let mut pos = 0usize;
-                for &cs in chunk_sizes {
-                    let remaining = blobs_bytes.saturating_sub(out.len());
-                    if remaining == 0 {
-                        break;
-                    }
-                    let want = frame_size.min(remaining);
+                // Every blob is cut on its own, so its last chunk may be a short one.
+                let wanted = blob_lens.iter().flat_map(|&len| {
+                    let len = len as usize;
+                    (0..len.div_ceil(frame_size)).map(move |i| frame_size.min(len - i * frame_size))
+                });
+                for (&cs, want) in chunk_sizes.iter().zip(wanted) {
                     let chunk = slice_checked(blob_slice, pos, usize::from(cs))?;
                     pos = pos.checked_add(usize::from(cs)).ok_or_else(|| {
                         ProfileError::Io("KV3 compressed blob offset overflow.".into())
@@ -469,6 +513,11 @@ fn decode_kv3_blobs(
                 let payload = blob_slice.strip_suffix(&end_marker).unwrap_or(blob_slice);
                 lz4_decompress_block(payload, blobs_bytes)
             }
+        }
+        2 => {
+            let end_marker = KV3_END_MARKER.to_le_bytes();
+            let payload = blob_slice.strip_suffix(&end_marker).unwrap_or(blob_slice);
+            zstd_decompress(payload, blobs_bytes)
         }
         other => Err(ProfileError::Io(format!(
             "Unsupported KV3 blob compression method {other}."
@@ -522,6 +571,7 @@ struct Kv3Reader<'a> {
     ib: usize,
     blob_cursor: usize,
     decoded_nodes: usize,
+    string_bytes: usize,
 }
 
 impl<'a> Kv3Reader<'a> {
@@ -615,14 +665,19 @@ impl<'a> Kv3Reader<'a> {
         }
     }
 
-    fn lookup_string(&self, idx: u32) -> Result<String, ProfileError> {
+    fn lookup_string(&mut self, idx: u32) -> Result<String, ProfileError> {
         if idx == u32::MAX {
             return Ok(String::new());
         }
-        self.strings
+        let found = self
+            .strings
             .get(idx as usize)
-            .cloned()
-            .ok_or_else(|| ProfileError::Io(format!("KV3 string index {idx} out of bounds.")))
+            .ok_or_else(|| ProfileError::Io(format!("KV3 string index {idx} out of bounds.")))?;
+        self.string_bytes = self.string_bytes.saturating_add(found.len());
+        if self.string_bytes > MAX_KV3_STRING_BYTES {
+            return Err(ProfileError::Io("KV3 string size limit exceeded.".into()));
+        }
+        Ok(found.clone())
     }
 
     fn read_node(
@@ -790,7 +845,7 @@ fn decode_kv3_v5(buf: &[u8], format_guid: [u8; 16]) -> Result<Kv3Document, Profi
                 &buf[b2_end..],
             )
         }
-        1 => {
+        1 | 2 => {
             let b1_end = 120usize
                 .checked_add(comp_b1)
                 .ok_or_else(|| ProfileError::Io("KV3 v5 compressed b1 overflow.".into()))?;
@@ -802,8 +857,8 @@ fn decode_kv3_v5(buf: &[u8], format_guid: [u8; 16]) -> Result<Kv3Document, Profi
                     "KV3 v5 compressed buffers extend past EOF.".into(),
                 ));
             }
-            let b1 = lz4_decompress_block(&buf[120..b1_end], uncomp_b1)?;
-            let b2 = lz4_decompress_block(&buf[b1_end..b2_end], uncomp_b2)?;
+            let b1 = decompress(comp_method, &buf[120..b1_end], uncomp_b1)?;
+            let b2 = decompress(comp_method, &buf[b1_end..b2_end], uncomp_b2)?;
             (b1, b2, &buf[b2_end..])
         }
         other => {
@@ -898,6 +953,7 @@ fn decode_kv3_v5(buf: &[u8], format_guid: [u8; 16]) -> Result<Kv3Document, Profi
         blob_slice,
         comp_method,
         blobs_bytes,
+        &blob_lens,
         frame_size,
         &chunk_sizes,
     )?;
@@ -929,6 +985,7 @@ fn decode_kv3_v5(buf: &[u8], format_guid: [u8; 16]) -> Result<Kv3Document, Profi
         ib: 0,
         blob_cursor: 0,
         decoded_nodes: 0,
+        string_bytes: 0,
     };
     let root = reader.read_node(None, false, 0)?;
     Ok(Kv3Document { format_guid, root })
@@ -943,6 +1000,7 @@ fn decode_kv3_v4(buf: &[u8], format_guid: [u8; 16]) -> Result<Kv3Document, Profi
     let cnt_b1 = read_u32(buf, 28)? as usize;
     let cnt_b4 = read_u32(buf, 32)? as usize;
     let cnt_b8 = read_u32(buf, 36)? as usize;
+    let table_bytes = read_u32(buf, 40)? as usize;
     let uncomp_sz = read_u32(buf, 48)? as usize;
     let comp_sz = read_u32(buf, 52)? as usize;
     let cnt_blobs = read_u32(buf, 56)? as usize;
@@ -959,7 +1017,7 @@ fn decode_kv3_v4(buf: &[u8], format_guid: [u8; 16]) -> Result<Kv3Document, Profi
             }
             (buf[72..end].to_vec(), &buf[end..])
         }
-        1 => {
+        1 | 2 => {
             let end = 72usize
                 .checked_add(comp_sz)
                 .ok_or_else(|| ProfileError::Io("KV3 v4 compressed body overflow.".into()))?;
@@ -968,7 +1026,8 @@ fn decode_kv3_v4(buf: &[u8], format_guid: [u8; 16]) -> Result<Kv3Document, Profi
                     "KV3 v4 compressed body extends past EOF.".into(),
                 ));
             }
-            (lz4_decompress_block(&buf[72..end], uncomp_sz)?, &buf[end..])
+            let body = decompress(comp_method, &buf[72..end], uncomp_sz)?;
+            (body, &buf[end..])
         }
         other => {
             return Err(ProfileError::Io(format!(
@@ -996,14 +1055,10 @@ fn decode_kv3_v4(buf: &[u8], format_guid: [u8; 16]) -> Result<Kv3Document, Profi
     } else {
         Vec::new()
     };
-    let bytes8 = if cnt_b8 > 0 {
-        p = align_up(p, 8);
-        let v = read_u64_vec(&body, p, cnt_b8)?;
-        p += cnt_b8 * 8;
-        v
-    } else {
-        Vec::new()
-    };
+    // The strings start on a multiple of eight, also when there are no such numbers.
+    p = align_up(p, 8);
+    let bytes8 = read_u64_vec(&body, p, cnt_b8)?;
+    p += cnt_b8 * 8;
 
     let str_count = all_bytes4.first().copied().unwrap_or(0) as usize;
     let bytes4 = if all_bytes4.len() > 1 {
@@ -1011,49 +1066,25 @@ fn decode_kv3_v4(buf: &[u8], format_guid: [u8; 16]) -> Result<Kv3Document, Profi
     } else {
         Vec::new()
     };
-    let (strings, used) = read_cstrings(&body[p..], str_count)?;
-    p += used;
-
-    let end_marker = KV3_END_MARKER.to_le_bytes();
-    let (trailer_pos, chunk_sizes) = if comp_method == 1 && blobs_bytes > 0 && frame_size > 0 {
-        let block_count = blobs_bytes.div_ceil(frame_size);
-        let sizes_bytes = block_count.saturating_mul(2);
-        if body.len() >= sizes_bytes + 4
-            && body[body.len() - sizes_bytes - 4..body.len() - sizes_bytes] == end_marker
-        {
-            let sizes_pos = body.len() - sizes_bytes;
-            let sizes = read_u16_vec(&body, sizes_pos, block_count)?;
-            (sizes_pos - 4, sizes)
-        } else {
-            let pos = body
-                .len()
-                .checked_sub(4)
-                .ok_or_else(|| ProfileError::Io("KV3 v4 body missing end marker.".into()))?;
-            (pos, Vec::new())
-        }
+    // Strings, node types, blob lengths, a marker, then the sizes of packed blob chunks.
+    let table = slice_checked(&body, p, table_bytes)?;
+    p += table_bytes;
+    let (strings, used) = read_cstrings(table, str_count)?;
+    let types = &table[used..];
+    let blob_lens = read_u32_vec(&body, p, cnt_blobs)?;
+    p += cnt_blobs * 4 + KV3_END_MARKER.to_le_bytes().len();
+    let chunk_sizes = if comp_method == 1 && blobs_bytes > 0 && frame_size > 0 {
+        let sizes = body.get(p..).unwrap_or_default();
+        read_u16_vec(sizes, 0, sizes.len() / 2)?
     } else {
-        let pos = body
-            .len()
-            .checked_sub(4)
-            .ok_or_else(|| ProfileError::Io("KV3 v4 body missing end marker.".into()))?;
-        (pos, Vec::new())
+        Vec::new()
     };
-    let blob_lens_bytes = cnt_blobs * 4;
-    let blob_lens_pos = trailer_pos
-        .checked_sub(blob_lens_bytes)
-        .ok_or_else(|| ProfileError::Io("KV3 v4 blob table out of bounds.".into()))?;
-    if p > blob_lens_pos {
-        return Err(ProfileError::Io(
-            "KV3 v4 type table overlaps blob lengths.".into(),
-        ));
-    }
-    let types = &body[p..blob_lens_pos];
-    let blob_lens = read_u32_vec(&body, blob_lens_pos, cnt_blobs)?;
 
     let blob_data = decode_kv3_blobs(
         blob_slice,
         comp_method,
         blobs_bytes,
+        &blob_lens,
         frame_size,
         &chunk_sizes,
     )?;
@@ -1085,6 +1116,7 @@ fn decode_kv3_v4(buf: &[u8], format_guid: [u8; 16]) -> Result<Kv3Document, Profi
         ib: 0,
         blob_cursor: 0,
         decoded_nodes: 0,
+        string_bytes: 0,
     };
     let root = reader.read_node(None, false, 0)?;
     Ok(Kv3Document { format_guid, root })
@@ -1367,6 +1399,9 @@ fn read_u64_vec(buf: &[u8], off: usize, count: usize) -> Result<Vec<u64>, Profil
 }
 
 fn read_cstrings(buf: &[u8], count: usize) -> Result<(Vec<String>, usize), ProfileError> {
+    if count > MAX_KV3_NODES {
+        return Err(ProfileError::Io("KV3 string limit exceeded.".into()));
+    }
     let mut out = Vec::with_capacity(count.min(1024));
     let mut pos = 0usize;
     for _ in 0..count {
@@ -1454,6 +1489,73 @@ mod tests {
         assert_eq!(data.root.get("flag"), Some(&Kv3Node::bool(true)));
     }
 
+    fn many_blocks(sizes: impl Iterator<Item = usize>) -> Vec<u8> {
+        let block = |(i, size)| Source2Block {
+            kind: *b"MVTX",
+            data: vec![i as u8; size],
+        };
+        Source2Resource {
+            header_version: 12,
+            resource_version: 1,
+            blocks: sizes.enumerate().map(block).collect(),
+            streaming_tail: Vec::new(),
+        }
+        .serialize()
+    }
+
+    #[test]
+    fn reads_models_with_hundreds_of_blocks() {
+        let raw = many_blocks((0..640).map(|i| i % 50));
+        let blocks = Source2Resource::parse(&raw).unwrap().blocks;
+        assert_eq!(blocks.len(), 640);
+        for (i, block) in blocks.iter().enumerate() {
+            assert_eq!(block.data, vec![i as u8; i % 50]);
+        }
+        assert!(Source2Resource::parse(&many_blocks((0..1024).map(|_| 0))).is_ok());
+        let err = Source2Resource::parse(&many_blocks((0..1025).map(|_| 0))).unwrap_err();
+        assert!(err.message().contains("too many blocks"), "got: {err:?}");
+    }
+
+    #[test]
+    fn refuses_blocks_that_all_name_the_same_bytes() {
+        for count in [3, 1024] {
+            let mut raw = many_blocks((0..count).map(|i| if i == 0 { 4096 } else { 0 }));
+            assert!(Source2Resource::parse(&raw).is_ok());
+            let first = read_u32(&raw, 20).unwrap();
+            for i in 1..count {
+                let at = 16 + i * 12 + 4;
+                raw[at..at + 4].copy_from_slice(&(first - 12 * i as u32).to_le_bytes());
+                raw[at + 4..at + 8].copy_from_slice(&4096u32.to_le_bytes());
+            }
+            let err = Source2Resource::parse(&raw).unwrap_err();
+            assert!(err.message().contains("overlap"), "got: {err:?}");
+        }
+    }
+
+    #[test]
+    fn refuses_a_long_string_named_many_times() {
+        let list = |times| {
+            encode_kv3_v5(&Kv3Document {
+                format_guid: KV3_FORMAT_GENERIC_GUID,
+                root: Kv3Node::plain(Kv3Value::Array(vec![
+                    Kv3Node::string(
+                        "x".repeat(1024 * 1024)
+                    );
+                    times
+                ])),
+            })
+        };
+        assert!(decode_kv3(&list(2)).is_ok());
+        let err = decode_kv3(&list(65)).unwrap_err();
+        assert!(err.message().contains("string size"), "got: {err:?}");
+    }
+
+    #[test]
+    fn refuses_a_table_of_too_many_strings() {
+        let err = read_cstrings(&vec![0; MAX_KV3_NODES + 1], MAX_KV3_NODES + 1).unwrap_err();
+        assert!(err.message().contains("string limit"), "got: {err:?}");
+    }
+
     #[test]
     fn lz4_block_decompress_decodes_literals_and_overlapping_matches() {
         // Token 0x41 => 4 literals ("abcd") + match len (1+4=5) at offset 2 => "abcdcdcdc"
@@ -1473,9 +1575,231 @@ mod tests {
         slice.extend_from_slice(&chunk2);
         slice.extend_from_slice(&KV3_END_MARKER.to_le_bytes());
 
-        let decoded =
-            decode_kv3_blobs(&slice, 1, 8, 4, &[chunk1.len() as u16, chunk2.len() as u16]).unwrap();
+        let decoded = decode_kv3_blobs(
+            &slice,
+            1,
+            8,
+            &[8],
+            4,
+            &[chunk1.len() as u16, chunk2.len() as u16],
+        )
+        .unwrap();
         assert_eq!(decoded, b"ABCDABCD");
+    }
+
+    /// LZ4 with nothing repeated.
+    fn stored(bytes: &[u8]) -> Vec<u8> {
+        assert!(bytes.len() < 15);
+        [&[(bytes.len() as u8) << 4], bytes].concat()
+    }
+
+    #[test]
+    fn each_blob_is_cut_into_chunks_of_its_own() {
+        let chunks = packed_blobs();
+        let sizes = chunks.each_ref().map(|chunk| chunk.len() as u16);
+        let read =
+            |lens: &[u32], bytes| decode_kv3_blobs(&chunks.concat(), 1, bytes, lens, 4, &sizes);
+        assert_eq!(read(&[6, 0, 3], 9).unwrap(), b"ABCDEFGHI");
+        for (lens, bytes) in [
+            (&[9][..], 9),
+            (&[6], 9),
+            (&[6, 3, 1], 10),
+            (&[6, u32::MAX], 9),
+            (&[], 9),
+        ] {
+            assert!(read(lens, bytes).is_err(), "{lens:?}");
+        }
+    }
+
+    /// LZ4 blocks of one blob of six bytes and one of three, cut every four.
+    fn packed_blobs() -> [Vec<u8>; 3] {
+        [&b"ABCD"[..], b"EF", b"GHI"].map(stored)
+    }
+
+    #[test]
+    fn reads_version_4_with_two_blobs_and_no_eight_byte_numbers() {
+        let numbers = [4u32, 3, 0, 1, 2, 3, 2];
+        let mut body: Vec<u8> = numbers.iter().flat_map(|n| n.to_le_bytes()).collect();
+        push_align(&mut body, 8);
+        let start = body.len();
+        body.extend(b"a\0x\0on\0b\0");
+        body.extend([
+            KV3_TYPE_OBJECT,
+            KV3_TYPE_STRING,
+            KV3_TYPE_BOOLEAN_TRUE,
+            KV3_TYPE_ARRAY_TYPED,
+            KV3_TYPE_BINARY_BLOB,
+        ]);
+        let table = body.len() - start;
+        body.extend([6u32, 3].iter().flat_map(|n| n.to_le_bytes()));
+        body.extend(KV3_END_MARKER.to_le_bytes());
+        let chunks = packed_blobs();
+        for chunk in &chunks {
+            body.extend((chunk.len() as u16).to_le_bytes());
+        }
+        let packed: Vec<u8> = [0xf0, (body.len() - 15) as u8]
+            .into_iter()
+            .chain(body.clone())
+            .collect();
+
+        let mut raw = [&KV3_MAGIC_V4[..], &KV3_FORMAT_GENERIC_GUID].concat();
+        raw.extend(1u32.to_le_bytes());
+        raw.extend([0u16, 4].iter().flat_map(|n| n.to_le_bytes()));
+        for n in [
+            0,
+            numbers.len(),
+            0,
+            table,
+            0,
+            body.len(),
+            packed.len(),
+            2,
+            9,
+            0,
+            0,
+        ] {
+            raw.extend((n as u32).to_le_bytes());
+        }
+        raw.extend(packed);
+        raw.extend(chunks.concat());
+
+        let blob = |bytes: &[u8]| Kv3Node::blob(bytes.to_vec());
+        let root = Kv3Node::object(vec![
+            ("a".into(), Kv3Node::string("x")),
+            ("on".into(), Kv3Node::bool(true)),
+            (
+                "b".into(),
+                Kv3Node::plain(Kv3Value::Array(vec![blob(b"ABCDEF"), blob(b"GHI")])),
+            ),
+        ]);
+        assert_eq!(decode_kv3(&raw).unwrap().root, root);
+        for end in 0..raw.len() {
+            assert!(decode_kv3(&raw[..end]).is_err(), "{end}");
+        }
+        for at in 0..raw.len() {
+            for bit in 0..8 {
+                let mut bad = raw.clone();
+                bad[at] ^= 1 << bit;
+                let _ = decode_kv3(&bad);
+            }
+        }
+    }
+
+    /// A frame of stored blocks, then one block that repeats a byte.
+    fn zstd_frame(stored: &[&[u8]], byte: u8, times: u32) -> Vec<u8> {
+        let mut out = vec![0x28, 0xb5, 0x2f, 0xfd, 0, 0x50];
+        for block in stored {
+            out.extend(&((block.len() as u32) << 3).to_le_bytes()[..3]);
+            out.extend(*block);
+        }
+        out.extend(&(times << 3 | 1 << 1 | 1).to_le_bytes()[..3]);
+        out.push(byte);
+        out
+    }
+
+    #[test]
+    fn unpacks_zstandard_frames() {
+        let frame = zstd_frame(&[b"sto", b"red"], b'x', 3);
+        assert_eq!(zstd_decompress(&frame, 9).unwrap(), b"storedxxx");
+        for wrong in [0, 8, 10, usize::MAX] {
+            assert!(zstd_decompress(&frame, wrong).is_err());
+        }
+        for end in 0..frame.len() {
+            assert!(zstd_decompress(&frame[..end], 9).is_err());
+        }
+        for at in 0..frame.len() {
+            for bit in 0..8 {
+                let mut bad = frame.clone();
+                bad[at] ^= 1 << bit;
+                if let Ok(out) = zstd_decompress(&bad, 9) {
+                    assert_eq!(out.len(), 9);
+                }
+            }
+        }
+        for garbage in [&b"not a frame"[..], &[0; 64], &[0xff; 64], &frame[4..]] {
+            assert!(zstd_decompress(garbage, 9).is_err());
+        }
+    }
+
+    #[test]
+    fn zstandard_frames_that_say_they_end_in_a_checksum_need_one() {
+        let mut frame = zstd_frame(&[b"stored"], b'x', 3);
+        frame[4] = 1 << 2;
+        assert!(zstd_decompress(&frame, 9).is_err());
+        frame.extend([0; 4]);
+        assert_eq!(zstd_decompress(&frame, 9).unwrap(), b"storedxxx");
+    }
+
+    #[test]
+    fn stops_zstandard_frames_that_unpack_to_too_much() {
+        let mut frame = zstd_frame(&[b"stored"], b'x', 3);
+        for window in [0x80, 0xff] {
+            frame[5] = window;
+            assert!(zstd_decompress(&frame, 9).is_err());
+        }
+        // 80 kB that would become 2.6 GB.
+        let mut huge = vec![0x28, 0xb5, 0x2f, 0xfd, 0, 0x50];
+        for i in 0..20_000u32 {
+            let last = u32::from(i == 19_999);
+            huge.extend(&(((128 * 1024) << 3) | (1 << 1) | last).to_le_bytes()[..3]);
+            huge.push(b'x');
+        }
+        for len in [9, MAX_KV3_UNCOMPRESSED_BYTES, usize::MAX] {
+            assert!(zstd_decompress(&huge, len).is_err());
+        }
+        // The same, for a frame that states its size: four billion bytes.
+        let mut stated = vec![0x28, 0xb5, 0x2f, 0xfd, 0b1010_0000];
+        stated.extend(u32::MAX.to_le_bytes());
+        stated.extend(&huge[6..]);
+        for len in [9, MAX_KV3_UNCOMPRESSED_BYTES, u32::MAX as usize] {
+            assert!(zstd_decompress(&stated, len).is_err());
+        }
+    }
+
+    #[test]
+    fn reads_kv3_packed_with_zstandard() {
+        let doc = Kv3Document {
+            format_guid: KV3_FORMAT_GENERIC_GUID,
+            root: Kv3Node::object(vec![
+                ("name".into(), Kv3Node::string("value")),
+                ("size".into(), Kv3Node::double(1.5)),
+                ("data".into(), Kv3Node::blob((0..=255).collect())),
+            ]),
+        };
+        // Whatever the last byte is, a run of one repeats it.
+        let pack = |bytes: &[u8]| {
+            let (last, rest) = bytes.split_last().unwrap();
+            zstd_frame(&rest.chunks(100).collect::<Vec<_>>(), *last, 1)
+        };
+        let plain = encode_kv3_v5(&doc);
+        let size = |at| read_u32(&plain, at).unwrap() as usize;
+        let (first, second) = plain[120..].split_at(size(72));
+        let (second, blobs) = second.split_at(size(80));
+        let (first, second) = (pack(first), pack(second));
+        let mut raw = plain[..120].to_vec();
+        for (at, value) in [(20, 2), (76, first.len()), (84, second.len())] {
+            raw[at..at + 4].copy_from_slice(&(value as u32).to_le_bytes());
+        }
+        raw.extend(first);
+        raw.extend(second);
+        raw.extend(pack(&blobs[..size(60)]));
+        raw.extend(&blobs[size(60)..]);
+
+        assert_eq!(decode_kv3(&raw).unwrap().root, doc.root);
+        for end in 0..raw.len() - KV3_END_MARKER.to_le_bytes().len() {
+            assert!(decode_kv3(&raw[..end]).is_err(), "{end}");
+        }
+        for at in 0..raw.len() {
+            for bit in 0..8 {
+                let mut bad = raw.clone();
+                bad[at] ^= 1 << bit;
+                let _ = decode_kv3(&bad);
+            }
+        }
+
+        raw[20..24].copy_from_slice(&3u32.to_le_bytes());
+        let error = decode_kv3(&raw).unwrap_err().message();
+        assert!(error.contains("compression method 3"), "{error}");
     }
 
     #[test]

@@ -28,6 +28,13 @@
   color: var(--color-brand);
 }
 
+/* A sound that takes the file held over it. */
+.sound-drop[data-over] {
+  border-radius: var(--radius-sm);
+  outline: 1.5px solid var(--color-brand);
+  outline-offset: 8px;
+}
+
 /* ---- the library ---- */
 
 .sound-tools {
@@ -43,7 +50,7 @@
   background: var(--color-panel);
 }
 
-.sound-tools .panel-pick {
+.sound-tools .panel-pick:not([data-wrap]) {
   width: 216px;
 }
 

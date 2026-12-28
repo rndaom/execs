@@ -117,7 +117,7 @@ export function sceneModRecord(mod: SceneMod): ModRecord {
   };
 }
 
-async function read(path: string): Promise<Response | null> {
+export async function read(path: string): Promise<Response | null> {
   try {
     const response = await fetch(`/.scene/${path}`);
     return response.ok ? response : null;
@@ -153,7 +153,7 @@ export async function readExportedScene(): Promise<SceneState | null> {
 }
 
 /** The mods a look leaves on, the ones it adds first. Exported packs hold one mod each. */
-function modsIn(look: SceneLook | null, enabled: readonly string[]): string[] {
+export function modsIn(look: SceneLook | null, enabled: readonly string[]): string[] {
   if (look?.kind !== "with") return [...enabled];
   const rest = enabled.filter((id) => !look.on.includes(id) && !look.off.includes(id));
   return [...look.on, ...rest];

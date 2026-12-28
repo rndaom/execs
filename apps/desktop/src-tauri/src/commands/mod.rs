@@ -6,6 +6,9 @@ pub mod comfig;
 pub mod compare;
 pub mod crosshair;
 pub mod deadlock;
+pub mod deadlock_scene;
+#[cfg(all(test, target_os = "linux"))]
+mod deadlock_tests;
 pub mod diagnostics;
 pub mod downloads;
 pub mod files;
