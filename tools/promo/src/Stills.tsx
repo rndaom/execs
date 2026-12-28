@@ -1,12 +1,22 @@
 import { useEffect, useMemo } from "react";
-import { AbsoluteFill } from "remotion";
+import { AbsoluteFill, Img, staticFile } from "remotion";
+import { insideDeadlockEmblem } from "../../../apps/desktop/src/lib/deadlock-emblem";
 import { insideTf2Emblem } from "../../../apps/desktop/src/lib/tf2-emblem";
 import { loadInter } from "./fonts";
 import { theme } from "./theme";
 import { Wordmark } from "./Wordmark";
 
-/** The TF2 emblem as a centred halftone of execs orange dots, like the app's backdrop. */
-export function EmblemHalftone({ size, spacing = 14 }: { size: number; spacing?: number }) {
+/** A game's emblem as a centred halftone of dots in its color. */
+export function EmblemHalftone({
+  size,
+  spacing = 14,
+  game = "tf2",
+}: {
+  size: number;
+  spacing?: number;
+  game?: "tf2" | "deadlock";
+}) {
+  const inside = game === "deadlock" ? insideDeadlockEmblem : insideTf2Emblem;
   const dots = useMemo(() => {
     const radius = size / 2;
     const scale = 11 / (radius * 0.86);
@@ -21,7 +31,7 @@ export function EmblemHalftone({ size, spacing = 14 }: { size: number; spacing?:
         let hits = 0;
         for (let sy = -1; sy <= 1; sy += 1) {
           for (let sx = -1; sx <= 1; sx += 1) {
-            if (insideTf2Emblem((dx + sx * third) * scale, (dy + sy * third) * scale)) hits += 1;
+            if (inside((dx + sx * third) * scale, (dy + sy * third) * scale)) hits += 1;
           }
         }
         const fade = 1 - distance / radius;
@@ -31,7 +41,7 @@ export function EmblemHalftone({ size, spacing = 14 }: { size: number; spacing?:
       }
     }
     return out;
-  }, [size, spacing]);
+  }, [size, spacing, inside]);
   return (
     <svg aria-hidden="true" width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
       {dots.map((dot) => (
@@ -40,7 +50,7 @@ export function EmblemHalftone({ size, spacing = 14 }: { size: number; spacing?:
           cx={dot.x}
           cy={dot.y}
           r={dot.r}
-          fill={dot.r > 1.2 ? theme.brand : theme.ink}
+          fill={dot.r <= 1.2 ? theme.ink : game === "deadlock" ? theme.deadlock : theme.brand}
           opacity={dot.a}
         />
       ))}
@@ -48,101 +58,96 @@ export function EmblemHalftone({ size, spacing = 14 }: { size: number; spacing?:
   );
 }
 
-/** The headline first, then what else 0.2.0 adds. */
+/** What 0.4.0 adds, biggest first. */
 const HIGHLIGHTS = [
-  ["Inventory", "Inspect, sort, move, craft and delete items."],
-  ["Compare before you switch", "See what a profile changes first."],
-  ["A new cfg editor", "Problems and command help as you type."],
-  ["Restore points", "Keep copies; restore one as a new profile."],
-  ["Where values come from", "Each setting names its cfg line."],
-  ["Viewmodels per weapon", "Shown, hidden or hands only."],
-  ["Health check", "A read-only look at your TF2 install."],
-  ["Launch options", "Written to Steam before you launch."],
+  ["A new Home", "Your classes and your own view, live."],
+  ["Deadlock", "Heroes, HUD, crosshair, mods, binds and graphics."],
+  ["Undo", "Take back your last changes, one by one."],
+  ["Mods from GameBanana", "See one on the class or hero before you use it."],
+  ["mastercomfig", "Add it to a profile, or take it out again."],
+  ["Faster switching", "Most of all with a large HUD or many files."],
 ] as const;
 
-/** The 0.2.0 announcement graphic (release-0.2.0-x.png). */
+/** Both Homes, cut to the scene above the bottom row. */
+function Home({
+  src,
+  left,
+  scale,
+  crop,
+}: {
+  src: string;
+  left: number;
+  scale: number;
+  crop: { x: number; y: number };
+}) {
+  return (
+    <div
+      style={{
+        position: "absolute",
+        left,
+        top: 206,
+        width: 692,
+        height: 384,
+        borderRadius: 12,
+        overflow: "hidden",
+        boxShadow: `0 0 0 1px ${theme.edgeStrong}`,
+      }}
+    >
+      <Img
+        src={staticFile(`captures/${src}.png`)}
+        style={{
+          position: "absolute",
+          left: -crop.x * scale,
+          top: -crop.y * scale,
+          width: 1440 * scale,
+          height: 900 * scale,
+        }}
+      />
+    </div>
+  );
+}
+
+/** The 0.4.0 announcement graphic (release-0.4.0-x.png). */
 export function Announcement() {
   useEffect(() => {
     void loadInter();
   }, []);
   return (
     <AbsoluteFill style={{ background: theme.bg, fontFamily: theme.font, color: theme.ink }}>
-      <div style={{ position: "absolute", right: -150, top: 170 }}>
-        <EmblemHalftone size={620} />
-      </div>
-      <div style={{ position: "absolute", left: 96, top: 72, display: "flex" }}>
-        <Wordmark size={46} />
+      <div style={{ position: "absolute", left: 96, top: 82, display: "flex" }}>
+        <Wordmark size={76} />
       </div>
       <div
         style={{
           position: "absolute",
           right: 96,
-          top: 82,
-          fontSize: 24,
-          color: theme.inkFaint,
-        }}
-      >
-        Release notes
-      </div>
-      <div
-        style={{
-          position: "absolute",
-          left: 88,
-          top: 132,
-          fontSize: 176,
+          top: 68,
+          fontSize: 92,
           fontWeight: 700,
-          letterSpacing: "-0.05em",
+          letterSpacing: "-0.045em",
           lineHeight: 1,
         }}
       >
-        0.2.0
+        0.4.0
       </div>
+      <Home src="home-team" left={96} scale={0.5} crop={{ x: 28, y: 62 }} />
+      <Home src="dl-hero" left={812} scale={0.62} crop={{ x: 162, y: 64 }} />
       <div
         style={{
           position: "absolute",
           left: 96,
-          top: 322,
-          fontSize: 42,
-          fontWeight: 600,
-          letterSpacing: "-0.02em",
-        }}
-      >
-        Your TF2 backpack, now in execs
-        <span
-          style={{
-            display: "inline-block",
-            width: 10,
-            height: 10,
-            borderRadius: 10,
-            marginLeft: 4,
-            background: theme.brand,
-          }}
-        />
-      </div>
-      <div
-        style={{
-          position: "absolute",
-          left: 96,
-          top: 408,
-          width: 960,
+          right: 96,
+          top: 626,
           display: "grid",
-          gridTemplateColumns: "1fr 1fr",
-          columnGap: 48,
+          gridTemplateColumns: "1fr 1fr 1fr",
+          columnGap: 40,
+          rowGap: 18,
         }}
       >
-        {HIGHLIGHTS.map(([title, line], index) => (
-          <div
-            key={title}
-            style={{
-              // The headline feature gets the orange rule.
-              borderTop: `${index === 0 ? 2 : 1}px solid ${index === 0 ? theme.brand : theme.edge}`,
-              padding: index === 0 ? "13px 0 16px" : "14px 0 16px",
-            }}
-          >
+        {HIGHLIGHTS.map(([title, line]) => (
+          <div key={title}>
             <div style={{ fontSize: 25, fontWeight: 600, letterSpacing: "-0.01em" }}>{title}</div>
-            <div
-              style={{ marginTop: 6, fontSize: 19, color: theme.inkMuted, whiteSpace: "nowrap" }}
-            >
+            <div style={{ marginTop: 5, fontSize: 18, lineHeight: 1.35, color: theme.inkMuted }}>
               {line}
             </div>
           </div>
@@ -153,14 +158,14 @@ export function Announcement() {
           position: "absolute",
           left: 96,
           right: 96,
-          bottom: 56,
+          bottom: 44,
           display: "flex",
           justifyContent: "space-between",
-          fontSize: 21,
+          fontSize: 20,
           color: theme.inkFaint,
         }}
       >
-        <span>Profiles from 0.1 releases stay compatible.</span>
+        <span>Free and open source for Windows and Linux</span>
         <span>github.com/rndaom/execs</span>
       </div>
     </AbsoluteFill>

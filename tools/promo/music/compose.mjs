@@ -247,27 +247,6 @@ function click(level = 1) {
   return out;
 }
 
-/** Struck metal: inharmonic partials for each Refined Metal picked up. */
-function clink(base, level = 1) {
-  const out = buffer(0.45);
-  const partials = [
-    [1, 1, 0.16],
-    [2.76, 0.55, 0.09],
-    [5.4, 0.3, 0.05],
-    [8.93, 0.18, 0.03],
-  ];
-  for (let i = 0; i < out.length; i += 1) {
-    const t = i / SR;
-    let value = 0;
-    for (const [ratio, gain, decay] of partials) {
-      value += Math.sin(2 * Math.PI * base * ratio * t) * gain * Math.exp(-t / decay);
-    }
-    const strike = t < 0.002 ? noise() * (1 - t / 0.002) * 0.5 : 0;
-    out[i] = (value * 0.6 + strike) * Math.min(1, t / 0.0008) * level;
-  }
-  return out;
-}
-
 /** A small bell, for opening an item's panel and for the reveal's sparkle. */
 function chime(note, level = 1) {
   const out = buffer(1.6);
@@ -297,33 +276,6 @@ function whoosh(seconds, level = 1) {
     const p = i / out.length;
     const cutoff = 500 * 9 ** p;
     out[i] = filter(noise(), cutoff, 1.4).band * Math.sin(Math.PI * p) ** 1.5 * level;
-  }
-  return out;
-}
-
-/** A soft burst, for an item dissolving into dots. */
-function poof(level = 1) {
-  const out = buffer(0.45);
-  const filter = svf();
-  for (let i = 0; i < out.length; i += 1) {
-    const t = i / SR;
-    const cutoff = 2600 * Math.exp(-t / 0.12) + 250;
-    const air = filter(noise(), cutoff, 0.8).low * Math.exp(-t / 0.11);
-    const thump =
-      Math.sin(2 * Math.PI * (110 * Math.exp(-t / 0.05) + 55) * t) * Math.exp(-t / 0.06);
-    out[i] = (air * 1.4 + thump * 0.5) * Math.min(1, t / 0.003) * level;
-  }
-  return out;
-}
-
-/** Picking an item up. */
-function lift(level = 1) {
-  const out = buffer(0.12);
-  let phase = 0;
-  for (let i = 0; i < out.length; i += 1) {
-    const t = i / SR;
-    phase += (2 * Math.PI * (420 + 520 * Math.min(1, t / 0.07))) / SR;
-    out[i] = Math.sin(phase) * Math.exp(-t / 0.045) * Math.min(1, t / 0.004) * level;
   }
   return out;
 }
@@ -470,7 +422,7 @@ const CHORDS = {
     pad: [45, 55, 61, 64],
   },
   C: { root: 36, bass: [0, 0, 12, 0, 7, 10, 12, 7], stab: [60, 64, 67, 72], pad: [48, 55, 60, 64] },
-  // The finale moves up a step to E minor, and the crafted hat lands on E major.
+  // The finale moves up a step to E minor, and the health bars land on E major.
   Em: {
     root: 40,
     bass: [0, 0, 12, 0, 7, 10, 12, 7],
@@ -637,7 +589,7 @@ for (const [barText, name] of Object.entries(PROGRESSION)) {
   }
 }
 
-// "New in 0.2.0": one brass hit per tile, climbing.
+// One brass hit per tile, climbing.
 const TILE_VOICINGS = [
   [58, 62, 65, 70],
   [62, 65, 70, 74],
@@ -656,14 +608,14 @@ timeline.tiles.forEach(([bar, beat], i) => {
   });
 });
 
-// Bar 15, "And now, your backpack": the band drops out over B7, the dot pops,
+// Bar 15, "And now, Deadlock": the band drops out over B7, the dot pops,
 // splits into a shimmer of plucks and the room breathes in before the drop.
 for (const note of CHORDS.B7.stab)
   place(brass(note, 0.3, 1), at(BREAKDOWN, 0), { gain: 0.12, send: 0.35 });
 place(kick(1), at(BREAKDOWN, 0), { gain: 0.8 });
 place(bass(35, 3.6 * BEAT, 0.9), at(BREAKDOWN, 0), { gain: 0.34 });
 place(pad(CHORDS.B7.pad, 3.2 * BEAT, 0.5), at(BREAKDOWN, 0), { gain: 0.45, send: 0.4 });
-place(guitar(83, 1.4, 1), event("backpackDot"), { gain: 0.26, pan: 0.15, send: 0.55 });
+place(guitar(83, 1.4, 1), event("deadlockDot"), { gain: 0.26, pan: 0.15, send: 0.55 });
 for (let step = 0; step < 12; step += 1) {
   const beat = 2 + step * 0.125;
   place(snare(0.25 + 0.75 * (step / 11)), at(BREAKDOWN, beat), { gain: 0.26, send: 0.15 });
@@ -678,9 +630,9 @@ place(riser(3 * BEAT, 1), at(BREAKDOWN, 1), { gain: 0.2, send: 0.3 });
 });
 place(swell(BEAT / 2, 1), at(16) - BEAT / 2, { gain: 0.3, send: 0.3 });
 
-// Bar 16: every item lands, a rising glissando across the backpack.
+// Bar 16: every portrait lands, a rising glissando along the row.
 [64, 67, 69, 71, 74, 76, 79, 81, 83, 86, 88, 91, 93, 95].forEach((note, i) => {
-  place(guitar(note, 0.35, 1), event("inventory") + i * 0.05, {
+  place(guitar(note, 0.35, 1), event("heroes") + i * 0.05, {
     gain: 0.16,
     pan: -0.7 + i * 0.1,
     send: 0.4,
@@ -826,26 +778,12 @@ for (const [step, note, length] of [
   });
 }
 
-// Inventory sound effects.
-place(click(0.5), event("hoverItem"), { gain: 0.1, pan: -0.2 });
-place(click(1), event("inspect") - 0.012, { gain: 0.16, pan: 0.1 });
-place(click(1), event("inspect") + 0.09, { gain: 0.16, pan: 0.1 });
-place(chime(88, 1), event("inspect") + 0.14, { gain: 0.14, pan: 0.2, send: 0.5 });
-place(poof(1), event("confirmDelete"), { gain: 0.5, send: 0.2 });
-timeline.metal.forEach(([bar, beat], i) => {
-  place(clink(1480 * 1.12 ** i, 1), at(bar, beat), { gain: 0.26, pan: -0.2 + i * 0.2, send: 0.3 });
+// The hero turning, and each health bar landing.
+place(whoosh(1.4, 1), event("turn"), { gain: 0.3, send: 0.25 });
+["bar1", "bar2", "bar3"].forEach((name, i) => {
+  place(thunk(1), event(name), { gain: 0.35 });
+  place(chime(88 + i * 4, 1), event(name), { gain: 0.1, pan: -0.2 + i * 0.2, send: 0.5 });
 });
-place(riser(BEAT / 2, 1), event("confirmCraft"), { gain: 0.2, send: 0.3 });
-// The hat: a fanfare on E major and a run of bells.
-for (const note of [64, 68, 71, 76, 80])
-  place(brass(note, 1.4 * BEAT, 1, 1.4), event("reveal"), { gain: 0.1, send: 0.45 });
-[88, 92, 95, 100, 104].forEach((note, i) => {
-  place(chime(note, 1), event("reveal") + i * 0.06, { gain: 0.12, pan: -0.4 + i * 0.2, send: 0.5 });
-});
-place(pop(1), event("reveal"), { gain: 0.42, send: 0.15 });
-place(whoosh(0.75, 1), event("clickQuality"), { gain: 0.34, send: 0.25 });
-place(lift(1), event("grab"), { gain: 0.3 });
-place(thunk(1), event("dropItem"), { gain: 0.5 });
 
 // Outro: one big chord, a tremolo guitar and the room.
 place(crash(1), event("outro"), { gain: 0.32, pan: -0.2, send: 0.3 });
@@ -866,10 +804,6 @@ place(guitar(76, 1.2, 1), event("url"), { gain: 0.22, pan: 0.1, send: 0.6 });
 for (const [name, level] of timeline.pops)
   place(pop(level), event(name), { gain: 0.42, send: 0.15 });
 for (const name of timeline.clicks) place(click(1), event(name) - 0.012, { gain: 0.16, pan: 0.1 });
-const typedLines = Math.round((event("typed") - event("typing")) / sixteenth);
-for (let step = 0; step < typedLines; step += 1) {
-  place(click(0.6 + random() * 0.3), event("typing") + step * sixteenth, { gain: 0.08, pan: 0.2 });
-}
 
 // ---------------------------------------------------------------- reverb
 

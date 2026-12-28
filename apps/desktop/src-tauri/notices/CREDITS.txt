@@ -101,12 +101,10 @@ packs, which may contain game-derived bytes or third-party content. The player
 controls whether to share that ZIP. Inventory shows Valve's own
 item images and descriptions for the player's public Steam inventory, fetched
 from Steam Community on use and cached locally; they are never packaged,
-exported or shared. The promo GIF and README screenshots in
-`docs/media` show the TF2 emblem, TF2's class emblems and, in the Inventory
-scenes, Valve's item images and descriptions for a real backpack, as the app
-displays them. Those images come from a local install and a local Inventory art
-cache when the media is rendered; they are not stored in the repository as
-separate files.
+exported or shared. The tour and README screenshots in
+`docs/media` show both games' emblems, characters, maps and HUD, as the app
+draws them. They come from a local install when the media is rendered; they are
+not stored in the repository as separate files.
 
 The app includes in-game captures from Team Fortress 2 and Deadlock as setting
 previews. The games, maps, characters and art shown in them belong to Valve

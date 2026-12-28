@@ -1,12 +1,12 @@
 import { useMemo, useRef } from "react";
 import { interpolate, useCurrentFrame } from "remotion";
-import { fieldLayout } from "../../../apps/desktop/src/lib/dot-field";
+import { fieldLayout } from "./dot-layout";
 import { useSettledLayout } from "./settled";
 import { theme } from "./theme";
 import { easeInOut, easeOut } from "./timing";
 
 const SPACING = 15;
-/** The app's dots are sized for 13px spacing; scale them to the video grid. */
+/** The dots are sized for 13px spacing; scale them to this grid. */
 const SIZE = 1.2;
 
 type Point = { x: number; y: number };
@@ -17,7 +17,7 @@ export type FieldMotion = {
    * point is the centre of that element, measured from the laid-out page.
    */
   burst: Point & { start: number; end: number; fromId?: string };
-  /** Ripples through the field, like the app's pointer stir. */
+  /** Ripples through the field. */
   waves: (Point & { start: number })[];
   /** Dots gather into this point over [start, end]. */
   gather: Point & { start: number; end: number };
@@ -33,10 +33,9 @@ const BRAND = hexRgb(theme.brand);
 const INK = hexRgb(theme.ink);
 
 /**
- * The app's backdrop, redrawn for video: the TF2 emblem as a halftone of
- * orange dots in the bottom-right corner over a faint neutral grid, using the
- * app's own `fieldLayout`. Here it can also burst out of the caption dot,
- * ripple once and gather back into the wordmark dot.
+ * The backdrop: the TF2 emblem as a halftone of orange dots in the
+ * bottom-right corner over a faint neutral grid. It bursts out of the caption
+ * dot, ripples and gathers back into the wordmark dot.
  */
 export function DotField({
   motion,
