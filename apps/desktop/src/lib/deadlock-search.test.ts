@@ -13,7 +13,7 @@ it("finds settings on every page, also by the words players use", () => {
   expect(found("fov").some((entry) => entry.startsWith("camera:"))).toBe(true);
   expect(found("line gap")).toContain("crosshair: Line gap");
   expect(found("vsync").some((entry) => entry.startsWith("graphics:"))).toBe(true);
-  expect(found("invert up")).toEqual(["gameplay: Invert up and down"]);
+  expect(found("invert up")).toEqual(["gameplay: Invert look"]);
   expect(found("sound library")).toEqual(["sounds: Sound library"]);
   expect(found("reload")).toContain("binds: Reload");
   expect(found("gameinfo.gi")[0]).toBe("files: gameinfo.gi");

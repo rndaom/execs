@@ -1,0 +1,102 @@
+/* Numbers to read across the room, choices as words, and pills for the rest. */
+.play-top {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 32px 72px;
+  margin: 30px 0 40px;
+}
+
+.play-numbers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px 56px;
+}
+
+.play-number > span:first-child {
+  display: block;
+  color: var(--color-ink-faint);
+  font-size: 15px;
+}
+
+.play-number > span:last-child {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--color-ink-faint);
+}
+
+.play-number input {
+  box-sizing: content-box;
+  height: 76px;
+  border-bottom: 2px solid var(--color-edge);
+  background: none;
+  color: var(--color-ink);
+  font-size: 64px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  transition: border-color var(--motion) ease;
+}
+
+.play-number input:not(:disabled):hover {
+  border-color: var(--color-edge-strong);
+}
+
+.play-number input:focus {
+  outline: none;
+  border-color: var(--color-brand);
+}
+
+.play-number input[aria-invalid] {
+  border-color: var(--color-warn);
+}
+
+.play-number input:disabled {
+  opacity: 0.5;
+}
+
+.play-words {
+  flex: 1 1 440px;
+  max-width: 620px;
+}
+
+.play-words .panel-titled {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  min-height: 48px;
+  padding: 0;
+  color: var(--color-ink-faint);
+  font-size: 15.5px;
+}
+
+.play-words .panel-titled + .panel-titled {
+  border-top: 1px solid var(--color-edge);
+}
+
+.play-words .panel-titled > span {
+  flex: none;
+  width: 140px;
+}
+
+.play-words .panel-pick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 24px;
+  margin: 0;
+}
+
+.play-words .panel-pick button {
+  min-height: 0;
+  padding: 8px 0;
+  border: 0;
+  color: var(--color-ink-faint);
+  font-size: 15.5px;
+}
+
+.play-words .panel-pick button:is([aria-pressed="true"], :not(:disabled):hover) {
+  color: var(--color-ink);
+}
+
+.play-words .panel-pick button[aria-pressed="true"] {
+  font-weight: 600;
+}

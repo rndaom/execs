@@ -30,7 +30,7 @@ import {
 } from "./lib/launch-ui";
 import { useFoundSetting } from "./scene/panel/found";
 import { Page } from "./scene/panel/Page";
-import { PanelPill, PanelPills } from "./scene/panel/Panel";
+import { PanelHint, PanelPill, PanelPills } from "./scene/panel/Panel";
 import { useKept } from "./scene/panel/useKept";
 import "./launch.css";
 
@@ -431,14 +431,14 @@ export function LaunchPane({
           </button>
         </form>
       ) : null}
-      <p className="launch-hint" data-testid="launch-hint" aria-live="polite">
+      <PanelHint testId="launch-hint">
         {triedPreset ? (
           <>
             <code>{triedPreset.kind === "resolution" ? "-w -h" : triedPreset.token}</code>
             {triedPreset.detail}
           </>
         ) : null}
-      </p>
+      </PanelHint>
       <div className="launch-string">
         <textarea
           id="launch-options"

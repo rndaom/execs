@@ -1,4 +1,5 @@
-import { Fragment, type ReactNode, useEffect, useState } from "react";
+import { ArrowCounterClockwise } from "@phosphor-icons/react";
+import { useEffect, useState } from "react";
 import type { DeadlockPageHost } from "../../deadlock-scene/panel/host";
 import type { DeadlockGameplayConfig } from "../../lib/bridge";
 import {
@@ -9,25 +10,20 @@ import {
   DEADLOCK_SENSITIVITY_MIN,
   DEADLOCK_SENSITIVITY_RATIO_MAX,
   DEADLOCK_SENSITIVITY_RATIO_MIN,
-  type DeadlockGameplayKey,
   effectiveGameplayValue,
   formatGameplayFloat,
+  GAMEPLAY_HINTS,
   GAMEPLAY_NAMES,
   PAGE_KEYS,
   PAGE_MAIN_KEYS,
   parseBoundedFloat,
   TELEMETRY_SHOW_OPTIONS,
 } from "../../lib/deadlock-gameplay-ui";
-import { Page, PageColumn, PageColumns } from "../../scene/panel/Page";
-import {
-  PanelGroup,
-  PanelLine,
-  PanelPick,
-  PanelSetting,
-  PanelSlide,
-  PanelSwitch,
-} from "../../scene/panel/Panel";
+import { Page } from "../../scene/panel/Page";
+import { PanelHint, PanelPick, PanelPill, PanelPills } from "../../scene/panel/Panel";
 import { useKept } from "../../scene/panel/useKept";
+import { ContextMenu, ContextMenuItem, type ContextMenuPosition } from "../ui/ContextMenu";
+import "./gameplay.css";
 
 type KeysOf<Value> = {
   [Key in keyof DeadlockGameplayConfig]-?: NonNullable<DeadlockGameplayConfig[Key]> extends Value
@@ -37,8 +33,66 @@ type KeysOf<Value> = {
 type NumberKey = KeysOf<number>;
 type SwitchKey = KeysOf<boolean>;
 
-const picks = (options: readonly { value: number; label: string }[]) =>
-  options.map(({ value, label }) => ({ id: value, label }));
+const RATIO = {
+  min: DEADLOCK_SENSITIVITY_RATIO_MIN,
+  max: DEADLOCK_SENSITIVITY_RATIO_MAX,
+  step: 0.05,
+};
+const MILLISECONDS = {
+  min: DEADLOCK_ALT_CAST_MS_MIN,
+  max: DEADLOCK_ALT_CAST_MS_MAX,
+  step: 10,
+  unit: "ms",
+};
+const NUMBERS: readonly {
+  key: NumberKey;
+  min: number;
+  max: number;
+  step: number;
+  unit?: string;
+}[] = [
+  {
+    key: "mouseSensitivity",
+    min: DEADLOCK_SENSITIVITY_MIN,
+    max: DEADLOCK_SENSITIVITY_MAX,
+    step: 0.05,
+  },
+  { key: "mouseZoomSensitivityRatio", ...RATIO },
+  { key: "mouseSensitivityYScale", ...RATIO },
+  { key: "altCastHoldMs", ...MILLISECONDS },
+  { key: "altCastDoubleTapMs", ...MILLISECONDS },
+];
+
+const WORDS: readonly {
+  key: NumberKey;
+  options: readonly { value: number; label: string }[];
+}[] = [
+  { key: "damageTextMode", options: DAMAGE_TEXT_MODE_OPTIONS },
+  { key: "telemetryFpsShow", options: TELEMETRY_SHOW_OPTIONS },
+  { key: "telemetryPingShow", options: TELEMETRY_SHOW_OPTIONS },
+  { key: "telemetryNetShow", options: TELEMETRY_SHOW_OPTIONS },
+];
+
+const PILLS: readonly SwitchKey[] = [
+  "quickbuyAutoBuy",
+  "autoQueueBuild",
+  "autoMantleForward",
+  "autoFire",
+  "crouchIsToggle",
+  "invertY",
+  "cancelWithAbilityKey",
+  "muteUnfocused",
+  "consoleEnabled",
+  "autoMantleBackward",
+  "autoMantleInAir",
+  "quickbuyEnabled",
+  "shopFocusSearch",
+  "streamingMode",
+  "telemetryNetDetailed",
+  "showUnitDistance",
+  "speedometerEnabled",
+  "clampHudUltrawide",
+];
 
 /** How Deadlock is played: the mouse, the controls, the shop and what the game tells. */
 export function DeadlockGameplayPage({
@@ -52,86 +106,16 @@ export function DeadlockGameplayPage({
   const disabled = blocked !== null;
   const own = PAGE_KEYS.filter((key) => draft[key] !== undefined);
   const kept = useKept(detail.id, own);
+  const [tried, setTried] = useState<SwitchKey | null>(null);
+  const [menu, setMenu] = useState<ContextMenuPosition | null>(null);
   const missing =
     !status.userConvarsFound &&
     !status.remoteUserConvarsFound &&
     !status.heroSettingsFound &&
     !status.machineConvarsFound;
+  const shown = ({ key }: { key: keyof DeadlockGameplayConfig }) =>
+    kept.has(key) || (PAGE_MAIN_KEYS as readonly string[]).includes(key);
 
-  const way = (key: keyof DeadlockGameplayConfig) => ({
-    changed: draft[key] !== undefined,
-    back: "Back to Deadlock's own",
-    blocked,
-    onBack: () => patch({ [key]: undefined }),
-  });
-  const toggle = (key: SwitchKey, note?: string) => (
-    <PanelSetting {...way(key)}>
-      <PanelSwitch
-        label={GAMEPLAY_NAMES[key]}
-        note={note}
-        on={effectiveGameplayValue(draft, status.live, key)}
-        disabled={disabled}
-        onChange={(on) => patch({ [key]: on })}
-      />
-    </PanelSetting>
-  );
-  const pick = (key: NumberKey, options: readonly { value: number; label: string }[]) => (
-    <PanelSetting {...way(key)}>
-      <PanelPick
-        title
-        label={GAMEPLAY_NAMES[key]}
-        options={picks(options)}
-        value={effectiveGameplayValue(draft, status.live, key)}
-        disabled={disabled}
-        onPick={(value) => patch({ [key]: value })}
-      />
-    </PanelSetting>
-  );
-  const time = (key: NumberKey) => {
-    const value = effectiveGameplayValue(draft, status.live, key);
-    return (
-      <PanelSetting {...way(key)}>
-        <PanelSlide
-          wide
-          label={GAMEPLAY_NAMES[key]}
-          value={value}
-          min={DEADLOCK_ALT_CAST_MS_MIN}
-          max={DEADLOCK_ALT_CAST_MS_MAX}
-          step={10}
-          shown={`${value} ms`}
-          disabled={disabled}
-          onChange={(next) => patch({ [key]: next })}
-        />
-      </PanelSetting>
-    );
-  };
-  const exact = (key: NumberKey, min: number, max: number) => (
-    <PanelSetting {...way(key)}>
-      <ExactNumber
-        key={detail.id}
-        label={GAMEPLAY_NAMES[key]}
-        value={effectiveGameplayValue(draft, status.live, key)}
-        min={min}
-        max={max}
-        disabled={disabled}
-        onChange={(value) => patch({ [key]: value })}
-      />
-    </PanelSetting>
-  );
-  const ratio = (key: NumberKey) =>
-    exact(key, DEADLOCK_SENSITIVITY_RATIO_MIN, DEADLOCK_SENSITIVITY_RATIO_MAX);
-  const group = (title: string, rows: Partial<Record<DeadlockGameplayKey, ReactNode>>) => {
-    const shown = (Object.keys(rows) as DeadlockGameplayKey[]).filter(
-      (key) => kept.has(key) || (PAGE_MAIN_KEYS as readonly string[]).includes(key),
-    );
-    return shown.length > 0 ? (
-      <PanelGroup title={title}>
-        {shown.map((key) => (
-          <Fragment key={key}>{rows[key]}</Fragment>
-        ))}
-      </PanelGroup>
-    ) : null;
-  };
   return (
     <Page
       title="Gameplay"
@@ -140,91 +124,108 @@ export function DeadlockGameplayPage({
         own.length > 0 ? (
           <button
             type="button"
-            className="panel-link"
+            className="page-icon"
+            aria-label="Back to Deadlock's own"
+            aria-haspopup="menu"
+            title={blocked ?? "Back to Deadlock's own"}
             disabled={disabled}
-            title={blocked ?? undefined}
-            onClick={() => {
-              const rest = { ...draft };
-              for (const key of own) delete rest[key];
-              replace(rest, "Gameplay changes");
+            onClick={(event) => {
+              const { right, bottom } = event.currentTarget.getBoundingClientRect();
+              setMenu({ x: right - 256, y: bottom + 4 });
             }}
           >
-            All back to Deadlock's own
+            <ArrowCounterClockwise size={20} />
           </button>
         ) : null
       }
     >
+      {menu ? (
+        <ContextMenu label="Back to Deadlock's own" position={menu} onClose={() => setMenu(null)}>
+          {own.map((key) => (
+            <ContextMenuItem
+              key={key}
+              onSelect={() => {
+                patch({ [key]: undefined });
+                setMenu(null);
+              }}
+            >
+              {GAMEPLAY_NAMES[key]}
+            </ContextMenuItem>
+          ))}
+          {own.length > 1 ? (
+            <ContextMenuItem
+              onSelect={() => {
+                const rest = { ...draft };
+                for (const key of own) delete rest[key];
+                replace(rest, "Gameplay changes");
+                setMenu(null);
+              }}
+            >
+              Everything here
+            </ContextMenuItem>
+          ) : null}
+        </ContextMenu>
+      ) : null}
       {missing ? (
         <p className="panel-note text-warn" role="status">
           Start Deadlock once, so that it makes its settings files.
         </p>
       ) : null}
-      <PageColumns>
-        <PageColumn>
-          {group("Mouse", {
-            mouseSensitivity: exact(
-              "mouseSensitivity",
-              DEADLOCK_SENSITIVITY_MIN,
-              DEADLOCK_SENSITIVITY_MAX,
-            ),
-            mouseSensitivityYScale: ratio("mouseSensitivityYScale"),
-            mouseZoomSensitivityRatio: ratio("mouseZoomSensitivityRatio"),
-            invertY: toggle("invertY"),
-          })}
-          {group("Movement", {
-            crouchIsToggle: toggle("crouchIsToggle"),
-            autoMantleForward: toggle("autoMantleForward"),
-            autoMantleBackward: toggle("autoMantleBackward"),
-            autoMantleInAir: toggle("autoMantleInAir"),
-          })}
-        </PageColumn>
-        <PageColumn>
-          {group("Weapons and abilities", {
-            autoFire: toggle("autoFire"),
-            cancelWithAbilityKey: toggle(
-              "cancelWithAbilityKey",
-              "Press it again to stop a channeled ability.",
-            ),
-          })}
-          {group("Alternate cast", {
-            altCastHoldMs: time("altCastHoldMs"),
-            altCastDoubleTapMs: time("altCastDoubleTapMs"),
-          })}
-          {group("Shop", {
-            quickbuyEnabled: toggle("quickbuyEnabled"),
-            quickbuyAutoBuy: toggle("quickbuyAutoBuy"),
-            autoQueueBuild: toggle("autoQueueBuild"),
-            shopFocusSearch: toggle("shopFocusSearch"),
-          })}
-          {group("Game", {
-            muteUnfocused: toggle("muteUnfocused"),
-            streamingMode: toggle("streamingMode"),
-            consoleEnabled: toggle("consoleEnabled"),
-          })}
-        </PageColumn>
-        <PageColumn>
-          {group("On screen", {
-            damageTextMode: pick("damageTextMode", DAMAGE_TEXT_MODE_OPTIONS),
-            telemetryFpsShow: pick("telemetryFpsShow", TELEMETRY_SHOW_OPTIONS),
-            telemetryPingShow: pick("telemetryPingShow", TELEMETRY_SHOW_OPTIONS),
-            telemetryNetShow: pick("telemetryNetShow", TELEMETRY_SHOW_OPTIONS),
-            telemetryNetDetailed: toggle("telemetryNetDetailed"),
-            showUnitDistance: toggle("showUnitDistance"),
-            speedometerEnabled: toggle("speedometerEnabled"),
-            clampHudUltrawide: toggle("clampHudUltrawide"),
-          })}
-        </PageColumn>
-      </PageColumns>
+      <div className="play-top">
+        <div className="play-numbers">
+          {NUMBERS.filter(shown).map(({ key, ...range }) => (
+            <BigNumber
+              key={`${detail.id}:${key}`}
+              label={GAMEPLAY_NAMES[key]}
+              value={effectiveGameplayValue(draft, status.live, key)}
+              {...range}
+              disabled={disabled}
+              onChange={(value) => patch({ [key]: value })}
+            />
+          ))}
+        </div>
+        <div className="play-words">
+          {WORDS.filter(shown).map(({ key, options }) => (
+            <PanelPick
+              key={key}
+              title
+              label={GAMEPLAY_NAMES[key]}
+              options={options.map(({ value, label }) => ({ id: value, label }))}
+              value={effectiveGameplayValue(draft, status.live, key)}
+              disabled={disabled}
+              onPick={(value) => patch({ [key]: value })}
+            />
+          ))}
+        </div>
+      </div>
+      <PanelPills label="On or off">
+        {PILLS.filter((key) => shown({ key })).map((key) => {
+          const on = effectiveGameplayValue(draft, status.live, key);
+          return (
+            <PanelPill
+              key={key}
+              name={GAMEPLAY_NAMES[key]}
+              on={on}
+              disabled={disabled}
+              onToggle={() => patch({ [key]: !on })}
+              onTry={(here) => setTried(here ? key : null)}
+            />
+          );
+        })}
+      </PanelPills>
+      <PanelHint>{tried ? GAMEPLAY_HINTS[tried] : null}</PanelHint>
     </Page>
   );
 }
 
 /** The typed text stays while it is edited; what was kept shows once the field is left. */
-function ExactNumber({
+function BigNumber({
   label,
   value,
   min,
   max,
+  step,
+  unit,
   disabled,
   onChange,
 }: {
@@ -232,6 +233,9 @@ function ExactNumber({
   value: number;
   min: number;
   max: number;
+  /** What the up and down keys add. */
+  step: number;
+  unit?: string;
   disabled: boolean;
   onChange: (value: number) => void;
 }) {
@@ -239,27 +243,41 @@ function ExactNumber({
   useEffect(() => {
     if (disabled) setTyped(null);
   }, [disabled]);
+  const text = typed ?? formatGameplayFloat(value);
   return (
-    <PanelLine label={label}>
-      <input
-        type="text"
-        inputMode="decimal"
-        autoComplete="off"
-        spellCheck={false}
-        className="panel-number tnum"
-        value={typed ?? formatGameplayFloat(value)}
-        disabled={disabled}
-        aria-invalid={
-          typed !== null && parseBoundedFloat(typed, min, max) === null ? true : undefined
-        }
-        onChange={(event) => {
-          const text = event.target.value;
-          setTyped(text);
-          const number = parseBoundedFloat(text, min, max);
-          if (number !== null && !text.trim().endsWith(".")) onChange(number);
-        }}
-        onBlur={() => setTyped(null)}
-      />
-    </PanelLine>
+    <label className="play-number" data-setting={label}>
+      <span>{label}</span>
+      <span>
+        <input
+          type="text"
+          inputMode="decimal"
+          autoComplete="off"
+          spellCheck={false}
+          className="tnum"
+          style={{ width: `${Math.max(3, text.length)}ch` }}
+          value={text}
+          disabled={disabled}
+          aria-invalid={
+            typed !== null && parseBoundedFloat(typed, min, max) === null ? true : undefined
+          }
+          onChange={(event) => {
+            const next = event.target.value;
+            setTyped(next);
+            const number = parseBoundedFloat(next, min, max);
+            if (number !== null && !next.trim().endsWith(".")) onChange(number);
+          }}
+          onKeyDown={(event) => {
+            const way = event.key === "ArrowUp" ? 1 : event.key === "ArrowDown" ? -1 : 0;
+            if (way === 0) return;
+            event.preventDefault();
+            const next = parseBoundedFloat(String(value + way * step), min, max);
+            setTyped(null);
+            if (next !== null && next !== value) onChange(next);
+          }}
+          onBlur={() => setTyped(null)}
+        />
+        {unit ? <small>{unit}</small> : null}
+      </span>
+    </label>
   );
 }

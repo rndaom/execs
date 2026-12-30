@@ -188,6 +188,26 @@
   color: var(--color-ink);
 }
 
+/* A secondary action at the end of the title row. */
+.page-icon {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  margin-right: -8px;
+  place-items: center;
+  align-self: center;
+  border-radius: var(--radius-sm);
+  color: var(--color-ink-faint);
+}
+
+.page-icon:disabled {
+  opacity: 0.4;
+}
+
+.page-icon:not(:disabled):is(:hover, [aria-expanded="true"]) {
+  color: var(--color-ink);
+}
+
 .page .apply-bar {
   background: var(--color-panel);
 }

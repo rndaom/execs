@@ -112,7 +112,9 @@ If a switch fails partway, execs puts your previous setup back. If Deadlock was 
 
 ## Gameplay
 
-The settings most players change: mouse, movement, auto-fire, the shop, damage numbers, FPS and ping, muting in the background and the developer console. If your profile changed another one, such as the speedometer or the alternate cast times, it shows here too. The arrow beside a setting takes it back, and **All back to Deadlock's own** does that for the whole page. Field of view and zoom are in **Camera**, names and health numbers in **HUD**.
+Type a sensitivity, or press the up and down arrow keys while it is selected. Click a word for damage numbers, FPS and ping, and click a pill to turn something on or off. Point at a pill to see what it does.
+
+These are the settings most players change. If your profile changed another one, such as the speedometer or the alternate cast times, it shows here too. The arrow at the top right takes one setting, or all of them, back to Deadlock's own. Field of view and zoom are in **Camera**, names and health numbers in **HUD**.
 
 ## Sounds
 

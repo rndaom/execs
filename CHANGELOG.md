@@ -50,7 +50,7 @@ User-facing changes only. The release workflow publishes the matching
   lets you swap them. Mods that can break the menus of the current Deadlock are marked.
 - Deadlock import: bring in setups from Deadlock Mod Manager and Grimoire, setups someone shared and
   `mp1:` share codes. The other mod manager's files are never changed.
-- Deadlock Binds, Gameplay and Sounds: keys, quick cast and your own console commands; mouse,
+- Deadlock Binds, Gameplay and Sounds: keys, quick cast and your own console commands; sensitivity,
   movement, shop and on-screen settings; and the hit, headshot, kill, death, heavy melee, parry and
   soul orb sounds, from your own files or comfig.app.
 - Deadlock Files: write your own cfgs and edit `gameinfo.gi`, both checked for problems.

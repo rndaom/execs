@@ -863,6 +863,15 @@ export function PanelPill({
   );
 }
 
+/** One line about the pill in use. It keeps its place, so nothing moves when it comes. */
+export function PanelHint({ testId, children }: { testId?: string; children?: ReactNode }) {
+  return (
+    <p className="panel-hint" data-testid={testId} aria-live="polite">
+      {children}
+    </p>
+  );
+}
+
 /** A line in `PanelRows` about one thing, with its value or its own controls at the end. */
 export function PanelItem({
   ref,

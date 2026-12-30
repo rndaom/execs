@@ -564,6 +564,19 @@
   opacity: 0.5;
 }
 
+.panel-hint {
+  min-height: 22px;
+  margin-top: 18px;
+  color: var(--color-ink-faint);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.panel-hint code {
+  margin-right: 12px;
+  color: var(--color-ink-muted);
+}
+
 /* ---- cards ---- */
 
 .panel-cards {

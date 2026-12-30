@@ -24,20 +24,6 @@
   color: var(--color-ink-muted);
 }
 
-/* Room for a line, so nothing below moves when the pointer goes over the pills. */
-.launch-hint {
-  min-height: 22px;
-  margin-top: 18px;
-  color: var(--color-ink-faint);
-  font-size: 14px;
-  line-height: 22px;
-}
-
-.launch-hint code {
-  margin-right: 12px;
-  color: var(--color-ink-muted);
-}
-
 .launch-string {
   display: flex;
   align-items: flex-start;
