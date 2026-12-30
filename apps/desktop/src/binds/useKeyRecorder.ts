@@ -19,7 +19,8 @@ const MODIFIERS: Readonly<Record<string, KeyModifier>> = {
 
 type Held = Pick<KeyboardEvent, "altKey" | "shiftKey" | "ctrlKey">;
 
-function modifierHeld(event: Held, key: string | null): KeyModifier | undefined {
+/** The key held together with this one, which can't be one of those itself. */
+export function modifierHeld(event: Held, key: string | null): KeyModifier | undefined {
   if (key === null || key in MODIFIERS) return undefined;
   if (event.altKey) return "ALT";
   if (event.shiftKey) return "SHIFT";
@@ -27,15 +28,13 @@ function modifierHeld(event: Held, key: string | null): KeyModifier | undefined 
 }
 
 /**
- * Listens for the next key, mouse button or wheel turn while `on`. Clicks on
- * `data-bind-navigation` and on the page's tabs and search end it instead.
+ * Listens for the next key, mouse button or wheel turn while `on`. The left
+ * button only clicks: Mouse 1 is one of the keys on the page.
  */
 export function useKeyRecorder(options: {
   on: boolean;
   /** Whether a modifier held with the key belongs to it; alone it then counts once let go. */
   chords: boolean;
-  /** Off for a page with keys to click: a left click is then no Mouse 1. */
-  leftClick?: boolean;
   /** The Source name of the key, or null for one the game has no name for. True ends it. */
   onKey: (key: string | null, modifier?: KeyModifier) => boolean;
   onStop: () => void;
@@ -91,16 +90,7 @@ export function useKeyRecorder(options: {
       alone = null;
     }
     function onMouseDown(event: MouseEvent) {
-      if (!armed || (event.button === 0 && latest.current.leftClick === false)) return;
-      const navigation =
-        event.button === 0 && event.target instanceof Element
-          ? event.target.closest("[data-bind-navigation], .page-bar")
-          : null;
-      if (navigation) {
-        // The recording row's own click stops it; stopping here would start it again.
-        if (navigation.getAttribute("aria-pressed") !== "true") latest.current.onStop();
-        return;
-      }
+      if (!armed || event.button === 0) return;
       take(event);
       guard.current?.capture(event.button);
       finish(sourceKeyFromMouseButton(event.button), event);

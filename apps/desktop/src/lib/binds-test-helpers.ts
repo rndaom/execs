@@ -74,8 +74,9 @@ export async function clearKey(key: string) {
   await choose("nothing");
 }
 
-export async function press(key: string, code = key) {
+export async function press(key: string, code = key, held: KeyboardEventInit = {}) {
   const event = new window.KeyboardEvent("keydown", {
+    ...held,
     key,
     code,
     bubbles: true,

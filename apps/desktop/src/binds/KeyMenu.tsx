@@ -9,16 +9,10 @@ import {
   useRef,
   useState,
 } from "react";
-import {
-  bindActionForCommand,
-  bindKeyLabel,
-  normalizeBindCommand,
-  TF2_KEY_NAMES,
-  validateCustomBind,
-} from "../lib/binds-ui";
-import { ChoiceList } from "./ChoiceList";
-import { type Choice, findChoices } from "./choices";
-import { bindName, drawnKey } from "./keys";
+import { bindKeyLabel } from "../lib/binds-ui";
+import { ChoiceList, type LastChoice } from "./ChoiceList";
+import type { Choice, Found } from "./choices";
+import { drawnKey } from "./keys";
 
 const GAP = 8;
 
@@ -52,7 +46,7 @@ function KeySheet({
   anchor,
   name,
   title,
-  edit,
+  tools,
   takesKeyboard = false,
   onClose,
   children,
@@ -61,7 +55,7 @@ function KeySheet({
   /** What the key does. */
   name: string;
   title?: string;
-  edit?: ReactNode;
+  tools?: ReactNode;
   /** The sheet itself has the keyboard, so a key that is still held presses nothing in it. */
   takesKeyboard?: boolean;
   /** With `back`, the keyboard returns to the key. */
@@ -110,7 +104,7 @@ function KeySheet({
       <header>
         <kbd>{bindKeyLabel(anchor)}</kbd>
         <b title={title ? `${name}\n${title}` : name}>{name}</b>
-        {edit}
+        {tools}
         <button type="button" aria-label="Close" onClick={() => onClose(true)}>
           <X size={16} aria-hidden="true" />
         </button>
@@ -120,93 +114,91 @@ function KeySheet({
   );
 }
 
-const LAST: readonly Choice[] = [
-  { id: "move", actionId: "custom", label: "Move to another key", command: "", keys: [] },
-  { id: "nothing", actionId: "custom", label: "Nothing", command: "", keys: [] },
-];
-
 /** What a key does, and everything it could do instead. */
-export function KeyMenu({
+export function KeyMenu<C extends Choice>({
   keyName,
-  command,
+  name,
   source,
-  binds,
+  command,
+  current,
+  choices,
+  last,
   disabled,
+  tools,
+  children,
   onPick,
-  onMove,
-  onRemove,
+  onLast,
   onClose,
 }: {
   keyName: string;
-  /** What it runs now. */
-  command: string | undefined;
+  /** What it does now. */
+  name: string;
+  /** Where that is set. */
   source?: string;
-  binds: Readonly<Record<string, string>>;
+  /** What it runs, when that can be written anew. */
+  command?: string;
+  /** The choice that is in use. */
+  current: string | null;
+  choices: (term: string) => Found<C>;
+  /** What else can be done with it, below the choices. */
+  last?: readonly LastChoice[];
   disabled: boolean;
-  onPick: (choice: Choice) => void;
-  onMove: () => void;
-  onRemove: () => void;
+  /** More buttons beside the name. */
+  tools?: ReactNode;
+  children?: ReactNode;
+  onPick: (choice: C) => void;
+  onLast: (id: string) => void;
   onClose: (back: boolean) => void;
 }) {
   const [term, setTerm] = useState("");
   const input = useRef<HTMLInputElement | null>(null);
-  const typed = useMemo(() => validateCustomBind(term, keyName), [term, keyName]);
-  const groups = useMemo(() => {
-    const found = findChoices(term, binds, typed);
-    // execs writes a command only to a key that TF2 has a name for.
-    return TF2_KEY_NAMES.has(keyName)
-      ? found
-      : found
-          .map((group) => ({
-            ...group,
-            choices: group.choices.filter(({ actionId }) => actionId !== "custom"),
-          }))
-          .filter(({ choices }) => choices.length > 0);
-  }, [term, binds, typed, keyName]);
-  const action = command === undefined ? undefined : bindActionForCommand(command);
-  const own = command !== undefined && !action && !validateCustomBind(command, keyName).problem;
-  useEffect(() => input.current?.focus({ preventScroll: true }), []);
+  const { groups, typed } = useMemo(() => choices(term), [choices, term]);
+  // What was typed for one of the things a key does is not for another.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only another one of them starts anew.
+  useEffect(() => {
+    setTerm("");
+    input.current?.focus({ preventScroll: true });
+  }, [current, name]);
 
   return (
     <KeySheet
       anchor={keyName}
-      name={command === undefined ? "Not bound" : bindName(command)}
+      name={name}
       title={source}
-      edit={
-        own ? (
-          <button
-            type="button"
-            aria-label="Edit command"
-            title="Edit command"
-            onClick={() => {
-              setTerm(command);
-              input.current?.focus({ preventScroll: true });
-            }}
-          >
-            <PencilSimple size={16} aria-hidden="true" />
-          </button>
-        ) : null
+      tools={
+        <>
+          {command === undefined ? null : (
+            <button
+              type="button"
+              aria-label="Edit command"
+              title="Edit command"
+              onClick={() => {
+                setTerm(command);
+                input.current?.focus({ preventScroll: true });
+              }}
+            >
+              <PencilSimple size={16} aria-hidden="true" />
+            </button>
+          )}
+          {tools}
+        </>
       }
       onClose={onClose}
     >
+      {children}
       <ChoiceList
         input={input}
         label="Action or command"
         term={term}
         onTerm={setTerm}
         groups={groups}
-        current={
-          command === undefined ? null : (action?.id ?? `command:${normalizeBindCommand(command)}`)
-        }
+        current={current}
         typed={typed}
         disabled={disabled}
         className="key-choices"
-        last={command === undefined ? undefined : LAST}
-        onPick={(choice) => {
-          if (choice.id === "move") onMove();
-          else if (choice.id === "nothing") onRemove();
-          else onPick(choice);
-        }}
+        last={last}
+        onPick={onPick}
+        onLast={onLast}
       />
     </KeySheet>
   );
@@ -215,37 +207,32 @@ export function KeyMenu({
 /** A key picked for something new that already does something else. */
 export function KeyTaken({
   keyName,
-  command,
+  name,
   source,
-  wanted,
-  onUse,
-  onKeep,
+  answers,
   onClose,
 }: {
   keyName: string;
-  command: string;
+  /** What it does already. */
+  name: string;
   source?: string;
-  /** What it was picked for. */
-  wanted: string;
-  onUse: () => void;
-  onKeep: () => void;
+  /** The first is what the key was picked for. */
+  answers: readonly { label: string; onPick: () => void }[];
   onClose: (back: boolean) => void;
 }) {
   return (
-    <KeySheet
-      anchor={keyName}
-      name={bindName(command)}
-      title={source}
-      takesKeyboard
-      onClose={onClose}
-    >
+    <KeySheet anchor={keyName} name={name} title={source} takesKeyboard onClose={onClose}>
       <div data-testid="bind-taken" className="key-taken">
-        <button type="button" className="btn btn-primary" onClick={onUse}>
-          Use for {wanted}
-        </button>
-        <button type="button" className="btn btn-ghost" onClick={onKeep}>
-          Keep
-        </button>
+        {answers.map(({ label, onPick }, index) => (
+          <button
+            key={label}
+            type="button"
+            className={index === 0 ? "btn btn-primary" : "btn btn-ghost"}
+            onClick={onPick}
+          >
+            {label}
+          </button>
+        ))}
       </div>
     </KeySheet>
   );

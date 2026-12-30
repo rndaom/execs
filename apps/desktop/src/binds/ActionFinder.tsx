@@ -1,16 +1,23 @@
 import { X } from "@phosphor-icons/react";
-import { type ComponentProps, type RefObject, useEffect, useRef } from "react";
+import { type ComponentProps, type ReactNode, type RefObject, useEffect, useRef } from "react";
 import { ChoiceList } from "./ChoiceList";
+import type { Choice } from "./choices";
 
 /** Finds an action by its name or key, or takes a command for a key of its own. */
-export function ActionFinder({
+export function ActionFinder<C extends Choice>({
+  setting,
   onClose,
   ...list
-}: Omit<ComponentProps<typeof ChoiceList>, "label" | "className" | "showKeys"> & {
+}: Omit<
+  ComponentProps<typeof ChoiceList<C>>,
+  "label" | "className" | "showKeys" | "last" | "onLast"
+> & {
   open: boolean;
+  /** What a search from All settings looks for here. */
+  setting?: string;
   onClose: () => void;
 }) {
-  const { open, term } = list;
+  const { open } = list;
   const box = useRef<HTMLDivElement | null>(null);
   const close = useRef(onClose);
   close.current = onClose;
@@ -28,8 +35,7 @@ export function ActionFinder({
     <div
       ref={box}
       className="action-finder"
-      // A search from All settings ends here when the action has no key yet.
-      data-setting={term || undefined}
+      data-setting={setting}
       onKeyDown={(event) => {
         if (event.key !== "Escape" || !open) return;
         event.preventDefault();
@@ -56,12 +62,15 @@ export function WaitingForKey({
   name,
   hint,
   box,
+  tools,
   onStop,
 }: {
   /** Has the keyboard instead of its button: a key that is still held must not press that. */
   box: RefObject<HTMLDivElement | null>;
   name: string;
   hint: string | null;
+  /** More buttons before the one that cancels. */
+  tools?: ReactNode;
   onStop: () => void;
 }) {
   return (
@@ -76,6 +85,7 @@ export function WaitingForKey({
     >
       <b title={name}>{name}</b>
       <span role="status">{hint}</span>
+      {tools}
       <button type="button" aria-label="Cancel" onClick={onStop}>
         <X size={16} aria-hidden="true" />
       </button>

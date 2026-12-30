@@ -9,11 +9,13 @@ import {
   useRef,
   useState,
 } from "react";
-import { bindKeyLabel, type validateCustomBind } from "../lib/binds-ui";
-import type { Choice, ChoiceGroup } from "./choices";
+import type { Choice, ChoiceGroup, TypedCommand } from "./choices";
+
+/** A choice that is always there, below the others. */
+export type LastChoice = Pick<Choice, "id" | "label">;
 
 /** A search field and the list below it; the keyboard stays in the field. */
-export function ChoiceList({
+export function ChoiceList<C extends Choice>({
   input,
   label,
   term,
@@ -29,30 +31,32 @@ export function ChoiceList({
   onOpen,
   onActive,
   onPick,
+  onLast,
 }: {
   input: RefObject<HTMLInputElement | null>;
   /** What the field is for, also shown in it while it is empty. */
   label: string;
   term: string;
   onTerm: (term: string) => void;
-  groups: readonly ChoiceGroup[];
+  groups: readonly ChoiceGroup<C>[];
   /** The choice that is in use. */
   current?: string | null;
-  typed: ReturnType<typeof validateCustomBind>;
+  typed: TypedCommand;
   open?: boolean;
   showKeys?: boolean;
   disabled: boolean;
   className: string;
   /** Choices that stay in sight below the list. */
-  last?: readonly Choice[];
+  last?: readonly LastChoice[];
   onOpen?: () => void;
-  onActive?: (choice: Choice | null) => void;
-  onPick: (choice: Choice) => void;
+  onActive?: (choice: C | null) => void;
+  onPick: (choice: C) => void;
+  onLast?: (id: string) => void;
 }) {
   const id = useId();
   const list = useRef<HTMLDivElement | null>(null);
   const found = groups.flatMap(({ choices }) => choices);
-  const all = [...found, ...(last ?? [])];
+  const all: readonly LastChoice[] = [...found, ...(last ?? [])];
   const [moved, setMoved] = useState<{ term: string; id: string } | null>(null);
   // The closest name is the one Enter takes, but never a command nobody knows.
   const first = term.trim()
@@ -60,11 +64,20 @@ export function ChoiceList({
     : current;
   const wanted = moved?.term === term ? moved.id : first;
   const active = open ? (all.find((choice) => choice.id === wanted) ?? null) : null;
+  const pick = (id: string) => {
+    const choice = found.find((entry) => entry.id === id);
+    if (disabled) return;
+    if (choice) onPick(choice);
+    else onLast?.(id);
+  };
   const activeId = active?.id ?? null;
   const reported = useRef(onActive);
   reported.current = onActive;
   // biome-ignore lint/correctness/useExhaustiveDependencies: the choice is new with every render, its id is not.
-  useEffect(() => reported.current?.(active), [activeId]);
+  useEffect(
+    () => reported.current?.(found.find((choice) => choice.id === activeId) ?? null),
+    [activeId],
+  );
 
   // Without `scrollIntoView`, which would scroll the page along.
   // biome-ignore lint/correctness/useExhaustiveDependencies: another search starts at its first result.
@@ -86,7 +99,7 @@ export function ChoiceList({
     if (event.nativeEvent.isComposing) return;
     if (event.key === "Enter") {
       event.preventDefault();
-      if (active && !event.repeat && !disabled) onPick(active);
+      if (active && !event.repeat) pick(active.id);
       return;
     }
     const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
@@ -102,7 +115,7 @@ export function ChoiceList({
     setMoved({ term, id: all[next].id });
   }
 
-  const option = (choice: Choice, extra?: ReactNode) => (
+  const option = (choice: LastChoice, extra?: ReactNode) => (
     // biome-ignore lint/a11y/useKeyWithClickEvents: the field has the keyboard and moves through these.
     <div
       key={choice.id}
@@ -118,22 +131,20 @@ export function ChoiceList({
       onMouseMove={() => {
         if (choice.id !== activeId) setMoved({ term, id: choice.id });
       }}
-      onClick={() => {
-        if (!disabled) onPick(choice);
-      }}
+      onClick={() => pick(choice.id)}
     >
       <span title={choice.label}>{choice.label}</span>
       {extra}
       {choice.id === current ? <Check size={14} weight="bold" aria-hidden="true" /> : null}
     </div>
   );
-  const row = (choice: Choice) =>
+  const row = (choice: C) =>
     option(
       choice,
       choice.typed ? (
         <small>Command</small>
-      ) : showKeys && choice.keys.length > 0 ? (
-        <small>{choice.keys.map(bindKeyLabel).join(", ")}</small>
+      ) : showKeys && choice.names.length > 0 ? (
+        <small>{choice.names.join(", ")}</small>
       ) : null,
     );
   // A command that can't be bound, or one with something to say about it.

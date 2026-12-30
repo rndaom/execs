@@ -6,24 +6,60 @@ import {
   useRef,
 } from "react";
 import { bindKeyLabel } from "../lib/binds-ui";
-import {
-  bindName,
-  bindWord,
-  type DrawnKey,
-  isMainBind,
-  KEYBOARD,
-  keyBeside,
-  MOUSE,
-  type Way,
-} from "./keys";
+import { type DrawnKey, KEYBOARD, keyBeside, MOUSE, type Way } from "./keys";
+import { type KeyModifier, modifierHeld } from "./useKeyRecorder";
 
-/** Esc always opens TF2's menu, so nothing here may take it. */
-export const isFixedKey = (key: string) => key === "escape";
+/** What a key has written on it. */
+export type KeyFace = {
+  /** Everything it does, in full. */
+  name: string;
+  /** Each thing it does by itself, in as few letters as a key has room for. */
+  words: readonly string[];
+  /** What it does together with another key. */
+  held?: { key: string; word: string };
+  /** Whether it moves, fights or changes weapon. */
+  main: boolean;
+};
+
+const words = (text: string) => ({
+  "data-long": /^[a-z]{8,}!?$/i.test(text),
+  children: text,
+});
+
+/** What it does, in the order that counts: a wide key has room for all of it. */
+function Does({ face: { words: all, held }, wide }: { face: KeyFace; wide: boolean }) {
+  if (all.length === 0 && held)
+    return (
+      <b data-lines>
+        <i>{held.key}</i>
+        <span {...words(held.word)} />
+      </b>
+    );
+  if (all.length === 1) return <b {...words(all[0])} />;
+  if (wide)
+    return (
+      <b data-lines>
+        <span>
+          {all[0]}
+          <i>, {all.slice(1).join(", ")}</i>
+        </span>
+      </b>
+    );
+  const line = (text: string) => ({ "data-long": text.length > 8, children: text });
+  return (
+    <b data-lines>
+      <span {...line(all[0])} />
+      <i {...line(all.length === 2 ? all[1] : `+${all.length - 1}`)} />
+    </b>
+  );
+}
 
 /** The keyboard and mouse with what each key does. */
 export function Board({
-  binds,
+  faces,
   titles,
+  settings,
+  fixed,
   others,
   cursor,
   selected,
@@ -33,9 +69,14 @@ export function Board({
   onCursor,
   onKey,
 }: {
-  binds: Readonly<Record<string, string>>;
+  /** Nothing for a key that is free. */
+  faces: (key: string) => KeyFace | undefined;
   /** Where the bind of a key comes from. */
   titles: (key: string) => string | undefined;
+  /** What a search from All settings calls it. */
+  settings: (key: string) => string | undefined;
+  /** Whether a key is only shown. */
+  fixed: (key: string) => boolean;
   /** Keys that aren't on the drawing. */
   others: readonly DrawnKey[];
   /** The key that Tab goes to. */
@@ -48,7 +89,7 @@ export function Board({
   among: ReadonlySet<string> | null;
   disabled: boolean;
   onCursor: (key: string) => void;
-  onKey: (key: string) => void;
+  onKey: (key: string, modifier?: KeyModifier) => void;
 }) {
   const board = useRef<HTMLDivElement | null>(null);
 
@@ -74,40 +115,40 @@ export function Board({
   }
 
   const draw = ({ key, cap, width = 1, after }: DrawnKey, icon?: ReactNode) => {
-    const command = binds[key];
-    const name = command === undefined ? "not bound" : bindName(command);
+    const face = faces(key);
+    const held = face && face.words.length > 0 ? face.held : undefined;
     return (
       <button
         key={key}
         type="button"
         data-key={key}
         data-testid={`bind-key-${key}`}
-        data-setting={command === undefined ? undefined : name}
-        data-bound={command !== undefined}
-        data-main={command !== undefined && isMainBind(command)}
+        data-setting={settings(key)}
+        data-bound={face !== undefined}
+        data-main={face?.main ?? false}
         data-lit={lit.has(key)}
         data-dim={among !== null && !among.has(key)}
         className="board-key"
         style={{ "--width": width, "--after": after } as CSSProperties}
         tabIndex={key === cursor ? 0 : -1}
-        aria-label={`${bindKeyLabel(key)}, ${name}`}
-        aria-haspopup={isFixedKey(key) ? undefined : "dialog"}
-        aria-expanded={isFixedKey(key) ? undefined : key === selected}
-        aria-disabled={isFixedKey(key) || undefined}
+        aria-label={`${bindKeyLabel(key)}, ${face?.name ?? "not bound"}`}
+        aria-haspopup={fixed(key) ? undefined : "dialog"}
+        aria-expanded={fixed(key) ? undefined : key === selected}
+        aria-disabled={fixed(key) || undefined}
         title={titles(key)}
         disabled={disabled}
         onFocus={() => onCursor(key)}
-        onClick={() => {
-          if (!isFixedKey(key)) onKey(key);
+        onClick={(event) => {
+          if (!fixed(key)) onKey(key, modifierHeld(event, key));
         }}
       >
         <small>
           <span>{cap}</span>
           {icon}
+          {held ? <i>{held.key}</i> : null}
         </small>
-        {command === undefined ? null : (
-          <b data-long={/^[a-z]{8,}!?$/i.test(bindWord(command))}>{bindWord(command)}</b>
-        )}
+        {held && (width >= 2 || face?.words.length === 1) ? <em>{held.word}</em> : null}
+        {face ? <Does face={face} wide={width >= 2} /> : null}
       </button>
     );
   };

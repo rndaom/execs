@@ -11,7 +11,7 @@
   --unit: min(96px, (100cqw + var(--gap)) / 18.8);
   --high: clamp(
     var(--unit) *
-    0.9,
+    var(--low, 0.9),
     (100dvh - 292px) /
     7.4 -
     var(--gap),
@@ -86,9 +86,15 @@
   overflow-wrap: anywhere;
 }
 
-/* One long word stays in one piece on a small key. */
+/* One long word stays in one piece. */
+.board-key b[data-long="true"] {
+  display: block;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 @container (max-width: 1560px) {
-  .board-key b[data-long="true"] {
+  .board-key [data-long="true"] {
     font-size: 0.9em;
     letter-spacing: -0.03em;
   }
@@ -534,4 +540,110 @@
 .key-taken .btn-primary {
   flex: 1;
   min-width: 0;
+}
+
+/* ---- a key that does several things ---- */
+
+.board-key :is(i, em) {
+  color: var(--color-ink-faint);
+  font-style: normal;
+  font-weight: 400;
+}
+
+.board-key small i {
+  margin-left: auto;
+  padding-right: 4px;
+}
+
+.board-key em {
+  overflow: hidden;
+  margin-left: -4px;
+  padding-right: 4px;
+  font-size: 0.9em;
+  letter-spacing: -0.02em;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.board-key b[data-lines] :is(span, b > i) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.key-uses {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 10px 4px 2px;
+}
+
+.key-uses button {
+  color: var(--color-ink-faint);
+  font-size: 13px;
+}
+
+.key-uses button:is(:hover, [aria-pressed="true"]) {
+  color: var(--color-ink);
+}
+
+/* ---- how abilities are cast ---- */
+
+.board-casting {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 28px;
+  align-items: center;
+  margin-top: 22px;
+  color: var(--color-ink-faint);
+  font-size: 13.5px;
+}
+
+.board-casting > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  align-items: center;
+}
+
+.cast-pill {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: rgb(242 235 228 / 0.05);
+}
+
+.cast-pill:is(:hover:enabled, [aria-expanded="true"]) {
+  background: rgb(242 235 228 / 0.1);
+}
+
+.cast-pill:disabled {
+  opacity: 0.5;
+}
+
+.cast-pill b {
+  color: var(--color-ink);
+  font-weight: 500;
+}
+
+/* The line has to fit below the keys in the smallest window. */
+@container (max-width: 1060px) {
+  .board:has(~ .board-casting) {
+    --low: 0.84;
+  }
+
+  .board-casting {
+    gap: 4px 14px;
+    margin: 12px 0 -16px;
+  }
+
+  .board-casting > div {
+    column-gap: 4px;
+  }
+
+  .cast-pill {
+    padding: 0 8px;
+  }
 }
