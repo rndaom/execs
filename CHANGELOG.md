@@ -109,8 +109,6 @@ User-facing changes only. The release workflow publishes the matching
 
 ### Fixed
 
-- Mods: a mod with an empty file in its `.vpk` is no longer refused with "VPK entry leaves its data
-  section" when only that empty file's position is wrong, as some Deadlock mods have it.
 - With several Steam accounts on one computer, execs uses the one you logged into last again. Current
   Steam versions no longer mark it the old way, so launch options and synced settings could go to
   another account.
@@ -153,6 +151,8 @@ User-facing changes only. The release workflow publishes the matching
 - Mods: a pack from an archive is named after the mod instead of a folder such as `tf` or
   `Extract Contents to TF`, and two parts of one archive no longer get the same name. Mods you
   already installed keep their names.
+- Mods: a mod with an empty file in its `.vpk` is no longer refused with "VPK entry leaves its data
+  section" when only that empty file's position is wrong, as some Deadlock mods have it.
 - Mods: mods that were already in `tf/custom` when you first saved your setup are now listed in Custom
   packs and on Home, where you can turn them off and on or remove them. Before, they were part of
   the profile but not listed.
