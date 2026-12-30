@@ -7,7 +7,7 @@ on:
       - .github/workflows/development-windows-package-smoke.yml
       - scripts/windows-package-*
       - scripts/package-smoke-fixture.mjs
-      - scripts/fixtures/package-smoke-v022.json
+      - scripts/fixtures/package-smoke-v030.json
       - scripts/fixtures/windows-package-v030/**
       - scripts/development-package-guard.mjs
       - scripts/linux-native-*.mjs

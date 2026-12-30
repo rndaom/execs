@@ -44,7 +44,7 @@ native Save dialog, and verifies normal close and exact preservation. Public
 v0.3.0 writes its activity log, tidy-up record, absorb hint and window placement
 on start and close; the check validates and sets those aside as the Linux checks
 do, and compares every other byte exactly. It does not build or publish a release. The historical release-upgrade fixture
-(`package-smoke-v022.json`, from [windows-package-v022](../windows-package-v022/README.md))
+(`package-smoke-v030.json`, from [windows-package-v030](README.md))
 and its guards remain unchanged. Local unit and fixture checks do not substitute
 for the complete hosted installer/WebView2 run.
 

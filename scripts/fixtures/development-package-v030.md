@@ -7,7 +7,7 @@ Windows fixture it shares, not a platform restriction. Their payloads are cfg,
 Source VPK and HUD files, without platform-specific paths in the portable
 manifests. The Linux fixture still authors its own isolated HOME/XDG/TMPDIR,
 library identity, settings and synthetic TF2 root. Release upgrade checks keep
-their own previous-public fixture (`package-smoke-v022.json`).
+their own previous-public fixture (`package-smoke-v030.json`).
 
 [development-package-v030.json](development-package-v030.json) pins the public
 AppImage and Debian package metadata. Both artifacts and their signatures were
