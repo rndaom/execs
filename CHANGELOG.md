@@ -158,6 +158,8 @@ User-facing changes only. The release workflow publishes the matching
 - When packs are missing from `tf/custom`, execs no longer picks an answer for you, so a saved copy is
   never deleted unless you choose that.
 - A HUD with a dropdown that lists no choices no longer turns the whole window blank.
+- Files: blank lines in files with Windows line endings are shown again. Before, they were squeezed to
+  nothing and their line numbers were drawn on top of each other.
 - Linux on Hyprland: execs no longer gets stuck on the startup logo, waits for another click to
   show the tab you picked, or shows a second titlebar.
 - Linux: downloads and GameBanana browsing no longer fail with libcurl error 43 when execs has
@@ -169,6 +171,8 @@ User-facing changes only. The release workflow publishes the matching
 - Profiles: Save current as… keeps the names and switches of your mods, and what execs knows about
   your HUD, crosshairs, viewmodels, hit and kill sounds and mastercomfig version. Before, the new
   profile had only their files, so mods couldn't be turned off or removed and a HUD lost its options.
+- Profiles: the welcome tour opens only after your first profile is saved, not after every
+  Save current as….
 - HUD: closing execs in the middle of an install no longer leaves an empty HUD folder in
   `tf/custom`, and closing it in the middle of an update no longer stops execs from saving anything
   afterwards.

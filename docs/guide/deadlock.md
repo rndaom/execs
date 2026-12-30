@@ -91,6 +91,8 @@ A setting you haven't touched shows the value Deadlock has now, and execs leaves
 
 execs edits your existing settings files instead of replacing them and backs up the originals first. Changes you make later in Deadlock's own menus stay, and execs shows them when you come back to its window. Going back undoes only what execs changed. Each Steam account on the computer keeps its own originals.
 
+You can change settings while Steam is open; it uploads them when you next start or close Deadlock. If you also changed settings on another computer, Steam may show **Cloud Conflict** when you press Play. **Local Save** keeps the settings on this computer, with what you just changed in execs. **Cloud Save** replaces them with the ones from the other computer, and Steam keeps no copy of yours.
+
 execs never deletes a mod it did not install. When a change would replace mods it finds in `game/citadel/addons/`, it saves them first and tells you where they went:
 
 - **No active profile:** your whole current setup is saved as a profile named **Previous setup**. Switch to it to get everything back.
