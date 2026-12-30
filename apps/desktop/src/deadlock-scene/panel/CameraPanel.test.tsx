@@ -12,7 +12,7 @@ async function open(gameplay: DeadlockGameplayConfig = {}, overrides: DeadlockPe
   home = await TestHome.open(CameraPanel, (detail) => ({
     ...detail,
     gameplay,
-    gameplayStatus: { ...detail.gameplayStatus, live: { cameraFov: 95 } },
+    gameplayStatus: { ...detail.gameplayStatus, live: { cameraFov: 77 } },
     performance: { preset: "stock", overrides },
   }));
   await home.api.setDeadlockGameplayConfig(gameplay, home.detail.id);
@@ -40,12 +40,12 @@ it("has every setting that search leads to", async () => {
 
 it("shows a change at once and saves it a moment later", async () => {
   await open();
-  expect(home.field("Field of view").value).toBe("95");
-  await home.type("Field of view", "104");
-  expect(home.field("Field of view").value).toBe("104");
+  expect(home.field("Field of view").value).toBe("77");
+  await home.type("Field of view", "82");
+  expect(home.field("Field of view").value).toBe("82");
   expect(home.detail.gameplay).toEqual({});
   await home.settle();
-  expect(home.detail.gameplay).toEqual({ cameraFov: 104 });
+  expect(home.detail.gameplay).toEqual({ cameraFov: 82 });
 
   await home.press("Back to Deadlock's own");
   await home.settle();
@@ -56,9 +56,9 @@ it("leaves nothing behind when a change is taken back", async () => {
   await open();
   const save = vi.spyOn(home.api, "setDeadlockGameplayConfig");
   const written = () => JSON.parse(JSON.stringify(save.mock.lastCall?.[0]));
-  await home.type("Field of view", "104");
+  await home.type("Field of view", "82");
   await home.settle();
-  expect(written()).toStrictEqual({ cameraFov: 104 });
+  expect(written()).toStrictEqual({ cameraFov: 82 });
   await home.takeBack();
   expect(written()).toStrictEqual({});
 

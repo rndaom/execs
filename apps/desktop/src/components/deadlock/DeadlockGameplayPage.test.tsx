@@ -111,16 +111,16 @@ it("changes nothing when a number is only visited or half typed", async () => {
 });
 
 it("goes back to Deadlock's own all at once, without the camera", async () => {
-  await open({ mouseSensitivity: 2, autoFire: true, cameraFov: 105 });
+  await open({ mouseSensitivity: 2, autoFire: true, cameraFov: 83 });
   await goBack("Everything here");
   await home.settle();
-  expect(home.detail.gameplay).toEqual({ cameraFov: 105 });
+  expect(home.detail.gameplay).toEqual({ cameraFov: 83 });
   await home.takeBack();
-  expect(home.detail.gameplay).toEqual({ mouseSensitivity: 2, autoFire: true, cameraFov: 105 });
+  expect(home.detail.gameplay).toEqual({ mouseSensitivity: 2, autoFire: true, cameraFov: 83 });
 });
 
 it("takes one setting back and leaves the others", async () => {
-  await open({ mouseSensitivity: 2, autoFire: true, cameraFov: 105 });
+  await open({ mouseSensitivity: 2, autoFire: true, cameraFov: 83 });
   await home.press(BACK);
   expect(menu().map(({ textContent }) => textContent)).toEqual([
     "Sensitivity",
@@ -129,7 +129,7 @@ it("takes one setting back and leaves the others", async () => {
   ]);
   await act(async () => menu()[1].click());
   await home.settle();
-  expect(home.detail.gameplay).toEqual({ mouseSensitivity: 2, cameraFov: 105 });
+  expect(home.detail.gameplay).toEqual({ mouseSensitivity: 2, cameraFov: 83 });
 });
 
 it("steps a number with the arrow keys, within its limits", async () => {
