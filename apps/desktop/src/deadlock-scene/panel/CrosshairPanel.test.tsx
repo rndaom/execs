@@ -47,10 +47,10 @@ it("uses a preset with one click and goes back to the game's own", async () => {
 });
 
 it("saves each change with the rest as it shows", async () => {
-  const { slide, click, changes } = await open();
+  const { slide, color, changes } = await open();
   await slide("Line length", 10);
   await slide("Dot size", 0);
-  await click("#3CF2FF", '[aria-label="Color"]');
+  await color("Color", "#3CF2FF");
   expect(changes.at(-1)?.next).toEqual({
     ...stockDeadlockCrosshairConfig(),
     enabled: true,
@@ -64,10 +64,17 @@ it("copies its code and takes one that is pasted", async () => {
   const copy = vi.fn(async () => {});
   vi.stubGlobal("navigator", { clipboard: { writeText: copy } });
   const { box, click, changes } = await open();
-  await click("Copy code");
+  const choose = (name: string) =>
+    act(async () => {
+      const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+      items.find(({ textContent }) => textContent === name)?.click();
+    });
+  await click("More");
+  await choose("Copy code");
   expect(copy).toHaveBeenCalledWith(encodeDeadlockCrosshairCode(stockDeadlockCrosshairConfig()));
 
-  await click("Paste code");
+  expect(document.querySelector('[role="menu"]')?.textContent).toContain("Copied");
+  await choose("Paste code…");
   const paste = async (text: string) => {
     const field = box.querySelector("textarea");
     if (!field) throw new Error("expected the field");
@@ -105,10 +112,12 @@ it("has every setting the search knows", async () => {
 });
 
 it("changes nothing while Deadlock runs", async () => {
-  const { box, button, click, changes } = await open({}, "Close Deadlock first.");
+  const { box, click, changes } = await open({}, "Close Deadlock first.");
   await click("Green dot");
   expect(changes).toEqual([]);
-  expect(button("Paste code").disabled).toBe(true);
+  await click("More");
+  const items = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
+  expect(items.map(({ disabled }) => disabled)).toEqual([false, true]);
   const inputs = box.querySelectorAll<HTMLInputElement>(".panel-list input");
   expect([...inputs].every(({ disabled }) => disabled)).toBe(true);
 });

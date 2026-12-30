@@ -398,7 +398,7 @@ describe("DeadlockWorkspace", () => {
     await show(api, { initialTab: "hud" });
     expect(frame()?.dataset.view).toBe("eye");
 
-    await click('[data-testid="hp-bar-presets"] button:not([data-on])');
+    await click('[data-testid="hp-bar-presets"] [aria-pressed="false"]');
     await pass(SAVED);
     expect(save).toHaveBeenCalledOnce();
 

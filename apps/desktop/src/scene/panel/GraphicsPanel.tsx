@@ -1,5 +1,8 @@
+import { SlidersHorizontal } from "@phosphor-icons/react";
 import { useEffect, useRef, useState } from "react";
 import { BeforeAfterPreview } from "../../components/ui/BeforeAfterPreview";
+import { ContextMenuItem, ContextMenuSeparator } from "../../components/ui/ContextMenu";
+import { Switch } from "../../components/ui/Switch";
 import { useOpenLink } from "../../hooks/useOpenLink";
 import type { Api } from "../../lib/api";
 import { type ComfigMove, type ComfigPreset, parseInvokeError } from "../../lib/bridge";
@@ -14,25 +17,20 @@ import {
   oldComfigPresetMessage,
 } from "../../lib/comfig-catalog";
 import { type ComfigUiState, hasComfigCustom, OFFICIAL_ADDON_DETAILS } from "../../lib/comfig-ui";
-import { OFFICIAL_ADDONS } from "../../lib/first-run-ui";
+import { OFFICIAL_ADDONS, type OfficialAddonId } from "../../lib/first-run-ui";
 import { sceneLevel } from "../../lib/scene-ui";
 import {
   COMFIG_MODULE_PREVIEWS,
   COMFIG_PRESET_PREVIEWS,
+  isPreviewPreset,
   type Tf2BeforeAfterSpec,
 } from "../../lib/tf2-previews";
-import { presetComparePair } from "../../lib/tf2-previews-math";
 import { CHANGED_SINCE, type Undone } from "../useSceneUndo";
+import { PanelChoice, PanelLead, PanelLook, PanelLooks } from "./Choices";
+import { useFoundSetting } from "./found";
 import type { PanelHost, WriteText } from "./host";
-import {
-  Panel,
-  PanelGroup,
-  PanelLinks,
-  PanelPick,
-  PanelSetting,
-  PanelSlide,
-  PanelSwitch,
-} from "./Panel";
+import { PageMenu } from "./PageMenu";
+import { Panel, PanelGroup, PanelHint, PanelPill, PanelPills, PanelSetting } from "./Panel";
 import { useComfigRelease } from "./useComfigRelease";
 import { useKept } from "./useKept";
 import { usePicked } from "./usePicked";
@@ -45,12 +43,9 @@ export type GraphicsPane = {
 
 /** TF2's own settings, or one of mastercomfig's presets. */
 type Quality = "stock" | ComfigPreset;
-type Tab = "quality" | "addons";
 
-const TABS: { id: Tab; label: string }[] = [
-  { id: "quality", label: "Quality" },
-  { id: "addons", label: "Add-ons" },
-];
+/** What a profile starts mastercomfig with, before it had a preset of its own. */
+const FIRST: ComfigPreset = "medium";
 /** Weapon has the switch for this one. */
 const IN_WEAPON = "transparent-viewmodels";
 /** Going past a setting on the way to another should not flash its picture. */
@@ -67,13 +62,18 @@ export function GraphicsPanel({ host, pane }: { host: PanelHost; pane: GraphicsP
   const saved: Quality = comfig ? state.preset : "stock";
   const [quality, pickQuality] = usePicked<Quality>(saved);
   const [pointed, setPointed] = useState<Quality | null>(null);
-  const [tab, setTab] = useState<Tab>("quality");
-  const [pictures, setPictures] = useState(false);
-  const [compared, setCompared] = useState<Quality>(saved);
+  const [atAddons, setAtAddons] = useState(false);
   const [shown, setShown] = useState<string | null>(null);
   const { modules, setLevel } = host.modules;
   const release = useComfigRelease(api, detail, comfig && !foreign ? state : null);
-  const open = comfig && !foreign ? tab : "quality";
+  const addons = comfig && !foreign && atAddons;
+  const found = useFoundSetting("Graphics");
+  useEffect(() => {
+    if (found) setAtAddons(found.part === "addons");
+  }, [found]);
+  // Switched off and on again, the profile gets the preset it had.
+  const last = useRef(FIRST);
+  if (quality !== "stock" && offered(quality)) last.current = quality;
 
   /* ---- the scene and the pictures beside the panel ---- */
 
@@ -85,30 +85,8 @@ export function GraphicsPanel({ host, pane }: { host: PanelHost; pane: GraphicsP
   own.current = levelOf(saved);
   useEffect(() => () => stage?.setLevel(own.current), [stage]);
 
-  const module = open === "quality" && comfig && shown ? COMFIG_MODULE_PREVIEWS[shown] : undefined;
-  const pair = open === "quality" && pictures ? presetComparePair(quality, compared) : null;
-  const { left, right } = pair ?? {};
-  useEffect(() => {
-    if (left && right) {
-      const before = COMFIG_PRESET_PREVIEWS[left];
-      const after = COMFIG_PRESET_PREVIEWS[right];
-      onAside(
-        <Pictures
-          beforeLabel={before.label}
-          afterLabel={after.label}
-          media={{
-            kind: "image",
-            beforeSrc: before.src,
-            afterSrc: after.src,
-            altBefore: before.alt,
-            altAfter: after.alt,
-          }}
-        />,
-        () => setPictures(false),
-      );
-    } else if (module) onAside(<Pictures {...module} />);
-    else onAside(null);
-  }, [onAside, left, right, module]);
+  const module = !addons && comfig && shown ? COMFIG_MODULE_PREVIEWS[shown] : undefined;
+  useEffect(() => onAside(module ? <Pictures {...module} /> : null), [onAside, module]);
   useEffect(() => () => onAside(null), [onAside]);
 
   const timer = useRef(0);
@@ -192,108 +170,120 @@ export function GraphicsPanel({ host, pane }: { host: PanelHost; pane: GraphicsP
     });
   };
 
+  if (addons)
+    return (
+      <AddOns
+        host={host}
+        custom={hasComfigCustom(detail.files.map((file) => file.path))}
+        onImportCustom={pane.onImportCustom}
+        onBack={() => setAtAddons(false)}
+      />
+    );
+  const old = comfig ? oldComfigPresetMessage(state.preset) : null;
   return (
     <Panel
+      key="graphics"
       title="Graphics"
       back="Close"
       onBack={host.onBack}
-      tabs={comfig && !foreign ? TABS : undefined}
-      tab={open}
-      onTab={(id) => setTab(id as Tab)}
+      action={
+        foreign ? undefined : (
+          <span className="panel-title-switch" title={blocked ?? undefined}>
+            <span aria-hidden="true">mastercomfig</span>
+            <Switch
+              label="mastercomfig"
+              testId="graphics-comfig"
+              checked={quality !== "stock"}
+              disabled={blocked !== null}
+              onChange={(on) => setQuality(on ? last.current : "stock")}
+            />
+          </span>
+        )
+      }
     >
       {foreign ? (
         <p className="panel-note">
           This profile's mastercomfig files were changed outside execs, so execs leaves them as they
           are.
         </p>
-      ) : null}
-      {open === "quality" ? (
-        <>
-          {foreign ? null : (
-            <>
-              {comfig && oldComfigPresetMessage(state.preset) ? (
-                <p className="panel-note">{oldComfigPresetMessage(state.preset)}</p>
-              ) : null}
-              <PanelGroup>
-                <div data-testid="graphics-quality">
-                  <PanelPick
-                    wrap="words"
-                    label="Quality"
-                    options={[
-                      { id: "stock" as const, label: "TF2's own" },
-                      ...COMFIG_PRESETS.filter(({ id }) => id !== "none" || quality === "none").map(
-                        ({ id, label, description }) => ({ id, label, title: description }),
-                      ),
-                    ]}
-                    value={quality}
-                    disabled={blocked !== null}
-                    onPick={setQuality}
-                    onTry={(id) => {
-                      setPointed(id);
-                      if (id) setCompared(id);
-                    }}
-                  />
-                </div>
-                <button
-                  type="button"
-                  className="panel-link mt-2"
-                  aria-pressed={pictures}
-                  onClick={() => setPictures((on) => !on)}
-                >
-                  {pictures ? "Hide pictures" : "Compare presets in game"}
-                </button>
-              </PanelGroup>
-              {comfig ? (
-                <Settings
-                  owner={detail.id}
-                  preset={state.preset}
-                  modules={modules}
-                  blocked={blocked}
-                  onLevel={setLevel}
-                  onPoint={point}
-                />
-              ) : (
-                <p className="panel-note">The presets are mastercomfig's.</p>
-              )}
-            </>
-          )}
-          {release?.action || release?.retry ? (
-            <PanelGroup>
-              <p className="panel-note" aria-live="polite" data-testid="graphics-release">
-                {release.name}. {release.status}{" "}
-                {release.action ? (
-                  <button
-                    type="button"
-                    className="panel-link"
-                    disabled={blocked !== null}
-                    title={blocked ?? undefined}
-                    onClick={() =>
-                      void save(() => api.updateComfigVpks(), {
-                        success: "mastercomfig updated",
-                        pending: "Updating mastercomfig…",
-                      })
-                    }
-                  >
-                    {release.action.label}
-                  </button>
-                ) : null}{" "}
-                {release.retry ? (
-                  <button type="button" className="panel-link" onClick={release.retry}>
-                    Try again
-                  </button>
-                ) : null}
-              </p>
-            </PanelGroup>
-          ) : null}
-        </>
       ) : (
-        <AddOns
-          host={host}
-          custom={hasComfigCustom(detail.files.map((file) => file.path))}
-          onImportCustom={pane.onImportCustom}
-        />
+        <PanelGroup>
+          {old ? <p className="panel-note">{old}</p> : null}
+          <PanelLooks label="Quality" testId="graphics-quality">
+            {COMFIG_PRESETS.filter(({ id }) => id !== "none" || quality === "none").map(
+              ({ id, label, description }) => (
+                <PanelLook
+                  key={id}
+                  name={label}
+                  title={description}
+                  picture={<PresetPicture id={id} />}
+                  on={quality === id}
+                  blocked={blocked}
+                  onPick={() => setQuality(id)}
+                  onTry={(here) => setPointed(here ? id : null)}
+                />
+              ),
+            )}
+          </PanelLooks>
+          {comfig ? (
+            <div className="panel-choices">
+              <Settings
+                owner={detail.id}
+                preset={state.preset}
+                modules={modules}
+                blocked={blocked}
+                onLevel={setLevel}
+                onPoint={point}
+              />
+              <PanelLead
+                label="Add-ons"
+                value={host.addons.on.filter((id) => id !== IN_WEAPON).length || "None"}
+                onOpen={() => setAtAddons(true)}
+              />
+            </div>
+          ) : null}
+        </PanelGroup>
       )}
+      {release?.action || release?.retry ? (
+        <p className="panel-note" aria-live="polite" data-testid="graphics-release">
+          {release.name}. {release.status}{" "}
+          {release.action ? (
+            <button
+              type="button"
+              className="panel-link"
+              disabled={blocked !== null}
+              title={blocked ?? undefined}
+              onClick={() =>
+                void save(() => api.updateComfigVpks(), {
+                  success: "mastercomfig updated",
+                  pending: "Updating mastercomfig…",
+                })
+              }
+            >
+              {release.action.label}
+            </button>
+          ) : null}{" "}
+          {release.retry ? (
+            <button type="button" className="panel-link" onClick={release.retry}>
+              Try again
+            </button>
+          ) : null}
+        </p>
+      ) : null}
     </Panel>
+  );
+}
+
+/** A preset mastercomfig still has, and not the one without any. */
+const offered = (id: ComfigPreset) =>
+  id !== "none" && COMFIG_PRESETS.some((entry) => entry.id === id);
+
+function PresetPicture({ id }: { id: ComfigPreset }) {
+  const picture = isPreviewPreset(id) ? COMFIG_PRESET_PREVIEWS[id] : null;
+  return picture ? (
+    <img src={picture.src} alt="" />
+  ) : (
+    <SlidersHorizontal size={24} aria-hidden="true" />
   );
 }
 
@@ -361,17 +351,8 @@ function Settings({
         onPoint={(here) => onPoint(module.id, here)}
       />
     ));
-  return (
-    <>
-      <PanelGroup>
-        {settings(COMFIG_MODULES.filter(({ id }) => COMFIG_MAIN_MODULES.includes(id)))}
-      </PanelGroup>
-      {others.size > 0 ? (
-        <PanelGroup title="Also changed">
-          {settings(COMFIG_MODULES.filter(({ id }) => others.has(id)))}
-        </PanelGroup>
-      ) : null}
-    </>
+  return settings(
+    COMFIG_MODULES.filter(({ id }) => COMFIG_MAIN_MODULES.includes(id) || others.has(id)),
   );
 }
 
@@ -401,8 +382,6 @@ function ModuleSetting({
   const name = (id: string) => (id ? comfigLevelName(id) : "Not set");
   // Choosing what the preset has is going back to the preset.
   const choose = (next: string) => onLevel(next === given ? "" : next);
-  const disabled = blocked !== null;
-  const onOff = module.levels.join() === "off,on";
   return (
     <PanelSetting
       changed={level !== "" && level !== given}
@@ -411,122 +390,102 @@ function ModuleSetting({
       onBack={() => onLevel("")}
       onPoint={onPoint}
     >
-      {onOff && given ? (
-        <PanelSwitch
-          label={module.label}
-          on={value === "on"}
-          disabled={disabled}
-          onChange={(on) => choose(on ? "on" : "off")}
-        />
-      ) : onOff || module.kinds ? (
-        <PanelPick
-          title
-          wrap="words"
-          label={module.label}
-          options={levels.map((id) => ({ id, label: name(id) }))}
-          value={value}
-          disabled={disabled}
-          onPick={choose}
-        />
-      ) : (
-        <PanelSlide
-          wide
-          label={module.label}
-          min={0}
-          max={levels.length - 1}
-          value={levels.indexOf(value)}
-          shown={name(value)}
-          disabled={disabled}
-          onChange={(at) => choose(levels[at] ?? "")}
-        />
-      )}
+      <PanelChoice
+        label={module.label}
+        options={levels.map((id) => ({ id, label: name(id) }))}
+        value={value}
+        disabled={blocked !== null}
+        title={blocked ?? undefined}
+        onPick={choose}
+      />
     </PanelSetting>
   );
 }
 
+/** Small extras of mastercomfig that are on or off, and what comfig.app makes. */
 function AddOns({
   host,
   custom,
   onImportCustom,
+  onBack,
 }: {
   host: PanelHost;
   /** The profile already holds a comfig-custom folder. */
   custom: boolean;
   onImportCustom: () => unknown;
+  onBack: () => void;
 }) {
   const { api, blocked, addons } = host;
   const openLink = useOpenLink(api.openExternal);
+  const [pointed, setPointed] = useState<OfficialAddonId | null>(null);
   return (
-    <>
+    <Panel
+      key="addons"
+      title="Add-ons"
+      page="Graphics"
+      back="Back to Graphics"
+      onBack={onBack}
+      action={
+        <PageMenu>
+          {(close) => {
+            const item = (label: string, run: () => unknown, detail?: string) => (
+              <ContextMenuItem
+                detail={detail}
+                onSelect={() => {
+                  close();
+                  void run();
+                }}
+              >
+                {label}
+              </ContextMenuItem>
+            );
+            return (
+              <>
+                <ContextMenuItem
+                  disabled={blocked !== null}
+                  title={blocked ?? undefined}
+                  detail={custom ? "Replaces yours" : undefined}
+                  onSelect={() => {
+                    close();
+                    void onImportCustom();
+                  }}
+                >
+                  Import comfig-custom…
+                </ContextMenuItem>
+                {item("Open comfig.app", () => api.openEmbeddedPage("comfig-extras"))}
+                <ContextMenuSeparator />
+                {item("mastercomfig guide", () => api.openEmbeddedPage("comfig-docs"))}
+                {item("Donate to mastercomfig", () =>
+                  openLink("https://docs.comfig.app/latest/support_me/"),
+                )}
+              </>
+            );
+          }}
+        </PageMenu>
+      }
+    >
       <PanelGroup>
-        {OFFICIAL_ADDONS.filter(({ id }) => id !== IN_WEAPON).map(({ id, label }) => (
-          <PanelSwitch
-            key={id}
-            label={label}
-            note={OFFICIAL_ADDON_DETAILS[id]}
-            on={addons.on.includes(id)}
-            disabled={blocked !== null}
-            onChange={(on) => addons.set(id, on)}
-          />
-        ))}
+        <PanelPills label="Add-ons">
+          {OFFICIAL_ADDONS.filter(({ id }) => id !== IN_WEAPON).map(({ id, label }) => (
+            <PanelPill
+              key={id}
+              name={label}
+              on={addons.on.includes(id)}
+              disabled={blocked !== null}
+              onToggle={() => addons.set(id, !addons.on.includes(id))}
+              onTry={(here) => setPointed(here ? id : null)}
+            />
+          ))}
+        </PanelPills>
+        <PanelHint>{pointed ? OFFICIAL_ADDON_DETAILS[pointed] : null}</PanelHint>
         {addons.on.includes(IN_WEAPON) ? (
-          <p className="panel-note">
-            Transparent weapons are on too.{" "}
-            <button
-              type="button"
-              className="panel-link"
-              onClick={() => host.onNavigate("viewmodels")}
-            >
-              Weapon
-            </button>
-          </p>
+          <PanelLead
+            label="Transparent weapons"
+            value="On"
+            onOpen={() => host.onNavigate("viewmodels")}
+          />
         ) : null}
       </PanelGroup>
-      <PanelGroup
-        title="comfig-custom folder"
-        action={
-          <button
-            type="button"
-            className="panel-link"
-            disabled={blocked !== null}
-            title={blocked ?? undefined}
-            onClick={() => void onImportCustom()}
-          >
-            Import…
-          </button>
-        }
-      >
-        <p className="panel-note">
-          {custom
-            ? "In this profile. Importing another replaces it."
-            : "Settings made on comfig.app come as this folder."}{" "}
-          <button
-            type="button"
-            className="panel-link"
-            onClick={() => void api.openEmbeddedPage("comfig-extras")}
-          >
-            Open comfig.app
-          </button>
-        </p>
-      </PanelGroup>
-      <PanelGroup>
-        <PanelLinks label="mastercomfig is not affiliated with execs.">
-          <button
-            type="button"
-            className="panel-link"
-            onClick={() => void api.openEmbeddedPage("comfig-docs")}
-          >
-            Guide
-          </button>
-          <button
-            type="button"
-            className="panel-link"
-            onClick={() => void openLink("https://docs.comfig.app/latest/support_me/")}
-          >
-            Donate
-          </button>
-        </PanelLinks>
-      </PanelGroup>
-    </>
+    </Panel>
   );
 }

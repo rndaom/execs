@@ -90,7 +90,7 @@ export const COMFIG_MODULE_GROUPS: ComfigModuleGroup[] = [
     modules: [
       {
         id: "texture_quality",
-        label: "Texture quality",
+        label: "Textures",
         levels: ["low", "medium", "high", "very_high", "ultra"],
       },
       {

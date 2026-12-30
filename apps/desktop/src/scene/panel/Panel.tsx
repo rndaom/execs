@@ -31,6 +31,7 @@ export const PanelNotice = createContext<ReactNode>(null);
 /** The list beside the scene. Every choice Home offers is made in one of these. */
 export function Panel({
   title,
+  page = title,
   action,
   back,
   onBack,
@@ -43,7 +44,9 @@ export function Panel({
   children,
 }: {
   title: string;
-  /** A `panel-link` at the end of the title's line. */
+  /** The panel this belongs to, where the search finds its settings. */
+  page?: string;
+  /** At the end of the title's line. */
   action?: ReactNode;
   /** Where the arrow leads, read out to those who can't see it. */
   back: string;
@@ -70,7 +73,7 @@ export function Panel({
   useEffect(() => {
     if (list.current) list.current.scrollTop = 0;
   }, [tab, scrollKey]);
-  useShowFound(panel, title, { tabs, tab, onTab });
+  useShowFound(panel, page, { tabs, tab, onTab });
   return (
     <section ref={panel} className="panel" aria-label={title} data-testid="panel">
       <div

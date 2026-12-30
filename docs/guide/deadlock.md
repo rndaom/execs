@@ -31,7 +31,7 @@ The picture is close to Deadlock, not a copy of it. The camera stands about wher
 
 ### HUD
 
-**HP bars** changes the bars above heroes and troopers. Pick a preset, then choose the name above the bars, health numbers and the enemy and ally colors. Shape, size, ticks and the other colors come with the preset. The buttons at the bottom play a hit, a big hit, a shield, a heal, low health, an ally's bar and a trooper's.
+This changes the bars above heroes and troopers. Pick one, then choose the name above it, health numbers and the enemy and ally colors. Point at a line and use its arrows, or click it to see the choices. Shape, size, ticks and the other colors come with the bar you picked. The play button beside the title shows a hit, a big hit, a shield, a heal, low health, an ally's bar and a trooper's, one after another.
 
 - Your changes save by themselves as a mod called **execs HP Bars** in the profile. **Deadlock's own** removes it. If you only change names or numbers, execs uses Deadlock's own settings where it can and makes no mod.
 - While that mod is on, it decides four settings: the name above the bars, health numbers, the health numbers of allies, and the ticks. The values you had before come back when it goes off.
@@ -39,13 +39,13 @@ The picture is close to Deadlock, not a copy of it. The camera stands about wher
 
 **Colorblind safe** has colors that are easier to tell apart. **jcStani style** is inspired by [jcStani's HP bar builder](https://deadlockconfig.com/docs/hpbars/): small flat bars and no ticks.
 
-**HUD mods** lists the ones you have; click one to turn it on or off. Below are GameBanana's, which you can narrow by **Kind**. If one is partly covered by another, change that under **Order in Mods**.
+**HUD mods**, the last line, lists the ones you have; click one to turn it on or off. Below are GameBanana's, by kind. If one is partly covered by another, change that under **Order in Mods**.
 
 ### Crosshair
 
-Pick a preset, then change the lines, the dot and the color. Outlines, opacity, spread and the hitmarker come with the preset.
+Pick one, then change the lines, the dot and the color. Hold an arrow to go faster, or type a number. Outlines, opacity, spread and the hitmarker come with the preset.
 
-**Copy code** and **Paste code** share a crosshair, with everything it sets. You can also paste the crosshair lines from someone's `citadel_hero_settings.lst`.
+**Copy code** and **Paste code** in the ⋯ menu share a crosshair, with everything it sets. You can also paste the crosshair lines from someone's `citadel_hero_settings.lst`.
 
 If the panel says that Deadlock has no settings on this Steam account yet, start the game once, then switch to the profile again.
 

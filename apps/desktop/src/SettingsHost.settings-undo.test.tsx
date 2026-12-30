@@ -96,6 +96,10 @@ const layer = async () => (await api.getActiveProfileDetail())?.layer;
 /** Chooses TF2's own graphics, or a preset of mastercomfig. */
 const quality = (label: string) =>
   act(async () => {
+    if (label === "TF2's own") {
+      byId("graphics-comfig")?.click();
+      return;
+    }
     const row = [...box.querySelectorAll<HTMLElement>('[data-testid="graphics-quality"] button')];
     const found = row.find((item) => item.textContent?.startsWith(label));
     if (!found) throw new Error(`Missing ${label}`);
@@ -188,8 +192,9 @@ it("saves a module that was set just before mastercomfig is removed", async () =
   await open("settings-comfig", "comfig");
   const saved = vi.spyOn(api, "setComfigModules");
   const leave = vi.spyOn(api, "leaveComfig");
-  const modules = [...box.querySelectorAll<HTMLElement>('.panel [role="switch"]')];
-  await act(async () => modules[0].click());
+  await act(async () =>
+    box.querySelector<HTMLElement>('[data-setting="Shadows"] [aria-label="Next"]')?.click(),
+  );
   await wait(100);
   await quality("TF2's own");
   await settle();
@@ -275,22 +280,21 @@ it("keeps an add-on that TF2 refused because it had just started", async () => {
 
 it("goes back to the saved add-ons when one can't be saved, and Undo to what was there before", async () => {
   await open("settings-comfig", "comfig");
-  await click("Add-ons");
-  const [first, second] = [...box.querySelectorAll<HTMLElement>('.panel [role="switch"]')].map(
-    (item) => item.textContent ?? "",
-  );
+  await act(async () => box.querySelector<HTMLElement>('[data-setting="Add-ons"]')?.click());
+  const [first, second] = ["Low memory", "Flat mouse"];
+  const isOn = (label: string) => inSight("button", label).getAttribute("aria-pressed") === "true";
   const was = [isOn(first), isOn(second)];
   const work = api.setComfigAddons;
-  await click(first, '[role="switch"]');
+  await click(first);
   await settle();
   api.setComfigAddons = async () => {
     throw new Error("Disk full.");
   };
-  await click(second, '[role="switch"]');
+  await click(second);
   await settle();
   expect([isOn(first), isOn(second)]).toEqual([!was[0], was[1]]);
   api.setComfigAddons = work;
-  await click(second, '[role="switch"]');
+  await click(second);
   await settle();
   await pressUndo();
   await settle();

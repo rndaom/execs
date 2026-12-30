@@ -84,8 +84,10 @@ User-facing changes only. The release workflow publishes the matching
   at the size it has in your game.
 - Comfig is now called Graphics, and Viewmodels is called Weapon. Bullet tracers
   moved from Gameplay to Weapon.
-- Graphics fits in one list: the presets and the settings most players change. The preset decides the
-  rest, and any other mastercomfig module your profile changed still shows, so you can take it back.
+- Graphics is four pictures, one for each preset, and one line for each setting most players change.
+  Point at a line to step through its choices, or click it to see them all. A switch beside the
+  title turns mastercomfig on or off. The preset decides the rest, and any other mastercomfig module
+  your profile changed still shows, so you can take it back.
 - Binds opens on Your binds: the basic actions and everything that has a key. The other tabs and the
   search still have every action.
 - Binds, Sounds, Mods, Launch options and App settings use the whole window in one common layout, and

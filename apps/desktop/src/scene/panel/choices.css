@@ -1,0 +1,223 @@
+/* A setting is its name and a word. The line pointed at gets a tint and arrows. */
+.panel-choice {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr auto auto auto;
+  align-items: center;
+  width: calc(100% + 20px);
+  height: 38px;
+  margin: 0 -10px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  color: var(--color-ink-muted);
+  font-size: 15px;
+  text-align: left;
+  transition: background var(--motion) ease;
+}
+
+/* The whole line is the button; its value and arrows lie on top. */
+.panel-choice-line {
+  overflow: hidden;
+  color: inherit;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+button.panel-choice-line::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+button.panel-choice-line:focus-visible {
+  outline: none;
+}
+
+button.panel-choice-line:focus-visible::before {
+  box-shadow: inset 0 0 0 1.5px var(--color-brand);
+}
+
+.panel-choice-value {
+  padding-left: 12px;
+  color: var(--color-ink);
+  pointer-events: none;
+  transition: transform var(--motion) var(--ease-out);
+}
+
+.panel-choice-value input {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: right;
+  pointer-events: auto;
+}
+
+.panel-choice-value input:focus {
+  outline: none;
+}
+
+.panel-choice-value input[aria-invalid] {
+  color: var(--color-warn);
+}
+
+.panel-choice-step {
+  position: relative;
+  display: grid;
+  width: 28px;
+  height: 38px;
+  place-items: center;
+  color: var(--color-brand);
+  opacity: 0;
+  transition:
+    opacity var(--motion) ease,
+    transform var(--motion) var(--ease-out);
+}
+
+.panel-choice-step:disabled {
+  color: var(--color-ink-faint);
+}
+
+/* At rest every value ends on the same edge; the arrow after it comes from the margin. */
+.panel-choice-step[data-way="1"] {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+
+.panel-choice-step[data-way="-1"] {
+  margin-right: -12px;
+}
+
+.panel-choice:is(:hover, :focus-within, :has([aria-expanded="true"])) {
+  background: var(--color-panel-raised);
+}
+
+.panel-choice:is(:hover, :focus-within)
+  :is(.panel-choice-value, .panel-choice-step[data-way="-1"]) {
+  transform: translateX(-16px);
+}
+
+.panel-choice:is(:hover, :focus-within) .panel-choice-step {
+  opacity: 1;
+}
+
+.panel-choice:is(:hover, :focus-within) .panel-choice-step:disabled {
+  opacity: 0.45;
+}
+
+.panel-choice:has(:disabled:is(.panel-choice-line, input)) {
+  opacity: 0.5;
+}
+
+.panel-choice:has(:disabled:is(.panel-choice-line, input)) .panel-choice-step {
+  opacity: 0;
+}
+
+.panel-lead {
+  grid-template-columns: 1fr auto auto;
+  gap: 8px;
+}
+
+.panel-lead svg {
+  color: var(--color-ink-faint);
+}
+
+.panel-lead:hover svg {
+  color: var(--color-ink);
+}
+
+/* A color is a dot at the end of its line; the line opens the others. */
+.panel-choice .panel-choice-dot {
+  width: 22px;
+  height: 22px;
+  border: 1px solid rgb(0 0 0 / 0.45);
+  border-radius: 50%;
+}
+
+/* ---- ready-made looks ---- */
+
+.panel-looks {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: start;
+  gap: 14px 12px;
+}
+
+.panel-looks[data-small] {
+  grid-template-columns: repeat(3, 1fr);
+  gap: 14px 10px;
+}
+
+.panel-looks button {
+  display: block;
+  width: 100%;
+  text-align: left;
+}
+
+.panel-look-picture {
+  position: relative;
+  display: grid;
+  overflow: hidden;
+  place-items: center;
+  height: 72px;
+  border-radius: var(--radius-sm);
+  background: var(--color-panel-raised);
+  color: var(--color-ink-faint);
+}
+
+.panel-looks[data-small] .panel-look-picture {
+  height: 62px;
+}
+
+.panel-look-picture img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 30% 40%;
+}
+
+.panel-looks b {
+  display: block;
+  margin-top: 8px;
+  color: var(--color-ink-muted);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.panel-looks[data-small] b {
+  font-size: 12.5px;
+  letter-spacing: -0.01em;
+}
+
+.panel-looks button:is(:not(:disabled):hover, [aria-pressed="true"]) b {
+  color: var(--color-ink);
+}
+
+.panel-looks button[aria-pressed="true"] .panel-look-picture {
+  box-shadow:
+    0 0 0 2px var(--color-panel),
+    0 0 0 4px var(--color-brand);
+}
+
+.panel-looks button:disabled .panel-look-picture {
+  opacity: 0.5;
+}
+
+/* Looks first, then the settings below them. */
+.panel-looks + .panel-choices {
+  margin-top: 16px;
+}
+
+.panel-title-switch {
+  display: flex;
+  align-items: center;
+  align-self: center;
+  gap: 10px;
+  color: var(--color-ink-faint);
+  font-size: 13px;
+}
