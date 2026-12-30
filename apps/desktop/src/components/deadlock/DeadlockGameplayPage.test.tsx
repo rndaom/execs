@@ -52,7 +52,8 @@ it("has every setting that search leads to", async () => {
 it("shows what the game is set to until the profile has a value", async () => {
   await open();
   expect(home.field("Sensitivity").value).toBe("1.4");
-  expect(home.picked("Damage numbers")).toBe("Running total");
+  const lit = home.box.querySelector('[aria-label="Damage numbers"] [aria-pressed="true"]');
+  expect(lit?.textContent).toBe("Running total");
   expect(home.has(BACK)).toBe(false);
 });
 

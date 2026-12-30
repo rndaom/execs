@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import { CopySettings, type CopySettingsSource } from "../../components/CopySettings";
+import { ContextMenuItem } from "../../components/ui/ContextMenu";
 import { useAppStatus } from "../../hooks/useAppStatus";
 import {
   clampInt,
@@ -11,16 +12,13 @@ import {
   parseSensitivityInput,
 } from "../../lib/gameplay-ui";
 import { copySettingsBlocked } from "../../lib/settings-ui";
+import { PanelOnOff, PanelStep } from "./Choices";
 import type { PanelHost } from "./host";
-import { Panel, PanelGroup, PanelLine, PanelPick, PanelSlide, PanelSwitch } from "./Panel";
+import { PageMenu } from "./PageMenu";
+import { Panel, PanelGroup } from "./Panel";
 
 type Setting = keyof typeof GAMEPLAY_NAMES;
 
-const WORLD_FOVS = [
-  { id: 75, label: "75° Default" },
-  { id: 85, label: "85°" },
-  { id: 90, label: "90° Wide" },
-];
 type NumberSetting = "hud_combattext" | "hud_combattext_batching" | "hud_combattext_healing";
 
 /** What Undo calls a change of these settings. */
@@ -61,21 +59,21 @@ export function GameplayPanel({
   // biome-ignore lint/correctness/useExhaustiveDependencies: only another choice plays another one.
   useEffect(() => onNumbers(numbers), [numbers]);
 
-  const toggle = (setting: Setting, note?: string) => (
-    <PanelSwitch
+  const toggle = (setting: Setting, title?: string) => (
+    <PanelOnOff
       label={GAMEPLAY_NAMES[setting]}
-      note={note}
+      title={title}
       on={draft[setting] !== 0}
       disabled={disabled}
       onChange={(next) => patch({ [setting]: next ? 1 : 0 })}
     />
   );
-  const numberToggle = (setting: NumberSetting, note?: string) => (
-    <PanelSwitch
+  const numberToggle = (setting: NumberSetting, needs?: string) => (
+    <PanelOnOff
       label={GAMEPLAY_NAMES[setting]}
-      note={note}
+      title={needs}
       on={draft[setting] === 1}
-      disabled={disabled}
+      disabled={disabled || needs !== undefined}
       onChange={(next) => {
         setPointed({ setting, switched: true });
         patch({ [setting]: next ? 1 : 0 });
@@ -98,33 +96,40 @@ export function GameplayPanel({
           scope="gameplay"
           source={pane.copySettings}
           blockedReason={copySettingsBlocked(running, busy, unsaved)}
-        />
+        >
+          {(start, item) => (
+            <PageMenu>
+              {(close) => (
+                <ContextMenuItem
+                  {...item}
+                  onSelect={() => {
+                    close();
+                    start();
+                  }}
+                >
+                  Copy to profiles…
+                </ContextMenuItem>
+              )}
+            </PageMenu>
+          )}
+        </CopySettings>
       }
     >
-      <PanelGroup title="View">
-        <PanelSlide
+      <PanelGroup>
+        <PanelStep
           label={GAMEPLAY_NAMES.fov_desired}
           value={fov}
           min={FOV_MIN}
           max={FOV_MAX}
-          shown={`${fov}°`}
+          unit="°"
           disabled={disabled}
           onChange={(fov_desired) => patch({ fov_desired })}
-        />
-        <PanelPick
-          label="Usual world FOVs"
-          options={WORLD_FOVS}
-          value={fov}
-          disabled={disabled}
-          onPick={(fov_desired) => patch({ fov_desired })}
         />
         {draft.fov_desired === fov ? null : (
           <p className="panel-note">
             Your cfg sets {draft.fov_desired}°, so TF2 uses {fov}°.
           </p>
         )}
-      </PanelGroup>
-      <PanelGroup title="Mouse">
         {(["sensitivity", "zoom_sensitivity_ratio"] as const).map((setting) => (
           <ExactNumber
             key={`${host.detail.id} ${setting}`}
@@ -135,17 +140,17 @@ export function GameplayPanel({
           />
         ))}
       </PanelGroup>
-      <PanelGroup title="Weapons">
+      <PanelGroup>
         {toggle("cl_autoreload")}
-        {toggle(
-          "hud_fastswitch",
-          draft.hud_fastswitch !== 0 && draft.hud_fastswitch !== 1
-            ? `Your cfg uses mode ${draft.hud_fastswitch}; kept until you change this.`
-            : undefined,
-        )}
+        {toggle("hud_fastswitch")}
+        {draft.hud_fastswitch !== 0 && draft.hud_fastswitch !== 1 ? (
+          <p className="panel-note">
+            Your cfg uses mode {draft.hud_fastswitch}; kept until you change this.
+          </p>
+        ) : null}
         {toggle("tf_medigun_autoheal", "Click once to heal instead of holding fire.")}
       </PanelGroup>
-      <PanelGroup title="Combat feedback">
+      <PanelGroup>
         {numberToggle("hud_combattext")}
         {numberToggle(
           "hud_combattext_batching",
@@ -184,13 +189,14 @@ function ExactNumber({
   const parsed = parseSensitivityInput(text);
   return (
     <>
-      <PanelLine label={label}>
+      <label className="panel-choice" data-setting={label}>
+        <span className="panel-choice-line">{label}</span>
         <input
           type="text"
           inputMode="decimal"
           autoComplete="off"
           spellCheck={false}
-          className="panel-number tnum"
+          className="panel-choice-field tnum"
           value={text}
           disabled={disabled}
           aria-invalid={parsed.problem ? true : undefined}
@@ -204,7 +210,7 @@ function ExactNumber({
             if (parsed.value !== null) setText(formatCvarNumber(parsed.value));
           }}
         />
-      </PanelLine>
+      </label>
       {parsed.problem ? (
         <p id={id} role="alert" className="panel-note text-warn">
           {parsed.problem} The saved value stays {formatCvarNumber(value)}.

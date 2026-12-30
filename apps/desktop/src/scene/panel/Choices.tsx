@@ -78,35 +78,42 @@ export function PanelChoice<Id extends string | number>({
   setting = label,
   options,
   value,
+  shown,
   disabled = false,
   title,
   onPick,
+  onTry,
 }: {
   label: string;
   /** Its full name, where the panel's title says part of it. */
   setting?: string;
   /** From the least to the most, where there is such an order. */
   options: readonly { id: Id; label: string }[];
-  value: Id;
+  /** Null while it is none of them; `shown` says what it is instead. */
+  value: Id | null;
+  shown?: string;
   disabled?: boolean;
+  /** What the name alone doesn't say, or why it can't be changed. */
   title?: string;
   onPick: (id: Id) => void;
+  /** Shows the scene more of it while the pointer or the keyboard is here. */
+  onTry?: (here: boolean) => void;
 }) {
   const [menu, setMenu] = useState<ContextMenuPosition | null>(null);
   const row = useRef<HTMLDivElement>(null);
   const place = options.findIndex(({ id }) => id === value);
-  const word = options[place]?.label ?? String(value);
+  const word = options[place]?.label ?? shown ?? String(value ?? "");
   const pick = (id: Id | undefined) => {
     if (id !== undefined && id !== value) onPick(id);
   };
   const step = (way: Way) => pick(options[place + way]?.id);
   const other = options.length === 2 ? options[place === 0 ? 1 : 0] : null;
   return (
-    <div ref={row} className="panel-choice" data-setting={setting} title={title}>
+    <div ref={row} className="panel-choice" data-setting={setting} title={title} {...useTry(onTry)}>
       <button
         type="button"
         className="panel-choice-line"
-        aria-label={`${setting}: ${word}`}
+        aria-label={word ? `${setting}: ${word}` : setting}
         aria-haspopup={other ? undefined : "menu"}
         aria-expanded={other ? undefined : menu !== null}
         disabled={disabled}
@@ -147,15 +154,45 @@ export function PanelChoice<Id extends string | number>({
   );
 }
 
-/** A number, to step through or to type. */
+const ON_OFF = [
+  { id: 0, label: "Off" },
+  { id: 1, label: "On" },
+];
+
+/** A setting that is on or off, among others that have more choices. */
+export function PanelOnOff({
+  on,
+  onChange,
+  ...line
+}: {
+  label: string;
+  on: boolean;
+  disabled?: boolean;
+  title?: string;
+  onChange: (on: boolean) => void;
+  onTry?: (here: boolean) => void;
+}) {
+  return (
+    <PanelChoice
+      {...line}
+      options={ON_OFF}
+      value={on ? 1 : 0}
+      onPick={(id) => onChange(id === 1)}
+    />
+  );
+}
+
+/** A number, to step through or to type; a whole one unless `step` is a fraction. */
 export function PanelStep({
   label,
   value,
   min,
   max,
   step = 1,
+  stops,
   unit = "",
   shown,
+  title,
   disabled = false,
   onChange,
 }: {
@@ -164,9 +201,12 @@ export function PanelStep({
   min: number;
   max: number;
   step?: number;
+  /** Where the arrows stop, the least first; one can lie outside of `min` and `max`. */
+  stops?: readonly number[];
   unit?: string;
-  /** Its value in words while nothing is typed, such as "None" for 0. */
+  /** Its value in words while nothing is typed, such as "No cap" for 0. */
   shown?: string;
+  title?: string;
   disabled?: boolean;
   onChange: (value: number) => void;
 }) {
@@ -178,18 +218,36 @@ export function PanelStep({
   const bounded = (next: number) => Math.min(max, Math.max(min, Number(next.toFixed(digits))));
   // What came from a file can lie between two steps, or outside of them all.
   const own = String(Number(value.toFixed(2)));
+  const after = (way: Way) =>
+    stops
+      ? way === 1
+        ? stops.find((stop) => stop > value)
+        : stops.filter((stop) => stop < value).at(-1)
+      : bounded(
+          // Onto the next multiple, also from a value between two of them.
+          way === 1
+            ? (Math.floor(value / step + 1e-6) + 1) * step
+            : (Math.ceil(value / step - 1e-6) - 1) * step,
+        );
   const by = (way: Way) => {
     setTyped(null);
-    const next = bounded(value + way * step);
-    if (next !== value) onChange(next);
+    const next = after(way);
+    if (next !== undefined && next !== value) onChange(next);
   };
-  const parsed = typed === null || typed.trim() === "" ? null : Number(typed.replace(",", "."));
-  const valid = parsed !== null && Number.isFinite(parsed) && parsed >= min && parsed <= max;
+  const read = (entry: string) => {
+    const number = entry.trim() === "" ? Number.NaN : Number(entry.replace(",", "."));
+    const fits = number >= min && number <= max && (step < 1 || Number.isInteger(number));
+    return fits || stops?.includes(number) ? number : null;
+  };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only a value from elsewhere, such as Undo, replaces what is typed.
+  useEffect(() => {
+    setTyped((entry) => (entry !== null && read(entry) === value ? entry : null));
+  }, [value]);
   const text = typed ?? shown ?? own;
   return (
-    <label className="panel-choice" data-setting={label}>
+    <label className="panel-choice" data-setting={label} title={title}>
       <span className="panel-choice-line">{label}</span>
-      <Arrow way={-1} repeat disabled={disabled || value <= min} onStep={by} />
+      <Arrow way={-1} repeat disabled={disabled || value <= (stops?.[0] ?? min)} onStep={by} />
       <span className="panel-choice-value tnum">
         <input
           type="text"
@@ -199,13 +257,13 @@ export function PanelStep({
           style={{ width: `${Math.max(1, text.length)}ch` }}
           value={text}
           disabled={disabled}
-          aria-invalid={(typed !== null && !valid) || undefined}
+          aria-invalid={(typed !== null && read(typed) === null) || undefined}
           onFocus={(event) => event.target.select()}
           onChange={(event) => {
             const next = event.target.value;
             setTyped(next);
-            const number = next.trim() === "" ? Number.NaN : Number(next.replace(",", "."));
-            if (Number.isFinite(number) && number >= min && number <= max) onChange(number);
+            const number = read(next);
+            if (number !== null) onChange(number);
           }}
           onKeyDown={(event) => {
             const way = event.key === "ArrowUp" ? 1 : event.key === "ArrowDown" ? -1 : null;
@@ -218,8 +276,48 @@ export function PanelStep({
         />
         {typed === null && shown ? null : unit}
       </span>
-      <Arrow way={1} repeat disabled={disabled || value >= max} onStep={by} />
+      <Arrow way={1} repeat disabled={disabled || value >= (stops?.at(-1) ?? max)} onStep={by} />
     </label>
+  );
+}
+
+/** A color from the system's picker, with how solid it is beside it. */
+export function PanelColor({
+  label,
+  color,
+  opacity,
+  onColor,
+  onOpacity,
+}: {
+  label: string;
+  /** `#rrggbb` */
+  color: string;
+  /** 0 to 1. */
+  opacity: number;
+  onColor: (color: string) => void;
+  onOpacity: (opacity: number) => void;
+}) {
+  return (
+    <fieldset className="panel-color" aria-label={label}>
+      <label className="panel-choice" data-setting={label}>
+        <span className="panel-choice-line">{label}</span>
+        <input
+          type="color"
+          className="panel-choice-dot"
+          value={color}
+          onChange={(event) => onColor(event.target.value)}
+        />
+      </label>
+      <PanelStep
+        label="Opacity"
+        value={Math.round(opacity * 100)}
+        min={0}
+        max={100}
+        step={5}
+        unit="%"
+        onChange={(percent) => onOpacity(percent / 100)}
+      />
+    </fieldset>
   );
 }
 
@@ -227,18 +325,77 @@ export function PanelStep({
 export function PanelLead({
   label,
   value,
+  disabled = false,
+  title,
   onOpen,
 }: {
   label: string;
   value?: string | number | null;
+  disabled?: boolean;
+  title?: string;
   onOpen: () => void;
 }) {
   return (
-    <button type="button" className="panel-choice panel-lead" data-setting={label} onClick={onOpen}>
+    <button
+      type="button"
+      className="panel-choice panel-lead"
+      data-setting={label}
+      disabled={disabled}
+      title={title}
+      onClick={onOpen}
+    >
       <span className="panel-choice-line">{label}</span>
       <span className="panel-choice-value tnum">{value}</span>
       <CaretRight size={14} weight="bold" aria-hidden="true" />
     </button>
+  );
+}
+
+/** A line with a few things to do, which a click lists. */
+export function PanelActions({
+  label,
+  actions,
+  disabled = false,
+}: {
+  label: string;
+  actions: readonly { name: string; run: () => void }[];
+  disabled?: boolean;
+}) {
+  const [menu, setMenu] = useState<ContextMenuPosition | null>(null);
+  const row = useRef<HTMLDivElement>(null);
+  return (
+    <div ref={row} className="panel-choice panel-lead" data-setting={label}>
+      <button
+        type="button"
+        className="panel-choice-line"
+        aria-haspopup="menu"
+        aria-expanded={menu !== null}
+        disabled={disabled}
+        onClick={() => {
+          const box = row.current?.getBoundingClientRect();
+          if (box) setMenu({ x: box.right - 256, y: box.bottom + 2 });
+        }}
+      >
+        {label}
+      </button>
+      <span />
+      <CaretRight size={14} weight="bold" aria-hidden="true" />
+      {menu ? (
+        <ContextMenu label={label} position={menu} onClose={() => setMenu(null)}>
+          {actions.map(({ name, run }) => (
+            <ContextMenuItem
+              key={name}
+              onSelect={() => {
+                setMenu(null);
+                run();
+              }}
+            >
+              {name}
+            </ContextMenuItem>
+          ))}
+        </ContextMenu>
+      ) : null}
+    </div>
   );
 }
 

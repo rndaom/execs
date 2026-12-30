@@ -91,7 +91,7 @@ describe("GraphicsPanel", () => {
 
   it("shows what the game is set to where the preset decides nothing", async () => {
     await open(START, { upscaling: 1, fpsMax: 240 });
-    expect(home.picked("Usual caps")).toBe("240");
+    expect(home.field("Frame rate cap").value).toBe("240");
     await home.press("Details");
     expect(home.picked("Upscaling")).toBe("FSR");
     expect(home.has("Back to Deadlock's own")).toBe(false);
@@ -109,24 +109,25 @@ describe("GraphicsPanel", () => {
     await home.pick("Anti-aliasing", "FXAA");
     await home.settle();
     expect(home.detail.performance.overrides).toMatchObject({ fogQuality: 1, antialiasing: 1 });
-    expect(home.box.querySelector('[data-testid="graphics-changed"]')?.textContent).toContain(
-      "2 changed.",
-    );
-    await home.press("Show only these");
-    expect(home.has("Depth of field")).toBe(false);
+    await home.press("Back to Graphics");
+    expect(home.picked("Details")).toBe("2 changed");
+    await home.type("Frame rate cap", "144");
+    await home.press("Details");
 
     await home.pick("Fog", "Low");
     await home.settle();
     expect(home.detail.performance.overrides.fogQuality).toBeUndefined();
-    await home.press("Back to Competitive");
+    const all = '.panel-top [aria-label="Back to Competitive"]';
+    await act(async () => home.box.querySelector<HTMLElement>(all)?.click());
     await home.settle();
-    expect(home.detail.performance.overrides).toEqual({ aspectRatio: 2.15 });
+    expect(home.detail.performance.overrides).toEqual({ aspectRatio: 2.15, fpsMax: 144 });
+    expect(home.box.querySelector(all)).toBeNull();
   });
 
   it("shows the settings of the upscaling in use only", async () => {
     await open({ ...START, preset: "competitive" });
     await home.press("Details");
-    expect(home.has("DLAA")).toBe(false);
+    expect(home.has("DLSS quality")).toBe(false);
     await home.pick("Upscaling", "DLSS");
     await home.pick("DLSS quality", "Quality");
     await home.settle();
@@ -136,21 +137,15 @@ describe("GraphicsPanel", () => {
   it("shows real pictures of a setting beside the panel", async () => {
     await open();
     await home.press("Details");
-    const row = home.field("Shadows").closest(".panel-setting");
+    const row = home.button("Shadows").closest(".panel-setting");
     await act(async () => {
       row?.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
     });
     await home.settle(200);
     const shown = home.onAside.mock.lastCall?.[0];
     expect(isValidElement(shown) && shown.props).toMatchObject({ afterLabel: "Medium" });
-    await home.press("Quality");
+    await home.press("Back to Graphics", "Add-ons");
     expect(home.onAside).toHaveBeenLastCalledWith(null);
-  });
-
-  it("leads from the performance mods to the installed ones", async () => {
-    await open();
-    await home.press("Add-ons", "Installed mods");
-    expect(home.onNavigate).toHaveBeenCalledWith("mods");
   });
 
   it("switches the performance mods, each as its own step", async () => {
@@ -196,7 +191,7 @@ describe("GraphicsPanel", () => {
     expect(home.detail.performance.extraConvars).toEqual({ other_convar: "2" });
   });
 
-  it("saves a switch and a slider", async () => {
+  it("saves a switch and a number", async () => {
     await open();
     await home.press("Details", "Color correction");
     await home.type("Bodies stay for", "0");
@@ -211,7 +206,7 @@ describe("GraphicsPanel", () => {
     await open();
     await home.press("Add-ons", "Sound update cap");
     await home.reread({});
-    expect(home.button("Sound update cap").getAttribute("aria-checked")).toBe("true");
+    expect(home.button("Sound update cap").getAttribute("aria-pressed")).toBe("true");
     await home.settle();
     expect(home.detail.performance.mods?.soundUpdateCap).toBe(true);
   });
@@ -221,14 +216,14 @@ describe("GraphicsPanel", () => {
     await home.block("Close Deadlock first");
     expect(home.button("Competitive").disabled).toBe(true);
     await home.press("Add-ons");
-    expect(home.button("Import…").disabled).toBe(true);
+    expect(home.button("Someone's settings").disabled).toBe(true);
   });
 });
 
 describe("importing someone's settings", () => {
   it("lists what comes and what is left out, and is one step of Undo", async () => {
     await open();
-    await home.press("Add-ons", "Import…");
+    await home.press("Add-ons", "Someone's settings");
     expect(home.box.querySelector("h1")?.textContent).toBe("Import");
     expect(home.box.textContent).toContain("SceneSystem");
     expect(home.box.textContent).toContain("r_shadows");
@@ -243,7 +238,7 @@ describe("importing someone's settings", () => {
         citadel_hud_objective_health_idle_timeout: "5",
       },
     });
-    expect(home.box.querySelector("h1")?.textContent).toBe("Graphics");
+    expect(home.box.querySelector("h1")?.textContent).toBe("Add-ons");
     await home.takeBack();
     expect(home.detail.performance.overrides.ragdollDuration).toBeUndefined();
     expect(home.detail.performance.extraConvars).toEqual(START.extraConvars);
@@ -251,7 +246,7 @@ describe("importing someone's settings", () => {
 
   it("leaves the extra ConVars out until they are asked for", async () => {
     await open();
-    await home.press("Add-ons", "Import…", "Import");
+    await home.press("Add-ons", "Someone's settings", "Import");
     await home.settle();
     expect(home.detail.performance.overrides.ragdollDuration).toBe(2);
     expect(home.detail.performance.extraConvars).toEqual(START.extraConvars);
@@ -282,10 +277,10 @@ describe("importing someone's settings", () => {
     const cancel = vi.spyOn(home.api, "cancelDeadlockStagedMod").mockResolvedValue();
     const dialog = vi.spyOn(home.api, "importDeadlockConfigDialog").mockResolvedValue(pack);
     const { id } = home.detail;
-    await home.press("Add-ons", "Import…");
+    await home.press("Add-ons", "Someone's settings");
     expect(dialog).toHaveBeenCalledWith(id);
     await home.reread({ id: "another" });
-    expect(home.box.querySelector("h1")?.textContent).toBe("Graphics");
+    expect(home.box.querySelector("h1")?.textContent).toBe("Add-ons");
     expect(cancel).toHaveBeenCalledWith("stage-1");
   });
 
@@ -295,7 +290,7 @@ describe("importing someone's settings", () => {
     const apply = vi.spyOn(home.api, "applyDeadlockConfigImport");
     const remove = vi.spyOn(home.api, "removeDeadlockMod");
     vi.spyOn(home.api, "importDeadlockConfigDialog").mockResolvedValue(pack);
-    await home.press("Add-ons", "Import…", "Back to Graphics");
+    await home.press("Add-ons", "Someone's settings", "Back to Add-ons");
     expect(cancel).toHaveBeenCalledWith("stage-1");
     expect(apply).not.toHaveBeenCalled();
 
@@ -333,7 +328,7 @@ describe("importing someone's settings", () => {
       mods = mods.filter((entry) => entry.id !== id);
       return now();
     });
-    await home.press("Import…", "None", "All", "Import");
+    await home.press("Someone's settings", "None", "All", "Import");
     await home.settle();
     expect(apply).toHaveBeenCalledWith(
       { fogQuality: 1 },

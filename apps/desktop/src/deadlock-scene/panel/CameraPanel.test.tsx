@@ -62,7 +62,7 @@ it("leaves nothing behind when a change is taken back", async () => {
   await home.takeBack();
   expect(written()).toStrictEqual({});
 
-  await home.press("2.35");
+  await home.type("Aspect ratio", "2.35");
   await home.settle();
   await home.takeBack();
   expect(home.detail.performance.overrides).toStrictEqual({});
@@ -70,7 +70,7 @@ it("leaves nothing behind when a change is taken back", async () => {
 
 it("widens the view, down to no line of its own", async () => {
   await open();
-  await home.press("2.35");
+  await home.type("Aspect ratio", "2.35");
   await home.settle();
   expect(home.detail.performance.overrides).toEqual({ aspectRatio: 2.35 });
   await home.type("Aspect ratio", "1.78");
@@ -80,14 +80,14 @@ it("widens the view, down to no line of its own", async () => {
 
 it("keeps an imported flash setting the same in both files", async () => {
   await open({}, { lightSensitivityMode: true });
-  expect(home.button("Reduce flashing effects").getAttribute("aria-checked")).toBe("true");
+  expect(home.picked("Reduce flashing effects")).toBe("On");
   await home.press("Reduce flashing effects");
   await home.settle();
   expect(home.detail.gameplay.lightSensitivityMode).toBe(false);
   expect(home.detail.performance.overrides.lightSensitivityMode).toBe(false);
 
   await home.takeBack();
-  expect(home.button("Reduce flashing effects").getAttribute("aria-checked")).toBe("true");
+  expect(home.picked("Reduce flashing effects")).toBe("On");
   expect(home.detail.gameplay.lightSensitivityMode).toBeUndefined();
   expect(home.detail.performance.overrides.lightSensitivityMode).toBe(true);
   expect(home.undo.label).toBeNull();

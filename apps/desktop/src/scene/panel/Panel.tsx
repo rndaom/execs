@@ -519,47 +519,6 @@ export function PanelFind<Sort extends string>({
   );
 }
 
-export function PanelSlide({
-  label,
-  value,
-  min,
-  max,
-  step = 1,
-  shown,
-  wide = false,
-  disabled = false,
-  onChange,
-}: {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  step?: number;
-  /** The value in words, where the number alone says too little. */
-  shown?: string;
-  /** More room for the label and for a value in words. */
-  wide?: boolean;
-  disabled?: boolean;
-  onChange: (value: number) => void;
-}) {
-  return (
-    <label className="panel-slide" data-setting={label} data-wide={wide || undefined}>
-      <span>{label}</span>
-      <input
-        type="range"
-        className="range"
-        min={min}
-        max={max}
-        step={step}
-        value={value}
-        disabled={disabled}
-        onChange={(event) => onChange(Number(event.target.value))}
-      />
-      <output className="tnum">{shown ?? Math.round(value)}</output>
-    </label>
-  );
-}
-
 export function PanelSwitch({
   label,
   note,
@@ -648,90 +607,6 @@ export function PanelLine({ label, children }: { label: string; children: ReactN
       <span>{label}</span>
       {children}
     </label>
-  );
-}
-
-/** A number typed in; only whole entries within the bounds are passed on. */
-export function PanelNumber({
-  label,
-  value,
-  min,
-  max,
-  disabled = false,
-  onChange,
-}: {
-  label: string;
-  value: string;
-  min?: number;
-  max?: number;
-  disabled?: boolean;
-  onChange: (value: string) => void;
-}) {
-  const [typed, setTyped] = useState<string | null>(null);
-  return (
-    <PanelLine label={label}>
-      <input
-        type="number"
-        className="panel-number tnum"
-        value={typed ?? value}
-        min={min}
-        max={max}
-        disabled={disabled}
-        onChange={(event) => {
-          const text = event.target.value;
-          setTyped(text);
-          const number = Number(text);
-          if (text.trim() === "" || !Number.isFinite(number)) return;
-          const kept = Math.min(max ?? number, Math.max(min ?? number, number));
-          onChange(kept === number ? text : String(kept));
-        }}
-        // What was kept shows again once the field is left.
-        onBlur={() => setTyped(null)}
-      />
-    </PanelLine>
-  );
-}
-
-/** A color from the system's picker, and how solid it is. */
-export function PanelColor({
-  label,
-  color,
-  opacity,
-  disabled = false,
-  onColor,
-  onOpacity,
-}: {
-  label: string;
-  /** `#rrggbb` */
-  color: string;
-  /** 0 to 1; leave it out for a color that is always solid. */
-  opacity?: number;
-  disabled?: boolean;
-  onColor: (color: string) => void;
-  onOpacity?: (opacity: number) => void;
-}) {
-  return (
-    <fieldset className="panel-color" aria-label={label}>
-      <PanelLine label={label}>
-        <input
-          type="color"
-          value={color}
-          disabled={disabled}
-          onChange={(event) => onColor(event.target.value)}
-        />
-      </PanelLine>
-      {opacity !== undefined && onOpacity ? (
-        <PanelSlide
-          label="Opacity"
-          value={Math.round(opacity * 255)}
-          min={0}
-          max={255}
-          shown={`${Math.round(opacity * 100)}%`}
-          disabled={disabled}
-          onChange={(next) => onOpacity(next / 255)}
-        />
-      ) : null}
-    </fieldset>
   );
 }
 

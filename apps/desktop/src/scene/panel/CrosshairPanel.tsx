@@ -13,9 +13,10 @@ import { type CrosshairUse, useCrosshair, useCrosshairLook } from "../../crossha
 import type { ContentIndex, CrosshairSourceStatus, StockCrosshairSprite } from "../../lib/bridge";
 import { assignmentFor, tf2CrosshairFile } from "../../lib/crosshair-ui";
 import { CROSSHAIR_SCALE_MAX, CROSSHAIR_SCALE_MIN } from "../../lib/gameplay-ui";
+import { PanelStep } from "./Choices";
 import { useFoundSetting } from "./found";
 import type { PanelHost } from "./host";
-import { Panel, PanelSetting, PanelSlide } from "./Panel";
+import { Panel, PanelSetting } from "./Panel";
 
 export type CrosshairPaneProps = {
   /** Valve's crosshairs, decoded from the player's game files. */
@@ -83,7 +84,7 @@ export function CrosshairPanel({ host, pane }: { host: PanelHost; pane: Crosshai
             blocked={null}
             onBack={() => look({ scale: OWN_SCALE })}
           >
-            <PanelSlide
+            <PanelStep
               label="Size"
               value={scale}
               min={CROSSHAIR_SCALE_MIN}

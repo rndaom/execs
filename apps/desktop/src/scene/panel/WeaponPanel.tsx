@@ -21,18 +21,9 @@ import { ClassPicker } from "../ClassPicker";
 import { ModChoices } from "../ModChoices";
 import { useWeaponIcons } from "../useWeaponIcons";
 import { WeaponPicker } from "../WeaponPicker";
+import { PanelActions, PanelChoice, PanelLead, PanelOnOff, PanelStep } from "./Choices";
 import type { PanelHost } from "./host";
-import {
-  Panel,
-  PanelGroup,
-  PanelLinks,
-  PanelPick,
-  PanelRow,
-  PanelRows,
-  PanelSlide,
-  PanelSwitch,
-  PanelTabs,
-} from "./Panel";
+import { Panel, PanelGroup, PanelRow, PanelRows, PanelTabs } from "./Panel";
 
 export type WeaponPane = {
   record: ViewmodelRecord | null;
@@ -51,10 +42,6 @@ const TABS = [
   { id: "view", label: "View" },
   { id: "mods", label: "Mods" },
 ];
-const ON_SCREEN = [
-  { id: 1, label: "On" },
-  { id: 0, label: "Off" },
-] as const;
 const SIZES = [
   { id: 0, label: "Default" },
   { id: 1, label: "Minimized" },
@@ -292,16 +279,15 @@ function ViewChoices({ host, pane }: { host: PanelHost; pane: WeaponPane }) {
               <p className="panel-note">This one can't be hidden on its own.</p>
             ) : (
               <>
-                <PanelPick
-                  label={`${weapon.name} in your hands`}
+                <PanelChoice
+                  label="In your hands"
                   options={PARTS}
                   value={off || undecided ? null : part}
+                  shown={off ? "Nothing" : "Your VPK decides"}
                   disabled={locked}
                   onPick={(choice) => choose(rows, choice)}
                 />
-                {undecided ? (
-                  <p className="panel-note">Your own VPK decides what shows.</p>
-                ) : part === "shown" && hiddenToo.length > 0 ? (
+                {undecided ? null : part === "shown" && hiddenToo.length > 0 ? (
                   <p className="panel-note" title={hiddenToo.join(", ")}>
                     Hiding it also hides {names(hiddenToo)}.
                   </p>
@@ -326,7 +312,7 @@ function ViewChoices({ host, pane }: { host: PanelHost; pane: WeaponPane }) {
               </>
             ))}
           {note === null && inspect.length > 0 && !undecided ? (
-            <PanelSwitch
+            <PanelOnOff
               label="Shown while inspecting"
               on={inspect.some((row) => viewmodelRowChoice(choices, row) === "shown")}
               disabled={locked}
@@ -334,19 +320,14 @@ function ViewChoices({ host, pane }: { host: PanelHost; pane: WeaponPane }) {
             />
           ) : null}
           {note === null && wider.length > 0 ? (
-            <PanelLinks label="Same for">
-              {wider.map((scope) => (
-                <button
-                  key={scope.name}
-                  type="button"
-                  className="panel-link"
-                  disabled={locked}
-                  onClick={() => choose(scope.rows, part)}
-                >
-                  {scope.name}
-                </button>
-              ))}
-            </PanelLinks>
+            <PanelActions
+              label="Same for others"
+              disabled={locked}
+              actions={wider.map((scope) => ({
+                name: scope.name,
+                run: () => choose(scope.rows, part),
+              }))}
+            />
           ) : null}
           {hidden.outdated || (record?.sourceChanged && !own) ? (
             <p className="panel-note" role="status">
@@ -454,34 +435,31 @@ function AllWeapons({ host, pane }: { host: PanelHost; pane: WeaponPane }) {
   const transparent = host.addons.on.includes("transparent-viewmodels");
   return (
     <PanelGroup title="All weapons">
-      <PanelSlide
+      <PanelStep
         label="Distance"
         min={1}
         max={179}
-        // An imported fraction stays as it is until the slider moves.
+        // An imported fraction stays as it is until it is changed here.
         value={clampInt(draft.viewmodel_fov, 1, 179)}
-        shown={`${draft.viewmodel_fov}°`}
+        shown={Number.isInteger(draft.viewmodel_fov) ? undefined : `${draft.viewmodel_fov}°`}
+        unit="°"
         disabled={disabled}
         onChange={(viewmodel_fov) => patch({ viewmodel_fov })}
       />
-      <PanelPick
-        title
+      <PanelOnOff
         label="Weapons on screen"
-        options={ON_SCREEN}
-        value={draft.r_drawviewmodel === 0 ? 0 : 1}
+        on={draft.r_drawviewmodel !== 0}
         disabled={disabled}
-        onPick={(r_drawviewmodel) => patch({ r_drawviewmodel })}
+        onChange={(on) => patch({ r_drawviewmodel: on ? 1 : 0 })}
       />
-      <PanelPick
-        title
+      <PanelChoice
         label="Size"
         options={SIZES}
         value={draft.tf_use_min_viewmodels === 1 ? 1 : 0}
         disabled={disabled}
         onPick={(tf_use_min_viewmodels) => patch({ tf_use_min_viewmodels })}
       />
-      <PanelPick
-        title
+      <PanelChoice
         label="Side"
         options={SIDES}
         value={draft.cl_flipviewmodels === 1 ? 1 : 0}
@@ -489,32 +467,32 @@ function AllWeapons({ host, pane }: { host: PanelHost; pane: WeaponPane }) {
         onPick={(cl_flipviewmodels) => patch({ cl_flipviewmodels })}
       />
       {draft.cl_flipviewmodels === 1 ? <p className="panel-note">{FLIP_VIEWMODELS_NOTE}</p> : null}
-      {pane.canBeTransparent ? (
-        <PanelSwitch
-          label="Transparent"
-          note={
-            transparent && host.hud.clear === false
-              ? "This HUD doesn't show it."
-              : "Turns off anti-aliasing. Needs DirectX 9."
-          }
-          on={transparent}
-          disabled={host.blocked !== null}
-          onChange={(on) => host.addons.set("transparent-viewmodels", on, "transparent")}
-        />
-      ) : (
-        <p className="panel-note">
-          Transparent weapons need mastercomfig.{" "}
-          <button type="button" className="panel-link" onClick={() => host.onNavigate("comfig")}>
-            Graphics
-          </button>
-        </p>
-      )}
-      <PanelSwitch
+      <PanelOnOff
         label="Bullet tracers"
         on={draft.r_drawtracers_firstperson === 1}
         disabled={disabled}
         onChange={(on) => patch({ r_drawtracers_firstperson: on ? 1 : 0 })}
       />
+      {pane.canBeTransparent ? (
+        <>
+          <PanelOnOff
+            label="Transparent"
+            title="Turns off anti-aliasing. Needs DirectX 9."
+            on={transparent}
+            disabled={host.blocked !== null}
+            onChange={(on) => host.addons.set("transparent-viewmodels", on, "transparent")}
+          />
+          {transparent && host.hud.clear === false ? (
+            <p className="panel-note">This HUD doesn't show transparent weapons.</p>
+          ) : null}
+        </>
+      ) : (
+        <PanelLead
+          label="Transparent"
+          value="Needs mastercomfig"
+          onOpen={() => host.onNavigate("comfig")}
+        />
+      )}
     </PanelGroup>
   );
 }

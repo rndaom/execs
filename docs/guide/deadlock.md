@@ -52,24 +52,26 @@ If the panel says that Deadlock has no settings on this Steam account yet, start
 ### Camera
 
 - **Field of view**: 70° to 110°; Deadlock's own is 90°.
-- **Aspect ratio**: shows more at the sides, and everything looks narrower.
-- **Reduce camera shake** and **Reduce flashing effects**.
+- **Aspect ratio**: shows more at the sides, and everything looks narrower. Its arrows go through the usual ones; you can type any from 16:9 (1.78) to 2.6.
 - **Toggle zoom**: press once to zoom instead of holding.
+- **Reduce camera shake** and **Reduce flashing effects**.
 
 ### Graphics
 
-**Quality** has three presets and the frame rate settings. **Deadlock's own** is what you set in the game. **Competitive** gives a clear picture and more frames, and changes only your settings files. **Competitive+** also edits `gameinfo.gi`, using only settings that matchmaking allows, and capes stop moving.
+Start with one of three presets. **Deadlock's own** is what you set in the game. **Competitive** gives a clear picture and more frames, and changes only your settings files. **Competitive+** also edits `gameinfo.gi`, using only settings that matchmaking allows, and capes stop moving.
 
-**Details** has every other setting, with a search. A setting you changed gets an arrow that takes it back to the preset, and **Back to** takes them all back. Point at **Shadows**, **Render scale**, **Texture detail**, **Anti-aliasing**, **Ambient occlusion**, **Bloom** or **Cloth simulation** to see the game with it one way and the other.
+Below are the frame rate settings. The arrows of **Frame rate cap** go through the usual caps; you can type any from 60 to 1000.
+
+**Details** has every other setting. A setting you changed gets a round arrow on its left that takes it back to the preset, and the one beside the title takes all of them back. Point at **Shadows**, **Render scale**, **Texture detail**, **Anti-aliasing**, **Ambient occlusion**, **Bloom** or **Cloth simulation** to see the game with it one way and the other.
 
 **Add-ons**:
 
-- **Performance mods** are made from your own Deadlock files and listed with your other mods. After a Deadlock update the panel offers **Repair**.
-  - **Particle pruning** removes glow, smoke, sparks and haze but keeps the shapes and warnings of abilities. **Fewer tracers** also thins out bullet tracers.
+- Four mods are made from your own Deadlock files and listed with your other mods. After a Deadlock update the panel offers **Repair**.
   - **Low detail map** shrinks the textures of walls and buildings, which saves video memory.
   - **Brighter lighting** removes the vignette and lamp glow and brightens shadows.
   - **Sound update cap** updates sound 60 times a second instead of every frame.
-- **Import…** reads the settings from someone else's `gameinfo.gi`, `video.txt`, `.cfg` or `.zip`. You see what it changes before you import it, can leave out mods, and see what Deadlock doesn't allow.
+  - **Particle pruning** removes glow, smoke, sparks and haze but keeps the shapes and warnings of abilities. **Fewer tracers** also thins out bullet tracers.
+- **Someone's settings** reads the settings from someone else's `gameinfo.gi`, `video.txt`, `.cfg` or `.zip`. You see what it changes before you import it, can leave out mods, and see what Deadlock doesn't allow.
 - **Clean up** appears when `video.txt` has lines that Deadlock ignores, and removes them.
 
 ## Profiles

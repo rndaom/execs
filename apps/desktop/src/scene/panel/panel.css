@@ -658,31 +658,7 @@
   background: var(--color-brand);
 }
 
-/* ---- sliders, switches and short choices ---- */
-
-.panel-slide {
-  display: grid;
-  grid-template-columns: 84px 1fr 34px;
-  align-items: center;
-  gap: 10px;
-  min-height: 36px;
-  font-size: 14px;
-}
-
-.panel-slide[data-wide] {
-  grid-template-columns: 112px 1fr 76px;
-}
-
-.panel-slide .range {
-  width: 100%;
-  min-width: 0;
-}
-
-.panel-slide output {
-  color: var(--color-ink-muted);
-  font-size: 13px;
-  text-align: right;
-}
+/* ---- switches and short choices ---- */
 
 .panel-switch {
   display: flex;
@@ -758,20 +734,6 @@
 :is(.panel-number, .panel-field):focus {
   outline: none;
   box-shadow: inset 0 0 0 1.5px var(--color-brand);
-}
-
-.panel-color input[type="color"] {
-  width: 40px;
-  height: 26px;
-  border: 1px solid var(--color-edge-strong);
-  border-radius: var(--radius-sm);
-  background: none;
-  cursor: pointer;
-}
-
-.panel-color .panel-slide {
-  color: var(--color-ink-muted);
-  font-size: 13px;
 }
 
 /* The way back sits in the margin, so nothing moves when it comes. */

@@ -79,7 +79,9 @@ User-facing changes only. The release workflow publishes the matching
 - Crosshair and weapon choices save on their own, like everything else. There is no Apply changes bar
   to remember any more; only Casual setup still has one, because it changes TF2's own files.
 - HUD: a HUD's own crosshairs are shown as pictures in its options, drawn in the HUD's font, instead
-  of a list of letters.
+  of a list of letters. Click the one in use to see the others.
+- Gameplay, Weapon, Crosshair and HUD options have no sliders and boxes any more. Each setting is one
+  line with its value: point at it for arrows, click it to see every choice, or type a number.
 - Crosshair has three tabs: Pick, Draw and Per weapon. Pointing at a crosshair shows it in your view,
   at the size it has in your game.
 - Comfig is now called Graphics, and Viewmodels is called Weapon. Bullet tracers

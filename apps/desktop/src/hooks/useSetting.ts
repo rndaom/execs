@@ -154,7 +154,7 @@ const byKeys = (control: unknown) => {
 };
 
 /**
- * Names what the player is in the middle of: a slider that moves is one change
+ * Names what the player is in the middle of: a slider or number that moves is one change
  * until it is let go of, and so are an arrow that is held and a text that is
  * typed. Null for a single change.
  */
@@ -168,7 +168,8 @@ function gesture(): string | null {
   if (event?.type === "keydown") return byKeys(target);
   if (event?.type !== "input") return null;
   if (pointer.down) return `drag ${pointer.count}`;
-  if (target.type !== "range") return `text ${pointer.count}`;
+  const number = target.type === "range" || target.getAttribute?.("inputmode") === "decimal";
+  if (!number) return `text ${pointer.count}`;
   return byKeys(target);
 }
 

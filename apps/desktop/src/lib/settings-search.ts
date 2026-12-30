@@ -149,7 +149,7 @@ const ENTRIES: readonly SettingEntry[] = [
   ...COMFIG_MODULES.filter(({ id }) => COMFIG_MAIN_MODULES.includes(id)).map(({ label }) => ({
     name: label,
     tab: "comfig" as const,
-    part: "quality",
+    part: null,
     place: placeName("comfig"),
     also: "mastercomfig",
   })),

@@ -148,7 +148,7 @@
 }
 
 .page-columns[data-flow] > .panel-group:not(:only-child),
-.page-columns[data-flow] :is(li, .panel-switch, .panel-slide, .panel-titled) {
+.page-columns[data-flow] :is(li, .panel-switch, .panel-titled) {
   break-inside: avoid;
 }
 

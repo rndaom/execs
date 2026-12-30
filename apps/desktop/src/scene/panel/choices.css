@@ -46,7 +46,11 @@ button.panel-choice-line:focus-visible::before {
   transition: transform var(--motion) var(--ease-out);
 }
 
-.panel-choice-value input {
+.panel-choice-field {
+  width: 96px;
+}
+
+:is(.panel-choice-value input, .panel-choice-field) {
   padding: 0;
   border: 0;
   background: none;
@@ -56,11 +60,11 @@ button.panel-choice-line:focus-visible::before {
   pointer-events: auto;
 }
 
-.panel-choice-value input:focus {
+:is(.panel-choice-value input, .panel-choice-field):focus {
   outline: none;
 }
 
-.panel-choice-value input[aria-invalid] {
+:is(.panel-choice-value input, .panel-choice-field)[aria-invalid] {
   color: var(--color-warn);
 }
 
@@ -109,7 +113,7 @@ button.panel-choice-line:focus-visible::before {
   opacity: 0.45;
 }
 
-.panel-choice:has(:disabled:is(.panel-choice-line, input)) {
+.panel-choice:is(:disabled, :has(:disabled:is(.panel-choice-line, input))) {
   opacity: 0.5;
 }
 
@@ -136,6 +140,48 @@ button.panel-choice-line:focus-visible::before {
   height: 22px;
   border: 1px solid rgb(0 0 0 / 0.45);
   border-radius: 50%;
+}
+
+input.panel-choice-dot {
+  padding: 0;
+  appearance: none;
+  background: none;
+  cursor: pointer;
+}
+
+input.panel-choice-dot::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+input.panel-choice-dot::-webkit-color-swatch {
+  border: 0;
+  border-radius: 50%;
+}
+
+/* How solid it is stands on the same line, before the dot. */
+.panel-color {
+  position: relative;
+}
+
+.panel-color > .panel-choice + .panel-choice {
+  position: absolute;
+  top: 0;
+  right: 24px;
+  width: auto;
+  margin: 0;
+  background: none;
+}
+
+.panel-color > .panel-choice + .panel-choice .panel-choice-line {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+}
+
+/* What a line opened, under it. */
+.panel-opened {
+  margin: 4px 0 12px;
 }
 
 /* ---- ready-made looks ---- */
@@ -220,4 +266,11 @@ button.panel-choice-line:focus-visible::before {
   gap: 10px;
   color: var(--color-ink-faint);
   font-size: 13px;
+}
+
+/* Lines under a title start close to it. */
+.panel-group > header + .panel-choice,
+.panel-group > header + .panel-setting,
+.panel-group > header + .panel-choices {
+  margin-top: 4px;
 }

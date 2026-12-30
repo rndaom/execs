@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { createPreviewApi } from "./lib/preview-bridge";
+import { pick } from "./scene/panel/choices-test-helpers";
 
 const native = vi.hoisted(() => ({ listen: vi.fn(), destroy: vi.fn() }));
 vi.mock("./lib/bridge", async (original) => ({
@@ -79,8 +80,9 @@ async function click(label: string) {
 async function clickId(id: string) {
   await act(async () => element(`[data-testid="${id}"]`).click());
 }
-/** An option of the installed HUD. */
-const minimal = () => element('[data-testid="hud-options"] [role="switch"]');
+/** An option of the installed HUD that is on or off. */
+const minimal = () =>
+  element('[data-testid="hud-options"] button.panel-choice-line:not([aria-expanded])');
 /** The switch that plays the hit sound. */
 const hitSound = () => element('[data-testid="sounds-hit"] [role="switch"]');
 const clickHitSound = () => act(async () => hitSound().click());
@@ -109,7 +111,7 @@ it("identifies a failed HUD save after navigating to Sounds and retries the reta
   await click("Review changes");
   await click("Open HUD");
   expect(element('[data-testid="settings-tab-hud"]').getAttribute("aria-current")).toBe("page");
-  expect(minimal().getAttribute("aria-checked")).toBe("true");
+  expect(minimal().getAttribute("aria-label")).toMatch(/: On$/);
   await click("Review changes");
   const attempts = apply.mock.calls.length;
   await click("Save and continue");
@@ -146,7 +148,7 @@ it("focuses the reviewed pane while Cancel restores the original control and ret
   expect(heading.closest("[hidden], [inert]")).toBeNull();
   expect(box.querySelector('[data-testid="files-exit-guard"]')).toBeNull();
   expect(hitSound().getAttribute("aria-checked")).toBe("true");
-  expect(opener.getAttribute("aria-checked")).toBe("true");
+  expect(opener.getAttribute("aria-label")).toMatch(/: On$/);
   expect(reason()).toContain("HUD");
   expect(reason()).toContain("Sounds");
   expect(native.destroy).not.toHaveBeenCalled();
@@ -265,7 +267,7 @@ it.each([
       );
       await clickId("settings-tab-viewmodels");
       await act(async () => vi.advanceTimersByTimeAsync(1));
-      await click("Hidden");
+      await pick("In your hands", "Hidden");
     },
   ],
   [

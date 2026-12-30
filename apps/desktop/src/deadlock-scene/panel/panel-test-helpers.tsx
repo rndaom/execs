@@ -109,7 +109,7 @@ export class TestHome {
     const found = [...this.box.querySelectorAll("button")].find(
       (element) =>
         element.getAttribute("aria-label") === name ||
-        (element.querySelector("b") ?? element).textContent === name,
+        (element.querySelector("b, .panel-choice-line") ?? element).textContent === name,
     );
     if (!found) throw new Error(`No button ${name}`);
     return found;
@@ -125,22 +125,23 @@ export class TestHome {
     for (const name of names) await act(async () => this.button(name).click());
   }
 
-  /** The choice that is lit under this label. */
-  picked(label: string): string | undefined {
+  /** The word that a setting shows, or undefined where it isn't there. */
+  picked(setting: string): string | undefined {
     return (
-      this.box.querySelector(`fieldset[aria-label="${label}"] [aria-pressed="true"]`)
-        ?.textContent ?? undefined
+      this.box.querySelector(`[data-setting="${setting}"] .panel-choice-value`)?.textContent ??
+      undefined
     );
   }
-  pick = (label: string, choice: string): Promise<void> =>
-    act(async () => {
-      const options = this.box.querySelectorAll<HTMLButtonElement>(
-        `fieldset[aria-label="${label}"] button`,
-      );
-      const option = [...options].find((element) => element.textContent === choice);
-      if (!option) throw new Error(`No ${choice} for ${label}`);
-      option.click();
-    });
+  /** Opens the choices of a setting and takes one; a click takes the other one of two. */
+  async pick(setting: string, choice: string): Promise<void> {
+    if (this.picked(setting) === choice) throw new Error(`${setting} is ${choice} already`);
+    await this.press(setting);
+    if (this.picked(setting) === choice) return;
+    const options = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
+    const option = options.find(({ textContent }) => textContent === choice);
+    if (!option) throw new Error(`No ${choice} for ${setting}`);
+    await act(async () => option.click());
+  }
 
   field(label: string): HTMLInputElement {
     const row = [...this.box.querySelectorAll("label")].find(
