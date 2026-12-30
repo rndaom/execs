@@ -96,7 +96,9 @@ User-facing changes only. The release workflow publishes the matching
   big hits, and Boost shows only for a sound that can use it. A pitch or repeat delay you set before
   still works.
 - App settings: Health lists only what is wrong, and App data adds up what belongs together.
-- Launch options and Casual setup no longer show the same options or packs twice.
+- Launch options: click an option to turn it on or off. The ones in use are lit, pointing at one says
+  what it does, and Steam's options show only when they differ from yours.
+- Casual setup no longer shows the same packs twice.
 - Mods: click a mod to see its author's pictures in execs. Install starts at once when there is only
   one file to choose. For a HUD, it first shows which one it replaces.
 - Custom packs shows your packs in a grid you can search and sort.

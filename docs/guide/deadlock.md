@@ -179,7 +179,7 @@ If the edited `gameinfo.gi` has a mistake in it, execs leaves it as it is. Until
 
 ## Launch options
 
-Each profile has its own launch options. Add common ones with **Add option** or type them yourself. `-autoconfig`, `-default` and `+quit` are removed when you save, because they reset your settings or close the game.
+Each profile has its own launch options. Click one to turn it on or off, or type them yourself. `-autoconfig`, `-default` and `+quit` are removed when you save, because they reset your settings or close the game.
 
 If Steam has different options, **Use this profile's options** sends the profile's to Steam (close Steam first) and **Use Steam's options** takes Steam's.
 

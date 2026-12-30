@@ -1,5 +1,5 @@
-import { Trash } from "@phosphor-icons/react";
-import { useEffect, useId, useRef, useState } from "react";
+import { Check, Copy } from "@phosphor-icons/react";
+import { useEffect, useRef, useState } from "react";
 import { Modal } from "./components/ui/Modal";
 import { Loading } from "./components/ui/Spinner";
 import { useAppStatus } from "./hooks/useAppStatus";
@@ -9,33 +9,44 @@ import { useExplicitDraft } from "./hooks/useExplicitDraft";
 import { draftRecordKey, useSeededDraft } from "./hooks/useSeededDraft";
 import { copyButtonLabel } from "./lib/copy-ui";
 import {
+  addLaunchPreset,
   appendLaunchOption,
   buildLaunchPreset,
   forbiddenLaunchNotice,
   type LaunchGame,
+  type LaunchOption,
   type LaunchPresetValues,
   type LaunchSteamSync,
   launchOptionGroups,
+  launchPresetValue,
   launchSteamCopy,
   launchSteamState,
-  rememberedLaunchOptions,
-  removeLaunchOption,
+  removeGroups,
+  removeLaunchPreset,
   type SteamWriteStatus,
-  searchLaunchPresets,
   strippedLaunchNotice,
   strippedLaunchTokens,
   TF2_LAUNCH,
 } from "./lib/launch-ui";
 import { useFoundSetting } from "./scene/panel/found";
-import { Page, PageColumn, PageColumns } from "./scene/panel/Page";
-import {
-  PanelFind,
-  PanelGroup,
-  PanelItem,
-  PanelLine,
-  PanelRow,
-  PanelRows,
-} from "./scene/panel/Panel";
+import { Page } from "./scene/panel/Page";
+import { PanelPill, PanelPills } from "./scene/panel/Panel";
+import { useKept } from "./scene/panel/useKept";
+import "./launch.css";
+
+const NO_VALUES: LaunchPresetValues = { refresh: "", width: "", height: "", displayIndex: "" };
+
+/** The numbers an option is made of. */
+const FIELDS: Partial<
+  Record<LaunchOption["kind"], readonly { key: keyof LaunchPresetValues; label: string }[]>
+> = {
+  refresh: [{ key: "refresh", label: "Hz" }],
+  resolution: [
+    { key: "width", label: "Width" },
+    { key: "height", label: "Height" },
+  ],
+  displayindex: [{ key: "displayIndex", label: "Monitor, from 0" }],
+};
 
 export function LaunchPane({
   game = TF2_LAUNCH,
@@ -78,20 +89,26 @@ export function LaunchPane({
   onAdoptSteam?: (reviewToken: string) => Promise<boolean>;
 }) {
   const { running, busy } = useAppStatus();
+  // An option that needs numbers, until they are filled in.
   const [composer, setComposer] = useSeededDraft<{
-    open: boolean;
     presetId: string | null;
     values: LaunchPresetValues;
   }>(
-    { open: false, presetId: null, values: { refresh: "", width: "", height: "" } },
+    { presetId: null, values: NO_VALUES },
     JSON.stringify,
     draftRecordKey(profileId, "launch-option"),
   );
-  const { open: adding, presetId, values } = composer;
-  const [catalogQuery, setCatalogQuery] = useState("");
+  const { presetId, values } = composer;
   const selectedPreset = game.options.find((preset) => preset.id === presetId) ?? null;
   const composerPending = presetId !== null;
   useExplicitDraft(composerPending);
+  const [more, setMore] = useState(false);
+  const [tried, setTried] = useState<string | null>(null);
+  // The player's own options that were just turned off, so they can be turned on again.
+  const [dropped, setDropped] = useState<{ profileId: string | null; texts: string[] }>({
+    profileId,
+    texts: [],
+  });
   const [steamReview, setSteamReview] = useState<LaunchSteamSync | null>(null);
   useEffect(() => {
     if (!active) setSteamReview(null);
@@ -111,41 +128,15 @@ export function LaunchPane({
   const retryPending = useRef(false);
   const current = useRef({ profileId, value });
   current.current = { profileId, value };
-  const catalog = useRef<HTMLFormElement>(null);
-  const valuesId = useId();
-  const addButton = useRef<HTMLButtonElement>(null);
-  const tokenContainer = useRef<HTMLDivElement>(null);
-  const focusAfterRemove = useRef<number | null>(null);
-  const wasAdding = useRef(false);
-  // A found option that is not in use yet is in the list of those to add.
+  const form = useRef<HTMLFormElement>(null);
   const found = useFoundSetting("Launch options");
   // biome-ignore lint/correctness/useExhaustiveDependencies: opens once for each found option.
   useEffect(() => {
-    const preset = game.options.find(({ label }) => label === found?.name);
-    if (!preset || game.present(value, preset) || launchOptionGroups(value) === null) return;
-    setCatalogQuery("");
-    if (!adding) setComposer({ ...composer, open: true });
+    if (found && game.options.some(({ label }) => label === found.name)) setMore(true);
   }, [found]);
   useEffect(() => {
-    if (adding) {
-      const form = catalog.current;
-      if (form?.contains(document.activeElement)) return;
-      // The first choice can be far down; keep the search above it in view.
-      (
-        form?.querySelector<HTMLElement>(".panel-rows button:not(:disabled)") ??
-        form?.querySelector("input")
-      )?.focus({ preventScroll: true });
-      form?.scrollIntoView?.({ block: "start" });
-    } else if (wasAdding.current) addButton.current?.focus();
-    wasAdding.current = adding;
-  }, [adding]);
-  useEffect(() => {
-    if (focusAfterRemove.current === null) return;
-    const tokens = tokenContainer.current?.querySelectorAll<HTMLButtonElement>("button");
-    const next = tokens?.[focusAfterRemove.current] ?? addButton.current;
-    focusAfterRemove.current = null;
-    next?.focus();
-  });
+    if (presetId) form.current?.querySelector("input")?.focus();
+  }, [presetId]);
   const steamState = launchSteamState(value, saved, steamSync, steamWrite ?? null);
   const steamSettled = steamState === "in-steam" || steamState === "no-account";
   const steamOpen = steamState === "steam-open";
@@ -170,24 +161,73 @@ export function LaunchPane({
   const forbidden = game.forbidden(value);
   const stripped = lastSave ? strippedLaunchTokens(lastSave.sent, lastSave.saved, game) : [];
   const groups = launchOptionGroups(value);
-  const offered = searchLaunchPresets(catalogQuery, game).filter(
-    (preset) => !game.present(value, preset),
+  // Half a quoted text can't be told apart into options; the pills wait as they were.
+  const readable = useRef({ profileId, value });
+  if (groups !== null || readable.current.profileId !== profileId)
+    readable.current = { profileId, value };
+  const known = readable.current.value;
+  const pillsLocked = locked || groups === null;
+  const savedIds = game.options.filter((preset) => game.present(saved, preset)).map(({ id }) => id);
+  const wasOn = useKept(profileId ?? "", savedIds);
+  const shown = game.options.filter(
+    (preset) =>
+      more ||
+      !game.common ||
+      game.common.has(preset.id) ||
+      wasOn.has(preset.id) ||
+      preset.id === presetId ||
+      game.present(known, preset),
   );
-  const remembered = rememberedLaunchOptions(value, game);
-  const firstAvailablePresetId = game.options.find((preset) => !game.present(value, preset))?.id;
-  const closeComposer = () =>
-    setComposer({
-      open: false,
-      presetId: null,
-      values: { refresh: "", width: "", height: "", displayIndex: "" },
-    });
+  const ownNow = (launchOptionGroups(known) ?? [])
+    .map(({ text }) => text)
+    .filter((text) => !game.options.some((preset) => game.present(text, preset)));
+  const own = [
+    ...new Set([...ownNow, ...(dropped.profileId === profileId ? dropped.texts : [])]),
+  ].sort();
+  // What the game keeps on doing although the option is gone.
+  const lasting = new Set(
+    game.options
+      .filter(
+        (preset) =>
+          wasOn.has(preset.id) &&
+          !game.present(known, preset) &&
+          game.conflict(known, preset) === null,
+      )
+      .map(({ id }) => game.remembered[id])
+      .filter((text) => text !== undefined),
+  );
+  const triedPreset = game.options.find(({ id }) => id === (tried ?? presetId));
+  const closeComposer = () => {
+    const pill = form.current?.parentElement?.querySelector<HTMLElement>(
+      `[data-testid="launch-option-${presetId}"]`,
+    );
+    setComposer({ presetId: null, values: NO_VALUES });
+    pill?.focus();
+  };
   const allowSmallResolution =
     groups?.some((group) => group.text.toLowerCase() === "-small") ?? false;
   const builtOption = selectedPreset
     ? buildLaunchPreset(selectedPreset, values, allowSmallResolution)
     : null;
-  const updateValue = (key: keyof LaunchPresetValues, next: string) =>
-    setComposer({ ...composer, values: { ...values, [key]: next } });
+
+  function togglePreset(preset: LaunchOption) {
+    if (game.present(value, preset)) onChange(removeLaunchPreset(value, preset, game));
+    else if (preset.kind === "flag") onChange(addLaunchPreset(value, preset, preset.token, game));
+    else if (preset.id === presetId) closeComposer();
+    else setComposer({ presetId: preset.id, values: NO_VALUES });
+  }
+
+  function toggleOwn(text: string) {
+    if (!ownNow.includes(text)) {
+      onChange(appendLaunchOption(value, text));
+      return;
+    }
+    setDropped({
+      profileId,
+      texts: [...(dropped.profileId === profileId ? dropped.texts : []), text],
+    });
+    onChange(removeGroups(value, (group) => group === text));
+  }
 
   async function retrySteamWrite(reviewToken?: string) {
     if (retryPending.current || running || busy || value !== saved || composerPending) return;
@@ -226,7 +266,7 @@ export function LaunchPane({
           running
             ? `Available after ${game.name} closes.`
             : composerPending
-              ? "Add or cancel the option first."
+              ? "Fill in or close the option first."
               : value !== saved
                 ? "Wait for the profile save to finish."
                 : steamOpen
@@ -312,283 +352,170 @@ export function LaunchPane({
           </button>
         </div>
       </Modal>
-      <PageColumns>
-        <PageColumn>
-          <PanelGroup
-            title="Current options"
-            action={
-              <button
-                type="button"
-                ref={addButton}
-                data-testid="launch-add-open"
-                className="panel-link"
-                disabled={locked || adding || groups === null || !firstAvailablePresetId}
-                title={
-                  groups === null
-                    ? "Edit this command sequence in the launch string below."
-                    : !firstAvailablePresetId
-                      ? "All guided options are already added."
-                      : undefined
-                }
-                onClick={() =>
-                  setComposer({
-                    open: true,
-                    presetId: null,
-                    values: { refresh: "", width: "", height: "", displayIndex: "" },
-                  })
-                }
-                aria-expanded={adding}
-              >
-                Add option
-              </button>
-            }
-          >
-            {groups === null ? (
-              <p className="panel-note">Edit this command sequence in the launch string below.</p>
-            ) : groups.length === 0 ? (
-              <p className="panel-note">No launch options.</p>
-            ) : (
-              <div ref={tokenContainer}>
-                <PanelRows testId="launch-current">
-                  {groups.map((group, index) => {
-                    const label = game.options.find((preset) =>
-                      game.present(group.text, preset),
-                    )?.label;
-                    return (
-                      <PanelItem
-                        key={`${group.start}:${group.text}`}
-                        name={label ?? group.text}
-                        end={
-                          <span className="flex shrink-0 items-center gap-2">
-                            {label ? (
-                              <small className="text-[12.5px] text-ink-muted">{group.text}</small>
-                            ) : null}
-                            <button
-                              type="button"
-                              className="btn btn-quiet p-2"
-                              aria-label={`Remove ${label ?? group.text}`}
-                              title="Remove"
-                              disabled={locked}
-                              onClick={() => {
-                                focusAfterRemove.current = index;
-                                onChange(removeLaunchOption(value, group));
-                              }}
-                            >
-                              <Trash size={16} />
-                            </button>
-                          </span>
-                        }
-                      />
-                    );
-                  })}
-                </PanelRows>
-              </div>
-            )}
-            {remembered.length > 0 ? (
-              <p className="panel-note" data-testid="launch-remembered">
-                {game.name} remembers {remembered.join(", ")} after removal. Change{" "}
-                {remembered.length === 1 ? "it" : "them"} back in {game.name}.
-              </p>
-            ) : null}
-          </PanelGroup>
-          {adding ? (
-            <form
-              ref={catalog}
-              className="scroll-mt-4"
-              aria-label="Add option"
-              onKeyDown={(event) => {
-                if (event.key === "Escape") {
-                  event.preventDefault();
-                  closeComposer();
-                }
-              }}
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (
-                  !builtOption ||
-                  !selectedPreset ||
-                  game.present(value, selectedPreset) ||
-                  game.conflict(value, selectedPreset)
-                )
-                  return;
-                onChange(appendLaunchOption(value, builtOption));
-                closeComposer();
-              }}
+      <PanelPills label="Options">
+        {shown.map((preset) => (
+          <PanelPill
+            key={preset.id}
+            name={preset.label}
+            value={launchPresetValue(known, preset, game)}
+            on={game.present(known, preset)}
+            open={FIELDS[preset.kind] ? preset.id === presetId : undefined}
+            disabled={pillsLocked}
+            testId={`launch-option-${preset.id}`}
+            onToggle={() => togglePreset(preset)}
+            onTry={(here) => setTried(here ? preset.id : null)}
+          />
+        ))}
+        {own.map((text) => (
+          <PanelPill
+            key={text}
+            name={text}
+            on={ownNow.includes(text)}
+            disabled={pillsLocked}
+            onToggle={() => toggleOwn(text)}
+          />
+        ))}
+        {game.common && !more ? (
+          <li>
+            <button
+              type="button"
+              className="page-word launch-more"
+              data-testid="launch-more"
+              onClick={() => setMore(true)}
             >
-              <PanelGroup title="Add option">
-                <PanelFind
-                  term={catalogQuery}
-                  placeholder="Search options"
-                  onTerm={setCatalogQuery}
-                />
-                {offered.length === 0 ? (
-                  <p className="panel-note">Nothing found for "{catalogQuery.trim()}".</p>
-                ) : null}
-                <div className="max-h-[max(220px,42vh)] overflow-y-auto pr-3">
-                  <PanelRows testId="launch-catalog">
-                    {offered.map((preset) => {
-                      const conflict = game.conflict(value, preset);
-                      const blocked = conflict ? `Remove ${conflict} first` : null;
-                      const token = preset.kind === "resolution" ? "-w / -h" : preset.token;
-                      return (
-                        <PanelRow
-                          key={preset.id}
-                          name={preset.label}
-                          note={`${token} · ${blocked ?? preset.detail}`}
-                          on={presetId === preset.id}
-                          blocked={blocked}
-                          onPick={() => setComposer({ ...composer, presetId: preset.id })}
-                        />
-                      );
-                    })}
-                  </PanelRows>
-                </div>
-                {selectedPreset?.kind === "refresh" ? (
-                  <PanelLine label="Refresh rate (Hz)">
-                    <input
-                      data-testid="launch-value-refresh"
-                      value={values.refresh}
-                      onChange={(event) => updateValue("refresh", event.target.value)}
-                      inputMode="numeric"
-                      className="panel-number tnum"
-                      autoComplete="off"
-                    />
-                  </PanelLine>
-                ) : null}
-                {selectedPreset?.kind === "resolution" ? (
-                  <>
-                    {(["width", "height"] as const).map((key) => (
-                      <PanelLine key={key} label={key === "width" ? "Width (px)" : "Height (px)"}>
-                        <input
-                          data-testid={`launch-value-${key}`}
-                          value={values[key]}
-                          onChange={(event) => updateValue(key, event.target.value)}
-                          inputMode="numeric"
-                          aria-describedby={valuesId}
-                          className="panel-number tnum"
-                          autoComplete="off"
-                        />
-                      </PanelLine>
-                    ))}
-                    <p id={valuesId} className="panel-note">
-                      Prefer TF2&apos;s video settings; these flags can set an unsupported mode.{" "}
-                      {allowSmallResolution
-                        ? "With -small, heights from 360 px are available."
-                        : "Add -small first for heights below 480 px."}
-                    </p>
-                  </>
-                ) : null}
-                {selectedPreset?.kind === "displayindex" ? (
-                  <PanelLine label="Display index (0–16)">
-                    <input
-                      data-testid="launch-value-displayindex"
-                      value={values.displayIndex ?? ""}
-                      onChange={(event) => updateValue("displayIndex", event.target.value)}
-                      inputMode="numeric"
-                      className="panel-number tnum"
-                      autoComplete="off"
-                    />
-                  </PanelLine>
-                ) : null}
-                {selectedPreset ? <p className="panel-note">{selectedPreset.detail}</p> : null}
-                {selectedPreset && game.remembered[selectedPreset.id] ? (
-                  <p className="panel-note" data-testid="launch-remembered-preset">
-                    {game.remembered[selectedPreset.id]}
-                  </p>
-                ) : null}
-                <div className="mt-3 flex gap-2">
-                  <button
-                    type="submit"
-                    data-testid="launch-add-submit"
-                    className="btn btn-primary"
-                    disabled={
-                      locked ||
-                      !builtOption ||
-                      !selectedPreset ||
-                      game.present(value, selectedPreset) ||
-                      game.conflict(value, selectedPreset) !== null
-                    }
-                  >
-                    Add option
-                  </button>
-                  <button type="button" className="btn btn-ghost" onClick={closeComposer}>
-                    Cancel
-                  </button>
-                </div>
-              </PanelGroup>
-            </form>
-          ) : null}
-          <PanelGroup
-            title="Launch string"
-            action={
-              <button
-                type="button"
-                data-testid="launch-copy"
-                className="panel-link"
-                onClick={() => void copy(value)}
-              >
-                <span aria-live="polite">{copyButtonLabel(feedback, "Copy launch options")}</span>
-              </button>
-            }
+              More
+            </button>
+          </li>
+        ) : null}
+      </PanelPills>
+      {selectedPreset ? (
+        <form
+          ref={form}
+          className="launch-values"
+          aria-label={selectedPreset.label}
+          onKeyDown={(event) => {
+            if (event.key !== "Escape") return;
+            event.preventDefault();
+            event.stopPropagation();
+            closeComposer();
+          }}
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!builtOption || pillsLocked) return;
+            onChange(addLaunchPreset(value, selectedPreset, builtOption, game));
+            closeComposer();
+          }}
+        >
+          {FIELDS[selectedPreset.kind]?.map(({ key, label }) => (
+            <label key={key}>
+              {label}
+              <input
+                data-testid={`launch-value-${key.toLowerCase()}`}
+                value={values[key] ?? ""}
+                onChange={(event) =>
+                  setComposer({ presetId, values: { ...values, [key]: event.target.value } })
+                }
+                inputMode="numeric"
+                className="panel-number tnum"
+                autoComplete="off"
+              />
+            </label>
+          ))}
+          <button
+            type="submit"
+            data-testid="launch-add-submit"
+            className="btn btn-primary"
+            disabled={pillsLocked || !builtOption}
           >
-            <textarea
-              id="launch-options"
-              data-testid="launch-options"
-              aria-label="Launch string"
-              value={value}
-              onChange={(event) => onChange(event.target.value)}
-              onBlur={savesItself ? () => void onSave() : flush}
-              disabled={locked}
-              aria-describedby={forbidden.length > 0 ? "launch-forbidden" : undefined}
-              aria-invalid={forbidden.length > 0 ? true : undefined}
-              rows={3}
-              spellCheck={false}
-              className="panel-field resize-y leading-6"
-            />
-            {forbidden.length > 0 ? (
-              <p
-                role="alert"
-                id="launch-forbidden"
-                data-testid="launch-forbidden"
-                className="panel-note text-warn"
-              >
-                {forbiddenLaunchNotice(forbidden)}
-              </p>
-            ) : null}
-            {stripped.length > 0 ? (
-              <p className="panel-note" data-testid="launch-stripped">
-                {strippedLaunchNotice(stripped)}
-              </p>
-            ) : null}
-          </PanelGroup>
-        </PageColumn>
-        <PageColumn>
-          <PanelGroup title="Steam">
-            <p
-              data-testid="launch-steam-status"
-              aria-live="polite"
-              className={retryFailed || steamState === "write-failed" ? "text-warn" : undefined}
-            >
-              {retrying
-                ? "Checking whether Steam can be updated…"
-                : retryFailed
-                  ? "Could not confirm the Steam update. Try again, or paste the options into Steam yourself."
-                  : launchSteamCopy(steamState, running, game)}
-            </p>
-            {steamDiffers ? (
-              <PanelRows testId="launch-steam-compare">
-                <PanelItem name="Steam now" note={steamSync?.steamOptions || "No launch options"} />
-              </PanelRows>
-            ) : null}
-            {writeSteam || adoptSteam ? (
-              <div className="panel-actions mt-2">
-                {writeSteam}
-                {adoptSteam}
-              </div>
-            ) : null}
-          </PanelGroup>
-        </PageColumn>
-      </PageColumns>
+            Add
+          </button>
+        </form>
+      ) : null}
+      <p className="launch-hint" data-testid="launch-hint" aria-live="polite">
+        {triedPreset ? (
+          <>
+            <code>{triedPreset.kind === "resolution" ? "-w -h" : triedPreset.token}</code>
+            {triedPreset.detail}
+          </>
+        ) : null}
+      </p>
+      <div className="launch-string">
+        <textarea
+          id="launch-options"
+          data-testid="launch-options"
+          aria-label="Launch string"
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          onBlur={savesItself ? () => void onSave() : flush}
+          disabled={locked}
+          aria-describedby={forbidden.length > 0 ? "launch-forbidden" : undefined}
+          aria-invalid={forbidden.length > 0 ? true : undefined}
+          rows={Math.min(5, Math.ceil((value.length + 1) / 90))}
+          spellCheck={false}
+          placeholder="No launch options"
+        />
+        <button
+          type="button"
+          data-testid="launch-copy"
+          title="Copy launch options"
+          onClick={() => void copy(value)}
+        >
+          {feedback === "copied" ? <Check size={20} /> : <Copy size={20} />}
+          <span aria-live="polite" className={feedback === "failed" ? undefined : "sr-only"}>
+            {copyButtonLabel(feedback, "Copy launch options")}
+          </span>
+        </button>
+      </div>
+      {groups === null ? (
+        <p className="panel-note" data-testid="launch-text-only">
+          These options can only be changed as text.
+        </p>
+      ) : null}
+      {forbidden.length > 0 ? (
+        <p
+          role="alert"
+          id="launch-forbidden"
+          data-testid="launch-forbidden"
+          className="panel-note text-warn"
+        >
+          {forbiddenLaunchNotice(forbidden)}
+        </p>
+      ) : null}
+      {stripped.length > 0 ? (
+        <p className="panel-note" data-testid="launch-stripped">
+          {strippedLaunchNotice(stripped)}
+        </p>
+      ) : null}
+      {lasting.size > 0 ? (
+        <p className="panel-note" data-testid="launch-remembered">
+          {[...lasting].join(" ")}
+        </p>
+      ) : null}
+      <div className="launch-steam" data-differs={steamDiffers || undefined}>
+        <p
+          data-testid="launch-steam-status"
+          aria-live="polite"
+          className={retryFailed || steamState === "write-failed" ? "text-warn" : undefined}
+        >
+          {steamState === "in-steam" && !retrying && !retryFailed ? <Check size={16} /> : null}
+          {retrying
+            ? "Checking whether Steam can be updated…"
+            : retryFailed
+              ? "Could not confirm the Steam update. Try again, or paste the options into Steam yourself."
+              : launchSteamCopy(steamState, running, game)}
+        </p>
+        {steamDiffers ? (
+          <code data-testid="launch-steam-compare">
+            {steamSync?.steamOptions || "No launch options"}
+          </code>
+        ) : null}
+        {writeSteam || adoptSteam ? (
+          <div className="panel-actions">
+            {writeSteam}
+            {adoptSteam}
+          </div>
+        ) : null}
+      </div>
     </Page>
   );
 }

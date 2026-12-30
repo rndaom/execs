@@ -807,6 +807,62 @@ export function PanelPick<Id extends string | number>({
   );
 }
 
+/** Things that are on or off, as words that light up. */
+export function PanelPills({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <ul className="panel-pills" aria-label={label}>
+      {children}
+    </ul>
+  );
+}
+
+export function PanelPill({
+  name,
+  value,
+  on,
+  open,
+  disabled = false,
+  testId,
+  onToggle,
+  onTry,
+}: {
+  name: string;
+  /** What it is set to, such as "144 Hz". */
+  value?: string | null;
+  on: boolean;
+  /** Its fields are open; undefined for one without any. */
+  open?: boolean;
+  disabled?: boolean;
+  testId?: string;
+  onToggle: () => void;
+  /** The pointer or the keyboard is on it, or left it. */
+  onTry?: (here: boolean) => void;
+}) {
+  return (
+    <li>
+      <button
+        type="button"
+        className="panel-pill"
+        data-setting={name}
+        data-testid={testId}
+        aria-pressed={on}
+        aria-expanded={open}
+        disabled={disabled}
+        onClick={onToggle}
+        onPointerEnter={(event) => {
+          if (event.pointerType !== "touch") onTry?.(true);
+        }}
+        onPointerLeave={() => onTry?.(false)}
+        onFocus={() => onTry?.(true)}
+        onBlur={() => onTry?.(false)}
+      >
+        {name}
+        {value ? <small>{value}</small> : null}
+      </button>
+    </li>
+  );
+}
+
 /** A line in `PanelRows` about one thing, with its value or its own controls at the end. */
 export function PanelItem({
   ref,

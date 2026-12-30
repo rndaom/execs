@@ -518,6 +518,52 @@
   color: var(--color-ink-muted);
 }
 
+/* ---- pills: on or off ---- */
+
+.panel-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.panel-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  height: 46px;
+  padding: 0 20px;
+  border-radius: var(--radius-pill);
+  background: var(--color-panel-raised);
+  color: var(--color-ink-faint);
+  font-size: 15.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition:
+    background var(--motion) ease,
+    color var(--motion) ease;
+}
+
+.panel-pill small {
+  font-size: 13.5px;
+  font-weight: 400;
+}
+
+.panel-pill:not(:disabled):hover,
+.panel-pill[aria-expanded="true"] {
+  color: var(--color-ink);
+}
+
+.panel-pill[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--color-brand) 16%, var(--color-panel));
+  box-shadow: inset 0 0 0 1.5px var(--color-brand);
+  color: var(--color-ink);
+}
+
+.panel-pill:disabled {
+  opacity: 0.5;
+}
+
 /* ---- cards ---- */
 
 .panel-cards {
