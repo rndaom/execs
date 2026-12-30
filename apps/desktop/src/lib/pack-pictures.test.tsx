@@ -31,6 +31,7 @@ const api = {
   savePackPicture: vi.fn(async (key: string, picture: string) => {
     disk.set(key, picture);
   }),
+  gameBananaModPicture: vi.fn(async (): Promise<string | null> => null),
 };
 
 function Pictures({ records }: { records: ModRecord[] }) {
@@ -94,14 +95,15 @@ it("asks for all pictures at once and requests nothing for packs it never showed
 
 describe("pictures for tiles", () => {
   let loads: string[];
-  function Tiles({ records }: { records: ModRecord[] }) {
+  function Tiles({ records, open }: { records: ModRecord[]; open: boolean }) {
     useKeptPackPictures(api, records);
-    useKeptWidePictures(api, records);
+    useKeptWidePictures(api, records, open);
     const picturesOf = useTilePictures();
-    return <p>{records.map((mod) => picturesOf(mod).join(", "))}</p>;
+    return <p>{records.map((mod) => picturesOf(mod)?.join(", ") ?? "?").join(" ")}</p>;
   }
-  const tiles = (...records: ModRecord[]) =>
-    act(async () => root.render(<Tiles records={records} />));
+  const show = (open: boolean, ...records: ModRecord[]) =>
+    act(async () => root.render(<Tiles records={records} open={open} />));
+  const tiles = (...records: ModRecord[]) => show(true, ...records);
 
   beforeEach(() => {
     loads = [];
@@ -127,23 +129,37 @@ describe("pictures for tiles", () => {
   });
   afterEach(() => vi.restoreAllMocks());
 
-  it("keeps a larger copy beside the small one, for the next start too", async () => {
+  it("asks for a picture when the page is open, once, and keeps it", async () => {
+    api.gameBananaModPicture.mockResolvedValueOnce("author");
+    await show(false, record("a"));
+    expect(api.gameBananaModPicture).not.toHaveBeenCalled();
+    expect(box.textContent).toBe("?");
     await tiles(record("a"));
-    expect(box.textContent).toBe("");
-    expect(loads).toEqual([]);
-    await act(async () => keepListedPicture({ section: "mod", id: 7, thumb: "listed" }));
-    expect([...disk]).toEqual([
-      ["a|2026-10-01T00:00:00Z", "copy:120x120"],
-      ["a|2026-10-01T00:00:00Z|wide", "copy:480x270"],
-    ]);
+    expect(api.gameBananaModPicture).toHaveBeenCalledExactlyOnceWith(7, "mod");
+    expect(box.textContent).toBe("copy:480x270, author");
+    expect(disk.get("a|2026-10-01T00:00:00Z|wide")).toBe("copy:480x270");
 
     forgetPackPictures();
     await act(async () => root.unmount());
     root = createRoot(box);
-    loads = [];
     await tiles(record("a"));
     expect(box.textContent).toBe("copy:480x270");
-    expect(loads).toEqual([]);
+    expect(api.gameBananaModPicture).toHaveBeenCalledOnce();
+  });
+
+  it("knows when there is none: a page without one, no connection, or the player's own file", async () => {
+    api.gameBananaModPicture.mockRejectedValueOnce(new Error("offline"));
+    await tiles(record("a"), record("b"), { ...record("c"), source: { kind: "local" } });
+    expect(box.textContent?.trim()).toBe("");
+    expect(api.gameBananaModPicture).toHaveBeenCalledTimes(2);
+    expect(api.savePackPicture).not.toHaveBeenCalled();
+  });
+
+  it("shows the small one of a list until then, but keeps no large copy of it", async () => {
+    await tiles(record("a"));
+    await act(async () => keepListedPicture({ section: "mod", id: 7, thumb: "listed" }));
+    expect(box.textContent).toBe("listed");
+    expect([...disk]).toEqual([["a|2026-10-01T00:00:00Z", "copy:120x120"]]);
   });
 
   it("doesn't stretch a small copy from before there were larger ones", async () => {
@@ -157,8 +173,9 @@ describe("pictures for tiles", () => {
     disk.set("a|2026-10-01T00:00:00Z|wide", "from a list");
     await tiles(record("a"));
     await act(async () => keepOpenedPicture({ section: "mod", id: 7 }, "full"));
-    expect(box.textContent).toBe("copy:480x270");
+    expect(box.textContent).toBe("copy:480x270, full");
     await tiles(record("a"));
     expect(loads).toEqual(["full"]);
+    expect(api.gameBananaModPicture).not.toHaveBeenCalled();
   });
 });

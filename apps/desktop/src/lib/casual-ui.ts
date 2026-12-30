@@ -6,46 +6,25 @@ import type { ParticleConflict, ParticleProvider } from "./mods-ui";
 // What a mod's particles change
 // ---------------------------------------------------------------------------
 
-export type ParticleKind = "rockets" | "explosions" | "healing" | "blood" | "crits";
-
-const PARTICLE_KINDS: readonly { kind: ParticleKind; label: string; files: RegExp }[] = [
-  { kind: "rockets", label: "Rocket trails", files: /^rocket/ },
-  { kind: "explosions", label: "Explosions", files: /explo|bigboom|stickybomb/ },
-  { kind: "healing", label: "Healing beam", files: /^(medicgun|heal)/ },
-  { kind: "blood", label: "Blood", files: /blood/ },
-  { kind: "crits", label: "Crits", files: /^crit/ },
+const PARTICLE_KINDS: readonly { label: string; files: RegExp }[] = [
+  { label: "Rocket trails", files: /^rocket/ },
+  { label: "Explosions", files: /explo|bigboom|stickybomb/ },
+  { label: "Healing beam", files: /^(medicgun|heal)/ },
+  { label: "Blood", files: /blood/ },
+  { label: "Crits", files: /^crit/ },
 ];
 
-/**
- * What these particle files are for, by their names in TF2. `kind` is null when
- * the mod is mostly about something else, or about nothing in particular.
- */
-export function particleSubject(files: readonly string[]): {
-  kind: ParticleKind | null;
-  label: string;
-} {
-  // The copies for other graphics settings say nothing new.
-  const names = new Set(
-    files.map((file) =>
-      (file.replace(/\\/g, "/").split("/").pop() ?? file)
-        .toLowerCase()
-        .replace(/\.pcf$/, "")
-        .replace(/_(dx\d+(_slow)?|high)$/, ""),
-    ),
+/** What these particle files are for, by their names in TF2. */
+export function particleSubject(files: readonly string[]): string {
+  const names = files.map((file) =>
+    (file.replace(/\\/g, "/").split("/").pop() ?? file).toLowerCase(),
   );
-  const found = PARTICLE_KINDS.map((entry) => ({
-    ...entry,
-    count: [...names].filter((name) => entry.files.test(name)).length,
-  })).filter(({ count }) => count > 0);
-  const most = found.reduce((best, entry) => Math.max(best, entry.count), 0);
-  const known = found.reduce((sum, { count }) => sum + count, 0);
-  return {
-    kind: most * 2 >= names.size ? (found.find(({ count }) => count === most)?.kind ?? null) : null,
-    label: [
-      ...found.map(({ label }) => label),
-      ...(known < names.size ? [known > 0 ? "other effects" : "Effects"] : []),
-    ].join(", "),
-  };
+  const found = PARTICLE_KINDS.filter(({ files: its }) => names.some((name) => its.test(name)));
+  const known = names.every((name) => found.some(({ files: its }) => its.test(name)));
+  return [
+    ...found.map(({ label }) => label),
+    ...(known && found.length > 0 ? [] : [found.length > 0 ? "other effects" : "Effects"]),
+  ].join(", ");
 }
 
 // ---------------------------------------------------------------------------

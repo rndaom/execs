@@ -1882,6 +1882,14 @@ export async function gameBananaPreviewAudio(url: string): Promise<ArrayBuffer> 
   return call<ArrayBuffer>("gamebanana_preview_audio", { url });
 }
 
+/** The author's own picture of an installed mod; null when its page has none. */
+export async function gameBananaModPicture(
+  id: number,
+  section: GameBananaSection,
+): Promise<string | null> {
+  return call<string | null>("gamebanana_mod_picture", { id, section });
+}
+
 /** Only `downloading` can be cancelled. */
 export type GameBananaInstallStage = "downloading" | "extracting" | "installing";
 

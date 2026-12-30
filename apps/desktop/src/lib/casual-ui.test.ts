@@ -28,20 +28,17 @@ function payload(
 
 describe("what a mod's particles change", () => {
   it("is read from the names of its files", () => {
-    const kind = (...files: string[]) => particleSubject(files).kind;
-    expect(kind("RocketTrail.pcf", "rockettrail_dx80.pcf")).toBe("rockets");
-    expect(kind("explosion.pcf", "bigboom.pcf")).toBe("explosions");
-    expect(kind("particles/medicgun_beam.pcf")).toBe("healing");
-    expect(kind("blood_impact.pcf", "blood_trail.pcf")).toBe("blood");
-    expect(kind("crit.pcf")).toBe("crits");
+    expect(particleSubject(["RocketTrail.pcf", "rockettrail_dx80.pcf"])).toBe("Rocket trails");
+    expect(particleSubject(["particles/medicgun_beam.pcf"])).toBe("Healing beam");
+    expect(particleSubject(["blood_impact.pcf", "explosion.pcf"])).toBe("Explosions, Blood");
   });
 
-  it("is nothing in particular for a mix, an unknown file or no files", () => {
-    expect(
-      particleSubject(["water.pcf", "muzzle_flash.pcf", "smoke_blackbillow.pcf", "crit.pcf"]),
-    ).toEqual({ kind: null, label: "Crits, other effects" });
-    expect(particleSubject(["water.pcf"])).toEqual({ kind: null, label: "Effects" });
-    expect(particleSubject([]).kind).toBeNull();
+  it("says when there is more to it, or nothing it knows", () => {
+    expect(particleSubject(["water.pcf", "muzzle_flash.pcf", "crit.pcf"])).toBe(
+      "Crits, other effects",
+    );
+    expect(particleSubject(["water.pcf"])).toBe("Effects");
+    expect(particleSubject([])).toBe("Effects");
   });
 });
 

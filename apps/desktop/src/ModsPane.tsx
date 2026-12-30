@@ -151,6 +151,7 @@ export function ModsPane({
       ),
     [mods, payload],
   );
+  const [task, setTask] = useState<ModsTask>("browse");
   useKeptPackPictures(api, mods);
   useKeptWidePictures(
     api,
@@ -158,6 +159,7 @@ export function ModsPane({
       () => mods.filter((mod) => particleSources.some((source) => source.modId === mod.id)),
       [mods, particleSources],
     ),
+    active && task === "casual",
   );
   const installed = useMemo<ModSelection>(
     () => visibleModSelection(installedModSelection(payload), particleSources),
@@ -171,7 +173,6 @@ export function ModsPane({
   // Removing a pack takes its rows with it; a pick left behind would keep Apply
   // lit over something nothing on screen can switch off.
   const selection = visibleModSelection(draft, particleSources);
-  const [task, setTask] = useState<ModsTask>("browse");
   const management = useModManagement(
     api,
     active && task === "installed",

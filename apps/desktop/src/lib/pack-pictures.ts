@@ -3,18 +3,23 @@ import type { Api } from "./api";
 import type { GameBananaMod, ModRecord } from "./bridge";
 import { gameBananaSectionOf } from "./mods-ui";
 
-export type PackPictureApi = Partial<Pick<Api, "packPictures" | "savePackPicture">>;
+export type PackPictureApi = Partial<
+  Pick<Api, "packPictures" | "savePackPicture" | "gameBananaModPicture">
+>;
 
-/** Pictures the app has already shown of a mod. Nothing is fetched for them. */
+/** Pictures the app has already shown of a mod. */
 const drawn = new Map<string, string>();
 const listed = new Map<string, string>();
-/** The first of the author's pictures at full size, once a mod's pictures were opened. */
+/** The first of the author's pictures, large: once they were opened or a tile asked for it. */
 const opened = new Map<string, string>();
 /** Copies on disk, by `keyOf` or `wideKeyOf`; null is a pack without one. */
 const stored = new Map<string, string | null>();
 /** What each wide copy was made of since the app started. */
 const copied = new Map<string, string>();
 const busy = new Set<string>();
+/** Packs whose author's picture was asked for since the app started, by `wideKeyOf`. */
+const asked = new Set<string>();
+let asking = false;
 const watchers = new Set<() => void>();
 let count = 0;
 
@@ -100,9 +105,9 @@ function copyOf(url: string, [width, height]: Size): Promise<string | null> {
 
 async function load(api: PackPictureApi, wanted: string[]) {
   const keys = [...new Set(wanted)].filter((key) => !stored.has(key) && !busy.has(key));
-  if (keys.length === 0 || !api.packPictures) return;
+  if (keys.length === 0) return;
   for (const key of keys) busy.add(key);
-  const pictures = await api.packPictures(keys).catch(() => []);
+  const pictures = (await api.packPictures?.(keys).catch(() => [])) ?? [];
   keys.forEach((key, index) => {
     stored.set(key, pictures[index] ?? null);
     busy.delete(key);
@@ -128,12 +133,37 @@ async function save(api: PackPictureApi, records: ModRecord[]) {
   }
 }
 
-/** The author's picture as a tile shows it: from the full size where that was open, else from a list. */
+/** Asks GameBanana for the pictures that no page has shown yet, once each. */
+async function findWide(api: PackPictureApi, records: ModRecord[]) {
+  if (asking) return;
+  asking = true;
+  let found = 0;
+  for (const record of records) {
+    const key = wideKeyOf(record);
+    const { source } = record;
+    if (source.kind !== "gamebanana" || asked.has(key) || stored.get(key) !== null) continue;
+    asked.add(key);
+    found += 1;
+    if (!listedOf(record, opened)) {
+      busy.add(key);
+      const section = gameBananaSectionOf(source.url);
+      const url = await api.gameBananaModPicture?.(source.id, section).catch(() => null);
+      busy.delete(key);
+      if (url) opened.set(`${section}:${source.id}`, url);
+    }
+    notify();
+  }
+  asking = false;
+  // Packs that came in the meantime have their turn now.
+  if (found > 0) notify();
+}
+
+/** Keeps the author's picture as large as a tile shows it. */
 async function saveWide(api: PackPictureApi, records: ModRecord[]) {
   for (const record of records) {
     const key = wideKeyOf(record);
     const known = stored.get(key);
-    const picture = listedOf(record, opened) ?? (known === null ? listedOf(record) : undefined);
+    const picture = listedOf(record, opened);
     if (!picture || known === undefined || copied.get(key) === picture || busy.has(key)) continue;
     busy.add(key);
     copied.set(key, picture);
@@ -157,14 +187,15 @@ export function useKeptPackPictures(api: PackPictureApi, records: ModRecord[]) {
   }, [api, records, seen]);
 }
 
-/** The same for packs that a page shows as tiles. */
-export function useKeptWidePictures(api: PackPictureApi, records: ModRecord[]) {
+/** The same for packs that a page shows as tiles. While it is `open`, missing ones are looked up. */
+export function useKeptWidePictures(api: PackPictureApi, records: ModRecord[], open: boolean) {
   const seen = useSyncExternalStore(watch, () => count);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new count means new pictures.
   useEffect(() => {
     void load(api, records.map(wideKeyOf));
     void saveWide(api, records);
-  }, [api, records, seen]);
+    if (open) void findWide(api, records);
+  }, [api, records, seen, open]);
 }
 
 function watch(changed: () => void) {
@@ -180,13 +211,19 @@ export function usePackPictures(): (mod: ModRecord) => string | undefined {
   return useCallback((mod: ModRecord) => pictureOf(mod), [seen]);
 }
 
-/** The pictures that are large enough for a tile, the best first. */
-export function useTilePictures(): (mod: ModRecord) => string[] {
+/** The author's pictures for a tile, the best first; null while that isn't known yet. */
+export function useTilePictures(): (mod: ModRecord) => string[] | null {
   const seen = useSyncExternalStore(watch, () => count);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new count means new pictures.
   return useCallback(
-    (mod: ModRecord) =>
-      [stored.get(wideKeyOf(mod)), listedOf(mod)].filter((url): url is string => !!url),
+    (mod: ModRecord) => {
+      const key = wideKeyOf(mod);
+      const pictures = [stored.get(key), listedOf(mod, opened), listedOf(mod)].filter(
+        (url): url is string => !!url,
+      );
+      const known = mod.source.kind !== "gamebanana" || (asked.has(key) && !busy.has(key));
+      return pictures.length > 0 || known ? pictures : null;
+    },
     [seen],
   );
 }
@@ -199,4 +236,6 @@ export function forgetPackPictures() {
   copied.clear();
   stored.clear();
   busy.clear();
+  asked.clear();
+  asking = false;
 }

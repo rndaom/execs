@@ -1,14 +1,4 @@
-import {
-  Bomb,
-  Check,
-  DotsThree,
-  Drop,
-  FirstAid,
-  type Icon,
-  Lightning,
-  RocketLaunch,
-  Sparkle,
-} from "@phosphor-icons/react";
+import { Check, DotsThree } from "@phosphor-icons/react";
 import { type ReactNode, useId, useState } from "react";
 import type {
   CatalogAddon,
@@ -18,13 +8,7 @@ import type {
   PreloaderReport,
   PreloaderStatusPayload,
 } from "../lib/bridge";
-import {
-  casualState,
-  changedFilesLine,
-  type ParticleKind,
-  particleOverlaps,
-  particleSubject,
-} from "../lib/casual-ui";
+import { casualState, changedFilesLine, particleOverlaps, particleSubject } from "../lib/casual-ui";
 import {
   ADDON_AUTHORS,
   ADDON_BENEFITS,
@@ -50,13 +34,6 @@ import "./casual-setup.css";
 
 const DIRECT_ADDONS = Object.keys(ADDON_NAMES);
 const LEGACY_NOTE = "Once off, it can't be turned on again.";
-const ICONS: Record<ParticleKind, Icon> = {
-  rockets: RocketLaunch,
-  explosions: Bomb,
-  healing: FirstAid,
-  blood: Drop,
-  crits: Lightning,
-};
 
 /** The page's one switch, and what is seldom needed. */
 export function CasualActions({
@@ -209,6 +186,14 @@ export function CasualSetup({
       const known = catalog?.addons.find((addon) => addon.id === id);
       return known ?? { id, name: id, hasSound: false };
     });
+  // The author's picture of each of the player's mods; null while it is looked up.
+  const own = sources.map((source) => {
+    const record = records.find((mod) => mod.id === source.modId);
+    const urls = record ? picturesOf(record) : [];
+    return { source, picture: urls && (urls.find((url) => !failed.has(url)) ?? "none") };
+  });
+  const ownTiles = own.filter(({ picture }) => picture !== "none");
+  const ownRows = own.filter(({ picture }) => picture === "none");
   const savedParticles = installed.particleMods.map((name) => ({
     name,
     pcfFiles: catalog?.particleMods.find((mod) => mod.name === name)?.pcfFiles ?? [],
@@ -272,9 +257,7 @@ export function CasualSetup({
                       </span>
                       <span className="casual-edge" />
                     </>
-                  ) : (
-                    <Sparkle weight="light" />
-                  )
+                  ) : null
                 }
                 onToggle={toggle("addons", addon.id)}
               />
@@ -285,68 +268,76 @@ export function CasualSetup({
       {sources.length + savedParticles.length + savedAddons.length > 0 ? (
         <section data-setting="From your mods">
           <h2>From your mods</h2>
-          <ul className="casual-grid" data-testid="mods-particles">
-            {sources.map((source) => {
-              const on = selection.profileParticleMods.includes(source.modId);
-              const record = records.find((mod) => mod.id === source.modId);
-              const picture = record
-                ? picturesOf(record).find((url) => !failed.has(url))
-                : undefined;
-              const { kind, label } = particleSubject(source.pcfFiles);
-              const Subject = kind ? ICONS[kind] : Sparkle;
-              return (
-                <CasualTile
-                  key={source.modId}
-                  testId={`mods-profile-particle-${modDomId(source.modId)}`}
-                  name={source.name}
-                  on={on}
-                  disabled={locked || (!on && !!source.unavailableReason)}
-                  hint={source.unavailableReason ? null : label}
-                  about={`${label}.`}
-                  problem={source.unavailableReason ?? null}
-                  picture={
-                    picture ? (
-                      <img
-                        src={picture}
-                        alt=""
-                        onError={() => setFailed((current) => new Set(current).add(picture))}
-                      />
-                    ) : (
-                      <Subject weight="light" />
-                    )
-                  }
-                  onToggle={toggle("profileParticleMods", source.modId)}
-                />
-              );
-            })}
-            {savedParticles.map(({ name, pcfFiles }) => {
-              const { kind } = particleSubject(pcfFiles);
-              const Subject = kind ? ICONS[kind] : Sparkle;
-              return (
-                <SavedTile
+          {ownTiles.length > 0 ? (
+            <ul className="casual-grid">
+              {ownTiles.map(({ source, picture }) => {
+                const on = selection.profileParticleMods.includes(source.modId);
+                const label = particleSubject(source.pcfFiles);
+                return (
+                  <CasualTile
+                    key={source.modId}
+                    testId={`mods-profile-particle-${modDomId(source.modId)}`}
+                    name={source.name}
+                    on={on}
+                    disabled={locked || (!on && !!source.unavailableReason)}
+                    hint={source.unavailableReason ? null : label}
+                    about={`${label}.`}
+                    problem={source.unavailableReason ?? null}
+                    picture={
+                      picture ? (
+                        <img
+                          src={picture}
+                          alt=""
+                          onError={() => setFailed((current) => new Set(current).add(picture))}
+                        />
+                      ) : null
+                    }
+                    onToggle={toggle("profileParticleMods", source.modId)}
+                  />
+                );
+              })}
+            </ul>
+          ) : null}
+          {ownRows.length + savedParticles.length + savedAddons.length > 0 ? (
+            <ul className="casual-list" data-testid="mods-without-picture">
+              {ownRows.map(({ source }) => {
+                const on = selection.profileParticleMods.includes(source.modId);
+                return (
+                  <CasualRow
+                    key={source.modId}
+                    testId={`mods-profile-particle-${modDomId(source.modId)}`}
+                    name={source.name}
+                    note={particleSubject(source.pcfFiles)}
+                    on={on}
+                    disabled={locked || (!on && !!source.unavailableReason)}
+                    problem={source.unavailableReason ?? null}
+                    onToggle={toggle("profileParticleMods", source.modId)}
+                  />
+                );
+              })}
+              {savedParticles.map(({ name }) => (
+                <SavedRow
                   key={name}
                   testId={`mods-particle-${modDomId(name)}`}
                   name={name.replace(/_/g, " ")}
                   on={selection.particleMods.includes(name)}
                   disabled={locked}
-                  picture={<Subject weight="light" />}
                   onToggle={toggle("particleMods", name)}
                 />
-              );
-            })}
-            {savedAddons.map((addon) => (
-              <SavedTile
-                key={addon.id}
-                testId={`mods-addon-${modDomId(addon.id)}`}
-                name={addon.name}
-                on={selection.addons.includes(addon.id)}
-                disabled={locked}
-                hasSound={addon.hasSound}
-                picture={<Sparkle weight="light" />}
-                onToggle={toggle("addons", addon.id)}
-              />
-            ))}
-          </ul>
+              ))}
+              {savedAddons.map((addon) => (
+                <SavedRow
+                  key={addon.id}
+                  testId={`mods-addon-${modDomId(addon.id)}`}
+                  name={addon.name}
+                  on={selection.addons.includes(addon.id)}
+                  disabled={locked}
+                  hasSound={addon.hasSound}
+                  onToggle={toggle("addons", addon.id)}
+                />
+              ))}
+            </ul>
+          ) : null}
         </section>
       ) : null}
       <div className="casual-lines">
@@ -423,13 +414,12 @@ export function CasualSetup({
   );
 }
 
-type TileProps = {
+type ChoiceProps = {
   testId: string;
   name: string;
   on: boolean;
   disabled: boolean;
-  /** A picture that fills the tile, or an icon of what this changes. */
-  picture: ReactNode;
+  problem: string | null;
   onToggle: () => void;
 };
 
@@ -444,11 +434,12 @@ function CasualTile({
   about,
   problem,
   onToggle,
-}: TileProps & {
+}: ChoiceProps & {
+  /** Fills the tile; null while it is looked up. */
+  picture: ReactNode;
   /** Below the name while the pointer or the keyboard is here. */
   hint: string | null;
   about: string;
-  problem: string | null;
 }) {
   const id = useId();
   return (
@@ -491,15 +482,49 @@ function CasualTile({
   );
 }
 
-/** A choice from the retired library as it was; new ones can't be made. */
-function SavedTile({ hasSound = false, ...tile }: TileProps & { hasSound?: boolean }) {
+/** A choice that has no picture. */
+function CasualRow({
+  testId,
+  name,
+  note,
+  on,
+  disabled,
+  problem,
+  onToggle,
+}: ChoiceProps & { note?: string }) {
+  const id = useId();
   return (
-    <CasualTile
-      {...tile}
-      hint={LEGACY_NOTE}
-      about={`From an older version of execs. ${LEGACY_NOTE}`}
+    <li>
+      <div className="casual-row">
+        <b title={name}>{name}</b>
+        <span id={id}>
+          {note}
+          {problem ? <em>{problem}</em> : null}
+        </span>
+        <Switch
+          testId={testId}
+          label={name}
+          checked={on}
+          disabled={disabled}
+          describedBy={id}
+          onChange={onToggle}
+        />
+      </div>
+    </li>
+  );
+}
+
+/** A choice from the retired library as it was; new ones can't be made. */
+function SavedRow({
+  hasSound = false,
+  ...row
+}: Omit<ChoiceProps, "problem"> & { hasSound?: boolean }) {
+  return (
+    <CasualRow
+      {...row}
+      note={row.on ? LEGACY_NOTE : undefined}
       problem={
-        !tile.on
+        !row.on
           ? "Applying removes it for good."
           : hasSound
             ? "Its sounds may not play on Casual."

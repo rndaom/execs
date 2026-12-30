@@ -4052,6 +4052,9 @@ export function createPreviewApi(state: PreviewState): Api {
         ? PREVIEW_GAMEBANANA_SOUND_CATEGORIES
         : PREVIEW_GAMEBANANA_CATEGORIES;
     },
+    async gameBananaModPicture() {
+      return null;
+    },
     async gameBananaPreviewAudio(url: string): Promise<ArrayBuffer> {
       return buildPreviewHitsoundWav({
         source: { kind: "custom", sha256: url.slice(-64).padStart(64, "a"), name: "preview" },

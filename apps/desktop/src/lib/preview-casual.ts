@@ -1,6 +1,5 @@
 import type { ModRecord, ParticleSource, PreloaderStatusPayload } from "./bridge";
 import { PREVIEW_MODS_STATUS } from "./mods-ui";
-import { COMFIG_MODULE_PREVIEWS } from "./tf2-previews";
 
 const mod = (id: string, name: string, listing?: number): ModRecord => ({
   id,
@@ -17,6 +16,11 @@ const mod = (id: string, name: string, listing?: number): ModRecord => ({
 const HEALING = mod("gb-601", "Soft Healing Beam", 601);
 const TRAILS = mod("gb-602", "Clean Rocket Trails", 602);
 const SMOKE = mod("gb-603", "No Explosion Smoke", 603);
+
+/** Stands in for what an author made. */
+const AUTHORS_PICTURE = `data:image/svg+xml,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 270"><rect width="480" height="270" fill="#3a3632"/><text x="240" y="145" fill="#a69c92" font-family="sans-serif" font-size="24" text-anchor="middle">Author\'s picture</text></svg>',
+)}`;
 
 /** Mods with and without a picture, and with `problems` everything that can be wrong at once. */
 export function previewCasual(problems: boolean): {
@@ -50,11 +54,6 @@ export function previewCasual(problems: boolean): {
         ? "Can't load on Casual: blood_trail_new.pcf isn't among TF2's own particle files."
         : undefined,
   }));
-  // A different place for each, as authors' pictures are.
-  const place = (id: string) => {
-    const { media } = COMFIG_MODULE_PREVIEWS[id];
-    return media.kind === "image" ? media.afterSrc : "";
-  };
   return {
     mods,
     sources,
@@ -73,9 +72,8 @@ export function previewCasual(problems: boolean): {
       },
     },
     pictures: [
-      [`${HEALING.id}|${HEALING.installedAt}|wide`, place("texture_quality")],
-      [`${TRAILS.id}|${TRAILS.installedAt}|wide`, place("3dsky")],
-      [`${SMOKE.id}|${SMOKE.installedAt}|wide`, place("anti_aliasing")],
+      [`${HEALING.id}|${HEALING.installedAt}|wide`, AUTHORS_PICTURE],
+      [`${TRAILS.id}|${TRAILS.installedAt}|wide`, AUTHORS_PICTURE],
     ],
   };
 }

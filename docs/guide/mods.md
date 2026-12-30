@@ -51,7 +51,7 @@ Below the switch is a picture of each thing you can turn on. Click one to turn i
 - **Developer textures**: walls and floors become a grey grid.
 - **No fire on screen**: no flames over your screen while you burn.
 - **Clear sentry shield**: see through the shield of a wrangled sentry.
-- **From your mods**: the particle files of your installed mods. They show the author's picture if execs has shown it before, and otherwise an icon of what they change: rocket trails, explosions, the healing beam, blood, crits or something else.
+- **From your mods**: the particle files of your installed mods. Each shows the author's own picture from GameBanana. Mods without one are in a plain list below, with what they change.
 
 Point at one of the first four to see normal TF2 beside it, and who made it.
 

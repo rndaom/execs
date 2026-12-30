@@ -151,18 +151,18 @@ describe("ModsPane profile particle containment", () => {
       document.querySelector('[data-testid="mods-addon-ultimate-visual-fix-pack"]'),
     ).toBeNull();
     const saved = button("mods-particle-square-series");
-    expect(saved.getAttribute("aria-pressed")).toBe("true");
+    expect(saved.getAttribute("aria-checked")).toBe("true");
     expect(document.body.textContent).toContain("Once off, it can't be turned on again");
 
     await act(async () => saved.click());
-    expect(saved.getAttribute("aria-pressed")).toBe("false");
+    expect(saved.getAttribute("aria-checked")).toBe("false");
     expect(document.body.textContent).toContain("Applying removes it for good.");
     expect(button("mods-apply").disabled).toBe(false);
     await act(async () => button("mods-apply").click());
     expect(onApply).toHaveBeenCalledWith(["No Burning Overlay"], [], []);
 
     await act(async () => saved.click());
-    expect(saved.getAttribute("aria-pressed")).toBe("true");
+    expect(saved.getAttribute("aria-checked")).toBe("true");
     expect(document.querySelector('[data-testid="mods-apply"]')).toBeNull();
   });
 
@@ -274,7 +274,7 @@ describe("ModsPane profile particle containment", () => {
     expect(button("mods-apply").disabled).toBe(false);
 
     await act(async () => root.render(createElement(ModsPane, { ...initial, profileId: "other" })));
-    expect(button("mods-particle-square-series").getAttribute("aria-pressed")).toBe("true");
+    expect(button("mods-particle-square-series").getAttribute("aria-checked")).toBe("true");
     expect(document.querySelector('[data-testid="mods-apply"]')).toBeNull();
   });
 
@@ -352,7 +352,7 @@ describe("ModsPane profile particle containment", () => {
     const choice = button("mods-particle-square-series");
     expect(choice.disabled).toBe(false);
     await act(async () => choice.click());
-    expect(choice.getAttribute("aria-pressed")).toBe("false");
+    expect(choice.getAttribute("aria-checked")).toBe("false");
     expect(button("mods-apply").disabled).toBe(true);
     await act(async () => button("mods-apply").click());
     expect(onApply).not.toHaveBeenCalled();
@@ -402,7 +402,7 @@ describe("ModsPane Casual tiles", () => {
     expect(button("mods-addon-no-burning-overlay").getAttribute("aria-pressed")).toBe("true");
   });
 
-  it("never leaves a tile without a picture or an icon", async () => {
+  it("lists a mod without a picture of its own below the others, by name", async () => {
     const kept: Record<string, string> = { "|wide": "wide.jpg", "": "small.jpg" };
     const api = {
       packPictures: async (keys: string[]) =>
@@ -414,20 +414,25 @@ describe("ModsPane Casual tiles", () => {
       root.render(createElement(ModsPane, props({ api, payload, mods: [listed, own, mixed] }))),
     );
     await act(async () => task("Casual setup").click());
+    const row = (id: string) => button(`mods-profile-particle-${id}`).closest(".casual-row");
     const picture = () => button("mods-profile-particle-gb-7").querySelector("img");
     const fail = () =>
       act(async () => {
         picture()?.dispatchEvent(new window.Event("error"));
       });
     expect(picture()?.getAttribute("src")).toBe("wide.jpg");
-    await fail();
-    expect(picture()).toBeNull();
+    expect(row("gb-7")).toBeNull();
+    expect(row("my-rockets")?.textContent).toContain("my_rockets");
+    expect(row("mixed")?.querySelector("img, svg")).toBeNull();
+    expect(about(button("mods-profile-particle-my-rockets"))).toBe("Rocket trails");
 
-    const icon = (id: string) => button(`mods-profile-particle-${id}`).querySelector("svg");
-    expect(icon("gb-7")?.innerHTML).toBe(icon("my-rockets")?.innerHTML);
-    expect(icon("mixed")).not.toBeNull();
-    expect(icon("mixed")?.innerHTML).not.toBe(icon("my-rockets")?.innerHTML);
-    expect(about(button("mods-profile-particle-my-rockets"))).toBe("Rocket trails.");
+    // One whose picture can't be shown is listed as well.
+    await fail();
+    expect(row("gb-7")).not.toBeNull();
+    const toggle = button("mods-profile-particle-my-rockets");
+    const before = toggle.getAttribute("aria-checked");
+    await act(async () => toggle.click());
+    expect(toggle.getAttribute("aria-checked")).not.toBe(before);
   });
 
   it("credits the authors and says which of TF2's files change", async () => {

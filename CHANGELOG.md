@@ -108,9 +108,9 @@ User-facing changes only. The release workflow publishes the matching
 - Launch options: click an option to turn it on or off. The ones in use are lit, pointing at one says
   what it does, and Steam's options show only when they differ from yours.
 - Casual setup is a grid of pictures: click one to turn it on or off, and point at an add-on to see
-  normal TF2 beside it. Your own particle mods show their author's picture, or an icon of what they
-  change. One switch, Show mods in Casual, does what Preload on launch and Material bypass did
-  together, and the page says when only half of it is on.
+  normal TF2 beside it. Your own particle mods show their author's picture from GameBanana, and those
+  without one are a plain list. One switch, Show mods in Casual, does what Preload on launch and
+  Material bypass did together, and the page says when only half of it is on.
 - Mods: click a mod to see its author's pictures in execs. Install starts at once when there is only
   one file to choose. For a HUD, it first shows which one it replaces.
 - Custom packs shows your packs in a grid you can search and sort.
