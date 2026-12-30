@@ -226,7 +226,7 @@ function ChecksList() {
     if (!hadFocus.current || going.length > 0) return;
     hadFocus.current = false;
     const next = box.current?.querySelector<HTMLElement>(
-      ":is(.check-rows, .check-pair) button:not(:disabled), .panel-back",
+      ":is(.check-rows, .check-pair) button:not(:disabled)",
     );
     (next ?? box.current?.querySelector<HTMLElement>(".panel-back"))?.focus({
       preventScroll: true,

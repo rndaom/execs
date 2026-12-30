@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useSyncExternalStore } from "react";
+import { createContext, useContext, useEffect, useSyncExternalStore } from "react";
 
 /** What an answer did, for the one line that says so. */
 export type Said = {
@@ -87,8 +87,8 @@ export function createChecksStore() {
     getSnapshot: () => snapshot,
     put(from: string, source: CheckSource | null) {
       const before = sources.get(from) ?? EMPTY;
-      const next = source ?? EMPTY;
-      if (next.checks.length > 0) sources.set(from, next);
+      const next = source?.checks.length ? source : EMPTY;
+      if (next !== EMPTY) sources.set(from, next);
       else sources.delete(from);
       if (shape(before) !== shape(next)) publish();
     },
@@ -162,19 +162,21 @@ function writeSettled(next: readonly string[]) {
   for (const listener of settledListeners) listener();
 }
 
+export const settleChecks = (...added: string[]) =>
+  writeSettled([...readSettled().filter((key) => !added.includes(key)), ...added]);
+
+const unsettleChecks = (...gone: string[]) =>
+  writeSettled(readSettled().filter((key) => !gone.includes(key)));
+
+function onSettled(listener: () => void) {
+  settledListeners.add(listener);
+  return () => {
+    settledListeners.delete(listener);
+  };
+}
+
 /** Questions the player answered with "it is fine as it is". */
 export function useSettled() {
-  const keys = useSyncExternalStore((listener) => {
-    settledListeners.add(listener);
-    return () => {
-      settledListeners.delete(listener);
-    };
-  }, readSettled);
-  const { current } = useRef({
-    settle: (...added: string[]) =>
-      writeSettled([...readSettled().filter((key) => !added.includes(key)), ...added]),
-    unsettle: (...gone: string[]) =>
-      writeSettled(readSettled().filter((key) => !gone.includes(key))),
-  });
-  return { keys, ...current };
+  const keys = useSyncExternalStore(onSettled, readSettled);
+  return { keys, settle: settleChecks, unsettle: unsettleChecks };
 }

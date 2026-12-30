@@ -237,7 +237,7 @@ export function useTf2Checks({
   };
   useAddChecks("1:tf2", active ? found : null, store);
   const launch = own && launchCheck(launchSync, own.name, pickLaunch, { game: "TF2" });
-  useAddChecks("3:launch", active && launch ? { checks: [launch] } : null, store);
+  useAddChecks("3:tf2-launch", active && launch ? { checks: [launch] } : null, store);
 
   return {
     askHud,

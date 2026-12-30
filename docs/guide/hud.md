@@ -34,6 +34,10 @@ When you leave a HUD, execs keeps a copy if you changed it or its options, or if
 
 To go back to TF2's own HUD, click **TF2's own** and then **Use this HUD**. That removes the profile's HUD and its option cfgs, and leaves everything else as it is.
 
+## More than one HUD
+
+TF2 uses one HUD at a time. If a profile has several, for example because you put another one into `tf/custom`, [To check](profiles.md#to-check) shows them and you pick the one to use. The others are kept, but TF2 doesn't load them. HUD options start afresh when you pick another HUD than the one they were made for.
+
 ## HUD options
 
 HUDs with a [TF2HUD.Editor](https://github.com/CriticalFlaw/TF2HUD.Editor) schema have an **Options** tab, grouped the way the HUD's author grouped them. Every change saves on its own and shows in your view. Only what you change is written; everything else stays the way the HUD's author made it, and **Undo** brings back the files as they were. Some HUDs draw their own crosshair; that crosshair appears on top of TF2's, so it can show two at once. Click its line to see its shapes, drawn in the HUD's own font; if execs can't read that font, you see the letter that stands for each shape instead.

@@ -42,10 +42,7 @@ beforeEach(() => {
   props = {
     profiles: {
       library: { ...previewImportedLibrary("C:/TF2"), activeProfileId: null },
-      packPrompt: null,
-      packPromptDeferred: false,
-      deferPackPrompt: vi.fn(),
-      refreshPackPrompt: vi.fn(),
+      packChanges: null,
       bindSyncRequest: null,
       bindSyncChanges: {},
       refreshKey: "fixture",
@@ -64,13 +61,13 @@ beforeEach(() => {
       importedProfile: null,
       dismissImport: vi.fn(),
       exportProfile: vi.fn(async () => {}),
-      switchProfile: vi.fn(async () => {}),
+      switchProfile: vi.fn(async () => true),
       retiredCasualReview: null,
       retiredCasualInFlight: false,
-      confirmRetiredCasualReview: vi.fn(async () => {}),
+      confirmRetiredCasualReview: vi.fn(async () => true),
       cancelRetiredCasualReview: vi.fn(),
       switchHandoff: null,
-      captureKeptPacks: vi.fn(async () => {}),
+      captureKeptPacks: vi.fn(async () => true),
       dismissSwitchHandoff: vi.fn(),
       deleteTarget: null,
       deleting: false,
@@ -80,9 +77,10 @@ beforeEach(() => {
       cancelDelete: vi.fn(),
       folderRepair: null,
       reviewFolderRepair: vi.fn(async () => {}),
-      repairFolders: vi.fn(async () => {}),
+      repairFolders: vi.fn(async () => true),
       cancelFolderRepair: vi.fn(),
-      answerPackPrompt: vi.fn(async () => {}),
+      answerPackChanges: vi.fn(async () => true),
+      reopenPackChange: vi.fn(async () => true),
       setLibrary: vi.fn(),
       reset: vi.fn(),
     },
@@ -209,8 +207,7 @@ it("reviews exact saved Casual removals and preserves Cancel as an explicit choi
   const review = box.querySelector<HTMLElement>('[data-testid="retired-casual-review"]');
   expect(review?.textContent).toContain("factory new");
   expect(review?.textContent).toContain("Square Series");
-  expect(review?.textContent).toContain("other add-ons (1)");
-  expect(review?.textContent).toContain("cancel to keep it as it is");
+  expect(review?.textContent).toContain("Its other mods stay.");
   expect(props.profiles.confirmRetiredCasualReview).not.toHaveBeenCalled();
   await act(async () =>
     [...(review?.querySelectorAll<HTMLButtonElement>("button") ?? [])]
@@ -221,7 +218,7 @@ it("reviews exact saved Casual removals and preserves Cancel as an explicit choi
   expect(props.profiles.confirmRetiredCasualReview).not.toHaveBeenCalled();
   await act(async () =>
     [...(review?.querySelectorAll<HTMLButtonElement>("button") ?? [])]
-      .find((button) => button.textContent === "Remove and switch")
+      .find((button) => button.textContent === "Remove them and switch")
       ?.click(),
   );
   expect(props.profiles.confirmRetiredCasualReview).toHaveBeenCalledOnce();
@@ -237,17 +234,19 @@ it("keeps Cancel and Escape closed while a reviewed Casual clear is in flight", 
     directAddonsKept: [],
     profileParticleModsKept: [],
   };
-  let finishClear: (() => void) | undefined;
+  let finishClear: ((done: boolean) => void) | undefined;
   props.profiles.confirmRetiredCasualReview = vi.fn(
     () =>
-      new Promise<void>((resolve) => {
+      new Promise<boolean>((resolve) => {
         finishClear = resolve;
       }),
   );
   await render();
   await act(async () => {
     box
-      .querySelector<HTMLButtonElement>('[data-testid="retired-casual-review"] .btn-primary')
+      .querySelector<HTMLButtonElement>(
+        '[data-testid="retired-casual-review"] [data-choice="remove"]',
+      )
       ?.click();
   });
   expect(props.profiles.confirmRetiredCasualReview).toHaveBeenCalledOnce();
@@ -256,23 +255,20 @@ it("keeps Cancel and Escape closed while a reviewed Casual clear is in flight", 
   await render();
   const review = box.querySelector<HTMLElement>('[data-testid="retired-casual-review"]');
   expect(review).not.toBeNull();
-  expect(review?.querySelector('[role="status"]')?.textContent).toContain("Please wait");
-  expect(review?.textContent).not.toContain("cancel to keep it as it is");
   const cancel = [...(review?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(
     (button) => button.textContent === "Cancel",
   );
   expect(cancel?.disabled).toBe(true);
-  expect(review?.querySelector<HTMLButtonElement>(".btn-primary")?.disabled).toBe(true);
   await act(async () => {
     cancel?.click();
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     box.querySelector<HTMLElement>(".scrim")?.click();
-    review?.querySelector<HTMLButtonElement>(".btn-primary")?.click();
+    review?.querySelector<HTMLButtonElement>('[data-choice="remove"]')?.click();
   });
   expect(props.profiles.cancelRetiredCasualReview).not.toHaveBeenCalled();
   expect(props.profiles.confirmRetiredCasualReview).toHaveBeenCalledOnce();
   expect(box.querySelector('[data-testid="retired-casual-review"]')).not.toBeNull();
-  await act(async () => finishClear?.());
+  await act(async () => finishClear?.(true));
 });
 
 it("discloses credentials and included custom packs before export and offers Files review", async () => {
@@ -407,15 +403,6 @@ it.each<Partial<ProfileLibrary>>([
   await render();
   expect(choose()).toBeUndefined();
   expect(box.querySelector("h1")?.textContent).toBe("Profiles");
-});
-
-it("keeps the recovery prompt instead of offering the ordinary inactive-library action", async () => {
-  props.recoveryTargetId = "preview-1";
-  await render();
-  expect(choose()).toBeUndefined();
-  expect(box.querySelector('[data-testid="switch-recovery-pending"]')?.textContent).toContain(
-    "Switch to Main to finish recovery",
-  );
 });
 
 async function openRename() {

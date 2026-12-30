@@ -22,6 +22,12 @@ User-facing changes only. The release workflow publishes the matching
 - Graphics: a profile without mastercomfig can get it by picking a preset, and TF2's own takes it out
   again. Your cfgs, binds and launch options keep working both ways, leaving puts back every setting
   you had before, and a restore point is saved first. You no longer need a new profile for it.
+- To check, beside the launch button, collects everything that needs you in one list: new and missing
+  packs, more than one HUD, folders TF2 can't load, damaged packs, a switch that was cut off, launch
+  options that differ from Steam's, and in Deadlock mods with the same files and mods turned off by
+  an update. Each has a button for every way to settle it; once answered it is gone from the list,
+  and a line says what was done. It replaces the dialogs and warnings on several pages. You can
+  answer one pack at a time and leave the rest for later.
 - Undo in the header (or Ctrl+Z) takes back your last changes on Home, Mods, Binds and Sounds, one
   by one. Removing a mod can't be undone.
 - Weapon: hide a weapon or show only your hands for one weapon, a slot, a class or everything,
@@ -46,8 +52,7 @@ User-facing changes only. The release workflow publishes the matching
   from your own game files cut particle effects, brighten the lighting, lower map detail and cap
   sound updates.
 - Deadlock Mods: install mods from GameBanana or your own VPK, ZIP, 7z and RAR files, up to 4 GB
-  each. They are grouped by hero, and execs shows which one wins when two have the same files and
-  lets you swap them. Mods that can break the menus of the current Deadlock are marked.
+  each. They are grouped by hero, and you pick which one wins when two have the same files. Mods that can break the menus of the current Deadlock are marked.
 - Deadlock import: bring in setups from Deadlock Mod Manager and Grimoire, setups someone shared and
   `mp1:` share codes. The other mod manager's files are never changed.
 - Deadlock Binds: a keyboard and mouse that show what every key does, by itself and with Alt, Shift
@@ -56,7 +61,7 @@ User-facing changes only. The release workflow publishes the matching
 - Deadlock Gameplay and Sounds: mouse, movement, shop and on-screen settings; and the hit, headshot,
   kill, death, heavy melee, parry and soul orb sounds, from your own files or comfig.app.
 - Deadlock Files: write your own cfgs and edit `gameinfo.gi`, both checked for problems.
-- Deadlock updates: when an update stops your mods from loading, Launch Deadlock in execs or Repair
+- Deadlock updates: when an update stops your mods from loading, Launch Deadlock in execs or To check
   turns them on again and puts your own changes that still fit into the new `gameinfo.gi`.
 - Deadlock Launch options are kept per profile and in step with Steam.
 - Sounds: trim the start and end of a hit or kill sound, cut silence with one click, and hear how

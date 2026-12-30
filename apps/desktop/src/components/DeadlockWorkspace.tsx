@@ -1094,7 +1094,7 @@ export function DeadlockWorkspace({
       }),
     },
   );
-  useAddChecks("3:launch", launch ? { checks: [launch] } : null);
+  useAddChecks("3:deadlock-launch", launch ? { checks: [launch] } : null);
 
   const trimmedSetup = setupName.trim();
   const canCreateFirst =
@@ -1144,7 +1144,9 @@ export function DeadlockWorkspace({
       <OperationError message={combinedError} onDismiss={clearErrors} />
 
       <div className="check-host">
-        <ChecksPanel />
+        <AppStatusProvider value={{ error: null, setError: noError, busy: otherBusy, running }}>
+          <ChecksPanel />
+        </AppStatusProvider>
         {library && detail ? (
           <AppStatusProvider value={{ error: null, setError: noError, busy: otherBusy, running }}>
             <UndoContext.Provider value={undo}>

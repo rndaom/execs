@@ -594,10 +594,7 @@ fn pack_changes_left(
 }
 
 fn stale_pack_review() -> ProfileError {
-    ProfileError::Io(
-        "Custom files or the profile changed. Refresh the custom files review and choose again."
-            .into(),
-    )
+    ProfileError::Io("Custom files or the profile changed. Choose again.".into())
 }
 
 /// Never uses the absorb metadata cache: all custom bytes and the raw manifest

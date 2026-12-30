@@ -54,8 +54,8 @@ function retiredCheck(profiles: ProfileLibraryState): Check | null {
     id: "retired",
     icon: "pack",
     title: `${review.name} has ${gone.length === 1 ? "a mod" : `${gone.length} mods`} that can't be installed`,
-    why: "execs no longer downloads them, and they aren't on this computer.",
-    files: gone,
+    why: `execs no longer downloads ${gone.length > 3 ? "them" : new Intl.ListFormat("en").format(gone)}, and this computer has no copy.`,
+    files: gone.length > 3 ? gone : undefined,
     foot: "Its other mods stay.",
     problem: review.error,
     choices: [

@@ -13,28 +13,34 @@ If TF2 has not been played on this PC for a while, its `config.cfg` may exist on
 
 ## Switching
 
-Switching replaces the whole live setup with the chosen profile, exactly. Files from the old profile are removed only if they are unchanged, then the new profile's files are written. If a switch is ever cut off, execs says so and lets you finish it.
+Switching replaces the whole live setup with the chosen profile, exactly. Files from the old profile are removed only if they are unchanged, then the new profile's files are written. If a switch is ever cut off, execs lists it under [To check](#to-check) and lets you finish it.
 
 **Compare with active…** shows what a switch would change before you make it: HUD, sounds, packs, cfg files, settings and launch options. It never shows saved passwords.
 
 ## Changes made in TF2
 
-When TF2 closes, execs takes changes you made in the game (binds, options, `config.cfg`) into the active profile automatically. If a pack appears in or disappears from `tf/custom`, it asks what to do with each one.
+When TF2 closes, execs takes changes you made in the game (binds, options, `config.cfg`) into the active profile automatically. If a pack appears in or disappears from `tf/custom`, it asks what to do with each one under [To check](#to-check).
 
 For a new pack:
 
-- **Add to profile** saves it in the profile.
-- **Leave in TF2** leaves it there without saving it. You can't switch profiles until you add it or remove it from TF2.
+- **Add it to** your profile saves it there.
+- **Leave it in TF2** keeps it there without saving it. You can't switch profiles until you add it or remove it from TF2.
 
 For a missing pack:
 
-- **Restore** puts the saved copy back in TF2.
-- **Keep saved** keeps the saved copy but leaves it out of TF2 until you switch away and back.
-- **Delete saved copy** deletes it from the profile for good.
+- **Put it back** copies the saved one into TF2.
+- **Leave it out for now** keeps the saved copy but leaves it out of TF2 until you switch away and back.
+- **Delete** your profile's **copy** deletes it from the profile for good.
 
-If several saved cfg files go missing from `tf/cfg` together, for example after reinstalling TF2, execs lists them and asks once: **Restore** puts them all back, **Delete saved copy** deletes the saved ones. A single cfg you delete is removed from the profile without asking.
+If several saved cfg files go missing from `tf/cfg` together, for example after reinstalling TF2, execs asks once for all of them. A single cfg you delete is removed from the profile without asking.
 
-execs never picks an answer for a missing pack, so **Apply choices** waits until each one has yours. **Decide later** asks again after your next TF2 session or when you switch profiles.
+## To check
+
+When something needs your attention, **To check** appears beside the launch button with the number of things. Click it to see them all in one list: new and missing packs, a profile with more than one HUD, folders TF2 can't load, damaged packs, a switch that was cut off, and launch options that differ from Steam's. Deadlock has the same list for its own problems.
+
+Each one says what is wrong and has a button for every way to settle it. **Details** shows the files. One click settles it: it leaves the list, and a line at the bottom says what was done, with **Undo** when it can be taken back. Something that would be gone for good asks for a second click. With three or more of the same kind, one button settles all of them.
+
+Nothing happens to what you leave in the list. While the game runs you can read it, but most answers have to wait until you close it.
 
 ## New profiles
 

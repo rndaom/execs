@@ -109,6 +109,9 @@ beforeEach(() => {
   };
   comfig = { preset: "medium", modules: {}, addons: [] };
   api = {
+    getPreloaderStatus: vi.fn(async () => ({
+      status: { gameinfoFound: true, untrackedModified: [], patchedFiles: [], addons: [] },
+    })),
     getActiveProfileDetail: vi.fn(async () => detail),
     getFilesContext: vi.fn(async () => ({
       profileId: detail.id,

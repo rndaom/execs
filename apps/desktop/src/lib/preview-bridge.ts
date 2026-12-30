@@ -1271,7 +1271,10 @@ export function createPreviewApi(state: PreviewState): Api {
     casualPreview?.mods ??
     (state === "settings-mods" ? PREVIEW_PROFILE_MODS.map((m) => ({ ...m })) : []);
   const savedMods = new Map<string, ModRecord[]>();
-  let modsPayload: PreloaderStatusPayload = casualPreview?.payload ?? PREVIEW_MODS_STATUS;
+  let modsPayload: PreloaderStatusPayload = casualPreview?.payload ?? {
+    ...PREVIEW_MODS_STATUS,
+    status: { ...PREVIEW_MODS_STATUS.status, untrackedModified: [] },
+  };
   let pendingModImport: {
     token: string;
     id: number;

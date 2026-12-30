@@ -1,6 +1,6 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import type { DeadlockGameinfo } from "./bridge";
-import { gameinfoTrouble } from "./deadlock-gameinfo-ui";
+import { gameinfoChecks, gameinfoFix } from "./deadlock-gameinfo-ui";
 
 const FINE: DeadlockGameinfo = {
   state: "game",
@@ -11,26 +11,40 @@ const FINE: DeadlockGameinfo = {
   replaced: false,
   updating: false,
 };
-const line = { section: "ConVars", key: "r_farz", yours: "1", game: null, fits: false };
+const LINE = { section: "ConVars", key: "r_farz", yours: "6000", game: null, fits: true };
+const LEFT = { ...LINE, fits: false };
+
+function asked(now: Partial<DeadlockGameinfo>, settled: string[] = []) {
+  const work = {
+    onFinish: vi.fn(async () => true),
+    onRepair: vi.fn(async () => true),
+    onOpen: vi.fn(),
+    isSettled: (key: string) => settled.includes(key),
+    settle: (key: string) => {
+      settled.push(key);
+    },
+    unsettle: (key: string) => {
+      settled.splice(settled.indexOf(key), 1);
+    },
+  };
+  return {
+    work,
+    checks: gameinfoChecks({ ...FINE, ...now }, { id: "dl-main", name: "Main" }, work),
+  };
+}
 
 it.each<[string, Partial<DeadlockGameinfo>, string | null, string | null]>([
   ["nothing", {}, null, null],
-  ["an update", { modsOff: true, replaced: true }, "Deadlock was updated: mods are off", "repair"],
-  ["mods off for another reason", { modsOff: true, state: "yours" }, "Mods are off", "repair"],
-  ["not known who did it", { modsOff: true, state: "unsure" }, "Mods are off", "repair"],
+  ["an update", { modsOff: true, replaced: true }, "Your mods are off", "repair"],
+  ["mods off for another reason", { modsOff: true, state: "yours" }, "Your mods are off", "repair"],
+  ["not known who did it", { modsOff: true, state: "unsure" }, "Your mods are off", "repair"],
   [
     "an update that only took settings",
     { replaced: true, state: "updated" },
-    "Deadlock was updated: your settings are off",
+    "Some of your settings are off",
     "repair",
   ],
-  ["an older copy that is kept", { state: "updated" }, "Settings are off", "repair"],
-  [
-    "Steam at work",
-    { modsOff: true, replaced: true, updating: true },
-    "Steam is updating Deadlock",
-    "wait",
-  ],
+  ["Steam at work", { modsOff: true, updating: true }, "Your mods are off", "wait"],
   ["Steam at work with nothing missing", { updating: true }, null, null],
   [
     "a change that was cut off",
@@ -38,21 +52,63 @@ it.each<[string, Partial<DeadlockGameinfo>, string | null, string | null]>([
     "Main is only partly in the game",
     "finish",
   ],
-  ["the same while Steam updates", { unfinished: "Main", updating: true }, null, null],
   [
     "one line left over",
-    { state: "yours", changes: [line] },
-    "1 line doesn't fit gameinfo.gi",
-    "files",
+    { state: "yours", changes: [LEFT] },
+    "1 line of yours doesn't fit gameinfo.gi",
+    null,
   ],
   [
-    "more left over",
-    { state: "yours", changes: [line, line] },
-    "2 lines don't fit gameinfo.gi",
-    "files",
+    "lines of an earlier file",
+    { state: "yours", changes: [LINE, LINE] },
+    "2 lines of yours aren't in gameinfo.gi",
+    null,
   ],
-])("tells what is wrong: %s", (_, now, text, fix) => {
-  const trouble = gameinfoTrouble({ ...FINE, ...now });
-  expect(trouble?.text ?? null).toBe(text);
-  expect(trouble?.fix ?? null).toBe(fix);
+  [
+    "a file someone replaced",
+    { state: "unsure", sure: false, changes: [LINE] },
+    "1 line of yours isn't in gameinfo.gi",
+    null,
+  ],
+  [
+    "sections that matchmaking checks",
+    { state: "yours", checked: ["RenderSystem", "Particles"] },
+    "Matchmaking may refuse your gameinfo.gi",
+    null,
+  ],
+])("asks about what is wrong: %s", (_, now, title, fix) => {
+  expect(asked(now).checks.map((check) => check.title)).toEqual(title ? [title] : []);
+  expect(gameinfoFix({ ...FINE, ...now })).toBe(fix);
+});
+
+it("repairs only while Steam leaves the files alone", async () => {
+  const off = { modsOff: true, replaced: true };
+  const [now] = asked(off).checks;
+  expect(await now.choices[0].run()).toEqual({ said: "Mods are on" });
+  expect(asked({ ...off, updating: true }).checks[0].choices[0].blocked).toBe(
+    "Steam is updating Deadlock",
+  );
+});
+
+it("keeps the question when the repair fails", async () => {
+  const { work, checks } = asked({ modsOff: true });
+  work.onRepair.mockResolvedValue(false);
+  expect(await checks[0].choices[0].run()).toBeNull();
+});
+
+it("shows the lines and says which don't fit", () => {
+  const [check] = asked({ state: "updated", changes: [LINE, { ...LEFT, key: "rate" }] }).checks;
+  expect(check.files).toEqual(["r_farz 6000", "rate 6000 · doesn't fit any more"]);
+});
+
+it("asks once about lines that are fine as they are, and again about others", async () => {
+  const settled: string[] = [];
+  const left = { state: "yours", changes: [LEFT] } as const;
+  const leave = asked({ ...left, changes: [LEFT] }, settled).checks[0].choices[1];
+  const said = await leave.run();
+  expect(asked({ ...left, changes: [LEFT] }, settled).checks).toEqual([]);
+  const other = { ...LEFT, yours: "7000" };
+  expect(asked({ ...left, changes: [other] }, settled).checks).toHaveLength(1);
+  expect(await said?.undo?.()).toBe(true);
+  expect(asked({ ...left, changes: [LEFT] }, settled).checks).toHaveLength(1);
 });
