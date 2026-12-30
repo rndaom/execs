@@ -209,6 +209,22 @@ describe("DeadlockBindsPane", () => {
     expect(does("r")).toContain("Reload");
   });
 
+  it("adds a key from the menu, while the action has room for one", async () => {
+    await show(await makeDetail());
+    await clickOn(drawn("r"));
+    await choose("also");
+    await press("r", "KeyR");
+    await autosave();
+    expect(saved).not.toHaveBeenCalled();
+    await clickOn(drawn("r"));
+    await choose("also");
+    await press("F9");
+    await autosave();
+    wrote({ actions: { Reload: { key: "R", key2: "F9" } } });
+    await clickOn(drawn("r"));
+    expect(at("bind-choice-also")).toBeNull();
+  });
+
   it("asks which key gives way when an action has two", async () => {
     await show(await makeDetail(CROWDED));
     await setKey("l", "reload", "Reload");

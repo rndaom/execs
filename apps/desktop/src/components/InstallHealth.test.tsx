@@ -26,14 +26,19 @@ it("lists only what is wrong", async () => {
   const getInstallHealth = vi
     .fn()
     .mockResolvedValueOnce(WELL)
+    .mockResolvedValueOnce({ ...WELL, steamAccountFound: false })
     .mockResolvedValueOnce({ ...WELL, rootMismatch: true });
   await act(async () => root.render(<InstallHealthPanel api={{ getInstallHealth }} />));
   expect(box.textContent).toContain("No problems found");
   expect(box.querySelector<HTMLElement>(".app-details")?.hidden).toBe(true);
   expect(box.querySelectorAll('[data-testid^="health-"].panel-item')).toHaveLength(0);
-  await act(async () =>
-    box.querySelector<HTMLButtonElement>('[data-testid="health-refresh"]')?.click(),
-  );
+  const again = () =>
+    act(async () =>
+      box.querySelector<HTMLButtonElement>('[data-testid="health-refresh"]')?.click(),
+    );
+  await again();
+  expect(box.querySelector(".app-open")?.textContent).toContain("Not everything is known");
+  await again();
   expect(box.textContent).not.toContain("No problems found");
   expect(box.querySelector(".app-open")?.textContent).toContain("1 problem");
   expect(box.querySelector<HTMLElement>(".app-details")?.hidden).toBe(false);

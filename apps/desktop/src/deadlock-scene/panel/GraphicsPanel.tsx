@@ -125,9 +125,10 @@ export function GraphicsPanel({ host }: { host: DeadlockPanelHost }) {
       (spec) => spec.upscaling === undefined || spec.upscaling === upscaling,
     ),
   }));
-  const inDetails = groups
-    .flatMap(({ settings }) => settings)
-    .filter(({ key }) => changed.includes(key)).length;
+  // Also those the upscaling hides now, or nothing could take them back.
+  const inDetails = PERF_GROUPS.flatMap(({ settings }) => settings).filter(({ key }) =>
+    changed.includes(key),
+  ).length;
   const reset = `Back to ${preset?.label}`;
   if (part === "details")
     return (

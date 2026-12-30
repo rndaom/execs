@@ -86,6 +86,10 @@ it("copies its code and takes one that is pasted", async () => {
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
   };
+  // Another window has the keyboard while the code is copied there.
+  await act(async () => {
+    box.querySelector("textarea")?.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+  });
   await paste("hello");
   expect(box.textContent).toContain("That is not a Deadlock crosshair.");
   expect(changes).toHaveLength(0);

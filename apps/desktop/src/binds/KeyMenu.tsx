@@ -70,17 +70,19 @@ function KeySheet({
   useEffect(() => {
     if (takesKeyboard) menu.current?.focus({ preventScroll: true });
   }, [takesKeyboard]);
+  /** The sheet or its key, which closes it by itself. */
+  const inside = (target: Element) =>
+    menu.current?.contains(target) ||
+    target.closest<HTMLElement>("[data-key]")?.dataset.key === anchor;
+  const isInside = useRef(inside);
+  isInside.current = inside;
   useEffect(() => {
-    const inside = (target: EventTarget | null) =>
-      target instanceof Element &&
-      (menu.current?.contains(target) ||
-        target.closest<HTMLElement>("[data-key]")?.dataset.key === anchor);
-    const onDown = (event: PointerEvent) => {
-      if (!inside(event.target)) close.current(false);
+    const onDown = ({ target }: PointerEvent) => {
+      if (!(target instanceof Element && isInside.current(target))) close.current(false);
     };
     window.addEventListener("pointerdown", onDown, true);
     return () => window.removeEventListener("pointerdown", onDown, true);
-  }, [anchor]);
+  }, []);
 
   return (
     <div
@@ -98,7 +100,7 @@ function KeySheet({
       }}
       onBlur={(event: ReactFocusEvent<HTMLDivElement>) => {
         const next = event.relatedTarget;
-        if (next instanceof Element && !event.currentTarget.contains(next)) onClose(false);
+        if (next instanceof Element && !inside(next)) onClose(false);
       }}
     >
       <header>

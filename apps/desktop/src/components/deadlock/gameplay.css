@@ -38,7 +38,8 @@
   margin-left: -28px;
 }
 
-.play-lines .panel-choice:is(:hover, :focus-within)
+.play-lines
+  .panel-choice:is(:hover, :focus-within)
   :is(.panel-choice-value, .panel-choice-step[data-way]) {
   transform: none;
 }

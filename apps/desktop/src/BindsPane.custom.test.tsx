@@ -164,6 +164,18 @@ describe("Custom Binds", () => {
     await press("Enter");
     expect(does("f7")).toBe("my_alias");
   });
+
+  it("offers an alias last when an action has a name like it", async () => {
+    await render();
+    await clickOn(drawn("f7"));
+    await searchFor("uber");
+    const offered = [...box.querySelectorAll<HTMLElement>('.choice-scroll [role="option"]')];
+    expect(offered.length).toBeGreaterThan(1);
+    expect(offered.at(-1)?.dataset.testid).toBe("bind-choice-typed");
+    expect(box.querySelector(".choice-note")).toBeNull();
+    await choose("typed");
+    expect(does("f7")).toBe("uber");
+  });
 });
 
 describe("Undo for a bind", () => {
@@ -372,6 +384,15 @@ describe("Changing a key", () => {
     await moveFrom("f7");
     await press("F8");
     expect(keysOf("Jump")).toEqual(["f6", "f8"]);
+  });
+
+  it("adds a key to an action from the key it has, also one that isn't drawn", async () => {
+    const saved = await open("bind f6 +jump\n");
+    await clickOn(drawn("f6"));
+    await choose("also");
+    await press("5", "Numpad5");
+    await saved();
+    expect(managed).toBe("bind f6 +jump\nbind kp_5 +jump\n");
   });
 
   it("replaces what a key does without a question, since its menu says it", async () => {

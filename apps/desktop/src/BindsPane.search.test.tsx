@@ -181,6 +181,8 @@ describe("The drawing", () => {
     });
     expect(box.querySelector('[data-testid="bind-menu"]')).toBeNull();
     await clickOn(drawn("g"));
+    // A real click gives the key the keyboard first.
+    await act(async () => drawn("g").focus());
     await clickOn(drawn("g"));
     expect(box.querySelector('[data-testid="bind-menu"]')).toBeNull();
     await clickOn(drawn("h"));

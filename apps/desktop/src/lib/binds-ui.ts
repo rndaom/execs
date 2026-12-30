@@ -344,7 +344,6 @@ export function searchBindActions(
   return matches;
 }
 
-export type BindMap = Map<string, string> | Record<string, string>;
 export type BindSourceMap = Record<string, { file: string; line: number }>;
 
 const ACTION_IDS = new Set<string>(BIND_ACTIONS.map((action) => action.id));

@@ -111,6 +111,7 @@ The keyboard and mouse show what each key does in a match. What a key does while
 - **A console command**: type it in the same field and choose it, for example `disconnect`. A key runs one command.
 - **A key that does several things**: they are listed at the top of its menu, also what it does in the shop or while you spectate. Choose the one to change, or **+** to add another.
 - **Move to another key**: press the new key, also with `Alt`, `Shift` or `Ctrl` held, or click it. If the key is already used, execs asks whether to use it for both.
+- **Add another key**: the same, and the first key keeps it too. It isn't offered for an action that has two.
 - **Nothing**: the key stops doing it.
 - **Back to Deadlock's own**: for an action you changed.
 

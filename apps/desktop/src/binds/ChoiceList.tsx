@@ -148,7 +148,9 @@ export function ChoiceList<C extends Choice>({
       ) : null,
     );
   // A command that can't be bound, or one with something to say about it.
-  const typedShown = found.some((choice) => choice.typed);
+  const typedShown = found.some(
+    (choice) => choice.typed && (found.length === 1 || choice.id === activeId),
+  );
   const problem = term.trim() && found.length === 0 ? typed.problem : null;
   const notes = typedShown
     ? typed.findings.filter((finding) => finding.tier !== "block").slice(0, 2)

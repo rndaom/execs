@@ -36,3 +36,21 @@ describe("deadlock-gameplay-ui", () => {
     ]);
   });
 });
+
+describe("where the settings are", () => {
+  it("has each in one place", () => {
+    const placed = [...PAGE_KEYS, ...CAMERA_KEYS, ...HP_BAR_KEYS];
+    expect([...placed].sort()).toEqual([...DEADLOCK_GAMEPLAY_KEYS].sort());
+  });
+
+  it("names a change after its setting", () => {
+    expect(gameplayChange({}, { autoFire: true })).toBe("Auto-fire");
+    expect(gameplayChange({ autoFire: true, invertY: true }, {})).toBe("Gameplay changes");
+  });
+
+  it("gives the scene the camera of the game", () => {
+    expect(
+      cameraOf({}, { preset: "stock", overrides: { aspectRatio: 2.35 } }, { cameraFov: 100 }),
+    ).toEqual({ fov: 100, aspect: 2.35 });
+  });
+});

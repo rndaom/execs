@@ -18,7 +18,7 @@ Type an action, a command or a key. The keys it is on light up, and Enter goes t
 
 ## Other keys and layouts
 
-- **Numpad, arrows, Insert and similar keys** show beside or below the keyboard once something is bound to them. To bind one, find the action and press the key, or use **Move to another key**.
+- **Numpad, arrows, Insert and similar keys** show beside or below the keyboard once something is bound to them. To bind one, click a key that does it already, choose **Add another key** or **Move to another key**, and press it. For an action without a key, find it and press the one you want.
 - **Other keyboard layouts**: TF2 names a key by its place on a US keyboard, so execs draws that one. On a French keyboard, for example, the key labelled A is Q here.
 - **A key that a later cfg binds again** can't be changed here. execs says which file and line does it.
 

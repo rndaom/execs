@@ -35,6 +35,8 @@ export function useKeyRecorder(options: {
   on: boolean;
   /** Whether a modifier held with the key belongs to it; alone it then counts once let go. */
   chords: boolean;
+  /** Whether this belongs to the page that waits. A click or the keyboard elsewhere ends it. */
+  within: (target: EventTarget | null) => boolean;
   /** The Source name of the key, or null for one the game has no name for. True ends it. */
   onKey: (key: string | null, modifier?: KeyModifier) => boolean;
   onStop: () => void;
@@ -89,7 +91,11 @@ export function useKeyRecorder(options: {
       finish(alone, event);
       alone = null;
     }
+    function leave(event: Event) {
+      if (!latest.current.within(event.target)) latest.current.onStop();
+    }
     function onMouseDown(event: MouseEvent) {
+      if (event.button === 0) leave(event);
       if (!armed || event.button === 0) return;
       take(event);
       guard.current?.capture(event.button);
@@ -118,6 +124,7 @@ export function useKeyRecorder(options: {
     window.addEventListener("mouseup", onMouseUp, true);
     window.addEventListener("wheel", onWheel, { capture: true, passive: false });
     window.addEventListener("contextmenu", take, true);
+    window.addEventListener("focusin", leave);
     window.addEventListener("blur", onBlur);
     return () => {
       cancelled = true;
@@ -129,6 +136,7 @@ export function useKeyRecorder(options: {
       window.removeEventListener("mouseup", onMouseUp, true);
       window.removeEventListener("wheel", onWheel, true);
       window.removeEventListener("contextmenu", take, true);
+      window.removeEventListener("focusin", leave);
       window.removeEventListener("blur", onBlur);
     };
   }, [on]);

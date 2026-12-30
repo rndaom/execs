@@ -173,12 +173,31 @@ describe("BindsPane autosave", () => {
     await waitFor("jump", "jump");
     await act(async () => vi.advanceTimersByTimeAsync(1));
     const down = new window.MouseEvent("mousedown", { bubbles: true, cancelable: true });
-    await act(async () => document.body.dispatchEvent(down));
+    await act(async () => box.querySelector("h1")?.dispatchEvent(down));
     expect(down.defaultPrevented).toBe(false);
     expect(waits()).toBe(true);
     await clickOn(drawn("mouse1"));
     expect(caps("jump")).toEqual(["Mouse 1"]);
     expect(waits()).toBe(false);
+  });
+
+  it("stops waiting once the player is elsewhere, by mouse or keyboard", async () => {
+    await show({ effectiveBinds: { e: "+jump" } });
+    const elsewhere = document.createElement("input");
+    document.body.append(elsewhere);
+    const typed = new window.KeyboardEvent("keydown", { key: "k", code: "KeyK", cancelable: true });
+    await moveFrom("e");
+    await act(async () =>
+      elsewhere.dispatchEvent(new window.MouseEvent("mousedown", { bubbles: true })),
+    );
+    expect(waits()).toBe(false);
+    await moveFrom("e");
+    await act(async () => elsewhere.focus());
+    expect(waits()).toBe(false);
+    await act(async () => void elsewhere.dispatchEvent(typed));
+    expect(typed.defaultPrevented).toBe(false);
+    expect(caps("jump")).toEqual(["E"]);
+    elsewhere.remove();
   });
 
   it("cancels capture on blur and leaves a later side click alone", async () => {

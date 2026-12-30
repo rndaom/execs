@@ -312,6 +312,19 @@ describe("Launch workspace", () => {
     expect(needPill("Resolution").textContent).toBe("Resolution1920 × 1080");
     await toggle("Resolution");
     expect(draft).toBe('-novid +exec "my config.cfg" -particles 1');
+    await toggle("Resolution");
+    expect(element<HTMLInputElement>('[data-testid="launch-value-width"]').value).toBe("1920");
+    expect(element<HTMLInputElement>('[data-testid="launch-value-height"]').value).toBe("1080");
+  });
+
+  it("gives an option back as it was", async () => {
+    draft = "-particles 512";
+    saved = draft;
+    await render();
+    await toggle("Fewer beams");
+    expect(draft).toBe("");
+    await toggle("Fewer beams");
+    expect(draft).toBe("-particles 512");
   });
 
   it("shows the common options first, any one in use, and all of them after More", async () => {

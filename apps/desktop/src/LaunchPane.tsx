@@ -109,6 +109,11 @@ export function LaunchPane({
     profileId,
     texts: [],
   });
+  // What an option was set to before it was turned off.
+  const before = useRef<{ profileId: string | null; texts: Record<string, string> }>({
+    profileId,
+    texts: {},
+  });
   const [steamReview, setSteamReview] = useState<LaunchSteamSync | null>(null);
   useEffect(() => {
     if (!active) setSteamReview(null);
@@ -211,10 +216,26 @@ export function LaunchPane({
     : null;
 
   function togglePreset(preset: LaunchOption) {
-    if (game.present(value, preset)) onChange(removeLaunchPreset(value, preset, game));
-    else if (preset.kind === "flag") onChange(addLaunchPreset(value, preset, preset.token, game));
+    if (before.current.profileId !== profileId) before.current = { profileId, texts: {} };
+    const { texts } = before.current;
+    const was = texts[preset.id];
+    if (game.present(value, preset)) {
+      texts[preset.id] = (launchOptionGroups(value) ?? [])
+        .map(({ text }) => text)
+        .filter((text) => game.present(text, preset))
+        .join(" ");
+      onChange(removeLaunchPreset(value, preset, game));
+    } else if (preset.kind === "flag")
+      onChange(addLaunchPreset(value, preset, was ?? preset.token, game));
     else if (preset.id === presetId) closeComposer();
-    else setComposer({ presetId: preset.id, values: NO_VALUES });
+    else {
+      const given = (was && launchPresetValue(was, preset, game)?.match(/\d+/g)) || [];
+      const values = { ...NO_VALUES };
+      FIELDS[preset.kind]?.forEach(({ key }, index) => {
+        values[key] = given[index] ?? "";
+      });
+      setComposer({ presetId: preset.id, values });
+    }
   }
 
   function toggleOwn(text: string) {

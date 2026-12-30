@@ -195,6 +195,23 @@ describe("PanelStep", () => {
     expect(text()).toBe("14");
   });
 
+  it("changes nothing when its name is clicked, which belongs to the field", async () => {
+    await show();
+    await click("label .panel-choice-line");
+    expect(picked).not.toHaveBeenCalled();
+    expect(find<HTMLInputElement>("input").labels?.[0]).toBe(find("label"));
+    expect(find<HTMLButtonElement>(LESS).labels).toHaveLength(0);
+  });
+
+  it("shows a value of its file as exact as it is", async () => {
+    await act(async () =>
+      root.render(
+        <PanelStep label="Speed" value={0.875} min={0.1} max={10} step={0.1} onChange={picked} />,
+      ),
+    );
+    expect(text()).toBe("0.875");
+  });
+
   it("keeps its steps clean of rounding errors", async () => {
     await show(0.1);
     for (let count = 0; count < 3; count += 1) await click(MORE);

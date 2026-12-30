@@ -740,6 +740,33 @@ it("installs a sound picked over a dormant boosted one without its boost", async
   }
 });
 
+it("gives a saved comfig.app sound back as it was, also without its list", async () => {
+  const hit = {
+    name: "Bell",
+    source: "comfig" as const,
+    hash: "b".repeat(128),
+    boost: 6,
+    trimStartMs: 40,
+  };
+  const onSave = vi.fn(async (_text: string, _pack: unknown) => true);
+  const props = {
+    record: { hit },
+    effective: { tf_dingalingaling: "1", tf_dingalingaling_effect: "0" },
+    onSave: saving(onSave),
+  };
+  const listed = await renderSounds({}, props);
+  expect(listed.find("sounds-assign-hit-saved")).toBeNull();
+  await act(async () => listed.find(`sounds-assign-hit-comfig:${"c".repeat(128)}`)?.click());
+  await act(async () => listed.find(`sounds-assign-hit-comfig:${hit.hash}`)?.click());
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 800)));
+  expect(onSave).not.toHaveBeenCalled();
+  await listed.close();
+
+  const alone = await renderSounds({ comfigHitsoundIndex: async () => Promise.reject() }, props);
+  expect(alone.find("sounds-assign-hit-saved")).not.toBeNull();
+  await alone.close();
+});
+
 it("treats a picked sound as saved once the profile holds it", async () => {
   const hash = "b".repeat(128);
   const onSave = vi.fn(async (_text: string, _pack: unknown) => true);

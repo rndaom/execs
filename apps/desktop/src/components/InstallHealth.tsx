@@ -50,21 +50,22 @@ export function InstallHealthPanel({ api }: { api: Pick<Api, "getInstallHealth">
         status === "ok" ? [] : [{ ...item, status }],
       )
     : [];
+  const problems = found.filter(({ status }) => status === "attention").length;
   const value = error
     ? "Could not be read"
     : !health
       ? "Checking…"
-      : found.length === 0
-        ? "No problems found"
-        : found.length === 1
-          ? "1 problem"
-          : `${found.length} problems`;
+      : problems > 0
+        ? `${problems} ${problems === 1 ? "problem" : "problems"}`
+        : found.length > 0
+          ? "Not everything is known"
+          : "No problems found";
   return (
     <SettingsRow
       name="Health"
       value={value}
-      warn={error !== null || found.some(({ status }) => status === "attention")}
-      startOpen={error !== null || found.some(({ status }) => status === "attention")}
+      warn={error !== null || problems > 0}
+      startOpen={error !== null || problems > 0}
     >
       <div data-testid="install-health" aria-busy={loading}>
         {found.length > 0 ? (

@@ -49,6 +49,7 @@ type BindTarget = {
 
 const LAST = [
   { id: "move", label: "Move to another key" },
+  { id: "also", label: "Add another key" },
   { id: "nothing", label: "Nothing" },
 ];
 /** Esc always opens TF2's menu, so nothing here may take it. */
@@ -311,8 +312,9 @@ export function BindsPane({
           else assign(targetOf(choice), key);
         }}
         onLast={(id) => {
-          if (id === "move") {
-            board.record(targetOf({ actionId: action?.id ?? "custom", command }, key));
+          if (id !== "nothing") {
+            const from = id === "move" ? key : null;
+            board.record(targetOf({ actionId: action?.id ?? "custom", command }, from));
             return;
           }
           board.settle();

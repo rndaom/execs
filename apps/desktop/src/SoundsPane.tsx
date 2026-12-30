@@ -179,10 +179,8 @@ export function SoundsPane({
   const { preview, level, setPreview } = usePreviewLevel(player);
   // The profile's own file for this sound, unless the library has it anyway.
   const saved = record?.[target] ?? null;
-  const extra = useMemo(
-    () => (saved && !(saved.source === "comfig" && saved.hash) ? savedEntry(saved) : null),
-    [saved],
-  );
+  const extra = useMemo(() => (saved ? savedEntry(saved) : null), [saved]);
+  const comfigId = saved?.source === "comfig" && saved.hash ? `comfig:${saved.hash}` : null;
   const library = useSoundLibrary(
     api,
     picked,
@@ -190,8 +188,9 @@ export function SoundsPane({
     useMemo(
       () => ({
         extra: picked.files.some(({ token }) => token === saved?.token) ? null : extra,
+        extraId: comfigId,
       }),
-      [extra, picked, saved],
+      [extra, picked, saved, comfigId],
     ),
   );
   const customFilesKey = useMemo(
@@ -429,7 +428,9 @@ export function SoundsPane({
         }}
         onPlay={(entry) => toggle(target, entry.choiceFor(target))}
         onUse={(entry) =>
-          entry === extra ? takeSaved(target) : assign(target, entry.choiceFor(target))
+          entry === extra || entry.id === comfigId
+            ? takeSaved(target)
+            : assign(target, entry.choiceFor(target))
         }
       />
       <Modal

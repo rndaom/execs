@@ -118,6 +118,10 @@ export function useBoard<T extends Target>({
   useKeyRecorder({
     on: recording !== null && canRecord,
     chords: recording !== null && chords(recording),
+    within(target) {
+      const page = keys.current?.closest(".page");
+      return !page || (target instanceof Node && page.contains(target));
+    },
     onKey(key, modifier) {
       if (!recording) return true;
       const outcome = outcomeOf(key);

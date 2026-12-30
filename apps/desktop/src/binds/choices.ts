@@ -37,7 +37,8 @@ export type BindChoice = Choice & { actionId: BindActionId | "custom"; command: 
 
 /**
  * The closest names first. A search that is a command itself offers that as
- * well: `own` is null when it is one of those found.
+ * well: `own` is null when it is one of those found. A search by key offers one
+ * that isn't known only when it finds nothing.
  */
 export function rankChoices<C extends Choice>(
   term: string,
@@ -60,9 +61,10 @@ export function rankChoices<C extends Choice>(
   };
   const choices = [...found].sort((a, b) => rank(a) - rank(b));
   const known = !typed.findings.some(({ ruleId }) => ruleId === "unknown-command");
-  if (own && !typed.problem && (known || choices.length === 0)) {
+  if (own && !typed.problem && (known || !byKey || choices.length === 0)) {
     // Longer commands that start the same way come after it, actions before.
-    if (choices.every(isCommand)) choices.unshift(own);
+    // One that isn't known, such as an alias, comes last on a key.
+    if (known && choices.every(isCommand)) choices.unshift(own);
     else choices.push(own);
   }
   return choices.length > 0 ? [{ title: null, choices }] : [];

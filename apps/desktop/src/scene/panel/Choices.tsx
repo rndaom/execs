@@ -1,5 +1,5 @@
 import { CaretLeft, CaretRight } from "@phosphor-icons/react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import {
   ContextMenu,
   ContextMenuItem,
@@ -56,9 +56,9 @@ function Arrow({
         if (!held.current) onStep(way);
         held.current = false;
       }}
-      onPointerDown={() => {
+      onPointerDown={(event) => {
         held.current = false;
-        if (repeat) timer.current = window.setTimeout(again, HOLD_MS);
+        if (repeat && event.button === 0) timer.current = window.setTimeout(again, HOLD_MS);
       }}
       onPointerUp={stop}
       onPointerLeave={stop}
@@ -210,6 +210,7 @@ export function PanelStep({
   disabled?: boolean;
   onChange: (value: number) => void;
 }) {
+  const field = useId();
   const [typed, setTyped] = useState<string | null>(null);
   useEffect(() => {
     if (disabled) setTyped(null);
@@ -245,11 +246,14 @@ export function PanelStep({
   }, [value]);
   const text = typed ?? shown ?? own;
   return (
-    <label className="panel-choice" data-setting={label} title={title}>
+    // Named, or the line would belong to its first arrow.
+    <label htmlFor={field} className="panel-choice" data-setting={label} title={title}>
       <span className="panel-choice-line">{label}</span>
       <Arrow way={-1} repeat disabled={disabled || value <= (stops?.[0] ?? min)} onStep={by} />
       <span className="panel-choice-value tnum">
         <input
+          id={field}
+          aria-label={label}
           type="text"
           inputMode="decimal"
           autoComplete="off"

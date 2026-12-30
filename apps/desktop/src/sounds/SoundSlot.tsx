@@ -22,7 +22,7 @@ import { PageMenu } from "../scene/panel/PageMenu";
 import { PlayButton } from "./SoundPlay";
 import { SoundWave, silenceTrim } from "./SoundWave";
 
-export const SLOT_TITLES: Record<HitsoundKind, string> = {
+const SLOT_TITLES: Record<HitsoundKind, string> = {
   hit: "Hit sound",
   kill: "Kill sound",
 };

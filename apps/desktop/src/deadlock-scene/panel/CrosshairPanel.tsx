@@ -177,8 +177,9 @@ function PasteCode({
           event.stopPropagation();
           onClose();
         }}
-        onBlur={() => {
-          if (!code.trim()) onClose();
+        onBlur={(event) => {
+          // It stays the active element while another window has the keyboard.
+          if (!code.trim() && document.activeElement !== event.target) onClose();
         }}
       />
       {code.trim() ? <p className="panel-note">That is not a Deadlock crosshair.</p> : null}

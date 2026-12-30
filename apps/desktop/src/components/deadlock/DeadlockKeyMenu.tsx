@@ -12,6 +12,7 @@ import {
 } from "../../lib/deadlock-board";
 
 const MOVE = { id: "move", label: "Move to another key" };
+const ALSO = { id: "also", label: "Add another key" };
 const NOTHING = { id: "nothing", label: "Nothing" };
 const RESET = { id: "reset", label: "Back to Deadlock's own" };
 
@@ -25,7 +26,9 @@ export function DeadlockKeyMenu({
   disabled,
   onShown,
   onPick,
+  canAdd,
   onMove,
+  onAdd,
   onRemove,
   onReset,
   onClose,
@@ -41,7 +44,10 @@ export function DeadlockKeyMenu({
   onShown: () => void;
   /** `instead` gives way to the choice; without it the key does both. */
   onPick: (choice: DeadlockChoice, instead: DeadlockUse | null) => void;
+  /** Whether it can have one more key. */
+  canAdd: (use: DeadlockUse) => boolean;
   onMove: (use: DeadlockUse) => void;
+  onAdd: (use: DeadlockUse) => void;
   onRemove: (use: DeadlockUse) => void;
   onReset: (use: DeadlockUse & { kind: "action" }) => void;
   onClose: (back: boolean) => void;
@@ -81,9 +87,12 @@ export function DeadlockKeyMenu({
       last={
         use === null || fixed
           ? undefined
-          : use.kind === "action" && use.owned
-            ? [MOVE, NOTHING, RESET]
-            : [MOVE, NOTHING]
+          : [
+              MOVE,
+              ...(canAdd(use) ? [ALSO] : []),
+              NOTHING,
+              ...(use.kind === "action" && use.owned ? [RESET] : []),
+            ]
       }
       disabled={disabled}
       tools={
@@ -103,6 +112,7 @@ export function DeadlockKeyMenu({
       onLast={(id) => {
         if (!use) return;
         if (id === MOVE.id) onMove(use);
+        else if (id === ALSO.id) onAdd(use);
         else if (id === NOTHING.id) onRemove(use);
         else if (use.kind === "action") onReset(use);
       }}

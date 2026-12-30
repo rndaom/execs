@@ -119,7 +119,17 @@ export function DeadlockBindsPane({
     onTake(target, pressed, modifier) {
       const name = toDeadlockKeyName(pressed);
       const key = deadlockKeyId(name);
-      if (usersOf(target, name, modifier).length > 0) board.ask({ target, key, modifier });
+      const again =
+        target.kind === "action" &&
+        !target.slot &&
+        usesOn(key).some(
+          (use) =>
+            use.kind === "action" &&
+            use.action.id === target.action.id &&
+            use.modifier === modifier,
+        );
+      if (again) board.focus(key);
+      else if (usersOf(target, name, modifier).length > 0) board.ask({ target, key, modifier });
       else assign(target, key, modifier);
     },
   });
@@ -203,6 +213,29 @@ export function DeadlockBindsPane({
           wanted.current = null;
         }}
         onPick={(choice, instead) => pick(key, choice, instead)}
+        canAdd={(use) =>
+          use.kind === "command" || freeDeadlockSlot(use.action, draft, live) !== null
+        }
+        onAdd={(use) =>
+          board.record(
+            use.kind === "action"
+              ? {
+                  kind: "action",
+                  name: use.action.label,
+                  action: use.action,
+                  slot: null,
+                  from: null,
+                  leaves: null,
+                }
+              : {
+                  kind: "command",
+                  name: use.command,
+                  command: use.command,
+                  from: null,
+                  leaves: null,
+                },
+          )
+        }
         onMove={(use) =>
           board.record(
             use.kind === "action"
@@ -305,7 +338,9 @@ export function DeadlockBindsPane({
   const { recording } = board;
   // An action without a key can't be taken back on one.
   const lost =
-    recording?.kind === "action" && !recording.from && draft.actions[recording.action.id]
+    recording?.kind === "action" &&
+    draft.actions[recording.action.id] &&
+    deadlockKeysOf(recording.action, draft, live).length === 0
       ? recording.action
       : null;
 

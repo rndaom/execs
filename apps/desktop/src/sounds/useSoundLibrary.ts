@@ -27,11 +27,14 @@ export function useSoundLibrary(
   {
     stock = true,
     extra = null,
+    extraId = null,
   }: {
     /** Off for a game that has none of TF2's own sounds. */
     stock?: boolean;
     /** One more sound for the slot being chosen. */
     extra?: SoundLibraryEntry | null;
+    /** What it is called on comfig.app, whose list then shows it instead. */
+    extraId?: string | null;
   } = {},
 ) {
   const [stockStems, setStockStems] = useState<string[] | null>(null);
@@ -77,15 +80,18 @@ export function useSoundLibrary(
     };
   }, [api, stock, reloadKey]);
 
-  const all = useMemo<SoundLibraryEntry[]>(
-    () => [
-      ...(extra ? [extra] : []),
+  const all = useMemo<SoundLibraryEntry[]>(() => {
+    const comfig = comfigEntries(comfigIndex ?? []);
+    const listed =
+      extraId !== null &&
+      ((comfigIndex === null && comfigError === null) || comfig.some(({ id }) => id === extraId));
+    return [
+      ...(extra && !listed ? [extra] : []),
       ...picked.files.map((file) => ownEntry(file, picked.from)),
       ...(stock ? stockEntries() : []),
-      ...comfigEntries(comfigIndex ?? []),
-    ],
-    [extra, picked, stock, comfigIndex],
-  );
+      ...comfig,
+    ];
+  }, [extra, extraId, picked, stock, comfigIndex, comfigError]);
   const rows = useMemo(
     () => filterSoundLibrary(all, query, { filter, favorites, target }),
     [all, query, filter, favorites, target],

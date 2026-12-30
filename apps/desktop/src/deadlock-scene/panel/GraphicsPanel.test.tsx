@@ -134,6 +134,16 @@ describe("GraphicsPanel", () => {
     expect(home.detail.performance.overrides).toMatchObject({ upscaling: 4, dlssSettingsMode: 3 });
   });
 
+  it("can take back a setting that the upscaling hides", async () => {
+    await open({ ...START, preset: "competitive", overrides: { dlssSettingsMode: 3 } });
+    await home.press("Details");
+    expect(home.has("DLSS quality")).toBe(false);
+    const all = '.panel-top [aria-label="Back to Competitive"]';
+    await act(async () => home.box.querySelector<HTMLElement>(all)?.click());
+    await home.settle();
+    expect(home.detail.performance.overrides).toEqual({});
+  });
+
   it("shows real pictures of a setting beside the panel", async () => {
     await open();
     await home.press("Details");
