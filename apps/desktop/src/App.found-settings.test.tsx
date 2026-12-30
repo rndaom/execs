@@ -114,8 +114,8 @@ describe("a setting found in All settings", () => {
 
   it("gives the keyboard to the row itself while nothing in it can be used", async () => {
     await open("settings-locked");
-    await choose(find("Preload on launch"));
-    expect(focused().dataset.setting).toBe("Preload on launch");
+    await choose(find("Show mods in Casual"));
+    expect(focused().dataset.setting).toBe("Show mods in Casual");
   });
 
   it("is over once the player goes on", async () => {

@@ -8,7 +8,6 @@ import type {
   ModSource,
   ModsCatalog,
   ParticleSource,
-  PreloaderReport,
   PreloaderStatusPayload,
 } from "./bridge";
 
@@ -255,6 +254,14 @@ export const DIRECT_DEVELOPER_TEXTURES_ID = "Developer Textures Overhaul v2";
 export const DIRECT_BURNING_OVERLAY_ID = "No Burning Overlay";
 export const DIRECT_SENTRY_OVERLAY_ID = "No Sentry Shield Overlay";
 
+/** The add-ons as execs names them; their ids are the authors' own names. */
+export const ADDON_NAMES: Readonly<Record<string, string>> = {
+  [DIRECT_FLAT_TEXTURES_ID]: "Flat textures",
+  [DIRECT_DEVELOPER_TEXTURES_ID]: "Developer textures",
+  [DIRECT_BURNING_OVERLAY_ID]: "No fire on screen",
+  [DIRECT_SENTRY_OVERLAY_ID]: "Clear sentry shield",
+};
+
 /** What each add-on changes in the game, in a few words. */
 export const ADDON_BENEFITS: Readonly<Record<string, string>> = {
   [DIRECT_FLAT_TEXTURES_ID]: "Plain walls and floors, so players stand out.",
@@ -304,7 +311,6 @@ export function modsApplyEnabled(
   return selectionDirty(status, selection) || status.status.stale === true;
 }
 
-/** The one-line reason under the Apply button. */
 /**
  * The Casual setup apply bar's one line: what is waiting to reach TF2, or
  * what has to happen before it can.
@@ -321,39 +327,12 @@ export function modsStatusLine(
     return "The download of an older add-on is gone. Turn that add-on off to apply.";
   }
   if (selectionDirty(status, selection)) {
-    return `Your Casual setup changes aren't in TF2 yet.${preloadOff ? " Applying turns Preload on." : ""}`;
+    return `Your Casual setup changes aren't in TF2 yet.${preloadOff ? " With them, TF2 opens a map for a moment when it starts." : ""}`;
   }
   if (status?.status.stale) {
     return "TF2 updated, so your Casual setup needs applying again.";
   }
   return "Up to date";
-}
-
-/** Short human summary for the report banner after an apply. */
-export function summarizeReport(report: PreloaderReport): string {
-  const parts: string[] = [];
-  if (report.particleModsInstalled.length > 0) {
-    parts.push(
-      `${report.patchedFiles.length} particle ${report.patchedFiles.length === 1 ? "file" : "files"} changed`,
-    );
-  }
-  if (report.addonsInstalled.length > 0) {
-    parts.push(
-      `${report.addonsInstalled.length} ${report.addonsInstalled.length === 1 ? "add-on" : "add-ons"} added`,
-    );
-  }
-  if (parts.length === 0) {
-    parts.push("TF2's own files are back");
-  }
-  if (report.skipped.length > 0) {
-    parts.push(
-      `${report.skipped.length} ${report.skipped.length === 1 ? "file" : "files"} skipped`,
-    );
-  }
-  if (report.baselineReset) {
-    parts.push("TF2 had been updated");
-  }
-  return parts.join(", ");
 }
 
 // ---------------------------------------------------------------------------

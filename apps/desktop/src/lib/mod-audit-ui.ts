@@ -23,7 +23,7 @@ export function packCasualNote(
     notes.push(
       payload.profilePreload && payload.preloadLaunchInSteam && payload.status.gameinfoBypassed
         ? "Its models and textures should load on Casual."
-        : "Its models and textures need Preload on launch and Material bypass.",
+        : "Its models and textures need Show mods in Casual to be on.",
     );
   }
   if (pack.particles) {

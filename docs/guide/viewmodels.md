@@ -33,4 +33,4 @@ Hiding weapons builds `tf/custom/execs-viewmodels.vpk` from your own TF2 files; 
 
 Profile exports carry your choices, not the built model files, so whoever imports the profile builds them from their own TF2.
 
-Custom viewmodels on Valve Casual need the profile's preload launch option; see [Mods → Casual setup](mods.md#casual-setup).
+Custom viewmodels on Valve Casual need **Show mods in Casual**; see [Mods → Casual setup](mods.md#casual-setup).

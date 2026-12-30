@@ -35,6 +35,38 @@
   margin-top: 14px;
 }
 
+.page-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 14px;
+  margin-top: 8px;
+  color: var(--color-ink-faint);
+  font-size: 13px;
+}
+
+.page-line b {
+  color: var(--color-ink);
+  font-weight: 500;
+}
+
+.page-line[data-problem] {
+  margin-top: 14px;
+  color: var(--color-ink);
+  font-size: 14px;
+}
+
+.page-line[data-problem] + .page-line[data-problem] {
+  margin-top: 6px;
+}
+
+.page-line svg {
+  display: inline;
+  margin-right: 9px;
+  color: var(--color-warn);
+  vertical-align: -3px;
+}
+
 /* A name of two words must not read as two tabs. */
 .page .panel-tabs {
   column-gap: 20px;
@@ -194,4 +226,24 @@
 
 .page button:disabled {
   cursor: not-allowed;
+}
+
+/* Title, tabs and actions on one line; what doesn't fit goes below. */
+.page-top[data-inline] {
+  justify-content: flex-start;
+  gap: 4px 36px;
+}
+
+.page-top[data-inline] .panel-tabs {
+  margin: 0;
+  gap: 0 26px;
+}
+
+.page-top[data-inline] .panel-tabs button {
+  font-size: 15px;
+}
+
+.page-top[data-inline] .page-actions {
+  align-self: center;
+  margin-left: auto;
 }

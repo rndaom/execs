@@ -1,48 +1,34 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { CasualActions, CasualSetup } from "./components/CasualSetup";
 import { GameBananaBrowser } from "./components/GameBananaBrowser";
 import { ModContentAudit } from "./components/ModContentAudit";
 import { ModImport } from "./components/ModImport";
 import { ModList } from "./components/ModList";
 import { Alert } from "./components/ui/Alert";
 import { ApplyBar } from "./components/ui/ApplyBar";
-import { BeforeAfterPreview } from "./components/ui/BeforeAfterPreview";
 import { Modal } from "./components/ui/Modal";
 import { Loading } from "./components/ui/Spinner";
-import { Switch } from "./components/ui/Switch";
 import { useAppStatus, useCanWrite } from "./hooks/useAppStatus";
 import { useExplicitDraft } from "./hooks/useExplicitDraft";
 import { useModManagement } from "./hooks/useModManagement";
 import { draftRecordKey, useSeededDraft } from "./hooks/useSeededDraft";
 import type { Api } from "./lib/api";
 import type {
-  CatalogAddon,
   GameBananaMod,
   GameBananaSection,
   ModRecord,
   ModsCatalog,
-  ParticleSource,
   PreloaderReport,
   PreloaderStatusPayload,
 } from "./lib/bridge";
+import { casualState } from "./lib/casual-ui";
 import { fileCheckFindings, packAuditNotes, packsCasualState } from "./lib/mod-audit-ui";
 import {
-  ADDON_AUTHORS,
-  ADDON_BENEFITS,
-  canPreferParticleProvider,
-  DIRECT_BURNING_OVERLAY_ID,
-  DIRECT_DEVELOPER_TEXTURES_ID,
-  DIRECT_FLAT_TEXTURES_ID,
-  DIRECT_SENTRY_OVERLAY_ID,
-  formatModBytes,
   installedModSelection,
   type ModInstallResult,
   type ModSelection,
-  modDomId,
   modsApplyEnabled,
   modsStatusLine,
-  particleConflicts,
-  particleSkipAdvice,
-  preferParticleProvider,
   REPAIR_TIMEOUT_MS,
   type RepairState,
   repairActionDisabled,
@@ -51,14 +37,10 @@ import {
   repairStateAfterBackendRead,
   selectionDirty,
   serializeModSelection,
-  summarizeReport,
-  toggleName,
   visibleModSelection,
 } from "./lib/mods-ui";
-import { useKeptPackPictures } from "./lib/pack-pictures";
-import { CASUAL_ADDON_PREVIEWS } from "./lib/tf2-previews";
-import { Page, PageColumn, PageColumns } from "./scene/panel/Page";
-import { PanelGroup, PanelItem, PanelRows, PanelSwitch } from "./scene/panel/Panel";
+import { useKeptPackPictures, useKeptWidePictures } from "./lib/pack-pictures";
+import { Page, PageLine } from "./scene/panel/Page";
 
 export type ModsPaneProps = {
   api: Api;
@@ -74,8 +56,12 @@ export type ModsPaneProps = {
   loading: boolean;
   report: PreloaderReport | null;
   onApply: (addons: string[], particleMods: string[], profileParticleMods: string[]) => void;
-  onToggleBypass: (enabled: boolean) => void;
-  onTogglePreload: (enabled: boolean) => void;
+  /** Both parts at once: loading mods when TF2 starts, and gameinfo.txt. */
+  onShowInCasual: (show: boolean) => void;
+  /** Adds the launch option that Steam didn't take. */
+  onRetryPreload: () => void;
+  /** Puts gameinfo.txt back and leaves the rest. */
+  onPutGameinfoBack: () => void;
   onRevert: () => void;
   /** Finish a crash-interrupted preloader transaction without changing selection. */
   onRecover: () => void;
@@ -128,8 +114,9 @@ export function ModsPane({
   loading,
   report,
   onApply,
-  onToggleBypass,
-  onTogglePreload,
+  onShowInCasual,
+  onRetryPreload,
+  onPutGameinfoBack,
   onRevert,
   onRecover,
   onRepair,
@@ -165,6 +152,13 @@ export function ModsPane({
     [mods, payload],
   );
   useKeptPackPictures(api, mods);
+  useKeptWidePictures(
+    api,
+    useMemo(
+      () => mods.filter((mod) => particleSources.some((source) => source.modId === mod.id)),
+      [mods, particleSources],
+    ),
+  );
   const installed = useMemo<ModSelection>(
     () => visibleModSelection(installedModSelection(payload), particleSources),
     [payload, particleSources],
@@ -177,43 +171,6 @@ export function ModsPane({
   // Removing a pack takes its rows with it; a pick left behind would keep Apply
   // lit over something nothing on screen can switch off.
   const selection = visibleModSelection(draft, particleSources);
-  const { addons, particleMods, profileParticleMods } = selection;
-  const directIds = [
-    DIRECT_FLAT_TEXTURES_ID,
-    DIRECT_DEVELOPER_TEXTURES_ID,
-    DIRECT_BURNING_OVERLAY_ID,
-    DIRECT_SENTRY_OVERLAY_ID,
-  ];
-  const directAddons = catalog?.addons.filter((addon) => directIds.includes(addon.id)) ?? [];
-  const savedLibraryAddons = installed.addons
-    .filter((id) => !directIds.includes(id))
-    .map(
-      (id) =>
-        catalog?.addons.find((addon) => addon.id === id) ?? {
-          id,
-          name: id,
-          kind: "",
-          description: "",
-          fileCount: 0,
-          bytes: 0,
-          hasSound: false,
-        },
-    );
-  const savedLibraryParticles = installed.particleMods.map(
-    (name) =>
-      catalog?.particleMods.find((mod) => mod.name === name) ?? {
-        name,
-        pcfFiles: [],
-        fileCount: 0,
-        bytes: 0,
-      },
-  );
-  // Same queue order as the native planner, so the named winner is the one Apply writes.
-  const particleOverlaps = particleConflicts(
-    selection,
-    [...savedLibraryParticles, ...(catalog?.particleMods ?? [])],
-    particleSources,
-  );
   const [task, setTask] = useState<ModsTask>("browse");
   const management = useModManagement(
     api,
@@ -234,10 +191,6 @@ export function ModsPane({
     setTask("installed");
   }, [packFocusKey]);
   const [confirmRestore, setConfirmRestore] = useState(false);
-  const [openAddonPreview, setOpenAddonPreview] = useState<string | null>(null);
-  useEffect(() => {
-    if (!active || task !== "casual") setOpenAddonPreview(null);
-  }, [active, task]);
   // Steam's verify runs outside the app; while it does, poll the status and,
   // once every stale file reads as stock again, put the selection back.
   const [repair, setRepair] = useState<RepairState>("idle");
@@ -257,7 +210,8 @@ export function ModsPane({
   const hasRepair = untracked.length > 0 || payload?.repairInProgress || repair === "waiting";
   const selectionLocked =
     !payload || busy || payload.repairInProgress === true || payload.recoveryRequired === true;
-  const skipped = report?.skipped ?? status?.skipped ?? [];
+  const shown = casualState(payload);
+  const reset = shown === "half" && status?.gameinfoBypassWanted === true;
   const needsSteamLaunch = payload?.profilePreload && !payload.preloadLaunchInSteam;
   useEffect(() => {
     if (!active || task !== "casual") setConfirmRestore(false);
@@ -360,6 +314,9 @@ export function ModsPane({
       setRepair("idle");
     }
   }
+  // Until something is changed, the page itself says what comes with it.
+  const touched = (status?.patchedFiles.length ?? 0) > 0 || status?.gameinfoBypassed === true;
+  const repairReady = payload?.repairInProgress === true && untracked.length === 0;
   const anythingInstalled =
     (status?.patchedFiles.length ?? 0) > 0 ||
     (status?.addons.length ?? 0) > 0 ||
@@ -373,13 +330,26 @@ export function ModsPane({
     <Page
       title="Mods"
       testId="settings-mods"
+      inline
       actions={
-        <ModImport
-          active={active}
-          locked={locked}
-          onImportArchive={onImportArchive}
-          onImportFolder={onImportFolder}
-        />
+        task === "casual" ? (
+          <CasualActions
+            active={active}
+            payload={payload}
+            locked={locked}
+            canRestore={anythingInstalled}
+            onShow={onShowInCasual}
+            onRestore={() => setConfirmRestore(true)}
+            onOpenRepo={onOpenRepo}
+          />
+        ) : (
+          <ModImport
+            active={active}
+            locked={locked}
+            onImportArchive={onImportArchive}
+            onImportFolder={onImportFolder}
+          />
+        )
       }
       tabs={[
         { id: "browse", label: "Browse" },
@@ -392,30 +362,36 @@ export function ModsPane({
         setTask(next as ModsTask);
       }}
     >
-      {status?.gameinfoBypassWanted && !status.gameinfoBypassed && task !== "casual" ? (
-        <Alert tone="warn" className="mt-4">
-          <span className="flex flex-wrap items-center justify-between gap-3">
-            <span>Material bypass is off, probably after a TF2 update.</span>
-            <button type="button" className="btn btn-ghost" onClick={() => setTask("casual")}>
+      {reset && task !== "casual" ? (
+        <PageLine
+          problem
+          actions={
+            <button type="button" className="panel-link" onClick={() => setTask("casual")}>
               Open Casual setup
             </button>
-          </span>
-        </Alert>
+          }
+        >
+          A TF2 update turned off part of Show mods in Casual.
+        </PageLine>
       ) : null}
       {task !== "casual" && hasRepair ? (
-        <p className="panel-note text-warn">
+        <PageLine
+          problem
+          actions={
+            <button
+              type="button"
+              data-testid="mods-repair-notice"
+              className="panel-link"
+              onClick={() => setTask("casual")}
+            >
+              Review
+            </button>
+          }
+        >
           {payload?.repairInProgress
             ? "Steam is checking TF2's files."
-            : `${untracked.length} Casual ${untracked.length === 1 ? "file needs" : "files need"} a repair.`}{" "}
-          <button
-            type="button"
-            data-testid="mods-repair-notice"
-            className="panel-link"
-            onClick={() => setTask("casual")}
-          >
-            Review
-          </button>
-        </p>
+            : `${untracked.length} Casual ${untracked.length === 1 ? "file needs" : "files need"} a repair.`}
+        </PageLine>
       ) : null}
 
       {hudImportRequired ? (
@@ -448,63 +424,49 @@ export function ModsPane({
       ) : null}
 
       {payload?.recoveryRequired ? (
-        <Alert tone="warn" testId="mods-recovery-required" className="mt-4">
-          <span className="flex flex-wrap items-center justify-between gap-3">
-            <span>
-              A Casual setup change was interrupted. Finish it before you change anything else.
-            </span>
+        <PageLine
+          problem
+          testId="mods-recovery-required"
+          actions={
             <button
               type="button"
-              className="btn btn-ghost"
+              className="panel-link"
               disabled={!canWrite || payload.repairInProgress === true}
               onClick={onRecover}
             >
               Finish it
             </button>
-          </span>
-        </Alert>
+          }
+        >
+          A Casual setup change was interrupted. Finish it before you change anything else.
+        </PageLine>
       ) : null}
 
-      {status?.stale ? (
-        <Alert tone="warn" testId="mods-stale" className="mt-4">
-          <span className="flex flex-wrap items-center justify-between gap-3">
-            <span>TF2 updated and removed your Casual setup. Apply again to put it back.</span>
-            <button type="button" className="btn btn-ghost" onClick={() => setTask("casual")}>
+      {/* On Casual setup itself, the bar with Apply says this. */}
+      {status?.stale && task !== "casual" ? (
+        <PageLine
+          problem
+          testId="mods-stale"
+          actions={
+            <button type="button" className="panel-link" onClick={() => setTask("casual")}>
               Open Casual setup
             </button>
-          </span>
-        </Alert>
+          }
+        >
+          TF2 updated and removed your Casual setup. Apply again to put it back.
+        </PageLine>
       ) : null}
       {task === "casual" && hasRepair ? (
-        <div data-testid="mods-repair" className="max-w-[62ch]">
-          <PanelGroup
-            title={
-              repair === "confirming"
-                ? "Checking that Steam has finished"
-                : payload?.repairInProgress && untracked.length === 0
-                  ? "Finish the repair"
-                  : repair === "waiting"
-                    ? "Waiting for Steam"
-                    : `${untracked.length} particle ${untracked.length === 1 ? "file needs" : "files need"} a repair`
-            }
-          >
-            <p className="panel-note">
-              {repair === "confirming"
-                ? "This takes a moment."
-                : payload?.repairInProgress && untracked.length === 0
-                  ? "Wait until Steam says it has finished, then confirm here."
-                  : repair === "waiting"
-                    ? "Keep TF2 closed. Confirm here once Steam says it has finished."
-                    : repair === "timeout"
-                      ? "Steam hasn't finished. Keep waiting, or close Steam and cancel the repair if you stopped it."
-                      : "Changed by something else, and execs has no copy of TF2's own version. Steam checks TF2's files, then your choices are applied again."}
-            </p>
-            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-              {payload?.repairInProgress && untracked.length === 0 ? (
+        <PageLine
+          problem
+          testId="mods-repair"
+          actions={
+            <>
+              {repairReady ? (
                 <button
                   type="button"
                   data-testid="mods-repair-complete"
-                  className="btn btn-primary"
+                  className="panel-link"
                   disabled={running || repair === "confirming"}
                   onClick={() => void finishRepair()}
                 >
@@ -518,7 +480,7 @@ export function ModsPane({
                 <button
                   type="button"
                   data-testid="mods-repair-button"
-                  className="btn btn-primary"
+                  className="panel-link"
                   disabled={repairActionDisabled(
                     running,
                     busy,
@@ -545,14 +507,57 @@ export function ModsPane({
                   Cancel repair
                 </button>
               ) : null}
-            </div>
-          </PanelGroup>
-        </div>
+            </>
+          }
+        >
+          {repair === "confirming"
+            ? "Checking that Steam has finished."
+            : repairReady
+              ? "Wait until Steam says it has finished checking TF2's files, then confirm here."
+              : repair === "waiting"
+                ? "Steam is checking TF2's files. Keep TF2 closed."
+                : repair === "timeout"
+                  ? "Steam hasn't finished. Keep waiting, or close Steam and cancel the repair if you stopped it."
+                  : `Something else changed ${untracked.length} of TF2's particle files. Steam can put ${untracked.length === 1 ? "it" : "them"} back, then your choices are applied again.`}
+        </PageLine>
       ) : null}
       {status && !status.gameinfoFound ? (
-        <Alert tone="error" testId="mods-no-gameinfo" className="mt-4">
+        <PageLine problem testId="mods-no-gameinfo">
           gameinfo.txt not found — check the TF2 folder.
-        </Alert>
+        </PageLine>
+      ) : null}
+      {task === "casual" && shown === "half" ? (
+        <PageLine
+          problem
+          testId="mods-half-on"
+          actions={
+            <button
+              type="button"
+              className="panel-link"
+              disabled={locked || !status?.gameinfoFound}
+              onClick={() => onShowInCasual(true)}
+            >
+              {reset ? "Turn it back on" : "Turn it on"}
+            </button>
+          }
+        >
+          {reset
+            ? "A TF2 update turned off the part that keeps your mods' textures on in a match."
+            : "The part that keeps your mods' textures on in a match is off."}
+        </PageLine>
+      ) : null}
+      {task === "casual" && needsSteamLaunch ? (
+        <PageLine
+          problem
+          testId="mods-launch-warning"
+          actions={
+            <button type="button" className="panel-link" disabled={locked} onClick={onRetryPreload}>
+              Try again
+            </button>
+          }
+        >
+          Steam doesn't have the launch option for this yet. Close Steam, then try again.
+        </PageLine>
       ) : null}
 
       <div hidden={task !== "browse"}>
@@ -603,257 +608,28 @@ export function ModsPane({
       </div>
 
       <div hidden={task !== "casual"}>
-        {status?.gameinfoBypassWanted && !status.gameinfoBypassed ? (
-          <Alert tone="warn" testId="mods-bypass-reset" className="mt-4">
-            <span className="flex flex-wrap items-center justify-between gap-3">
-              <span className="min-w-56 flex-1">
-                Material bypass is off, probably after a TF2 update.
-              </span>
-              <button
-                type="button"
-                className="btn btn-ghost"
-                disabled={locked || !status.gameinfoFound}
-                onClick={() => onToggleBypass(true)}
-              >
-                Turn it back on
-              </button>
-            </span>
-          </Alert>
-        ) : null}
-        {needsSteamLaunch ? (
-          <Alert tone="warn" testId="mods-launch-warning" className="mt-4">
-            <span className="flex flex-wrap items-center justify-between gap-3">
-              <span className="min-w-56 flex-1">
-                Steam doesn't have the launch option for Preload yet. Close Steam, then try again.
-              </span>
-              <button
-                type="button"
-                className="btn btn-ghost"
-                disabled={locked}
-                onClick={() => onTogglePreload(true)}
-              >
-                Try again
-              </button>
-            </span>
-          </Alert>
-        ) : null}
-        <PageColumns>
-          <PageColumn>
-            <PanelGroup title="On Casual servers">
-              <PanelSwitch
-                label="Preload on launch"
-                note="Your models and textures load. TF2 opens a map for a moment when it starts."
-                on={payload?.profilePreload ?? false}
-                disabled={locked || !payload}
-                onChange={onTogglePreload}
-              />
-              <PanelSwitch
-                label="Material bypass"
-                note="Your packs' materials stay on during a match."
-                on={status?.gameinfoBypassed ?? false}
-                disabled={locked || !status?.gameinfoFound}
-                onChange={onToggleBypass}
-              />
-            </PanelGroup>
-            <PanelGroup title="TF2's own files">
-              <p className="panel-note">
-                Casual setup changes TF2's particle files and gameinfo.txt. execs keeps the
-                originals.
-              </p>
-              {status && status.patchedFiles.length > 0 ? (
-                <p className="panel-note tnum" title={status.patchedFiles.join("\n")}>
-                  {status.patchedFiles.length} of TF2's particle files{" "}
-                  {status.patchedFiles.length === 1 ? "is" : "are"} changed.
-                </p>
-              ) : null}
-              <button
-                type="button"
-                data-testid="mods-revert"
-                className="panel-link mt-2"
-                disabled={locked || !anythingInstalled}
-                onClick={() => setConfirmRestore(true)}
-              >
-                Restore TF2's own files…
-              </button>
-            </PanelGroup>
-            {report || skipped.length > 0 ? (
-              <div data-testid={report ? "mods-report" : undefined}>
-                <PanelGroup title={report ? "Last time you applied" : "Skipped last time"}>
-                  {report ? (
-                    <p className="panel-note" aria-live="polite">
-                      {summarizeReport(report)}
-                    </p>
-                  ) : null}
-                  {skipped.length > 0 ? (
-                    <PanelRows>
-                      {skipped.map((notice) => (
-                        <PanelItem
-                          key={`${notice.modName}-${notice.file}-${notice.reason}`}
-                          name={`${notice.file}${notice.modName ? ` (${notice.modName})` : ""}`}
-                          note={
-                            <span title={notice.reason}>{particleSkipAdvice(notice.reason)}</span>
-                          }
-                        />
-                      ))}
-                    </PanelRows>
-                  ) : null}
-                </PanelGroup>
-              </div>
-            ) : null}
-          </PageColumn>
-
-          <PageColumn>
-            {loading && !catalog ? (
-              <p className="panel-note" role="status">
-                <Loading>Reading add-ons…</Loading>
-              </p>
-            ) : null}
-            {catalog || savedLibraryAddons.length > 0 ? (
-              <div data-testid="mods-addons">
-                <PanelGroup title="Add-ons" action={<Count of={addons.length} />}>
-                  <PanelRows>
-                    {[...directAddons, ...savedLibraryAddons].map((addon) => (
-                      <AddonRow
-                        key={addon.id}
-                        addon={addon}
-                        legacy={!directIds.includes(addon.id)}
-                        checked={addons.includes(addon.id)}
-                        previewOpen={openAddonPreview === addon.id}
-                        onTogglePreview={() =>
-                          setOpenAddonPreview((current) => (current === addon.id ? null : addon.id))
-                        }
-                        disabled={selectionLocked}
-                        onToggle={() =>
-                          setSelection((current) => ({
-                            ...current,
-                            addons: toggleName(current.addons, addon.id),
-                          }))
-                        }
-                      />
-                    ))}
-                  </PanelRows>
-                </PanelGroup>
-              </div>
-            ) : null}
-          </PageColumn>
-
-          <PageColumn>
-            {/* Particles from saved library choices and the player's own packs: same patching, same Apply. */}
-            <div data-testid="mods-particles">
-              <PanelGroup
-                title="Particles"
-                action={<Count of={particleMods.length + profileParticleMods.length} />}
-              >
-                {savedLibraryParticles.length > 0 ? (
-                  <PanelRows>
-                    {savedLibraryParticles.map((mod) => (
-                      <SavedParticleRow
-                        key={mod.name}
-                        name={mod.name}
-                        checked={particleMods.includes(mod.name)}
-                        disabled={selectionLocked}
-                        onToggle={() =>
-                          setSelection((current) => ({
-                            ...current,
-                            particleMods: toggleName(current.particleMods, mod.name),
-                          }))
-                        }
-                      />
-                    ))}
-                  </PanelRows>
-                ) : null}
-                {particleSources.length > 0 ? (
-                  <PanelRows testId="mods-profile-particles">
-                    {particleSources.map((source) => (
-                      <ProfileParticleRow
-                        key={source.modId}
-                        source={source}
-                        checked={profileParticleMods.includes(source.modId)}
-                        disabled={selectionLocked}
-                        onToggle={() =>
-                          setSelection((current) => ({
-                            ...current,
-                            profileParticleMods: toggleName(
-                              current.profileParticleMods,
-                              source.modId,
-                            ),
-                          }))
-                        }
-                      />
-                    ))}
-                  </PanelRows>
-                ) : null}
-                {savedLibraryParticles.length + particleSources.length === 0 ? (
-                  <p className="panel-note">None of your mods has particle files.</p>
-                ) : null}
-              </PanelGroup>
-            </div>
-            {particleOverlaps.length > 0 ? (
-              <PanelGroup title="Overlapping files">
-                <PanelRows testId="mods-particle-conflicts">
-                  {particleOverlaps.map((conflict) => {
-                    const others = conflict.providers.filter(
-                      (provider) => provider.key !== conflict.winner.key,
-                    );
-                    const preferable = others.filter((provider) =>
-                      canPreferParticleProvider(conflict, provider),
-                    );
-                    return (
-                      <PanelItem
-                        key={conflict.file}
-                        testId={`mods-particle-conflict-${conflict.file}`}
-                        name={conflict.file}
-                        note={
-                          <>
-                            <span className="text-ink">{conflict.winner.label}</span> wins over{" "}
-                            {others.map((provider) => provider.label).join(", ")}
-                            {preferable.length < others.length ? (
-                              <span className="block">
-                                Your own mod&apos;s particles always win.
-                              </span>
-                            ) : null}
-                          </>
-                        }
-                      >
-                        <div className="panel-actions">
-                          {preferable.map((provider) => (
-                            <button
-                              key={provider.key}
-                              type="button"
-                              className="panel-link"
-                              disabled={busy}
-                              aria-label={`Use ${provider.label} for ${conflict.file}`}
-                              onClick={() =>
-                                setSelection((current) =>
-                                  preferParticleProvider(current, provider.key),
-                                )
-                              }
-                            >
-                              Use {provider.label}
-                            </button>
-                          ))}
-                        </div>
-                      </PanelItem>
-                    );
-                  })}
-                </PanelRows>
-              </PanelGroup>
-            ) : null}
-            <p className="panel-note">
-              Based on{" "}
-              <button type="button" className="panel-link" onClick={onOpenRepo}>
-                casual-pre-loader
-              </button>{" "}
-              by cueki.
-            </p>
-          </PageColumn>
-        </PageColumns>
+        <CasualSetup
+          payload={payload}
+          catalog={catalog}
+          loading={loading}
+          report={report}
+          records={mods}
+          sources={particleSources}
+          installed={installed}
+          selection={selection}
+          locked={selectionLocked}
+          busy={busy}
+          onSelect={setSelection}
+          onPutBack={
+            shown === "off" && status?.gameinfoBypassed && !locked ? onPutGameinfoBack : null
+          }
+        />
         {showApply ? (
           <ApplyBar
             testId="mods-apply"
             status={
               <span data-testid="mods-apply-status">
-                {modsStatusLine(payload, selection, payload?.profilePreload === false)}
+                {modsStatusLine(payload, selection, payload?.profilePreload === false && touched)}
               </span>
             }
             actionLabel="Apply changes"
@@ -874,7 +650,9 @@ export function ModsPane({
                 </button>
               ) : null
             }
-            onApply={() => onApply(addons, particleMods, profileParticleMods)}
+            onApply={() =>
+              onApply(selection.addons, selection.particleMods, selection.profileParticleMods)
+            }
           />
         ) : null}
       </div>
@@ -907,147 +685,5 @@ export function ModsPane({
         </div>
       </Modal>
     </Page>
-  );
-}
-
-const LEGACY_NOTE = "From an older version of execs. Once off, it can't be turned on again.";
-
-function Count({ of }: { of: number }) {
-  return <span className="tnum text-[12.5px] text-ink-faint">{of} selected</span>;
-}
-
-function AddonRow({
-  addon,
-  legacy,
-  checked,
-  disabled,
-  previewOpen,
-  onTogglePreview,
-  onToggle,
-}: {
-  addon: CatalogAddon;
-  legacy: boolean;
-  checked: boolean;
-  disabled: boolean;
-  previewOpen: boolean;
-  onTogglePreview: () => void;
-  onToggle: () => void;
-}) {
-  const preview = CASUAL_ADDON_PREVIEWS[addon.id];
-  return (
-    <PanelItem
-      name={addon.name}
-      note={
-        <>
-          {legacy ? LEGACY_NOTE : (ADDON_BENEFITS[addon.id] ?? addon.description)}
-          {legacy ? null : ` ${formatModBytes(addon.bytes)}`}
-          {ADDON_AUTHORS[addon.id] ? (
-            <span className="block">By {ADDON_AUTHORS[addon.id]}</span>
-          ) : null}
-          {addon.hasSound ? (
-            <span className="block">Its sounds may not play on Casual.</span>
-          ) : null}
-        </>
-      }
-      end={
-        <Switch
-          checked={checked}
-          disabled={disabled}
-          label={addon.name}
-          testId={`mods-addon-${modDomId(addon.id)}`}
-          onChange={onToggle}
-        />
-      }
-    >
-      {preview ? (
-        <div className="panel-actions">
-          <button
-            type="button"
-            data-testid={`mods-addon-preview-toggle-${preview.id}`}
-            aria-expanded={previewOpen}
-            onClick={onTogglePreview}
-            className="panel-link"
-          >
-            {previewOpen ? "Hide preview" : "Preview"}
-          </button>
-        </div>
-      ) : null}
-      {preview && previewOpen ? (
-        <div className="mt-2">
-          <BeforeAfterPreview
-            testId={`mods-addon-preview-${preview.id}`}
-            beforeLabel={preview.beforeLabel}
-            afterLabel={preview.afterLabel}
-            media={preview.media}
-          />
-        </div>
-      ) : null}
-    </PanelItem>
-  );
-}
-
-/** A particle choice from the library as it was; new ones can't be made. */
-function SavedParticleRow({
-  name,
-  checked,
-  disabled,
-  onToggle,
-}: {
-  name: string;
-  checked: boolean;
-  disabled: boolean;
-  onToggle: () => void;
-}) {
-  const label = name.replace(/_/g, " ");
-  return (
-    <PanelItem
-      name={label}
-      note={LEGACY_NOTE}
-      end={
-        <Switch
-          checked={checked}
-          disabled={disabled}
-          label={label}
-          testId={`mods-particle-${modDomId(name)}`}
-          onChange={onToggle}
-        />
-      }
-    />
-  );
-}
-
-function ProfileParticleRow({
-  source,
-  checked,
-  disabled,
-  onToggle,
-}: {
-  source: ParticleSource;
-  checked: boolean;
-  disabled: boolean;
-  onToggle: () => void;
-}) {
-  const count = source.pcfFiles.length;
-  return (
-    <PanelItem
-      name={source.name}
-      note={
-        <>
-          {count} particle {count === 1 ? "file" : "files"}
-          {source.unavailableReason ? (
-            <span className="block text-warn">{source.unavailableReason}</span>
-          ) : null}
-        </>
-      }
-      end={
-        <Switch
-          checked={checked}
-          disabled={disabled || (!checked && !!source.unavailableReason)}
-          label={source.name}
-          testId={`mods-profile-particle-${modDomId(source.modId)}`}
-          onChange={onToggle}
-        />
-      }
-    />
   );
 }
