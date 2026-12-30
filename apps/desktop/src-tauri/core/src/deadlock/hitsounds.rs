@@ -13,9 +13,10 @@ use crate::profile::ProfileError;
 use super::deadlock_blobs_dir;
 use super::vsnd::{
     auto_trim_bounds_ms, build_hitsound_vpk, compute_waveform_peaks, decode_audio_to_mono_44100,
-    decode_cached_mono_wav, encode_mono_44100_wav, encode_pcm16_mono_wav, process_hitsound_samples,
-    samples_duration_ms, DeadlockHitsoundSlotKind, DEADLOCK_SAMPLE_RATE, DEFAULT_WAVEFORM_BUCKETS,
-    MAX_GAIN_DB, MAX_PITCH_PCT, MIN_GAIN_DB, MIN_PITCH_PCT,
+    decode_cached_mono_wav, decode_vsnd_to_mono_44100, encode_mono_44100_wav,
+    encode_pcm16_mono_wav, process_hitsound_samples, samples_duration_ms, DeadlockHitsoundSlotKind,
+    DEADLOCK_SAMPLE_RATE, DEFAULT_WAVEFORM_BUCKETS, MAX_GAIN_DB, MAX_PITCH_PCT, MIN_GAIN_DB,
+    MIN_PITCH_PCT, MIN_TRIM_DURATION_MS,
 };
 
 pub const EXECS_DEADLOCK_HITSOUNDS_MOD_ID: &str = "execs-deadlock-hitsounds";
@@ -23,6 +24,9 @@ pub const EXECS_DEADLOCK_HITSOUNDS_TITLE: &str = "execs Custom Sounds";
 pub const EXECS_DEADLOCK_HITSOUNDS_FILE_NAME: &str = "execs-custom-sounds.vpk";
 
 const MAX_CUSTOM_AUDIO_NAME_BYTES: usize = 160;
+/// As many as the sound with the most files in the game.
+const MAX_CLIPS: usize = 14;
+const MAX_FROM_BYTES: usize = 400;
 const MAX_CACHED_WAV_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -33,7 +37,24 @@ pub enum DeadlockHitsoundSource {
     Custom {
         sha256: String,
         name: String,
+        /// More clips that take turns with the first one.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        more: Vec<String>,
+        /// The entry of the sound library it came from.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        from: Option<String>,
     },
+}
+
+impl DeadlockHitsoundSource {
+    /// The stored clips it plays.
+    pub fn clips(&self) -> impl Iterator<Item = &String> {
+        let (first, more) = match self {
+            Self::Stock => (None, [].as_slice()),
+            Self::Custom { sha256, more, .. } => (Some(sha256), more.as_slice()),
+        };
+        first.into_iter().chain(more)
+    }
 }
 
 impl<'de> Deserialize<'de> for DeadlockHitsoundSource {
@@ -48,12 +69,26 @@ impl<'de> Deserialize<'de> for DeadlockHitsoundSource {
             Custom {
                 sha256: String,
                 name: String,
+                #[serde(default)]
+                more: Vec<String>,
+                #[serde(default)]
+                from: Option<String>,
             },
             #[serde(other)]
             LegacyOther,
         }
         match RawSource::deserialize(deserializer)? {
-            RawSource::Custom { sha256, name } => Ok(Self::Custom { sha256, name }),
+            RawSource::Custom {
+                sha256,
+                name,
+                more,
+                from,
+            } => Ok(Self::Custom {
+                sha256,
+                name,
+                more,
+                from,
+            }),
             RawSource::Stock | RawSource::LegacyOther => Ok(Self::Stock),
         }
     }
@@ -97,34 +132,70 @@ impl DeadlockHitsoundSlot {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", from = "SavedHitsoundConfig")]
 pub struct DeadlockHitsoundConfig {
-    #[serde(default)]
     pub body: DeadlockHitsoundSlot,
-    #[serde(default)]
     pub headshot: DeadlockHitsoundSlot,
-    #[serde(default)]
+    pub last_hit: DeadlockHitsoundSlot,
     pub kill: DeadlockHitsoundSlot,
-    #[serde(default)]
     pub death: DeadlockHitsoundSlot,
-    #[serde(default)]
+    pub teammate_death: DeadlockHitsoundSlot,
     pub heavy_melee: DeadlockHitsoundSlot,
-    #[serde(default)]
     pub parry: DeadlockHitsoundSlot,
-    #[serde(default)]
     pub soul_orb: DeadlockHitsoundSlot,
+    pub soul_deny: DeadlockHitsoundSlot,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct SavedHitsoundConfig {
+    body: DeadlockHitsoundSlot,
+    headshot: DeadlockHitsoundSlot,
+    /// `kill` was this one too before they were apart.
+    last_hit: Option<DeadlockHitsoundSlot>,
+    kill: DeadlockHitsoundSlot,
+    death: DeadlockHitsoundSlot,
+    /// `death` was this one too.
+    teammate_death: Option<DeadlockHitsoundSlot>,
+    heavy_melee: DeadlockHitsoundSlot,
+    parry: DeadlockHitsoundSlot,
+    soul_orb: DeadlockHitsoundSlot,
+    soul_deny: DeadlockHitsoundSlot,
+}
+
+impl From<SavedHitsoundConfig> for DeadlockHitsoundConfig {
+    fn from(saved: SavedHitsoundConfig) -> Self {
+        Self {
+            body: saved.body,
+            headshot: saved.headshot,
+            last_hit: saved.last_hit.unwrap_or_else(|| saved.kill.clone()),
+            kill: saved.kill,
+            teammate_death: saved.teammate_death.unwrap_or_else(|| saved.death.clone()),
+            death: saved.death,
+            heavy_melee: saved.heavy_melee,
+            parry: saved.parry,
+            soul_orb: saved.soul_orb,
+            soul_deny: saved.soul_deny,
+        }
+    }
 }
 
 impl DeadlockHitsoundConfig {
-    pub fn all_slots(&self) -> [(DeadlockHitsoundSlotKind, &DeadlockHitsoundSlot); 7] {
+    pub fn all_slots(&self) -> [(DeadlockHitsoundSlotKind, &DeadlockHitsoundSlot); 10] {
         [
             (DeadlockHitsoundSlotKind::Body, &self.body),
             (DeadlockHitsoundSlotKind::Headshot, &self.headshot),
+            (DeadlockHitsoundSlotKind::LastHit, &self.last_hit),
             (DeadlockHitsoundSlotKind::Kill, &self.kill),
             (DeadlockHitsoundSlotKind::Death, &self.death),
+            (
+                DeadlockHitsoundSlotKind::TeammateDeath,
+                &self.teammate_death,
+            ),
             (DeadlockHitsoundSlotKind::HeavyMelee, &self.heavy_melee),
             (DeadlockHitsoundSlotKind::Parry, &self.parry),
             (DeadlockHitsoundSlotKind::SoulOrb, &self.soul_orb),
+            (DeadlockHitsoundSlotKind::SoulDeny, &self.soul_deny),
         ]
     }
 
@@ -154,6 +225,7 @@ pub struct DeadlockHitsoundWaveform {
 pub struct DeadlockHitsoundAssetInfo {
     pub sha256: String,
     pub name: String,
+    pub more: Vec<String>,
     pub waveform: DeadlockHitsoundWaveform,
 }
 
@@ -171,13 +243,13 @@ pub fn audio_blob_path(data_dir: &Path, sha256: &str) -> Result<PathBuf, Profile
 }
 
 fn sanitize_audio_display_name(raw: &str) -> String {
-    let base = raw
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or("custom.wav")
-        .trim();
+    let base = raw.rsplit(['/', '\\']).next().unwrap_or("custom.wav");
+    clean_display_name(base)
+}
+
+fn clean_display_name(raw: &str) -> String {
     let mut cleaned = String::new();
-    for ch in base.chars().filter(|ch| !ch.is_control()) {
+    for ch in raw.trim().chars().filter(|ch| !ch.is_control()) {
         if cleaned.len() + ch.len_utf8() > MAX_CUSTOM_AUDIO_NAME_BYTES {
             break;
         }
@@ -210,9 +282,16 @@ pub fn validate_hitsound_slot(slot: &DeadlockHitsoundSlot) -> Result<(), Profile
     }
     match &slot.source {
         DeadlockHitsoundSource::Stock => Ok(()),
-        DeadlockHitsoundSource::Custom { sha256, name } => {
-            if !is_valid_sha256_hex(sha256) {
+        source @ DeadlockHitsoundSource::Custom {
+            name, more, from, ..
+        } => {
+            if more.len() > MAX_CLIPS || !source.clips().all(|clip| is_valid_sha256_hex(clip)) {
                 return Err(ProfileError::Io("Invalid sound audio blob hash.".into()));
+            }
+            if from.as_ref().is_some_and(|from| {
+                from.len() > MAX_FROM_BYTES || from.chars().any(char::is_control)
+            }) {
+                return Err(ProfileError::Io("Sound library entry is invalid.".into()));
             }
             if name.trim().is_empty() || name.len() > MAX_CUSTOM_AUDIO_NAME_BYTES {
                 return Err(ProfileError::Io("Sound audio file name is invalid.".into()));
@@ -243,37 +322,78 @@ pub fn import_hitsound_audio_in(
         ));
     }
     let samples = decode_audio_to_mono_44100(bytes, file_name)?;
-    let wav = encode_mono_44100_wav(&samples)?;
+    Ok(DeadlockHitsoundAssetInfo {
+        sha256: store_clip_in(data_dir, &samples)?,
+        name: sanitize_audio_display_name(file_name),
+        more: Vec::new(),
+        waveform: waveform_for_samples(&samples),
+    })
+}
+
+/// Keep the clips a mod has for one sound, as they come out of its VPK.
+pub fn import_mod_clips_in(
+    data_dir: &Path,
+    name: &str,
+    clips: &[Vec<u8>],
+) -> Result<DeadlockHitsoundAssetInfo, ProfileError> {
+    let decoded = clips
+        .iter()
+        .take(MAX_CLIPS)
+        .map(|clip| decode_vsnd_to_mono_44100(clip))
+        .collect::<Result<Vec<_>, _>>()?;
+    let first = decoded
+        .first()
+        .ok_or_else(|| ProfileError::Io("That mod doesn't have this sound.".into()))?;
+    let mut stored = decoded
+        .iter()
+        .map(|samples| store_clip_in(data_dir, samples))
+        .collect::<Result<Vec<_>, _>>()?;
+    let more = stored.split_off(1);
+    Ok(DeadlockHitsoundAssetInfo {
+        sha256: stored.remove(0),
+        name: clean_display_name(name),
+        more,
+        waveform: waveform_for_samples(first),
+    })
+}
+
+/// The first of a mod's clips as a WAV to listen to.
+pub fn deadlock_mod_clip_wav(clip: &[u8]) -> Result<Vec<u8>, ProfileError> {
+    encode_mono_44100_wav(&decode_vsnd_to_mono_44100(clip)?)
+}
+
+fn store_clip_in(data_dir: &Path, samples: &[f32]) -> Result<String, ProfileError> {
+    let wav = encode_mono_44100_wav(samples)?;
+    if wav.len() > MAX_CACHED_WAV_BYTES {
+        return Err(ProfileError::Io("That sound is too long.".into()));
+    }
     let sha = sha256_hex(&wav);
     let blobs_dir = deadlock_blobs_dir(data_dir);
     let dest = audio_blob_path(data_dir, &sha)?;
     write_atomic_within(&blobs_dir, &dest, &wav)
         .map_err(|err| ProfileError::Io(err.to_string()))?;
-    let waveform = waveform_for_samples(&samples);
-    Ok(DeadlockHitsoundAssetInfo {
-        sha256: sha,
-        name: sanitize_audio_display_name(file_name),
-        waveform,
-    })
+    Ok(sha)
 }
 
+fn load_clip_in(data_dir: &Path, sha256: &str) -> Result<Vec<f32>, ProfileError> {
+    let blobs_dir = deadlock_blobs_dir(data_dir);
+    let path = audio_blob_path(data_dir, sha256)?;
+    validate_file_within(&blobs_dir, &path).map_err(|err| ProfileError::Io(err.to_string()))?;
+    let wav = read_small_file_bounded(&path, MAX_CACHED_WAV_BYTES)
+        .map_err(|err| ProfileError::Io(err.to_string()))?;
+    decode_cached_mono_wav(&wav)
+}
+
+/// The clip the editor shows and plays.
 fn load_source_samples_in(
     data_dir: &Path,
     source: &DeadlockHitsoundSource,
 ) -> Result<Option<Vec<f32>>, ProfileError> {
-    match source {
-        DeadlockHitsoundSource::Stock => Ok(None),
-        DeadlockHitsoundSource::Custom { sha256, .. } => {
-            let blobs_dir = deadlock_blobs_dir(data_dir);
-            let path = audio_blob_path(data_dir, sha256)?;
-            validate_file_within(&blobs_dir, &path)
-                .map_err(|err| ProfileError::Io(err.to_string()))?;
-            let wav = read_small_file_bounded(&path, MAX_CACHED_WAV_BYTES)
-                .map_err(|err| ProfileError::Io(err.to_string()))?;
-            let samples = decode_cached_mono_wav(&wav)?;
-            Ok(Some(samples))
-        }
-    }
+    source
+        .clips()
+        .next()
+        .map(|sha256| load_clip_in(data_dir, sha256))
+        .transpose()
 }
 
 fn waveform_for_samples(samples: &[f32]) -> DeadlockHitsoundWaveform {
@@ -328,29 +448,50 @@ pub fn build_hitsound_pack_bytes_in(
     config: &DeadlockHitsoundConfig,
 ) -> Result<Option<Vec<u8>>, ProfileError> {
     validate_hitsound_config(config)?;
-    let mut rendered: Vec<(DeadlockHitsoundSlotKind, Vec<i16>)> = Vec::new();
+    let mut rendered: Vec<(DeadlockHitsoundSlotKind, Vec<Vec<i16>>)> = Vec::new();
     for (kind, slot) in config.all_slots() {
-        let Some(samples) = load_source_samples_in(data_dir, &slot.source)? else {
-            continue;
-        };
-        let pcm = process_hitsound_samples(
-            &samples,
-            slot.trim_start_ms,
-            slot.trim_end_ms,
-            slot.gain_db,
-            slot.pitch_pct,
-        )?;
-        rendered.push((kind, pcm));
+        let mut first = None;
+        let clips = slot
+            .source
+            .clips()
+            .map(|sha256| {
+                let samples = load_clip_in(data_dir, sha256)?;
+                let length = samples_duration_ms(samples.len(), DEADLOCK_SAMPLE_RATE);
+                let (start, end) = match first {
+                    None => {
+                        first = Some(length);
+                        (slot.trim_start_ms, slot.trim_end_ms)
+                    }
+                    Some(first) => trim_like_first(slot, first, length),
+                };
+                process_hitsound_samples(&samples, start, end, slot.gain_db, slot.pitch_pct)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        if !clips.is_empty() {
+            rendered.push((kind, clips));
+        }
     }
 
     Ok(build_hitsound_vpk(&rendered))
+}
+
+/// The trim is set on the first clip. The others lose as much at both ends, or
+/// stay whole when nothing would be left.
+fn trim_like_first(slot: &DeadlockHitsoundSlot, first: u32, length: u32) -> (u32, Option<u32>) {
+    let cut = slot.trim_end_ms.map_or(0, |end| first.saturating_sub(end));
+    let end = length.saturating_sub(cut);
+    if slot.trim_start_ms.saturating_add(MIN_TRIM_DURATION_MS) <= end {
+        (slot.trim_start_ms, (cut > 0).then_some(end))
+    } else {
+        (0, None)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::deadlock::vsnd::{
-        test_sine_wave, BODY_HIT_PATHS, DEATH_PATHS, HEAVY_MELEE_PATHS, PARRY_PATHS,
+        mod_clips, test_sine_wave, BODY_HIT_PATHS, DEATH_PATHS, HEAVY_MELEE_PATHS, PARRY_PATHS,
     };
     use crate::vpk::read_vpk_dir_bytes;
 
@@ -368,6 +509,8 @@ mod tests {
             source: DeadlockHitsoundSource::Custom {
                 sha256: asset.sha256.clone(),
                 name: asset.name.clone(),
+                more: Vec::new(),
+                from: None,
             },
             trim_start_ms: 0,
             trim_end_ms: Some(120),
@@ -404,10 +547,76 @@ mod tests {
             assert!(!archive.files.contains_key(p));
         }
 
+        // A profile from before these were apart keeps the sounds it plays.
+        let slot = |sha: &str| serde_json::json!({ "source": { "kind": "custom", "sha256": sha, "name": "a.wav" } });
+        let earlier: DeadlockHitsoundConfig =
+            serde_json::from_value(serde_json::json!({ "kill": slot("k"), "death": slot("d") }))
+                .unwrap();
+        assert_eq!(earlier.last_hit, earlier.kill);
+        assert_eq!(earlier.teammate_death, earlier.death);
+        assert!(earlier.soul_deny.is_stock());
+        let mut later = earlier.clone();
+        later.last_hit = DeadlockHitsoundSlot::default();
+        let saved = serde_json::to_value(&later).unwrap();
+        assert_eq!(
+            serde_json::from_value::<DeadlockHitsoundConfig>(saved).unwrap(),
+            later
+        );
+
         // Legacy saved preset sources deserialize cleanly as Stock.
         let legacy: DeadlockHitsoundSource =
             serde_json::from_str(r#"{"kind":"preset","id":"crisp-tick"}"#).unwrap();
         assert_eq!(legacy, DeadlockHitsoundSource::Stock);
+
+        std::fs::remove_dir_all(data_dir).unwrap();
+    }
+
+    #[test]
+    fn a_sound_from_a_mod_keeps_its_clips_and_a_trim_never_empties_one() {
+        let data_dir = crate::test_temp_dir();
+        let vpk = {
+            let clip = |ms| {
+                let samples = test_sine_wave(900.0, ms);
+                process_hitsound_samples(&samples, 0, None, 0, 100).unwrap()
+            };
+            let clips = vec![clip(300), clip(40), clip(500)];
+            build_hitsound_vpk(&[(DeadlockHitsoundSlotKind::Body, clips)]).unwrap()
+        };
+        let clips = mod_clips(&vpk, DeadlockHitsoundSlotKind::Body).unwrap();
+        assert!(deadlock_mod_clip_wav(&clips[0])
+            .unwrap()
+            .starts_with(b"RIFF"));
+        assert!(import_mod_clips_in(&data_dir, "None", &[]).is_err());
+        let asset = import_mod_clips_in(&data_dir, "Trooper/Creep Killsound", &clips).unwrap();
+        assert_eq!(asset.name, "Trooper/Creep Killsound");
+        assert_eq!(asset.more.len(), 2);
+
+        let config = DeadlockHitsoundConfig {
+            soul_deny: DeadlockHitsoundSlot {
+                source: DeadlockHitsoundSource::Custom {
+                    sha256: asset.sha256,
+                    name: asset.name,
+                    more: asset.more,
+                    from: Some("gamebanana:1:pak01_dir.vpk".into()),
+                },
+                trim_start_ms: 100,
+                trim_end_ms: Some(200),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let pack = build_hitsound_pack_bytes_in(&data_dir, &config)
+            .unwrap()
+            .unwrap();
+        let built = mod_clips(&pack, DeadlockHitsoundSlotKind::SoulDeny).unwrap();
+        let lengths: Vec<u32> = built
+            .iter()
+            .map(|clip| {
+                let samples = decode_vsnd_to_mono_44100(clip).unwrap();
+                samples_duration_ms(samples.len(), DEADLOCK_SAMPLE_RATE)
+            })
+            .collect();
+        assert_eq!(lengths, [100, 40, 300]);
 
         std::fs::remove_dir_all(data_dir).unwrap();
     }

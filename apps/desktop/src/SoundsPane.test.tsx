@@ -341,12 +341,13 @@ it("shows a dormant saved WAV and restores it without rewriting the sound pack",
     );
     const quack = () => box.querySelector<HTMLElement>('[data-testid="sounds-assign-hit-saved"]');
     expect(quack()?.textContent).toBe("Quack");
+    expect(quack()?.ariaPressed).toBe("false");
     expect(box.querySelector('[data-testid="sounds-hit-name"]')?.textContent).toBe("Notes");
     expect(onSave).not.toHaveBeenCalled();
 
     await act(async () => quack()?.click());
     expect(box.querySelector('[data-testid="sounds-hit-name"]')?.textContent).toBe("Quack");
-    expect(quack()?.textContent).toBe("QuackHit");
+    expect(quack()?.ariaPressed).toBe("true");
     await act(async () => new Promise((resolve) => setTimeout(resolve, 800)));
     expect(onSave).toHaveBeenCalledOnce();
     expect(onSave.mock.calls[0]?.[1]).toBeNull();

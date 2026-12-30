@@ -1492,7 +1492,8 @@ export type HitsoundPick =
   | { kind: "file"; token: string; name: string }
   | { kind: "installed"; slot: HitsoundKind }
   | { kind: "stock"; stem: string }
-  | { kind: "comfig"; hash: string; name: string };
+  | { kind: "comfig"; hash: string; name: string }
+  | { kind: "gamebanana"; file: number; pack: string; sound: DeadlockHitsoundSlotKind };
 
 export type HitsoundSlotChange =
   | { change: "keep" }
@@ -2408,7 +2409,16 @@ export type DeadlockConfigImportReview = {
 };
 
 export type DeadlockHitsoundSource =
-  { kind: "stock" } | { kind: "custom"; sha256: string; name: string };
+  | { kind: "stock" }
+  | {
+      kind: "custom";
+      sha256: string;
+      name: string;
+      /** More clips that take turns with the first one. */
+      more?: string[];
+      /** The entry of the sound library it came from. */
+      from?: string;
+    };
 
 export type DeadlockHitsoundSlot = {
   source: DeadlockHitsoundSource;
@@ -2418,14 +2428,31 @@ export type DeadlockHitsoundSlot = {
   pitchPct: number;
 };
 
-export type DeadlockHitsoundConfig = {
-  body: DeadlockHitsoundSlot;
-  headshot: DeadlockHitsoundSlot;
-  kill: DeadlockHitsoundSlot;
-  death: DeadlockHitsoundSlot;
-  heavyMelee: DeadlockHitsoundSlot;
-  parry: DeadlockHitsoundSlot;
-  soulOrb: DeadlockHitsoundSlot;
+export type DeadlockHitsoundSlotKind =
+  | "body"
+  | "headshot"
+  | "lastHit"
+  | "heavyMelee"
+  | "parry"
+  | "kill"
+  | "teammateDeath"
+  | "death"
+  | "soulOrb"
+  | "soulDeny";
+
+export type DeadlockHitsoundConfig = Record<DeadlockHitsoundSlotKind, DeadlockHitsoundSlot>;
+
+/** One VPK of a GameBanana sound, and which of the game's sounds it has. */
+export type DeadlockSoundMod = {
+  id: number;
+  name: string;
+  /** What tells it apart from the others of the same mod. */
+  variant?: string;
+  author: string;
+  downloads: number;
+  file: number;
+  pack: string;
+  sounds: DeadlockHitsoundSlotKind[];
 };
 
 export type DeadlockHitsoundWaveform = {
@@ -2438,6 +2465,7 @@ export type DeadlockHitsoundWaveform = {
 export type DeadlockHitsoundAssetInfo = {
   sha256: string;
   name: string;
+  more?: string[];
   waveform: DeadlockHitsoundWaveform;
 };
 
@@ -2866,6 +2894,27 @@ export async function importDeadlockComfigSound(
   name: string,
 ): Promise<DeadlockHitsoundAssetInfo> {
   return call<DeadlockHitsoundAssetInfo>("import_deadlock_comfig_sound", { hash, name });
+}
+
+export async function deadlockSoundMods(): Promise<DeadlockSoundMod[]> {
+  return call<DeadlockSoundMod[]>("deadlock_sound_mods");
+}
+
+export async function previewDeadlockSoundMod(
+  file: number,
+  pack: string,
+  sound: DeadlockHitsoundSlotKind,
+): Promise<ArrayBuffer> {
+  return call<ArrayBuffer>("preview_deadlock_sound_mod", { file, pack, sound });
+}
+
+export async function importDeadlockSoundMod(
+  file: number,
+  pack: string,
+  sound: DeadlockHitsoundSlotKind,
+  name: string,
+): Promise<DeadlockHitsoundAssetInfo> {
+  return call<DeadlockHitsoundAssetInfo>("import_deadlock_sound_mod", { file, pack, sound, name });
 }
 
 export async function inspectDeadlockHitsoundSource(

@@ -11,6 +11,7 @@ mod hud_fetch;
 mod hud_stats;
 mod mods_fetch;
 mod net;
+mod sound_mods;
 mod startup_error;
 mod steam_items_fetch;
 
@@ -867,6 +868,9 @@ pub fn run() {
             commands::deadlock::import_deadlock_hitsound_bytes,
             commands::deadlock::preview_comfig_sound,
             commands::deadlock::import_deadlock_comfig_sound,
+            commands::deadlock::deadlock_sound_mods,
+            commands::deadlock::preview_deadlock_sound_mod,
+            commands::deadlock::import_deadlock_sound_mod,
             commands::deadlock::inspect_deadlock_hitsound_source,
             commands::deadlock::render_deadlock_hitsound_preview,
             commands::deadlock::set_deadlock_hitsounds_config,

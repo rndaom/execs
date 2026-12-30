@@ -15,11 +15,12 @@ import {
 } from "./hitsound-ui";
 
 /** Where a library sound comes from. */
-export type SoundSourceId = "own" | "stock" | "comfig";
+export type SoundSourceId = "own" | "stock" | "gamebanana" | "comfig";
 
 export const SOUND_SOURCE_LABELS: Record<SoundSourceId, string> = {
   own: "Your file",
   stock: "TF2's own",
+  gamebanana: "GameBanana",
   comfig: "comfig.app",
 };
 
@@ -28,9 +29,13 @@ export type SoundLibraryEntry = {
   /** Stable key across sources. */
   id: string;
   label: string;
+  /** Its name where `by` says the rest. */
+  title?: string;
   source: SoundSourceId;
   /** Shown in place of the source's usual label (a downloaded file says where from). */
   sourceLabel?: string;
+  /** Its author, and which version it is when there are several. */
+  by?: string;
   /** What the picker installs / auditions for a given slot. */
   choiceFor: (kind: HitsoundKind) => SoundChoice;
   pickFor: (kind: HitsoundKind) => HitsoundPick;
@@ -103,7 +108,7 @@ export function writeSoundFavorites(favorites: ReadonlySet<string>) {
   }
 }
 
-const SOURCE_ORDER: SoundSourceId[] = ["own", "stock", "comfig"];
+const SOURCE_ORDER: SoundSourceId[] = ["own", "stock", "gamebanana", "comfig"];
 
 export function stockEntries(): SoundLibraryEntry[] {
   return STOCK_HITSOUND_EFFECTS.map((effect) => ({
@@ -214,9 +219,9 @@ export function soundAccessibleNames(entries: SoundLibraryEntry[]): Map<string, 
 }
 
 /**
- * Search and filter. Yours come first, then the game's own, then comfig.app
- * uploads made for the slot being chosen, then the rest, each in its source's
- * own order.
+ * Search and filter. Yours come first, then the game's own, then GameBanana's,
+ * then comfig.app uploads made for the slot being chosen, then the rest, each in
+ * its source's own order.
  */
 export function filterSoundLibrary(
   entries: SoundLibraryEntry[],

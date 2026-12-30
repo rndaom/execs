@@ -51,7 +51,7 @@ pub use gameplay::{
     validate_and_normalize_gameplay_config, DeadlockGameplayConfig, DeadlockGameplayStatus,
 };
 pub use hitsounds::{
-    DeadlockHitsoundAssetInfo, DeadlockHitsoundConfig, DeadlockHitsoundSlot,
+    deadlock_mod_clip_wav, DeadlockHitsoundAssetInfo, DeadlockHitsoundConfig, DeadlockHitsoundSlot,
     DeadlockHitsoundSource, DeadlockHitsoundWaveform, EXECS_DEADLOCK_HITSOUNDS_MOD_ID,
 };
 pub use hpbars::{
@@ -90,7 +90,7 @@ pub use profiles::{
     create_deadlock_profile_in, deadlock_launch_sync_status, deadlock_launch_sync_status_in,
     delete_deadlock_cfg_file, delete_deadlock_cfg_file_in, delete_deadlock_profile,
     delete_deadlock_profile_in, finish_deadlock_change, finish_deadlock_change_in,
-    import_deadlock_hitsound_audio, import_deadlock_hitsound_audio_in,
+    import_deadlock_hitsound_audio, import_deadlock_hitsound_audio_in, import_deadlock_mod_clips,
     inspect_deadlock_config_import_for_profile, inspect_deadlock_config_import_for_profile_in,
     inspect_deadlock_hitsound_source, inspect_deadlock_hitsound_source_in,
     inspect_deadlock_mod_download, inspect_deadlock_mod_download_in, inspect_deadlock_mod_file,
@@ -124,7 +124,7 @@ pub use vpk_meta::{
     inspect_vpk_file, parse_mods_txt_titles, DeadlockLayoutIssue, DeadlockModConflict,
     DeadlockVpkInfo,
 };
-pub use vsnd::DeadlockHitsoundSlotKind;
+pub use vsnd::{mod_clips as deadlock_mod_clips, DeadlockHitsoundSlotKind};
 
 /// Base storage folder for Deadlock (`<data dir>/deadlock`).
 pub fn deadlock_data_dir(data_dir: &Path) -> PathBuf {

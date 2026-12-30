@@ -56,11 +56,11 @@ use super::gameplay::{
     DeadlockGameplayConfig, DeadlockGameplayStatus,
 };
 use super::hitsounds::{
-    build_hitsound_pack_bytes_in, import_hitsound_audio_in, inspect_hitsound_source_in,
-    render_hitsound_preview_wav_in, validate_hitsound_config, DeadlockHitsoundAssetInfo,
-    DeadlockHitsoundConfig, DeadlockHitsoundSlot, DeadlockHitsoundSource, DeadlockHitsoundWaveform,
-    EXECS_DEADLOCK_HITSOUNDS_FILE_NAME, EXECS_DEADLOCK_HITSOUNDS_MOD_ID,
-    EXECS_DEADLOCK_HITSOUNDS_TITLE,
+    build_hitsound_pack_bytes_in, import_hitsound_audio_in, import_mod_clips_in,
+    inspect_hitsound_source_in, render_hitsound_preview_wav_in, validate_hitsound_config,
+    DeadlockHitsoundAssetInfo, DeadlockHitsoundConfig, DeadlockHitsoundSlot,
+    DeadlockHitsoundSource, DeadlockHitsoundWaveform, EXECS_DEADLOCK_HITSOUNDS_FILE_NAME,
+    EXECS_DEADLOCK_HITSOUNDS_MOD_ID, EXECS_DEADLOCK_HITSOUNDS_TITLE,
 };
 use super::hpbars::{
     build_hp_bars_pack_bytes_for_root, resolve_hp_bars_gameinfo_convars,
@@ -760,9 +760,7 @@ fn prune_unused_blobs(data_dir: &Path, index: &DeadlockIndex) {
             keep_vpk.insert(m.blob_sha256);
         }
         for (_, slot) in manifest.hitsounds.all_slots() {
-            if let DeadlockHitsoundSource::Custom { sha256, .. } = &slot.source {
-                keep_audio.insert(sha256.clone());
-            }
+            keep_audio.extend(slot.source.clips().cloned());
         }
     }
     let Ok(entries) = fs::read_dir(&blobs_dir) else {
@@ -4555,6 +4553,16 @@ pub fn import_deadlock_hitsound_audio_in(
     import_hitsound_audio_in(data_dir, file_name, bytes)
 }
 
+/// Keep what a mod has for one sound, for the sounds of a profile.
+pub fn import_deadlock_mod_clips(
+    name: &str,
+    clips: &[Vec<u8>],
+) -> Result<DeadlockHitsoundAssetInfo, ProfileError> {
+    let data_dir = try_default_deadlock_data_dir()?;
+    ensure_store_dirs(&data_dir)?;
+    import_mod_clips_in(&data_dir, name, clips)
+}
+
 pub fn inspect_deadlock_hitsound_source(
     source: &DeadlockHitsoundSource,
 ) -> Result<Option<DeadlockHitsoundWaveform>, ProfileError> {
@@ -6848,6 +6856,8 @@ mod tests {
                 source: DeadlockHitsoundSource::Custom {
                     sha256: body_asset.sha256.clone(),
                     name: body_asset.name.clone(),
+                    more: Vec::new(),
+                    from: None,
                 },
                 trim_start_ms: 0,
                 trim_end_ms: None,
@@ -6858,6 +6868,8 @@ mod tests {
                 source: DeadlockHitsoundSource::Custom {
                     sha256: head_asset.sha256.clone(),
                     name: head_asset.name.clone(),
+                    more: Vec::new(),
+                    from: None,
                 },
                 trim_start_ms: 0,
                 trim_end_ms: Some(80),
@@ -6868,6 +6880,8 @@ mod tests {
                 source: DeadlockHitsoundSource::Custom {
                     sha256: melee_asset.sha256.clone(),
                     name: melee_asset.name.clone(),
+                    more: Vec::new(),
+                    from: None,
                 },
                 trim_start_ms: 0,
                 trim_end_ms: Some(120),
@@ -9674,6 +9688,8 @@ mod tests {
         hitsounds.body.source = DeadlockHitsoundSource::Custom {
             sha256: sound.sha256,
             name: sound.name,
+            more: Vec::new(),
+            from: None,
         };
         let crosshair = DeadlockCrosshairConfig {
             enabled: true,
