@@ -1157,7 +1157,8 @@ fn walk_vpk_tree<'a>(
                 }
                 let preload = &bytes[preload_start..preload_end];
                 cur.set_position(preload_end as u64);
-                if limits.all_data && archive_index == DIR_ARCHIVE {
+                // Some packers leave a junk offset on an empty file; there is nothing to read there.
+                if limits.all_data && length > 0 && archive_index == DIR_ARCHIVE {
                     let start = data_base
                         .checked_add(u64::from(offset))
                         .ok_or_else(|| VpkError("VPK file data offset overflows.".into()))?;
@@ -2021,6 +2022,32 @@ mod tests {
         let archive = read_vpk_dir_bytes(&write_vpk_v2(&files)).unwrap();
         assert_eq!(archive.files.get("materials/a/b.vmt").unwrap(), b"one");
         assert_eq!(archive.files.get("models/c.mdl").unwrap(), b"two");
+    }
+
+    #[test]
+    fn an_empty_file_may_have_any_offset() {
+        let mut files = BTreeMap::new();
+        files.insert("a.txt".into(), Vec::new());
+        files.insert("models/c.vmdl_c".into(), b"payload".to_vec());
+        let mut bytes = write_vpk_v2(&files);
+        let empty = bytes.windows(2).position(|w| w == b"a\0").unwrap() + 2;
+        // crc (4), preload length (2) and archive index (2) come before the offset.
+        assert_eq!(bytes[empty + 12..empty + 16], [0; 4], "length");
+        bytes[empty + 8..empty + 12].fill(0xff);
+
+        validate_vpk_dir_bytes(&bytes).unwrap();
+        let dir = crate::test_temp_dir();
+        let path = dir.join("pak01_dir.vpk");
+        std::fs::write(&path, &bytes).unwrap();
+        let limit = 1024 * 1024;
+        inspect_single_vpk_file(&path, limit, limit, &|_| false, limit, limit, &mut |_| {
+            Ok(())
+        })
+        .unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        let archive = read_vpk_dir_bytes(&bytes).unwrap();
+        assert_eq!(archive.files.get("a.txt").unwrap(), b"");
+        assert_eq!(archive.files.get("models/c.vmdl_c").unwrap(), b"payload");
     }
 
     #[test]
