@@ -22,8 +22,8 @@ export function launchCheck(
     why: `Steam and ${profile} don't have the same ones.`,
     pair: true,
     foot: asked
-      ? `${game} starts right after. Steam's keeps them for ${profile} too.`
-      : `Steam's keeps them for ${profile} too.`,
+      ? `${game} starts right after. Steam's are saved in ${profile} too.`
+      : `Steam's are saved in ${profile} too.`,
     choices: [
       {
         id: "profile",

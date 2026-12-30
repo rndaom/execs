@@ -41,6 +41,13 @@ function useGameName() {
   return useActiveGame() === "deadlock" ? "Deadlock" : "TF2";
 }
 
+/** Launch options, which break only between two of them and not after a dash. */
+const unbroken = (options: string) =>
+  options.split(/(\s+)/).map((part, at) =>
+    // biome-ignore lint/suspicious/noArrayIndexKey: the same option can be there twice.
+    part.trim() ? <span key={at}>{part}</span> : " ",
+  );
+
 function ChoiceButton({
   choice,
   picked,
@@ -71,7 +78,7 @@ function ChoiceButton({
       }}
     >
       {picture ? <img src={picture} alt="" /> : null}
-      {code === undefined ? null : <code>{code || "None"}</code>}
+      {code === undefined ? null : <code>{code ? unbroken(code) : "None"}</code>}
       <b>
         {forGood ? <Trash size={15} aria-hidden="true" /> : null}
         {asks ? "Click again to delete it for good" : label}
