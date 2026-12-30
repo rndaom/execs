@@ -203,6 +203,11 @@
   overflow-wrap: anywhere;
 }
 
+.check button code span {
+  display: inline-block;
+  max-width: 100%;
+}
+
 .check-rows > button[data-for-good] {
   min-height: 36px;
   padding: 6px 14px;
