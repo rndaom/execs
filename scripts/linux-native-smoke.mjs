@@ -29,14 +29,9 @@ const nativeState = `return {
   scrollX, scrollY,
   menuOpen: document.querySelector('[data-testid="profile-library"]')?.open ?? false
 };`;
-const motionChoices = `const buttons = document.querySelectorAll('fieldset[aria-label="Motion"] button');
-const choice = (label) => {
-  const button = Array.from(buttons).find((node) => node.textContent.trim() === label);
-  return button && { enabled: !button.disabled, chosen: button.getAttribute('aria-pressed') === 'true' };
-};
-const system = choice('Follow system');
-const reduce = choice('Reduce');
-return system && reduce ? { system, reduce } : null;`;
+const REDUCE_MOTION = '[data-testid="app-reduce-motion"]';
+const reduceMotion = `const button = document.querySelector('${REDUCE_MOTION}');
+return button && { enabled: !button.disabled, on: button.getAttribute('aria-checked') === 'true' };`;
 const menuState = `const panel = document.querySelector('.profile-menu-panel');
 const last = panel ? Array.from(panel.querySelectorAll('button')).at(-1) : null;
 const hit = (element) => {
@@ -378,8 +373,8 @@ export async function main() {
 
     await driver.click("//button[normalize-space(.)='App settings']", "xpath");
     await waitUntil("native app preferences editable", async () => {
-      const motion = await driver.read(motionChoices);
-      return motion?.system.enabled && motion.system.chosen && motion.reduce.enabled;
+      const reduce = await driver.read(reduceMotion);
+      return reduce?.enabled && !reduce.on;
     });
     assert.equal(
       await driver.read(
@@ -387,10 +382,7 @@ export async function main() {
       ),
       fixture.data,
     );
-    await driver.click(
-      "//fieldset[@aria-label='Motion']//button[normalize-space(.)='Reduce']",
-      "xpath",
-    );
+    await driver.click(REDUCE_MOTION);
     await waitUntil(
       "native preference file persisted",
       () => readJson(join(fixture.data, "settings.json")).preferences.motion === "reduce",
@@ -408,8 +400,7 @@ export async function main() {
     );
     await driver.click("//button[normalize-space(.)='App settings']", "xpath");
     await waitUntil("restarted preference control selected", async () => {
-      const motion = await driver.read(motionChoices);
-      return motion?.reduce.chosen && !motion.system.chosen;
+      return (await driver.read(reduceMotion))?.on === true;
     });
     await capture("05-native-preferences-after-restart");
     report.checks.push({ label: "native-settings-persistence-and-restart", result: "passed" });

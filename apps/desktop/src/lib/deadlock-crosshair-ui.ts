@@ -20,20 +20,7 @@ export const CROSSHAIR_SETTINGS: readonly { part: null; name: string; also?: str
   { name: "Line length" },
   { name: "Line thickness" },
   { name: "Line gap" },
-  { name: "Line opacity" },
-  { name: "Line outline" },
-  { name: "Line outline gap" },
-  { name: "Line outline opacity" },
-  { name: "Spread while shooting", also: "static dynamic bloom" },
-  { name: "Same gap for every hero", also: "collapse" },
   { name: "Dot size" },
-  { name: "Dot opacity" },
-  { name: "Dot outline" },
-  { name: "Dot outline gap" },
-  { name: "Dot outline opacity" },
-  { name: "Outline color", also: "border" },
-  { name: "Hitmarker" },
-  { name: "Heroes' own crosshairs", also: "themed reticle" },
 ].map((setting) => ({ part: null, ...setting }));
 
 export const CROSSHAIR_FILL_SWATCHES = [
@@ -44,8 +31,6 @@ export const CROSSHAIR_FILL_SWATCHES = [
   "#FF4FD8",
   "#FF4B4B",
 ] as const;
-
-export const CROSSHAIR_OUTLINE_SWATCHES = ["#000000", "#141316", "#2B2830", "#FFFFFF"] as const;
 
 export function stockDeadlockCrosshairConfig(): DeadlockCrosshairConfig {
   return {

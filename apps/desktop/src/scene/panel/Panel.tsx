@@ -31,6 +31,7 @@ export const PanelNotice = createContext<ReactNode>(null);
 /** The list beside the scene. Every choice Home offers is made in one of these. */
 export function Panel({
   title,
+  page = title,
   action,
   back,
   onBack,
@@ -43,7 +44,9 @@ export function Panel({
   children,
 }: {
   title: string;
-  /** A `panel-link` at the end of the title's line. */
+  /** The panel this belongs to, where the search finds its settings. */
+  page?: string;
+  /** At the end of the title's line. */
   action?: ReactNode;
   /** Where the arrow leads, read out to those who can't see it. */
   back: string;
@@ -70,7 +73,7 @@ export function Panel({
   useEffect(() => {
     if (list.current) list.current.scrollTop = 0;
   }, [tab, scrollKey]);
-  useShowFound(panel, title, { tabs, tab, onTab });
+  useShowFound(panel, page, { tabs, tab, onTab });
   return (
     <section ref={panel} className="panel" aria-label={title} data-testid="panel">
       <div
@@ -340,19 +343,22 @@ export function PanelTile({
   );
 }
 
-/** Pictures in two columns, for lists that come from the internet. */
+/** Pictures in columns. */
 export function PanelCards({
+  small = false,
   waiting = false,
   children,
   testId,
 }: {
+  /** Three columns instead of two, for a few simple pictures. */
+  small?: boolean;
   /** Shows empty places while the first page is on its way. */
   waiting?: boolean;
   children: ReactNode;
   testId?: string;
 }) {
   return (
-    <div className="panel-cards" data-testid={testId}>
+    <div className="panel-cards" data-small={small ? "true" : undefined} data-testid={testId}>
       {children}
       {waiting
         ? [0, 1, 2, 3, 4, 5].map((place) => (
@@ -513,47 +519,6 @@ export function PanelFind<Sort extends string>({
   );
 }
 
-export function PanelSlide({
-  label,
-  value,
-  min,
-  max,
-  step = 1,
-  shown,
-  wide = false,
-  disabled = false,
-  onChange,
-}: {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  step?: number;
-  /** The value in words, where the number alone says too little. */
-  shown?: string;
-  /** More room for the label and for a value in words. */
-  wide?: boolean;
-  disabled?: boolean;
-  onChange: (value: number) => void;
-}) {
-  return (
-    <label className="panel-slide" data-setting={label} data-wide={wide || undefined}>
-      <span>{label}</span>
-      <input
-        type="range"
-        className="range"
-        min={min}
-        max={max}
-        step={step}
-        value={value}
-        disabled={disabled}
-        onChange={(event) => onChange(Number(event.target.value))}
-      />
-      <output className="tnum">{shown ?? Math.round(value)}</output>
-    </label>
-  );
-}
-
 export function PanelSwitch({
   label,
   note,
@@ -645,90 +610,6 @@ export function PanelLine({ label, children }: { label: string; children: ReactN
   );
 }
 
-/** A number typed in; only whole entries within the bounds are passed on. */
-export function PanelNumber({
-  label,
-  value,
-  min,
-  max,
-  disabled = false,
-  onChange,
-}: {
-  label: string;
-  value: string;
-  min?: number;
-  max?: number;
-  disabled?: boolean;
-  onChange: (value: string) => void;
-}) {
-  const [typed, setTyped] = useState<string | null>(null);
-  return (
-    <PanelLine label={label}>
-      <input
-        type="number"
-        className="panel-number tnum"
-        value={typed ?? value}
-        min={min}
-        max={max}
-        disabled={disabled}
-        onChange={(event) => {
-          const text = event.target.value;
-          setTyped(text);
-          const number = Number(text);
-          if (text.trim() === "" || !Number.isFinite(number)) return;
-          const kept = Math.min(max ?? number, Math.max(min ?? number, number));
-          onChange(kept === number ? text : String(kept));
-        }}
-        // What was kept shows again once the field is left.
-        onBlur={() => setTyped(null)}
-      />
-    </PanelLine>
-  );
-}
-
-/** A color from the system's picker, and how solid it is. */
-export function PanelColor({
-  label,
-  color,
-  opacity,
-  disabled = false,
-  onColor,
-  onOpacity,
-}: {
-  label: string;
-  /** `#rrggbb` */
-  color: string;
-  /** 0 to 1; leave it out for a color that is always solid. */
-  opacity?: number;
-  disabled?: boolean;
-  onColor: (color: string) => void;
-  onOpacity?: (opacity: number) => void;
-}) {
-  return (
-    <fieldset className="panel-color" aria-label={label}>
-      <PanelLine label={label}>
-        <input
-          type="color"
-          value={color}
-          disabled={disabled}
-          onChange={(event) => onColor(event.target.value)}
-        />
-      </PanelLine>
-      {opacity !== undefined && onOpacity ? (
-        <PanelSlide
-          label="Opacity"
-          value={Math.round(opacity * 255)}
-          min={0}
-          max={255}
-          shown={`${Math.round(opacity * 100)}%`}
-          disabled={disabled}
-          onChange={(next) => onOpacity(next / 255)}
-        />
-      ) : null}
-    </fieldset>
-  );
-}
-
 /** `panel-link` buttons that belong together, after a word or two. */
 export function PanelLinks({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -748,6 +629,7 @@ export function PanelPick<Id extends string | number>({
   value,
   disabled = false,
   onPick,
+  onTry,
 }: {
   label: string;
   /** Writes the label above the choices. */
@@ -760,6 +642,8 @@ export function PanelPick<Id extends string | number>({
   value: Id | null;
   disabled?: boolean;
   onPick: (id: Id) => void;
+  /** The pointer or the keyboard is on this choice, or on none. */
+  onTry?: (id: Id | null) => void;
 }) {
   const choices = (
     <fieldset
@@ -776,6 +660,12 @@ export function PanelPick<Id extends string | number>({
           aria-pressed={option.id === value}
           data-danger={option.danger ? "true" : undefined}
           disabled={disabled}
+          onPointerEnter={(event) => {
+            if (event.pointerType !== "touch") onTry?.(option.id);
+          }}
+          onPointerLeave={() => onTry?.(null)}
+          onFocus={() => onTry?.(option.id)}
+          onBlur={() => onTry?.(null)}
           onClick={() => {
             if (option.id !== value) onPick(option.id);
           }}
@@ -792,6 +682,71 @@ export function PanelPick<Id extends string | number>({
     </div>
   ) : (
     choices
+  );
+}
+
+/** Things that are on or off, as words that light up. */
+export function PanelPills({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <ul className="panel-pills" aria-label={label}>
+      {children}
+    </ul>
+  );
+}
+
+export function PanelPill({
+  name,
+  value,
+  on,
+  open,
+  disabled = false,
+  testId,
+  onToggle,
+  onTry,
+}: {
+  name: string;
+  /** What it is set to, such as "144 Hz". */
+  value?: string | null;
+  on: boolean;
+  /** Its fields are open; undefined for one without any. */
+  open?: boolean;
+  disabled?: boolean;
+  testId?: string;
+  onToggle: () => void;
+  /** The pointer or the keyboard is on it, or left it. */
+  onTry?: (here: boolean) => void;
+}) {
+  return (
+    <li>
+      <button
+        type="button"
+        className="panel-pill"
+        data-setting={name}
+        data-testid={testId}
+        aria-pressed={on}
+        aria-expanded={open}
+        disabled={disabled}
+        onClick={onToggle}
+        onPointerEnter={(event) => {
+          if (event.pointerType !== "touch") onTry?.(true);
+        }}
+        onPointerLeave={() => onTry?.(false)}
+        onFocus={() => onTry?.(true)}
+        onBlur={() => onTry?.(false)}
+      >
+        {name}
+        {value ? <small>{value}</small> : null}
+      </button>
+    </li>
+  );
+}
+
+/** One line about the pill in use. It keeps its place, so nothing moves when it comes. */
+export function PanelHint({ testId, children }: { testId?: string; children?: ReactNode }) {
+  return (
+    <p className="panel-hint" data-testid={testId} aria-live="polite">
+      {children}
+    </p>
   );
 }
 

@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { createPreviewApi } from "./lib/preview-bridge";
+import { pick } from "./scene/panel/choices-test-helpers";
 
 const native = vi.hoisted(() => ({ listen: vi.fn(), destroy: vi.fn() }));
 vi.mock("./lib/bridge", async (original) => ({
@@ -79,8 +80,9 @@ async function click(label: string) {
 async function clickId(id: string) {
   await act(async () => element(`[data-testid="${id}"]`).click());
 }
-/** An option of the installed HUD. */
-const minimal = () => element('[data-testid="hud-options"] [role="switch"]');
+/** An option of the installed HUD that is on or off. */
+const minimal = () =>
+  element('[data-testid="hud-options"] button.panel-choice-line:not([aria-expanded])');
 /** The switch that plays the hit sound. */
 const hitSound = () => element('[data-testid="sounds-hit"] [role="switch"]');
 const clickHitSound = () => act(async () => hitSound().click());
@@ -109,7 +111,7 @@ it("identifies a failed HUD save after navigating to Sounds and retries the reta
   await click("Review changes");
   await click("Open HUD");
   expect(element('[data-testid="settings-tab-hud"]').getAttribute("aria-current")).toBe("page");
-  expect(minimal().getAttribute("aria-checked")).toBe("true");
+  expect(minimal().getAttribute("aria-label")).toMatch(/: On$/);
   await click("Review changes");
   const attempts = apply.mock.calls.length;
   await click("Save and continue");
@@ -146,7 +148,7 @@ it("focuses the reviewed pane while Cancel restores the original control and ret
   expect(heading.closest("[hidden], [inert]")).toBeNull();
   expect(box.querySelector('[data-testid="files-exit-guard"]')).toBeNull();
   expect(hitSound().getAttribute("aria-checked")).toBe("true");
-  expect(opener.getAttribute("aria-checked")).toBe("true");
+  expect(opener.getAttribute("aria-label")).toMatch(/: On$/);
   expect(reason()).toContain("HUD");
   expect(reason()).toContain("Sounds");
   expect(native.destroy).not.toHaveBeenCalled();
@@ -265,7 +267,7 @@ it.each([
       );
       await clickId("settings-tab-viewmodels");
       await act(async () => vi.advanceTimersByTimeAsync(1));
-      await click("Hidden");
+      await pick("In your hands", "Hidden");
     },
   ],
   [
@@ -319,7 +321,7 @@ it("only says Saving… while something that is no setting is written", async ()
   await act(async () => vi.advanceTimersByTimeAsync(1));
   await click("Casual setup");
   const preloads = [...box.querySelectorAll<HTMLElement>('[role="switch"]')].find((item) =>
-    item.textContent?.includes("Preload on launch"),
+    item.textContent?.includes("Show mods in Casual"),
   );
   await act(async () => preloads?.click());
   await act(async () => vi.advanceTimersByTimeAsync(1000));
@@ -443,6 +445,9 @@ it("joins an actual in-flight autosave on native close and waits for its queue r
   expect(native.destroy).toHaveBeenCalledOnce();
 });
 
+const answer = (choice: string) =>
+  act(async () => element(`[data-testid="launch-sync-review"] [data-choice="${choice}"]`).click());
+
 it("asks before restarting Steam to write a profile's missing launch options", async () => {
   vi.mocked(api.getLaunchSyncStatus).mockResolvedValue({
     profileOptions: "-novid +exec overrides/execs_preload",
@@ -452,15 +457,17 @@ it("asks before restarting Steam to write a profile's missing launch options", a
     reviewToken: "review",
   });
   await act(async () => window.dispatchEvent(new Event("focus")));
-  expect(element('[data-testid="launch-sync-warning"]').textContent).toContain(
-    "Steam has different launch options",
-  );
+  await clickId("to-check");
+  expect([...box.querySelectorAll("[data-check] h2")].map((e) => e.textContent)).toEqual([
+    "Which launch options?",
+  ]);
   await click("Launch TF2");
   expect(api.launchTf2).not.toHaveBeenCalled();
   expect(element('[data-testid="launch-sync-review"]').textContent).toContain(
     "+exec overrides/execs_preload",
   );
-  await click("Restart Steam and launch");
+  expect(element('[data-choice="profile"]').textContent).toContain("Restarts Steam");
+  await answer("profile");
   expect(api.launchTf2).toHaveBeenCalledExactlyOnceWith(true, "review", false);
 });
 
@@ -475,11 +482,11 @@ it("reviews missing launch options when Steam is closed", async () => {
   await click("Launch TF2");
   expect(box.querySelector('[data-testid="launch-sync-review"]')).not.toBeNull();
   expect(api.launchTf2).not.toHaveBeenCalled();
-  await click("Use profile options and launch");
+  await answer("profile");
   expect(api.launchTf2).toHaveBeenCalledExactlyOnceWith(true, "closed-review", false);
 });
 
-it("can keep or adopt Steam options without replacing them", async () => {
+it("can adopt Steam options without replacing them", async () => {
   vi.mocked(api.getLaunchSyncStatus).mockResolvedValue({
     profileOptions: "-novid",
     steamOptions: "-console",
@@ -488,7 +495,10 @@ it("can keep or adopt Steam options without replacing them", async () => {
     reviewToken: "adopt-review",
   });
   await click("Launch TF2");
-  await click("Save Steam options to profile and launch");
+  await answer("steam");
+  // The choice stays lit for a moment.
+  await act(async () => vi.advanceTimersByTimeAsync(400));
+  expect(box.querySelector('[data-testid="launch-sync-review"]')).toBeNull();
   expect(api.launchTf2).toHaveBeenCalledExactlyOnceWith(false, "adopt-review", true);
 });
 

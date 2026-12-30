@@ -30,13 +30,17 @@ An imported HUD that is also in the catalog offers **Get updates**. It ties your
 
 **Undo** brings the last HUD back with its options, from the copy execs kept or by downloading it again, also after an update, an import or a HUD you installed from Mods. If that fails, for example without an internet connection, you can press it again later. When more than one HUD was in TF2's folder, or what was there can't be installed again, execs says that Undo can't bring it back; the copies it kept are in the list. Changes to a HUD's options can be undone one by one.
 
-When you leave a HUD, execs keeps a copy if you changed it or its options, or if it can't download the same version again. If you edited files in TF2's folder and execs can't download the original again, both are kept: your edited HUD and the original. In the list, **Your edited…** is the one with your edits in TF2's folder and **Copy of…** the one your profile had saved, each with its size and date. Click one to see it, then **Use this HUD** to put it back, **Save its files…** to copy it to a folder you choose, or the bin to delete it for good. Deleting asks first. App settings → App data lists them too, under **Kept HUDs**.
+When you leave a HUD, execs keeps a copy if you changed it or its options, or if it can't download the same version again. If you edited files in TF2's folder and execs can't download the original again, both are kept: your edited HUD and the original. In the list, **Your edited…** is the one with your edits in TF2's folder and **Copy of…** the one your profile had saved, each with its size and date. Click one to see it, then **Use this HUD** to put it back, **Save its files…** to copy it to a folder you choose, or the bin to delete it for good. Deleting asks first. App settings → Storage lists them too, under **Kept HUDs**.
 
 To go back to TF2's own HUD, click **TF2's own** and then **Use this HUD**. That removes the profile's HUD and its option cfgs, and leaves everything else as it is.
 
+## More than one HUD
+
+TF2 uses one HUD at a time. If a profile has several, for example because you put another one into `tf/custom`, [To check](profiles.md#to-check) shows them and you pick the one to use. The others are kept, but TF2 doesn't load them. HUD options start afresh when you pick another HUD than the one they were made for.
+
 ## HUD options
 
-HUDs with a [TF2HUD.Editor](https://github.com/CriticalFlaw/TF2HUD.Editor) schema have an **Options** tab, grouped the way the HUD's author grouped them. Every change saves on its own and shows in your view. Only what you change is written; everything else stays the way the HUD's author made it, and **Undo** brings back the files as they were. Some HUDs draw their own crosshair; that crosshair appears on top of TF2's, so it can show two at once. Its shapes are drawn in the HUD's own font; if execs can't read that font, you see the letter that stands for each shape instead.
+HUDs with a [TF2HUD.Editor](https://github.com/CriticalFlaw/TF2HUD.Editor) schema have an **Options** tab, grouped the way the HUD's author grouped them. Every change saves on its own and shows in your view. Only what you change is written; everything else stays the way the HUD's author made it, and **Undo** brings back the files as they were. Some HUDs draw their own crosshair; that crosshair appears on top of TF2's, so it can show two at once. Click its line to see its shapes, drawn in the HUD's own font; if execs can't read that font, you see the letter that stands for each shape instead.
 
 Options come from the editor's own list of HUDs, as of the execs release you have. A HUD installed from the catalog is matched by its repository; an imported one by its folder name (`rayshud-master` counts as rayshud). Some HUDs share one common set of options instead of having their own.
 

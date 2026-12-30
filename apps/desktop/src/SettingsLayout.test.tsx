@@ -356,7 +356,7 @@ describe("the frame around Home and the pages", () => {
 
     await click(opener());
     expect(field()?.value).toBe("");
-    await find("motion");
+    await find("reduce motion");
     await press("Enter");
     expect(onAppSettings).toHaveBeenCalledOnce();
   });

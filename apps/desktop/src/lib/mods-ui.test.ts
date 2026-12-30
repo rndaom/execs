@@ -34,7 +34,6 @@ import {
   repairPollDelay,
   repairStateAfterBackendRead,
   selectionDirty,
-  summarizeReport,
   toggleName,
   visibleModSelection,
   writeMaturePreference,
@@ -85,51 +84,6 @@ describe("mods ui", () => {
     expect(selectionDirty(status, selection({ particleMods: ["Square_Series"] }))).toBe(true);
     expect(selectionDirty(status, selection({ addons: ["No Burning Overlay"] }))).toBe(true);
     expect(selectionDirty(null, selection())).toBe(false);
-  });
-
-  it("reports relocated and generated materials", () => {
-    expect(
-      summarizeReport({
-        patchedFiles: [],
-        skipped: [],
-        addonsInstalled: ["Flat Textures"],
-        particleModsInstalled: [],
-        customVpkWritten: true,
-        gameinfoBypassed: true,
-        baselineReset: false,
-        synthesizedVmts: 1,
-        relocatedModelMaterials: 12,
-      }),
-    ).toBe("1 add-on added");
-  });
-
-  it("summarizes an apply report", () => {
-    expect(
-      summarizeReport({
-        patchedFiles: ["particles/a.pcf", "particles/b.pcf"],
-        skipped: [{ file: "c.pcf", modName: "m", reason: "too big" }],
-        addonsInstalled: ["X"],
-        particleModsInstalled: ["Y"],
-        customVpkWritten: true,
-        gameinfoBypassed: true,
-        baselineReset: false,
-        synthesizedVmts: 0,
-        relocatedModelMaterials: 0,
-      }),
-    ).toBe("2 particle files changed, 1 add-on added, 1 file skipped");
-    expect(
-      summarizeReport({
-        patchedFiles: [],
-        skipped: [],
-        addonsInstalled: [],
-        particleModsInstalled: [],
-        customVpkWritten: false,
-        gameinfoBypassed: true,
-        synthesizedVmts: 0,
-        relocatedModelMaterials: 0,
-        baselineReset: true,
-      }),
-    ).toBe("TF2's own files are back, TF2 had been updated");
   });
 });
 
@@ -269,14 +223,14 @@ describe("mods apply gating", () => {
     );
   });
 
-  it("says what is waiting for TF2, and that applying turns Preload on when it is off", () => {
+  it("says what is waiting for TF2, and what TF2 does at its start from then on", () => {
     // The apply bar's line, worded like the Crosshair and Viewmodels bars.
     expect(modsStatusLine(status, INSTALLED)).toBe("Up to date");
     expect(modsStatusLine(status, selection())).toBe(
       "Your Casual setup changes aren't in TF2 yet.",
     );
     expect(modsStatusLine(status, selection(), true)).toBe(
-      "Your Casual setup changes aren't in TF2 yet. Applying turns Preload on.",
+      "Your Casual setup changes aren't in TF2 yet. With them, TF2 opens a map for a moment when it starts.",
     );
     expect(modsStatusLine(stale, INSTALLED)).toBe(
       "TF2 updated, so your Casual setup needs applying again.",

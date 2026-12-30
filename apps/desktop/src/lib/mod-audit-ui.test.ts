@@ -35,7 +35,7 @@ describe("installed pack Casual notes", () => {
     const model = { ...pack, modelsMaterials: true };
     expect(packCasualNote(model, undefined, payload)).toContain("should load on Casual");
     expect(packCasualNote(model, undefined, { ...payload, profilePreload: false })).toContain(
-      "need Preload",
+      "need Show mods in Casual",
     );
     expect(
       packCasualNote(model, undefined, {

@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { act, type ComponentProps, useEffect } from "react";
+import { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it } from "vitest";
 import { AppStatusProvider } from "../../hooks/useAppStatus";
+import { ChecksContext, createChecksStore } from "../../lib/checks";
 import { UndoButton } from "../../scene/UndoButton";
 import { UndoContext, useSceneUndo } from "../../scene/useSceneUndo";
 import { ToastProvider, useToast } from "../ui/Toast";
@@ -32,16 +33,7 @@ function Saving() {
   return null;
 }
 
-function Header({
-  step,
-  saving = false,
-  ...warning
-}: { step: string | null; saving?: boolean } & Partial<
-  Pick<
-    ComponentProps<typeof ReadyHeader>,
-    "launchWarning" | "launchWarningShort" | "launchWarningAction"
-  >
->) {
+function Header({ step, saving = false }: { step: string | null; saving?: boolean }) {
   const undo = useSceneUndo("main", () => {});
   return (
     <ToastProvider>
@@ -51,9 +43,6 @@ function Header({
             running={false}
             launching={false}
             disabled={false}
-            launchWarning="Steam has different launch options"
-            launchWarningTitle="The game starts with those."
-            {...warning}
             menu={<div data-testid="profile">{LONG}</div>}
             onLaunch={() => {}}
             onCancelLaunch={() => {}}
@@ -65,22 +54,6 @@ function Header({
     </ToastProvider>
   );
 }
-
-const notice = () => box.querySelector<HTMLElement>('[data-testid="launch-sync-warning"]');
-
-it("keeps the whole launch notice for the tooltip and screen readers when it is short", async () => {
-  await act(async () => root.render(<Header step="Health bar ticks" />));
-  await act(async () => root.render(<Header step="Health bar ticks" />));
-
-  expect(box.querySelector(".scene-undo")?.textContent).toBe("Undo Health bar ticks");
-  expect(notice()?.title).toBe("Steam has different launch options. The game starts with those.");
-  const [dot, whole, short] = notice()?.children ?? [];
-  expect(dot.getAttribute("aria-hidden")).toBe("true");
-  expect(whole.textContent).toBe("Steam has different launch options");
-  expect(whole.className).toContain("sr-only");
-  expect(short.textContent).toBe("Options");
-  expect(short.getAttribute("aria-hidden")).toBe("true");
-});
 
 it("shows a long profile name, a running save and Undo beside each other", async () => {
   await act(async () => root.render(<Header step="Health bar ticks" />));
@@ -96,26 +69,26 @@ it("shows a long profile name, a running save and Undo beside each other", async
   expect(status?.textContent).toContain("Saving");
   expect(undo?.textContent).toBe("Undo Health bar ticks");
   expect(undo?.disabled).toBe(false);
-  // While a save shows, its message has the notice's place.
-  expect(notice()?.className).toContain("group-has-[.save-status]/header:hidden");
 });
 
-it("keeps the way out of a warning beside Undo, and hides it while a save shows", async () => {
-  const onClick = vi.fn();
+it("counts what waits for the player, and opens and closes its list", async () => {
+  const store = createChecksStore();
+  const check = { id: "a", title: "A", why: "B", choices: [] };
   const header = (
-    <Header
-      step="Health bar ticks"
-      launchWarning="Deadlock was updated: mods are off"
-      launchWarningShort="Mods are off"
-      launchWarningAction={{ label: "Repair", onClick }}
-    />
+    <ChecksContext.Provider value={store}>
+      <Header step={null} />
+    </ChecksContext.Provider>
   );
+  const chip = () => box.querySelector<HTMLButtonElement>('[data-testid="to-check"]');
   await act(async () => root.render(header));
-  await act(async () => root.render(header));
-  expect(notice()?.lastElementChild?.textContent).toBe("Mods are off");
-  const action = box.querySelector<HTMLButtonElement>('[data-testid="launch-warning-action"]');
-  expect(action?.textContent).toBe("Repair");
-  expect(action?.className).toContain("group-has-[.save-status]/header:hidden");
-  await act(async () => action?.click());
-  expect(onClick).toHaveBeenCalledOnce();
+  expect(chip()).toBeNull();
+  await act(async () => store.put("test", { checks: [check, { ...check, id: "b" }] }));
+  expect(chip()?.textContent).toBe("2 to check");
+  await act(async () => chip()?.click());
+  expect(store.getSnapshot().open).toBe(true);
+  // The last one answered, the list stays until the player closes it.
+  await act(async () => store.put("test", null));
+  expect(chip()?.textContent).toBe("To check");
+  await act(async () => chip()?.click());
+  expect(chip()).toBeNull();
 });

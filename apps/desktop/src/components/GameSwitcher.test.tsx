@@ -206,8 +206,8 @@ it.each([
   await act(async () => root.render(<App api={api} preview="settings-gameplay" />));
   await act(async () => vi.dynamicImportSettled());
 
-  const toggle = [...box.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find((item) =>
-    item.textContent?.includes("Auto reload"),
+  const toggle = [...box.querySelectorAll<HTMLButtonElement>(".panel-choice-line")].find(
+    (item) => item.textContent === "Auto reload",
   );
   expect(toggle).toBeDefined();
   await act(async () => toggle?.click());

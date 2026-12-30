@@ -24,6 +24,12 @@ User-facing changes only. The release workflow publishes the matching
 - Graphics: a profile without mastercomfig can get it by picking a preset, and TF2's own takes it out
   again. Your cfgs, binds and launch options keep working both ways, leaving puts back every setting
   you had before, and a restore point is saved first. You no longer need a new profile for it.
+- To check, beside the launch button, collects everything that needs you in one list: new and missing
+  packs, more than one HUD, folders TF2 can't load, damaged packs, a switch that was cut off, launch
+  options that differ from Steam's, and in Deadlock mods with the same files and mods turned off by
+  an update. Each has a button for every way to settle it; once answered it is gone from the list,
+  and a line says what was done. It replaces the dialogs and warnings on several pages. You can
+  answer one pack at a time and leave the rest for later.
 - Undo in the header (or Ctrl+Z) takes back your last changes on Home, Mods, Binds and Sounds, one
   by one. Removing a mod can't be undone.
 - Weapon: hide a weapon or show only your hands for one weapon, a slot, a class or everything,
@@ -39,28 +45,29 @@ User-facing changes only. The release workflow publishes the matching
   setups. Settings you never touched stay as Deadlock has them, and going back undoes only what
   execs changed. Mods you added to the game yourself and files you edited in another program are
   kept in a profile, never thrown away.
-- Deadlock HUD: change the shape, size, colors, ticks and damage feedback of the health bars, with a
-  colorblind-safe preset and one inspired by jcStani's CompLock. Play a hit, a heal or low health to
+- Deadlock HUD: pick a health bar from six presets, with a colorblind-safe one and one inspired by
+  jcStani's CompLock, then set names, health numbers and colors. Play a hit, a heal or low health to
   see the bar react, and install HUD mods from GameBanana.
-- Deadlock Crosshair: set lines, dot, outlines, spread and hitmarker, and share the result as a code.
+- Deadlock Crosshair: pick a preset, set the lines, dot and color, and share the result as a code.
 - Deadlock Graphics: start from Competitive or Competitive+ and change any setting, several with
   before and after pictures, or import settings from someone else's config. Four optional mods made
   from your own game files cut particle effects, brighten the lighting, lower map detail and cap
   sound updates.
 - Deadlock Mods: install mods from GameBanana or your own VPK, ZIP, 7z and RAR files, up to 4 GB
-  each. They are grouped by hero, and execs shows which one wins when two have the same files and
-  lets you swap them. Mods that can break the menus of the current Deadlock are marked.
+  each. They are grouped by hero, and you pick which one wins when two have the same files. Mods that can break the menus of the current Deadlock are marked.
 - Deadlock import: bring in setups from Deadlock Mod Manager and Grimoire, setups someone shared and
   `mp1:` share codes. The other mod manager's files are never changed.
-- Deadlock Binds, Gameplay and Sounds: keys, quick cast and your own console commands; mouse,
-  movement, shop and on-screen settings; and the hit, headshot, kill, death, heavy melee, parry and
-  soul orb sounds, from your own files or comfig.app.
+- Deadlock Binds: a keyboard and mouse that show what every key does, by itself and with Alt, Shift
+  or Ctrl held. Click a key to give it an action or a console command. Quick cast and alternate cast
+  are below it.
+- Deadlock Gameplay and Sounds: mouse, movement, shop and on-screen settings; and the hit, headshot,
+  kill, death, heavy melee, parry and soul orb sounds, from your own files or comfig.app.
 - Deadlock Files: write your own cfgs and edit `gameinfo.gi`, both checked for problems.
-- Deadlock updates: when an update stops your mods from loading, Launch Deadlock in execs or Repair
+- Deadlock updates: when an update stops your mods from loading, Launch Deadlock in execs or To check
   turns them on again and puts your own changes that still fit into the new `gameinfo.gi`.
 - Deadlock Launch options are kept per profile and in step with Steam.
 - Sounds: trim the start and end of a hit or kill sound, cut silence with one click, and hear how
-  it sounds for a small hit, a normal shot, a crit or a rapid burst.
+  it sounds for a small hit, a normal shot and a crit.
 - Graphics and Casual setup have before and after pictures from TF2 for presets, visual modules and
   add-ons.
 - Mods: sounds on GameBanana can be played from their card.
@@ -81,18 +88,36 @@ User-facing changes only. The release workflow publishes the matching
 - Crosshair and weapon choices save on their own, like everything else. There is no Apply changes bar
   to remember any more; only Casual setup still has one, because it changes TF2's own files.
 - HUD: a HUD's own crosshairs are shown as pictures in its options, drawn in the HUD's font, instead
-  of a list of letters.
+  of a list of letters. Click the one in use to see the others.
+- Gameplay, Weapon, Crosshair and HUD options have no sliders and boxes any more. Each setting is one
+  line with its value: point at it for arrows, click it to see every choice, or type a number.
 - Crosshair has three tabs: Pick, Draw and Per weapon. Pointing at a crosshair shows it in your view,
   at the size it has in your game.
-- Comfig is now called Graphics, and Viewmodels is called Weapon. Graphics lists every
-  mastercomfig module with its real levels and shows which ones differ from your preset. Bullet
-  tracers moved from Gameplay to Weapon.
+- Comfig is now called Graphics, and Viewmodels is called Weapon. Bullet tracers
+  moved from Gameplay to Weapon.
+- Graphics is four pictures, one for each preset, and one line for each setting most players change.
+  Point at a line to step through its choices, or click it to see them all. A switch beside the
+  title turns mastercomfig on or off. The preset decides the rest, and any other mastercomfig module
+  your profile changed still shows, so you can take it back.
+- Binds is a keyboard and mouse that show what every key does. Click a key to give it an action or a
+  command, move it to another key, or clear it. Find an action shows which keys an action is on, and
+  lets you press one for an action that has none. Keys that aren't drawn, such as the numpad, show
+  when they are bound.
 - Binds, Sounds, Mods, Launch options and App settings use the whole window in one common layout, and
   Files and Inventory fill it with your files and your backpack.
-- Binds: click anywhere on an action and press a key: it now replaces the old one, and + gives an
-  action another key. A key that is already used asks right there whether to use it here or keep it.
-- Sounds: click a sound in the library to use it. Pitch, repeat delay and trimming are always in
-  view.
+- Sounds is one page: a card each for the hit and the kill sound, with its waveform, and the library
+  below. Click a card, then a sound to use it. Pitch is one choice, the same, lower or higher on big
+  hits, and Boost shows only for a sound that can use it. A pitch or repeat delay you set before
+  stays. The Game volume and Music volume sliders are gone: set them in TF2's options. Levels a
+  profile already has are kept.
+- App settings is one short column. Details open when you click a line, a bar shows what takes up
+  space, and Health opens by itself only when something is wrong.
+- Launch options: click an option to turn it on or off. The ones in use are lit, pointing at one says
+  what it does, and Steam's options show only when they differ from yours.
+- Casual setup is a grid of pictures: click one to turn it on or off, and point at an add-on to see
+  normal TF2 beside it. Your own particle mods show their author's picture from GameBanana, and those
+  without one are a plain list. One switch, Show mods in Casual, does what Preload on launch and
+  Material bypass did together, and the page says when only half of it is on.
 - Mods: click a mod to see its author's pictures in execs. Install starts at once when there is only
   one file to choose. For a HUD, it first shows which one it replaces.
 - Custom packs shows your packs in a grid you can search and sort.
@@ -108,6 +133,8 @@ User-facing changes only. The release workflow publishes the matching
 
 ### Fixed
 
+- Profiles: a profile ZIP with mastercomfig in it can be imported again. execs refused it
+  because mastercomfig has its own switch for turning the console off.
 - With several Steam accounts on one computer, execs uses the one you logged into last again. Current
   Steam versions no longer mark it the old way, so launch options and synced settings could go to
   another account.
@@ -133,6 +160,8 @@ User-facing changes only. The release workflow publishes the matching
 - When packs are missing from `tf/custom`, execs no longer picks an answer for you, so a saved copy is
   never deleted unless you choose that.
 - A HUD with a dropdown that lists no choices no longer turns the whole window blank.
+- Files: blank lines in files with Windows line endings are shown again. Before, they were squeezed to
+  nothing and their line numbers were drawn on top of each other.
 - Linux on Hyprland: execs no longer gets stuck on the startup logo, waits for another click to
   show the tab you picked, or shows a second titlebar.
 - Linux: downloads and GameBanana browsing no longer fail with libcurl error 43 when execs has
@@ -144,12 +173,16 @@ User-facing changes only. The release workflow publishes the matching
 - Profiles: Save current as… keeps the names and switches of your mods, and what execs knows about
   your HUD, crosshairs, viewmodels, hit and kill sounds and mastercomfig version. Before, the new
   profile had only their files, so mods couldn't be turned off or removed and a HUD lost its options.
+- Profiles: the welcome tour opens only after your first profile is saved, not after every
+  Save current as….
 - HUD: closing execs in the middle of an install no longer leaves an empty HUD folder in
   `tf/custom`, and closing it in the middle of an update no longer stops execs from saving anything
   afterwards.
 - Mods: a pack from an archive is named after the mod instead of a folder such as `tf` or
   `Extract Contents to TF`, and two parts of one archive no longer get the same name. Mods you
   already installed keep their names.
+- Mods: a mod with an empty file in its `.vpk` is no longer refused with "VPK entry leaves its data
+  section" when only that empty file's position is wrong, as some Deadlock mods have it.
 - Mods: mods that were already in `tf/custom` when you first saved your setup are now listed in Custom
   packs and on Home, where you can turn them off and on or remove them. Before, they were part of
   the profile but not listed.
@@ -201,7 +234,6 @@ User-facing changes only. The release workflow publishes the matching
 - Setup: a TF2 folder picked with Browse stays selected when the install scan finishes.
 - App settings: cancelling the unsaved changes prompt during an uninstall frees the Uninstall
   buttons.
-- Binds: clicking a recording row again stops it, and a key's remove icon no longer binds Mouse 1.
 - The tidy-up summary after an update no longer goes missing when execs is busy at that moment.
 - HUD: number options are kept within their limits as you type and are never saved empty.
 - Mods: the GameBanana link on an installed sound pack opens the sound's page instead of an

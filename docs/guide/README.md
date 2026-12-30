@@ -17,12 +17,12 @@ On Home, beside your own view:
 On pages of their own:
 
 - [Binds](binds.md)
-- [Sounds](sounds.md): game and music volume, hit and kill sounds
+- [Sounds](sounds.md): hit and kill sounds
 - [Mods](mods.md): GameBanana, custom packs and Casual setup
 - [Files](files.md): editing cfgs directly
 - [Launch options](launch.md)
 - [Inventory](inventory.md): your Steam backpack
-- [App settings](app-settings.md): updates, app data, health and uninstalling
+- [App settings](app-settings.md): updates, storage, health and uninstalling
 
 For the other game:
 

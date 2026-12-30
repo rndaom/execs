@@ -17,6 +17,7 @@ import {
   previewUnfitHudSchema,
 } from "../../lib/hud-ui";
 import { TestUndo } from "../undo-test-helpers";
+import { field, line } from "./choices-test-helpers";
 import { HudPanel, type HudPanelPane } from "./HudPanel";
 import type { PanelHost } from "./host";
 import { useHudOptions } from "./useHudOptions";
@@ -566,7 +567,7 @@ describe("options", () => {
     await render(changes);
     await click(button("Options"));
   };
-  const number = () => box.querySelector('input[type="number"]') as HTMLInputElement;
+  const number = () => field("Ubercharge flash");
   const type = (input: HTMLInputElement, text: string) =>
     act(async () => {
       input.focus();
@@ -614,17 +615,18 @@ describe("options", () => {
     expect(pane.onApplyOptions).not.toHaveBeenCalled();
     await act(async () => number().blur());
     expect(number().value).toBe("10");
-    await type(number(), "99");
+    for (const wrong of ["99", "12.5"]) await type(number(), wrong);
+    expect(number().getAttribute("aria-invalid")).toBe("true");
+    expect(pane.onApplyOptions).not.toHaveBeenCalled();
+    await type(number(), "30");
     expect(sent.at(-1)).toEqual(expect.objectContaining({ Ubercharge: "30" }));
-    await act(async () => number().blur());
-    expect(number().value).toBe("30");
   });
 
   it("change a color without its opacity, and the other way round", async () => {
     await options();
     await type(box.querySelector('input[type="color"]') as HTMLInputElement, "#ff0000");
     expect(sent.at(-1)).toEqual(expect.objectContaining({ HealthBuff: "255 0 0 255" }));
-    await type(box.querySelector('input[type="range"]') as HTMLInputElement, "51");
+    await type(field("Opacity"), "20");
     expect(sent.at(-1)).toEqual(expect.objectContaining({ HealthBuff: "255 0 0 51" }));
   });
 
@@ -662,11 +664,15 @@ describe("options", () => {
       },
     });
     expect(box.textContent).toContain("This HUD draws its own crosshair");
+    // The line shows the one in use, and opens the others.
+    expect(box.querySelector('[data-setting="Style"] .hud-character')?.textContent).toBe("<");
+    await click(line("Style"));
     const style = () => box.querySelector<HTMLButtonElement>('[aria-label="Glyph Z"]');
     // Without its font, a character stands for itself.
     expect(style()?.querySelector(".hud-character")?.textContent).toBe("Z");
     await act(async () => style()?.click());
     expect(style()?.getAttribute("aria-pressed")).toBe("true");
+    expect(box.querySelector('[data-setting="Style"] .hud-character')?.textContent).toBe("Z");
   });
 
   it("have no tab when a HUD has none, or none that fit", async () => {

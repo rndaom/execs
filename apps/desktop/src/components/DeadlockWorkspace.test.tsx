@@ -7,6 +7,7 @@ import { pass } from "../clock-test-helpers";
 import { AUTOSAVE_DELAY_MS } from "../hooks/useAutosave";
 import { useFilesExitGuard } from "../hooks/useFilesExitGuard";
 import { READ_AGAIN_MS } from "../hooks/useReadOnReturn";
+import { ChecksContext, createChecksStore } from "../lib/checks";
 import { createFilesDraftStore } from "../lib/files-drafts";
 import { createPreviewApi } from "../lib/preview-bridge";
 import { createSettingsDraftStore } from "../lib/settings-drafts";
@@ -55,29 +56,37 @@ const click = async (selector: string) => {
   await flushUi();
 };
 
+/** The list of the test that runs. */
+let checks = createChecksStore();
+beforeEach(() => {
+  checks = createChecksStore();
+});
+
 async function show(
   api: ReturnType<typeof createPreviewApi>,
   props: Partial<ComponentProps<typeof DeadlockWorkspace>> = {},
 ) {
   await act(async () =>
     root.render(
-      <ToastProvider>
-        <DeadlockWorkspace
-          api={api}
-          install={SAMPLE_INSTALL}
-          running={false}
-          busy={false}
-          error={null}
-          onDismissError={() => {}}
-          gameSwitcher={<div />}
-          appSettingsOpen={false}
-          onLaunch={() => {}}
-          onChangeInstall={() => {}}
-          onOpenAppSettings={() => {}}
-          onCloseAppSettings={() => {}}
-          {...props}
-        />
-      </ToastProvider>,
+      <ChecksContext.Provider value={checks}>
+        <ToastProvider>
+          <DeadlockWorkspace
+            api={api}
+            install={SAMPLE_INSTALL}
+            running={false}
+            busy={false}
+            error={null}
+            onDismissError={() => {}}
+            gameSwitcher={<div />}
+            appSettingsOpen={false}
+            onLaunch={() => {}}
+            onChangeInstall={() => {}}
+            onOpenAppSettings={() => {}}
+            onCloseAppSettings={() => {}}
+            {...props}
+          />
+        </ToastProvider>
+      </ChecksContext.Provider>,
     ),
   );
   await flushUi();
@@ -99,7 +108,7 @@ async function press(name: string) {
 }
 
 const shownTabs = () =>
-  [...box.querySelectorAll<HTMLButtonElement>(".page-bar button")].filter(
+  [...box.querySelectorAll<HTMLButtonElement>(".page-bar button, .page-top nav button")].filter(
     (entry) => !entry.closest("[hidden]"),
   );
 
@@ -114,36 +123,40 @@ async function pageTab(name: string) {
 
 /** A setting on the page that is open; a bind can have the same name. */
 const setting = (name: string) =>
-  [...box.querySelectorAll<HTMLButtonElement>(`[data-setting="${name}"] button`)].find(
-    (entry) => !entry.closest("[hidden]"),
-  ) ?? null;
+  [
+    ...box.querySelectorAll<HTMLButtonElement>(
+      `button[data-setting="${name}"], [data-setting="${name}"] button`,
+    ),
+  ].find((entry) => !entry.closest("[hidden]")) ?? null;
 
 const frame = () => box.querySelector<HTMLElement>(".scene-frame");
 
 /** Leaves a change on Gameplay that Deadlock's folder refused. */
 async function failToSave(api: ReturnType<typeof createPreviewApi>) {
   vi.spyOn(api, "setDeadlockGameplayConfig").mockRejectedValue(new Error("The disk is full."));
-  await act(async () => setting("Invert up and down")?.click());
+  await act(async () => setting("Invert look")?.click());
   await pass(SAVED);
 }
 
 describe("DeadlockWorkspace", () => {
-  it("offers to repair gameinfo.gi on Mods and switches profiles via header menu", async () => {
+  it("turns the mods on again from the list and switches profiles via header menu", async () => {
     const api = createPreviewApi("deadlock-gameinfo-mismatch");
     const resetGi = vi.spyOn(api, "resetDeadlockProfileGameinfoToStock");
     const switchProfile = vi.spyOn(api, "switchDeadlockProfile");
 
     await show(api, { initialTab: "mods", initialModsTask: "installed" });
 
-    await click('[data-testid="deadlock-repair-gameinfo"]');
-    expect(box.querySelector('[data-testid="toast"]')?.textContent).toBe("Your mods are back on");
-    expect(box.querySelector('[data-testid="deadlock-repair-gameinfo"]')).toBeNull();
-    expect(box.querySelector('[data-testid="deadlock-gameinfo-changes"]')?.textContent).toBe(
-      "minConVars/rate200000",
+    await click('[data-testid="to-check"]');
+    await click('[data-check="gameinfo:off"] [data-choice="repair"]');
+    expect(box.querySelector('[data-testid="check-said"]')?.textContent).toBe("Mods are on");
+    expect(box.querySelector('[data-check="gameinfo:off"]')).toBeNull();
+    expect(box.querySelector('[data-check="gameinfo:misfit"]')?.textContent).toContain(
+      "1 line of yours doesn't fit gameinfo.gi",
     );
 
     // What is left is put in by hand.
-    await click('[data-testid="deadlock-gameinfo-notice"] .panel-link');
+    await click('[data-check="gameinfo:misfit"] [data-choice="open"]');
+    expect(box.querySelector('[data-testid="checks"]')).toBeNull();
     expect(box.querySelector(".files-open h2")?.textContent).toBe("gameinfo.gi");
     const files = await api.getDeadlockCfgFiles();
     expect(files.find(({ path }) => path === "gameinfo.gi")?.text).toContain('"r_farz"');
@@ -381,13 +394,11 @@ describe("DeadlockWorkspace", () => {
     await show(api, { initialTab: "sounds" });
     expect(box.querySelector('[data-testid="deadlock-sounds-pane"]')).not.toBeNull();
 
-    await pageTab("Sound library");
-    await click('[data-testid="deadlock-sounds-pick-file"]');
-    await click('[data-testid^="sounds-assign-body-"]');
+    await click('[data-testid="sounds-import"]');
     await pass(SAVED);
     expect(save).toHaveBeenCalled();
 
-    await pageTab("Game sounds");
+    await click('[data-testid="deadlock-sounds-pane"] .page-actions button');
     await click('[data-testid="deadlock-sounds-open-mods"]');
     expect(box.textContent).toContain("execs Custom Sounds");
   });
@@ -398,7 +409,7 @@ describe("DeadlockWorkspace", () => {
     await show(api, { initialTab: "hud" });
     expect(frame()?.dataset.view).toBe("eye");
 
-    await click('[data-testid="hp-bar-presets"] button:not([data-on])');
+    await click('[data-testid="hp-bar-presets"] [aria-pressed="false"]');
     await pass(SAVED);
     expect(save).toHaveBeenCalledOnce();
 
@@ -407,13 +418,21 @@ describe("DeadlockWorkspace", () => {
     expect(box.textContent).toContain("execs HP Bars");
   });
 
-  it("disables gameinfo Repair and profile Rename controls while Deadlock is running", async () => {
+  it("keeps the list and Rename from changing files while Deadlock is running", async () => {
     const api = createPreviewApi("deadlock-gameinfo-mismatch");
     await show(api, { running: true, initialTab: "mods", initialModsTask: "installed" });
 
+    await click('[data-testid="to-check"]');
     expect(
-      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-repair-gameinfo"]')?.disabled,
+      box.querySelector<HTMLButtonElement>('[data-check="gameinfo:off"] [data-choice="repair"]')
+        ?.disabled,
     ).toBe(true);
+    // Keeping the order changes no file.
+    expect(
+      box.querySelector<HTMLButtonElement>('[data-check^="clash:"] [data-choice="dl-mod-1"]')
+        ?.disabled,
+    ).toBe(false);
+    await click('[data-testid="to-check"]');
 
     // Open profile menu and open More actions for the first profile -> Rename… is disabled while running.
     const moreBtn = box.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]');
@@ -650,21 +669,21 @@ describe("DeadlockWorkspace", () => {
 
     await show(api, { initialTab: "sounds", initialModsTask: "browse" });
 
-    const showInMods = () =>
-      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-sounds-open-mods"]');
+    const showInMods = async () => {
+      await click('[data-testid="deadlock-sounds-pane"] .page-actions button');
+      await click('[data-testid="deadlock-sounds-open-mods"]');
+      await flushUi();
+    };
     const chosen = () =>
       shownTabs().find((tab) => tab.getAttribute("aria-pressed") === "true")?.textContent;
 
-    expect(showInMods()).not.toBeNull();
-    await act(async () => showInMods()?.click());
-    await flushUi();
+    await showInMods();
     expect(chosen()).toContain("Installed");
 
     await pageTab("Browse");
     expect(chosen()).toBe("Browse");
     await click('[data-testid="deadlock-tab-sounds"]');
-    await act(async () => showInMods()?.click());
-    await flushUi();
+    await showInMods();
     expect(chosen()).toContain("Installed");
   });
 
@@ -1068,8 +1087,10 @@ describe("DeadlockWorkspace", () => {
     expect(finish).toHaveBeenCalledTimes(2);
     expect(ready).toEqual([false]);
     expect(save).not.toHaveBeenCalled();
-    await press("Finish");
+    await press("to check");
+    await press("Finish it");
     expect(finish).toHaveBeenCalledTimes(3);
+    expect(document.querySelector('[data-check="gameinfo:finish"]')).not.toBeNull();
   });
 
   it("leaves edits alone while the game runs", async () => {
@@ -1112,10 +1133,9 @@ describe("DeadlockWorkspace", () => {
     expect(read).toHaveBeenCalledOnce();
     expect(box.textContent).toContain("by-hand.cfg");
     await click('[data-testid="deadlock-tab-gameplay"]');
-    const invert = [...box.querySelectorAll('[role="switch"]')].find((entry) =>
-      entry.textContent?.includes("Invert up and down"),
+    expect(setting("Invert look")?.getAttribute("aria-pressed")).toBe(
+      String(!detail.gameplay.invertY),
     );
-    expect(invert?.getAttribute("aria-checked")).toBe(String(!detail.gameplay.invertY));
   });
 
   it("keeps what is shown and stays quiet when the read on return fails", async () => {
@@ -1124,7 +1144,7 @@ describe("DeadlockWorkspace", () => {
     vi.spyOn(api, "getDeadlockProfileDetail").mockRejectedValueOnce(new Error("Locked."));
     await comeBack();
     await flushUi();
-    expect(box.querySelector('[role="switch"]')).not.toBeNull();
+    expect(setting("Invert look")).not.toBeNull();
     expect(document.body.textContent).not.toContain("Locked.");
   });
 
@@ -1139,14 +1159,14 @@ describe("DeadlockWorkspace", () => {
     await act(async () => root.unmount());
     root = createRoot(box);
     await show(api);
-    expect(setting("Invert up and down")).not.toBeNull();
+    expect(setting("Invert look")).not.toBeNull();
     // Something else under the same name leads Home.
     await act(async () => root.unmount());
     window.sessionStorage.setItem("execs:deadlock-open", '{"tab":"gone","at":"there"}');
     root = createRoot(box);
     await show(api);
     expect(button("Hero")?.getAttribute("aria-pressed")).toBe("true");
-    expect(setting("Invert up and down")).toBeNull();
+    expect(setting("Invert look")).toBeNull();
     window.sessionStorage.clear();
   });
 
@@ -1154,12 +1174,12 @@ describe("DeadlockWorkspace", () => {
     const api = createPreviewApi("deadlock-ready");
     const save = vi.spyOn(api, "setDeadlockGameplayConfig");
     await show(api, { initialTab: "gameplay" });
-    const on = (name: string) => setting(name)?.getAttribute("aria-checked");
-    const before = { invert: on("Invert up and down"), crouch: on("Toggle crouch") };
-    await act(async () => setting("Invert up and down")?.click());
+    const on = (name: string) => setting(name)?.getAttribute("aria-pressed");
+    const before = { invert: on("Invert look"), crouch: on("Toggle crouch") };
+    await act(async () => setting("Invert look")?.click());
     await act(async () => setting("Toggle crouch")?.click());
     await pass(SAVED);
-    expect(on("Invert up and down")).not.toBe(before.invert);
+    expect(on("Invert look")).not.toBe(before.invert);
     expect(on("Toggle crouch")).not.toBe(before.crouch);
 
     const calls = save.mock.calls.length;
@@ -1167,7 +1187,7 @@ describe("DeadlockWorkspace", () => {
     await pass(SAVED);
     expect(save.mock.calls.length).toBeGreaterThan(calls);
     expect(on("Toggle crouch")).toBe(before.crouch);
-    expect(on("Invert up and down")).not.toBe(before.invert);
+    expect(on("Invert look")).not.toBe(before.invert);
   });
 
   it("keeps a change made while another is still being saved", async () => {
@@ -1179,9 +1199,9 @@ describe("DeadlockWorkspace", () => {
       return save(config, id);
     });
     await show(api, { initialTab: "gameplay" });
-    const on = (name: string) => setting(name)?.getAttribute("aria-checked");
-    const before = { invert: on("Invert up and down"), crouch: on("Toggle crouch") };
-    await act(async () => setting("Invert up and down")?.click());
+    const on = (name: string) => setting(name)?.getAttribute("aria-pressed");
+    const before = { invert: on("Invert look"), crouch: on("Toggle crouch") };
+    await act(async () => setting("Invert look")?.click());
     await pass(SAVED);
     expect(waiting).toHaveLength(1);
     expect(setting("Toggle crouch")?.disabled).toBe(false);
@@ -1207,15 +1227,15 @@ describe("DeadlockWorkspace", () => {
     });
     await show(api, { initialTab: "gameplay" });
     const before = (await api.getDeadlockProfileDetail())?.gameplay.invertY;
-    const shown = setting("Invert up and down")?.getAttribute("aria-checked");
-    await act(async () => setting("Invert up and down")?.click());
+    const shown = setting("Invert look")?.getAttribute("aria-pressed");
+    await act(async () => setting("Invert look")?.click());
     await pass(SAVED);
     await click("button.scene-undo");
     for (let turn = 0; turn < 3; turn += 1) {
       await act(async () => waiting.shift()?.());
       await pass(SAVED);
     }
-    expect(setting("Invert up and down")?.getAttribute("aria-checked")).toBe(shown);
+    expect(setting("Invert look")?.getAttribute("aria-pressed")).toBe(shown);
     expect((await api.getDeadlockProfileDetail())?.gameplay.invertY).toBe(before);
   });
 
@@ -1231,7 +1251,7 @@ describe("DeadlockWorkspace", () => {
       field?.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await click('[data-testid="settings-match"]');
-    expect(setting("Invert up and down")?.closest("[hidden]")).toBeNull();
+    expect(setting("Invert look")?.closest("[hidden]")).toBeNull();
   });
 
   /** Holds what `name` answers back until `go`; the write or read itself happens at once. */
@@ -1250,7 +1270,7 @@ describe("DeadlockWorkspace", () => {
     return go;
   }
 
-  const locked = () => setting("Invert up and down")?.closest("[inert]") !== null;
+  const locked = () => setting("Invert look")?.closest("[inert]") !== null;
   const heldRead = (api: ReturnType<typeof createPreviewApi>) =>
     hold(api, "getDeadlockProfileDetail");
 
@@ -1288,7 +1308,7 @@ describe("DeadlockWorkspace", () => {
       await change();
       expect(locked()).toBe(true);
       // The click of a program still gets through where a player's does not.
-      await act(async () => setting("Invert up and down")?.click());
+      await act(async () => setting("Invert look")?.click());
       await pass(SAVED);
       go();
       await pass(SAVED);
@@ -1306,12 +1326,12 @@ describe("DeadlockWorkspace", () => {
       .mockRejectedValue(new Error("The profile could not be read."));
 
     await click('[data-testid="deadlock-profile-switch-dl-vanilla"]');
-    expect(setting("Invert up and down")).toBeNull();
+    expect(setting("Invert look")).toBeNull();
     expect(box.textContent).toContain("The profile could not be read.");
 
     read.mockRestore();
     await click('[data-testid="deadlock-load-retry"]');
-    expect(setting("Invert up and down")).not.toBeNull();
+    expect(setting("Invert look")).not.toBeNull();
   });
 
   it("reads the profile first when the read before a save had failed", async () => {
@@ -1330,7 +1350,7 @@ describe("DeadlockWorkspace", () => {
     await show(api, { initialTab: "gameplay", running: false });
     expect(read).toHaveBeenCalledOnce();
 
-    await act(async () => setting("Invert up and down")?.click());
+    await act(async () => setting("Invert look")?.click());
     await pass(SAVED);
 
     const after = (await api.getDeadlockProfileDetail())?.gameplay;
@@ -1350,18 +1370,18 @@ describe("DeadlockWorkspace", () => {
 
     await act(async () => window.dispatchEvent(new Event("blur")));
     await act(async () => {
-      setting("Invert up and down")?.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+      setting("Invert look")?.dispatchEvent(new Event("pointerdown", { bubbles: true }));
     });
     await comeBack();
     await flushUi();
     expect(locked()).toBe(false);
-    expect(setting("Invert up and down")?.disabled).toBe(false);
-    await act(async () => setting("Invert up and down")?.click());
+    expect(setting("Invert look")?.disabled).toBe(false);
+    await act(async () => setting("Invert look")?.click());
     await pass(SAVED);
     expect(write).toHaveBeenCalledOnce();
     for (const go of held) go();
     await flushUi();
-    expect(setting("Invert up and down")?.getAttribute("aria-checked")).toBe("true");
+    expect(setting("Invert look")?.getAttribute("aria-pressed")).toBe("true");
   });
 
   it("keeps a cfg saved while the window's return still reads the files", async () => {
@@ -1431,8 +1451,8 @@ describe("DeadlockWorkspace", () => {
       };
     }
 
-    const flip = () => act(async () => setting("Invert up and down")?.click());
-    const isOn = () => setting("Invert up and down")?.getAttribute("aria-checked");
+    const flip = () => act(async () => setting("Invert look")?.click());
+    const isOn = () => setting("Invert look")?.getAttribute("aria-pressed");
     const goTo = (id: string) => click(`[data-testid="deadlock-profile-switch-${id}"]`);
 
     /** Back in the first profile, a change is saved there and only there. */
@@ -1499,7 +1519,7 @@ describe("DeadlockWorkspace", () => {
       const write = vi.spyOn(api, "setDeadlockGameplayConfig");
       await show(api, { initialTab: "gameplay" });
       const surface = box.querySelector<HTMLElement>('[data-testid="settings-surface-home"]');
-      const control = setting("Invert up and down") as HTMLElement;
+      const control = setting("Invert look") as HTMLElement;
       const over = () => (surface?.hasAttribute("inert") ? surface.parentElement : control);
       document.elementFromPoint = () => over() ?? null;
       const mouse = (kind: string) =>

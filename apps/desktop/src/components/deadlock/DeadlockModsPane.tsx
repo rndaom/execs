@@ -9,14 +9,14 @@ import type {
   DeadlockModView,
   DeadlockSetupImportResult,
 } from "../../lib/bridge";
+import { useChecks, useSettled } from "../../lib/checks";
+import { clashesNow, clashKeys } from "../../lib/deadlock-mod-checks";
 import {
   type DeadlockModGroup,
   findDeadlockMods,
   groupDeadlockMods,
-  modClashes,
   modNames,
   modTrouble,
-  movedBeside,
 } from "../../lib/deadlock-mods-ui";
 import {
   type DeadlockModsTask,
@@ -28,10 +28,8 @@ import { Page, PageColumns } from "../../scene/panel/Page";
 import { PanelFind, PanelGroup, PanelItem, PanelRows } from "../../scene/panel/Panel";
 import { GameBananaBrowser } from "../GameBananaBrowser";
 import { PackCell } from "../ModList";
-import { Alert } from "../ui/Alert";
 import { DeadlockImportersPanel } from "./DeadlockImportersPanel";
-import { GameinfoNotice, UseDeadlocksGameinfo } from "./Gameinfo";
-import { ModClashes } from "./ModClashes";
+import { UseDeadlocksGameinfo } from "./Gameinfo";
 import "./mods.css";
 
 /** From this many mods on, looking for one by eye takes long. */
@@ -45,7 +43,6 @@ export function DeadlockModsPane({
   task,
   onTaskChange,
   onHero,
-  onRepairGameinfo,
   onResetGameinfo,
   onOpenGameinfo,
   onChangeInstall,
@@ -61,7 +58,6 @@ export function DeadlockModsPane({
   onTaskChange: (task: DeadlockModsTask) => void;
   /** Opens a hero's panel on Home. */
   onHero?: (hero: string) => void;
-  onRepairGameinfo: () => Promise<void>;
   onResetGameinfo: () => Promise<void>;
   onOpenGameinfo: () => void;
   onChangeInstall: () => void;
@@ -72,7 +68,6 @@ export function DeadlockModsPane({
   const { api, detail, mods, blocked } = host;
   const gameinfo = detail.gameinfoCheck ?? library?.gameinfo ?? null;
   const records = mods.list.map(deadlockModAsBrowseRecord);
-  const old = mods.list.filter((mod) => mod.enabled && (mod.layoutIssues?.length ?? 0) > 0);
   useKeptPackPictures(api, records);
   return (
     <Page
@@ -99,35 +94,6 @@ export function DeadlockModsPane({
       tab={task}
       onTab={(id) => onTaskChange(id as DeadlockModsTask)}
     >
-      <GameinfoNotice
-        gameinfo={detail.gameinfo}
-        blocked={blocked}
-        onRepair={onRepairGameinfo}
-        onOpen={onOpenGameinfo}
-      />
-      {old.length > 0 ? (
-        <Alert tone="warn" testId="deadlock-outdated-layouts" className="mt-4">
-          {old.length === 1
-            ? `${old[0].name} is older than Deadlock's last update and can break its menus.`
-            : `${old.length} mods are older than Deadlock's last update and can break its menus: ${old
-                .map(({ name }) => name)
-                .join(", ")}.`}{" "}
-          <button
-            type="button"
-            className="panel-link"
-            disabled={blocked !== null}
-            onClick={() =>
-              void mods.change(
-                { switches: old.map(({ id }) => ({ id, enabled: false })) },
-                old.length === 1 ? old[0].name : `${old.length} mods`,
-              )
-            }
-          >
-            {old.length === 1 ? "Turn it off" : "Turn them off"}
-          </button>
-        </Alert>
-      ) : null}
-
       <div hidden={task !== "installed"} className="packs">
         <div className="packs-main">
           <Installed host={host} onBrowse={() => onTaskChange("browse")} onHero={onHero} />
@@ -273,26 +239,29 @@ function Installed({
   );
 }
 
-/** The mods that bring the same files; the order of the others makes no difference. */
-function Clashes({ host: { mods, detail, blocked } }: { host: DeadlockPageHost }) {
-  const clashes = modClashes(mods.list, detail.conflicts);
+/** The mods that bring the same files, and the way to pick the winners again. */
+function Clashes({ host: { mods, detail } }: { host: DeadlockPageHost }) {
+  const { store } = useChecks();
+  const { keys, unsettle } = useSettled();
+  const clashes = clashesNow(mods.list, detail.conflicts);
   if (clashes.length === 0) return null;
-  const nameOf = modNames(mods.list);
+  const own = clashKeys(detail.id, clashes);
+  const asked = own.some((key) => !keys.includes(key));
   return (
     <PanelGroup title="Mods with the same files">
-      <ModClashes
-        clashes={clashes}
-        nameOf={nameOf}
-        blocked={blocked}
-        onSwap={({ winnerId, loserId }, { wins }) => {
-          const ids = mods.list.map(({ id }) => id);
-          // The mod named once in a longer list stays where it is, with its other clashes.
-          const order = wins
-            ? movedBeside(ids, loserId, winnerId, "before")
-            : movedBeside(ids, winnerId, loserId, "after");
-          void mods.change({ order }, nameOf(loserId).name);
-        }}
-      />
+      <p className="panel-note" data-testid="deadlock-mod-clashes">
+        {clashes.length === 1 ? "1 pair." : `${clashes.length} pairs.`}{" "}
+        <button
+          type="button"
+          className="panel-link"
+          onClick={() => {
+            if (!asked) unsettle(...own);
+            store.open();
+          }}
+        >
+          {asked ? "Choose which wins" : "Choose again"}
+        </button>
+      </p>
     </PanelGroup>
   );
 }

@@ -111,8 +111,8 @@ export type Setting<T> = {
 
 /** Whether the pointer is down, and how often it went down so far. */
 const pointer = { down: false, count: 0, onUp: new Set<() => void>() };
-/** The slider that moves without the pointer, and how often another control took over. */
-const keys: { slider: unknown; count: number } = { slider: null, count: 0 };
+/** The slider or number that moves by keys, and how often another control took over. */
+const keys: { control: unknown; count: number } = { control: null, count: 0 };
 if (typeof window !== "undefined") {
   const up = (event: Event) => {
     if (event.type === "blur" && event.target !== window) return;
@@ -129,33 +129,48 @@ if (typeof window !== "undefined") {
     true,
   );
   for (const type of ["pointerdown", "focusin"])
-    window.addEventListener(type, () => (keys.slider = null), true);
+    window.addEventListener(type, () => (keys.control = null), true);
   for (const type of ["pointerup", "pointercancel", "blur"])
     window.addEventListener(type, up, true);
 }
 
+let holding = false;
+/** Makes the change a timer makes while an arrow is held; all of them are one until it is let go of. */
+export function whileHeld(step: () => void) {
+  holding = true;
+  try {
+    step();
+  } finally {
+    holding = false;
+  }
+}
+
+const byKeys = (control: unknown) => {
+  if (keys.control !== control) {
+    keys.control = control;
+    keys.count += 1;
+  }
+  return `drag by keys ${keys.count}`;
+};
+
 /**
- * Names what the player is in the middle of: a slider that moves is one change
- * until it is let go of, and so is a text that is typed. Null for a single change.
+ * Names what the player is in the middle of: a slider or number that moves is one change
+ * until it is let go of, and so are an arrow that is held and a text that is
+ * typed. Null for a single change.
  */
 function gesture(): string | null {
   const event = typeof window === "undefined" ? undefined : window.event;
   if (event?.type.startsWith("pointer")) return `drag ${pointer.count}`;
+  if (holding) return `drag ${pointer.count}`;
   const target = event?.target as Partial<HTMLInputElement> | null | undefined;
-  if (
-    event?.type !== "input" ||
-    target?.tagName !== "INPUT" ||
-    target.type === "checkbox" ||
-    target.type === "radio"
-  )
+  if (target?.tagName !== "INPUT" || target.type === "checkbox" || target.type === "radio")
     return null;
+  if (event?.type === "keydown") return byKeys(target);
+  if (event?.type !== "input") return null;
   if (pointer.down) return `drag ${pointer.count}`;
-  if (target.type !== "range") return `text ${pointer.count}`;
-  if (keys.slider !== target) {
-    keys.slider = target;
-    keys.count += 1;
-  }
-  return `drag by keys ${keys.count}`;
+  const number = target.type === "range" || target.getAttribute?.("inputmode") === "decimal";
+  if (!number) return `text ${pointer.count}`;
+  return byKeys(target);
 }
 
 /**

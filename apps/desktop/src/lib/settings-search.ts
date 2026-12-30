@@ -1,5 +1,5 @@
-import { BIND_GROUPS, bindActionById, searchBindActions } from "./binds-ui";
-import { COMFIG_MODULES } from "./comfig-catalog";
+import { bindActionById, searchBindActions } from "./binds-ui";
+import { COMFIG_MAIN_MODULES, COMFIG_MODULES } from "./comfig-catalog";
 import { OFFICIAL_ADDONS } from "./first-run-ui";
 import { GAMEPLAY_NAMES, MOUSE_CVARS } from "./gameplay-ui";
 import { searchLaunchPresets } from "./launch-ui";
@@ -66,31 +66,50 @@ export const WRITTEN_IN_PLACE: readonly {
   { tab: "crosshair", file: "crosshair/ColorPicker.tsx", names: [["Color", "crosshair"]] },
   {
     tab: "sounds",
-    file: "SoundsPane.tsx",
-    part: "sounds",
-    names: [["Hit and kill sound", "hitsound killsound"], ["Game volume"], ["Music volume"]],
+    file: "sounds/SoundSlot.tsx",
+    names: [
+      ["Hit sound", "hitsound ding pitch"],
+      ["Kill sound", "killsound last hit pitch"],
+    ],
   },
-  { tab: "sounds", file: "SoundsPane.tsx", part: "library", names: [["Sound library"]] },
+  { tab: "sounds", file: "sounds/SoundLibrary.tsx", names: [["Sound library"]] },
   {
     tab: "mods",
     file: "ModsPane.tsx",
     part: "casual",
+    names: [["Casual setup", "casual preloader"]],
+  },
+  {
+    tab: "mods",
+    file: "components/CasualSetup.tsx",
+    part: "casual",
     names: [
-      ["Casual setup", "casual preloader"],
-      ["Preload on launch", "casual"],
-      ["Particles", "casual effects"],
+      ["Show mods in Casual", "preload on launch material bypass sv_pure"],
+      ["From your mods", "particles effects casual"],
     ],
   },
   {
     tab: "app",
     file: "AppSettingsPane.tsx",
     names: [
-      ["Motion", "animations reduce"],
-      ["Updates", "version"],
-      ["App data", "storage folder"],
-      ["Health"],
-      ["Uninstall"],
+      ["Version", "update release notes"],
+      ["Check for updates on startup", "automatic"],
+      ["Reduce motion", "animations"],
+      ["Welcome tour"],
+      ["Report a bug", "support diagnostics"],
+      ["Credits", "notices"],
+      ["Uninstall", "remove delete execs"],
     ],
+  },
+  {
+    tab: "app",
+    file: "components/StorageUsage.tsx",
+    names: [["Storage", "app data folder downloads kept huds"]],
+  },
+  {
+    tab: "app",
+    file: "components/InstallHealth.tsx",
+    names: [["Health", "problems check"]],
   },
 ];
 
@@ -127,11 +146,11 @@ const ENTRIES: readonly SettingEntry[] = [
     place: `${placeName("comfig")}, Add-ons`,
     also: "mastercomfig",
   })),
-  ...COMFIG_MODULES.map(({ label }) => ({
+  ...COMFIG_MODULES.filter(({ id }) => COMFIG_MAIN_MODULES.includes(id)).map(({ label }) => ({
     name: label,
     tab: "comfig" as const,
-    part: "details",
-    place: `${placeName("comfig")}, Details`,
+    part: null,
+    place: placeName("comfig"),
     also: "mastercomfig",
   })),
 ];
@@ -158,13 +177,9 @@ export function foundSettings<Tab extends string>(
 /** Panels, pages and settings with every word of a search. */
 export function searchSettings(query: string): SettingMatch[] {
   const matched: SettingMatch[] = [];
-  const binds = searchBindActions(query, () => []);
-  for (const { id: part, title, ids } of BIND_GROUPS) {
-    for (const id of ids) {
-      const name = binds.has(id) ? bindActionById(id)?.label : undefined;
-      if (name)
-        matched.push({ name, tab: "binds", part, place: `${placeName("binds")}, ${title}` });
-    }
+  for (const id of searchBindActions(query, () => [])) {
+    const name = bindActionById(id)?.label;
+    if (name) matched.push({ name, tab: "binds", part: null, place: placeName("binds") });
   }
   for (const { label } of searchLaunchPresets(query)) {
     matched.push({ name: label, tab: "launch", part: null, place: placeName("launch") });

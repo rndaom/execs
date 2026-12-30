@@ -49,6 +49,7 @@ import {
   type GameBananaMod,
   type GameBananaSection,
   type GameBananaSort,
+  type HitsoundPick,
   type HitsoundRecord,
   type HitsoundSlotChange,
   type HudBackup,
@@ -131,6 +132,7 @@ import {
   PREVIEW_PARTICLE_SOURCES,
   PREVIEW_PROFILE_MODS,
 } from "./mods-ui";
+import { CFG_FILES } from "./pack-checks";
 import {
   PREVIEW_DEADLOCK_MISSING_ROOT,
   PREVIEW_MISSING_ROOT,
@@ -148,6 +150,7 @@ import {
   previewUpdate,
   previewVanillaLayer,
 } from "./preview";
+import { previewCasual } from "./preview-casual";
 import {
   conflictsAmong,
   previewDeadlockHero,
@@ -218,6 +221,69 @@ function previewGameBananaOrder(records: GameBananaMod[], sort: GameBananaSort):
     .map(({ record }) => record);
 }
 
+/** The keys TF2 binds in a new `config.cfg`. */
+const TF2_KEYS = `bind 0 slot10
+bind 1 slot1
+bind 2 slot2
+bind 3 slot3
+bind 4 slot4
+bind 5 slot5
+bind 6 slot6
+bind 7 slot7
+bind 8 slot8
+bind 9 slot9
+bind a +moveleft
+bind b lastdisguise
+bind c voice_menu_3
+bind d +moveright
+bind e "voicemenu 0 0"
+bind f +inspect
+bind g +taunt
+bind h +use_action_slot_item
+bind i showmapinfo
+bind j cl_trigger_first_notification
+bind k cl_decline_first_notification
+bind l dropitem
+bind m open_charinfo_direct
+bind n open_charinfo_backpack
+bind p say_party
+bind q lastinv
+bind r +reload
+bind s +back
+bind t "impulse 201"
+bind u say_team
+bind v +voicerecord
+bind w +forward
+bind x voice_menu_2
+bind y say
+bind z voice_menu_1
+bind "\`" toggleconsole
+bind "," changeclass
+bind "." changeteam
+bind "-" disguiseteam
+bind space +jump
+bind tab +showscores
+bind escape cancelselect
+bind ins +klook
+bind end centerview
+bind pgup +lookup
+bind pgdn +lookdown
+bind pause pause
+bind alt +strafe
+bind ctrl +duck
+bind f2 show_quest_log
+bind f5 screenshot
+bind f6 save_replay
+bind f7 abuse_report_queue
+bind f10 "quit prompt"
+bind f12 replay_togglereplaytips
+bind mouse1 +attack
+bind mouse2 +attack2
+bind mouse3 +attack3
+bind mwheelup invprev
+bind mwheeldown invnext
+`;
+
 const PREVIEW_FILES: { path: string; text: string }[] = [
   {
     path: "tf/cfg/overrides/autoexec.cfg",
@@ -237,7 +303,7 @@ const PREVIEW_FILES: { path: string; text: string }[] = [
   },
   {
     path: "tf/cfg/config.cfg",
-    text: "bind w +forward\nbind s +back\nbind space +jump\nfov_desired 90\n",
+    text: `${TF2_KEYS}fov_desired 90\n`,
   },
 ];
 
@@ -1071,7 +1137,6 @@ export function createPreviewApi(state: PreviewState): Api {
     return requireActiveDeadlockProfile();
   }
   let previewDownloadBytes = 1_088_218;
-  const previewPackPictures = new Map<string, string>();
   let previewHudBackups: HudBackup[] = [
     {
       id: "live/preview/rayshud",
@@ -1183,10 +1248,33 @@ export function createPreviewApi(state: PreviewState): Api {
         ? previewUnfitHudSchema(3)
         : PREVIEW_HUD_SCHEMA;
   let hudOwnershipPending = state === "hud-ownership";
+  const answeredPacks = new Set<string>();
+  const packChangesLeft = () => {
+    const all: AbsorbDelta = state === "absorb" ? previewPackDelta() : emptyAbsorbDelta();
+    const open = (pack: string) => !answeredPacks.has(pack);
+    return {
+      library: library ?? emptyLibrary(BROWSED.path, true),
+      delta: {
+        ...all,
+        packsAdded: all.packsAdded.filter(open),
+        packsRemoved: all.packsRemoved.filter(open),
+        cfgsMissing: open(CFG_FILES) ? all.cfgsMissing : [],
+      },
+      packReview: "preview-pack-review",
+    };
+  };
+  const casualProblems = state === "settings-casual-problems";
+  const casualPreview =
+    state === "settings-casual" || casualProblems ? previewCasual(casualProblems) : null;
+  const previewPackPictures = new Map(casualPreview?.pictures);
   let mods: ModRecord[] =
-    state === "settings-mods" ? PREVIEW_PROFILE_MODS.map((m) => ({ ...m })) : [];
+    casualPreview?.mods ??
+    (state === "settings-mods" ? PREVIEW_PROFILE_MODS.map((m) => ({ ...m })) : []);
   const savedMods = new Map<string, ModRecord[]>();
-  let modsPayload: PreloaderStatusPayload = PREVIEW_MODS_STATUS;
+  let modsPayload: PreloaderStatusPayload = casualPreview?.payload ?? {
+    ...PREVIEW_MODS_STATUS,
+    status: { ...PREVIEW_MODS_STATUS.status, untrackedModified: [] },
+  };
   let pendingModImport: {
     token: string;
     id: number;
@@ -1283,7 +1371,7 @@ export function createPreviewApi(state: PreviewState): Api {
 
   /** Only packs that are still installed can offer particles. */
   function particleSources() {
-    return PREVIEW_PARTICLE_SOURCES.filter((source) =>
+    return (casualPreview?.sources ?? PREVIEW_PARTICLE_SOURCES).filter((source) =>
       mods.some((mod) => mod.id === source.modId && !mod.inactivePack),
     );
   }
@@ -3064,23 +3152,21 @@ export function createPreviewApi(state: PreviewState): Api {
           "More than one HUD needs review. Choose which HUD this profile should use.",
           "HudLiveReviewRequired",
         );
-      const delta: AbsorbDelta = state === "absorb" ? previewPackDelta() : emptyAbsorbDelta();
-      return {
-        library: library ?? emptyLibrary(BROWSED.path, true),
-        delta,
-        configCfgAbsorbed: false,
-        repaired: [],
-        packReview: "preview-pack-review",
-      };
+      return { ...packChangesLeft(), configCfgAbsorbed: false, repaired: [] };
     },
     async resolvePackChanges(request) {
       if (
         request.profileId !== library?.activeProfileId ||
         request.fingerprint !== "preview-pack-review"
       ) {
-        throw new BridgeError("Custom files changed. Refresh the review.", "StalePackReview");
+        throw new BridgeError("Custom files changed. Choose again.", "StalePackReview");
       }
-      return library;
+      for (const { pack } of request.decisions) answeredPacks.add(pack);
+      return packChangesLeft();
+    },
+    async reopenPackChange(_profileId, pack) {
+      answeredPacks.delete(pack);
+      return packChangesLeft();
     },
     async absorbPacks() {
       return library ?? emptyLibrary(BROWSED.path, true);
@@ -3656,8 +3742,13 @@ export function createPreviewApi(state: PreviewState): Api {
       return requireDetail();
     },
     // --- hit and kill sounds ------------------------------------------------
-    async hitsoundBytes() {
-      throw notInPreview("Auditioning sounds");
+    async hitsoundBytes(pick: HitsoundPick) {
+      return buildPreviewHitsoundWav({
+        source: { kind: "custom", sha256: "", name: pick.kind },
+        trimStartMs: 0,
+        gainDb: 0,
+        pitchPct: 100,
+      });
     },
     async inspectTf2HitsoundWaveform() {
       // Realistic preview waveform: ~65 ms leading silence, sharp ding attack + decay, ~75 ms tail.
@@ -3977,6 +4068,9 @@ export function createPreviewApi(state: PreviewState): Api {
       return section === "sound"
         ? PREVIEW_GAMEBANANA_SOUND_CATEGORIES
         : PREVIEW_GAMEBANANA_CATEGORIES;
+    },
+    async gameBananaModPicture() {
+      return null;
     },
     async gameBananaPreviewAudio(url: string): Promise<ArrayBuffer> {
       return buildPreviewHitsoundWav({

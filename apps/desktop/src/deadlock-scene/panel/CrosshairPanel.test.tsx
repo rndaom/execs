@@ -47,37 +47,34 @@ it("uses a preset with one click and goes back to the game's own", async () => {
 });
 
 it("saves each change with the rest as it shows", async () => {
-  const { slide, click, changes, played } = await open();
+  const { slide, color, changes } = await open();
   await slide("Line length", 10);
-  await click("Spread while shooting");
-  await slide("Hitmarker", 0);
-  await click("#3CF2FF", '[aria-label="Color"]');
+  await slide("Dot size", 0);
+  await color("Color", "#3CF2FF");
   expect(changes.at(-1)?.next).toEqual({
     ...stockDeadlockCrosshairConfig(),
     enabled: true,
     pipHeight: 10,
-    pipGapStatic: true,
-    hitMarkerDurationMs: 0,
+    dotSize: 0,
     color: "#3CF2FF",
   });
-  expect(played).toEqual(["fire", "fire"]);
-});
-
-it("hides what lines and a dot that aren't there have no use for", async () => {
-  const { box } = await open({ crosshair: dot.config });
-  expect(box.querySelector('[data-setting="Spread while shooting"]')).toBeNull();
-  expect(box.querySelectorAll('[data-setting="Line outline"]')).toHaveLength(0);
-  expect(box.querySelectorAll('[data-setting="Dot outline"]')).toHaveLength(1);
 });
 
 it("copies its code and takes one that is pasted", async () => {
   const copy = vi.fn(async () => {});
   vi.stubGlobal("navigator", { clipboard: { writeText: copy } });
   const { box, click, changes } = await open();
-  await click("Copy code");
+  const choose = (name: string) =>
+    act(async () => {
+      const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+      items.find(({ textContent }) => textContent === name)?.click();
+    });
+  await click("More");
+  await choose("Copy code");
   expect(copy).toHaveBeenCalledWith(encodeDeadlockCrosshairCode(stockDeadlockCrosshairConfig()));
 
-  await click("Paste code");
+  expect(document.querySelector('[role="menu"]')?.textContent).toContain("Copied");
+  await choose("Paste code…");
   const paste = async (text: string) => {
     const field = box.querySelector("textarea");
     if (!field) throw new Error("expected the field");
@@ -89,6 +86,10 @@ it("copies its code and takes one that is pasted", async () => {
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
   };
+  // Another window has the keyboard while the code is copied there.
+  await act(async () => {
+    box.querySelector("textarea")?.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+  });
   await paste("hello");
   expect(box.textContent).toContain("That is not a Deadlock crosshair.");
   expect(changes).toHaveLength(0);
@@ -115,10 +116,12 @@ it("has every setting the search knows", async () => {
 });
 
 it("changes nothing while Deadlock runs", async () => {
-  const { box, button, click, changes } = await open({}, "Close Deadlock first.");
+  const { box, click, changes } = await open({}, "Close Deadlock first.");
   await click("Green dot");
   expect(changes).toEqual([]);
-  expect(button("Paste code").disabled).toBe(true);
+  await click("More");
+  const items = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
+  expect(items.map(({ disabled }) => disabled)).toEqual([false, true]);
   const inputs = box.querySelectorAll<HTMLInputElement>(".panel-list input");
   expect([...inputs].every(({ disabled }) => disabled)).toBe(true);
 });

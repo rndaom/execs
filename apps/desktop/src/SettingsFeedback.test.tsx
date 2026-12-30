@@ -14,6 +14,7 @@ import { createPreviewApi } from "./lib/preview-bridge";
 import type { SettingsTab } from "./lib/settings-ui";
 import { idleSwitchProgress } from "./lib/switch-progress-ui";
 import { SettingsHost } from "./SettingsHost";
+import { line, shown } from "./scene/panel/choices-test-helpers";
 
 let root: Root;
 let box: HTMLDivElement;
@@ -105,21 +106,16 @@ function element<T extends HTMLElement = HTMLElement>(id: string): T {
 function toast() {
   return box.querySelector('[data-testid="toast"]')?.textContent ?? null;
 }
-function autoReload() {
-  const value = [...box.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find(
-    (entry) => entry.textContent === "Auto reload",
-  );
-  if (!value) throw new Error("Missing Auto reload");
-  return value;
-}
-const switchAutoReload = () => act(async () => autoReload().click());
+const switchAutoReload = () => act(async () => line("Auto reload").click());
 async function click(id: string) {
   await act(async () => element(id).click());
 }
 /** Switches an option of the installed HUD, in the HUD panel. */
 async function clickOption() {
   const option = () =>
-    box.querySelector<HTMLElement>('[data-testid="hud-options"] [role="switch"]');
+    box.querySelector<HTMLElement>(
+      '[data-testid="hud-options"] button.panel-choice-line:not([aria-expanded])',
+    );
   const tab = [...box.querySelectorAll<HTMLElement>(".panel-tabs button")].find(
     (entry) => entry.textContent === "Options",
   );
@@ -171,7 +167,7 @@ describe("retained settings feedback", () => {
     );
     const save = vi.spyOn(api, "writeManagedCfg");
     await render();
-    expect(autoReload().disabled).toBe(true);
+    expect(line("Auto reload").disabled).toBe(true);
     expect(box.textContent).toContain(
       "Cannot derive startup settings after tf/cfg/overrides/autoexec.cfg:1",
     );
@@ -238,7 +234,7 @@ describe("retained settings feedback", () => {
       running = true;
       const save = vi.spyOn(api, "writeManagedCfg");
       await render();
-      expect(autoReload().getAttribute("aria-checked")).toBe("true");
+      expect(shown("Auto reload")).toBe("On");
       if (revertedFirst) {
         await switchAutoReload();
         expect(toast()).toBe("Draft kept until TF2 closes");
@@ -256,7 +252,7 @@ describe("retained settings feedback", () => {
       expect(save).not.toHaveBeenCalled();
       tab = "gameplay";
       await render();
-      expect(autoReload().getAttribute("aria-checked")).toBe("false");
+      expect(shown("Auto reload")).toBe("Off");
       expect(toast()).toBeNull();
       expect(pending).toBe(true);
       await switchAutoReload();
@@ -361,7 +357,6 @@ describe("operation errors across host reloads", () => {
     );
     await act(async () => dismiss?.click());
     expect(errors.error).toBeNull();
-    expect(element("switch-recovery-pending").textContent).toContain("interrupted");
     expect(element<HTMLButtonElement>("launch-tf2").disabled).toBe(true);
     recoveryTargetId = null;
     running = true;

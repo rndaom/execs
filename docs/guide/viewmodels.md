@@ -4,9 +4,9 @@ Click the weapon in your view, or **Weapon** in Home's bottom row. Pick a class,
 
 ## This weapon
 
-- **Shown**, **Hands only** or **Hidden**.
+- **In your hands**: **Shown**, **Hands only** or **Hidden**.
 - **Shown while inspecting** keeps a hidden weapon visible for its inspect animation.
-- **Same for** copies the choice to that slot, the whole class, the slot in every class, or every weapon.
+- **Same for others** copies the choice to that slot, the whole class, the slot in every class, or every weapon.
 
 Some weapons share animations, and the panel says what that means for the one in your hands:
 
@@ -33,4 +33,4 @@ Hiding weapons builds `tf/custom/execs-viewmodels.vpk` from your own TF2 files; 
 
 Profile exports carry your choices, not the built model files, so whoever imports the profile builds them from their own TF2.
 
-Custom viewmodels on Valve Casual need the profile's preload launch option; see [Mods → Casual setup](mods.md#casual-setup).
+Custom viewmodels on Valve Casual need **Show mods in Casual**; see [Mods → Casual setup](mods.md#casual-setup).

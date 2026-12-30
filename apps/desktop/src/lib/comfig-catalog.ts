@@ -90,7 +90,7 @@ export const COMFIG_MODULE_GROUPS: ComfigModuleGroup[] = [
     modules: [
       {
         id: "texture_quality",
-        label: "Texture quality",
+        label: "Textures",
         levels: ["low", "medium", "high", "very_high", "ultra"],
       },
       {
@@ -230,6 +230,18 @@ export const COMFIG_MODULE_GROUPS: ComfigModuleGroup[] = [
       { id: "messages", label: "Messages", levels: ["off", "hide", "on"], kinds: true },
     ],
   },
+];
+
+/** The modules Graphics always shows. The others show once a profile changes them. */
+export const COMFIG_MAIN_MODULES: readonly string[] = [
+  "texture_quality",
+  "anti_aliasing",
+  "shadows",
+  "water",
+  "ragdolls",
+  "motion_blur",
+  "fpscap",
+  "vsync",
 ];
 
 export const COMFIG_MODULES: ComfigModule[] = COMFIG_MODULE_GROUPS.flatMap(

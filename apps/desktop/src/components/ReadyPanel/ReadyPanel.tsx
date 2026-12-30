@@ -3,10 +3,12 @@ import { useAppStatus } from "../../hooks/useAppStatus";
 import type { ProfileLibraryState } from "../../hooks/useProfileLibrary";
 import type { SwitchProgressController } from "../../hooks/useSwitchProgress";
 import type { LibraryMoveReview, ProfileExportReview, TidyReport } from "../../lib/bridge";
+import { type Check, useChecks } from "../../lib/checks";
 import { libraryStatusCopy } from "../../lib/library-ui";
 import type { ProfileComparison } from "../../lib/switch-compare-ui";
 import { Page } from "../../scene/panel/Page";
 import { PanelGroup, PanelItem, PanelRows } from "../../scene/panel/Panel";
+import { ChecksPanel } from "../checks/Checks";
 import { ProfileDeleteDialog } from "../ProfileDeleteDialog";
 import { ProfileImportDialog } from "../ProfileImportDialog";
 import { RestorePointsDialog } from "../RestorePointsDialog";
@@ -18,10 +20,9 @@ import { Modal } from "../ui/Modal";
 import { OperationError } from "../ui/OperationError";
 import { Loading } from "../ui/Spinner";
 import { SaveAlertSlot } from "../ui/Toast";
-import { FolderRepair } from "./FolderRepair";
 import { LibraryMove } from "./LibraryMove";
-import { PackPrompt } from "./PackPrompt";
 import { ProfileMenu } from "./ProfileMenu";
+import { ProfileQuestions } from "./ProfileQuestions";
 import { ReadyHeader } from "./ReadyHeader";
 
 /** The main surface once a profile exists: chrome, prompts and the settings host. */
@@ -33,7 +34,8 @@ export function ReadyPanel({
   recoveryTargetId,
   launchBlockReason,
   launchBlockAction,
-  launchWarning,
+  switchHud = null,
+  onForgetHud,
   onLaunchBlocked,
   gameSwitcher,
   settings,
@@ -60,7 +62,9 @@ export function ReadyPanel({
   recoveryTargetId: string | null;
   launchBlockReason?: string | null;
   launchBlockAction?: string;
-  launchWarning?: string | null;
+  /** Which HUD, for a profile that can't become active before that. */
+  switchHud?: Check | null;
+  onForgetHud?: () => void;
   onLaunchBlocked?: () => void;
   gameSwitcher?: ReactNode;
   settings?: ReactNode;
@@ -85,6 +89,7 @@ export function ReadyPanel({
   onVerifyTidy?: () => void;
 }) {
   const { error, dismissError, busy, running } = useAppStatus();
+  const { store } = useChecks();
   const [profileMenuRequest, setProfileMenuRequest] = useState(0);
   const [compareTargetId, setCompareTargetId] = useState<string | null>(null);
   const [restoreProfileId, setRestoreProfileId] = useState<string | null>(null);
@@ -126,7 +131,6 @@ export function ReadyPanel({
     !library.pendingSwitchProfileId &&
     recoveryTargetId === null &&
     library.profiles.length > 0;
-  const recoveryTarget = library?.profiles.find((profile) => profile.id === recoveryTargetId);
   const unsafeActive = library?.profiles.find(
     (profile) =>
       profile.id === library.activeProfileId && (profile.unsafeCustomFolders?.length ?? 0) > 0,
@@ -154,7 +158,6 @@ export function ReadyPanel({
                 : undefined)
         }
         blockedAction={launchBlockAction}
-        launchWarning={launchWarning}
         onBlocked={onLaunchBlocked}
         onLaunch={onLaunch}
         onCancelLaunch={onCancelLaunch}
@@ -177,7 +180,9 @@ export function ReadyPanel({
             onRename={profiles.renameProfile}
             onDuplicate={profiles.duplicateProfile}
             onImport={() => void profiles.importProfile()}
-            onRepair={(id) => void profiles.reviewFolderRepair(id)}
+            onRepair={(id) =>
+              id === library?.activeProfileId ? store.open() : void profiles.reviewFolderRepair(id)
+            }
             onCreateNew={onCreateNew}
             onChangeInstall={onChangeInstall}
           />
@@ -193,24 +198,6 @@ export function ReadyPanel({
         />
       ) : null}
 
-      {unsafeActive ? (
-        <div
-          role="alert"
-          className="t-body flex items-center justify-between gap-4 border-b border-warn/50 bg-warn/10 px-5 py-2 text-ink"
-        >
-          <span>
-            TF2 can’t load this profile’s folders: {unsafeActive.unsafeCustomFolders?.join(", ")}.
-          </span>
-          <button
-            type="button"
-            className="btn btn-ghost"
-            disabled={controlsBusy || running || recoveryTargetId !== null}
-            onClick={() => void profiles.reviewFolderRepair(unsafeActive.id)}
-          >
-            Repair folder names
-          </button>
-        </div>
-      ) : null}
       {restoreApi ? (
         <RestorePointsDialog
           api={restoreApi}
@@ -238,25 +225,6 @@ export function ReadyPanel({
           onClose={() => setCompareTargetId(null)}
         />
       ) : null}
-      <FolderRepair
-        review={profiles.folderRepair}
-        busy={controlsBusy || running}
-        error={profiles.folderRepair?.error ?? null}
-        onRepair={() => void profiles.repairFolders()}
-        onCancel={profiles.cancelFolderRepair}
-      />
-
-      {recoveryTargetId ? (
-        <div
-          role="alert"
-          data-testid="switch-recovery-pending"
-          className="t-body shrink-0 border-b border-warn/50 bg-warn/10 px-5 py-2 text-ink"
-        >
-          A profile switch was interrupted. Switch to{" "}
-          {recoveryTarget?.name ?? "the pending profile"} to finish recovery.
-        </div>
-      ) : null}
-
       <OperationError message={error} onDismiss={dismissError} />
 
       {profiles.importError ? (
@@ -373,187 +341,66 @@ export function ReadyPanel({
         </div>
       </Modal>
 
-      <PackPrompt
-        profileName={
-          library?.profiles.find((profile) => profile.id === library.activeProfileId)?.name ??
-          "Active profile"
-        }
-        onRefresh={profiles.refreshPackPrompt}
-        delta={
-          running ||
-          profiles.importing ||
-          profiles.importStage === "done" ||
-          profiles.switchHandoff !== null ||
-          profiles.packPromptDeferred
-            ? null
-            : profiles.packPrompt
-        }
-        busy={busy}
-        onChoice={(choice) => void profiles.answerPackPrompt(choice)}
-        onDefer={profiles.deferPackPrompt}
+      <ProfileQuestions
+        profiles={profiles}
+        switchHud={switchHud}
+        onForgetHud={onForgetHud}
+        onOpenProfiles={() => setProfileMenuRequest((request) => request + 1)}
       />
 
-      <Modal
-        open={profiles.switchHandoff !== null}
-        role="alertdialog"
-        testId="switch-handoff-prompt"
-        title={
-          profiles.switchHandoff?.kind === "kept"
-            ? "Add these packs to the profile?"
-            : "Save this setup first?"
-        }
-        description={profiles.switchHandoff?.message ?? ""}
-        onClose={profiles.dismissSwitchHandoff}
-      >
-        <div className="mt-5 flex flex-wrap gap-2">
-          {profiles.switchHandoff?.kind === "kept" ? (
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={busy || running}
-              onClick={() => void profiles.captureKeptPacks()}
+      <div className="check-host">
+        <ChecksPanel />
+        {settings ??
+          (hasInactiveLibrary ? (
+            <SetupPage
+              actions={
+                <button
+                  type="button"
+                  onClick={() => setProfileMenuRequest((request) => request + 1)}
+                  disabled={controlsBusy}
+                  className="btn btn-primary"
+                >
+                  Choose profile
+                </button>
+              }
             >
-              Add to profile
-            </button>
+              <Page title="Choose a profile">
+                <p className="mt-5 text-ink-muted">
+                  {running
+                    ? "Close TF2 before switching to a saved profile."
+                    : "Switching profiles replaces your installed TF2 setup."}
+                </p>
+              </Page>
+            </SetupPage>
+          ) : library?.rootMismatch && onReviewLibraryMove && onMoveLibrary ? (
+            <LibraryMove
+              running={running}
+              busy={controlsBusy}
+              onReview={onReviewLibraryMove}
+              onMove={onMoveLibrary}
+              onChangeInstall={onChangeInstall}
+            />
           ) : (
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => {
-                profiles.dismissSwitchHandoff();
-                setProfileMenuRequest((request) => request + 1);
-              }}
+            <SetupPage
+              actions={
+                <button
+                  type="button"
+                  onClick={onChangeInstall}
+                  disabled={controlsBusy}
+                  className="btn btn-ghost"
+                >
+                  Change TF2 folder
+                </button>
+              }
             >
-              Open profiles
-            </button>
-          )}
-          <button type="button" className="btn btn-ghost" onClick={profiles.dismissSwitchHandoff}>
-            Cancel
-          </button>
-        </div>
-      </Modal>
-
-      <Modal
-        open={profiles.retiredCasualReview !== null}
-        role="alertdialog"
-        testId="retired-casual-review"
-        title="Remove mods from this profile?"
-        description={`${profiles.retiredCasualReview?.name ?? "This profile"} uses mods that execs no longer downloads.`}
-        onClose={() => {
-          if (!profiles.retiredCasualInFlight) profiles.cancelRetiredCasualReview();
-        }}
-        className="max-h-[calc(100dvh-2rem)] overflow-y-auto"
-      >
-        {profiles.retiredCasualInFlight ? (
-          <p className="t-body text-ink-muted" role="status">
-            Removing them from this profile. Please wait.
-          </p>
-        ) : (
-          <p className="t-body text-ink-muted">
-            They aren’t on this computer either. Remove them from the profile to switch to it, or
-            cancel to keep it as it is.
-          </p>
-        )}
-        {profiles.retiredCasualReview?.addonsToRemove.length ? (
-          <div className="mt-4">
-            <p className="t-row">Add-ons to remove</p>
-            <ul className="t-meta mt-2 list-disc pl-5">
-              {profiles.retiredCasualReview.addonsToRemove.map((name) => (
-                <li key={name}>{name}</li>
-              ))}
-            </ul>
-          </div>
-        ) : null}
-        {profiles.retiredCasualReview?.particleModsToRemove.length ? (
-          <div className="mt-4">
-            <p className="t-row">Particle collections to remove</p>
-            <ul className="t-meta mt-2 list-disc pl-5">
-              {profiles.retiredCasualReview.particleModsToRemove.map((name) => (
-                <li key={name}>{name.replace(/_/g, " ")}</li>
-              ))}
-            </ul>
-          </div>
-        ) : null}
-        <p className="t-meta mt-4">
-          Everything else stays, also its other add-ons (
-          {profiles.retiredCasualReview?.directAddonsKept.length ?? 0}) and the particles of its
-          installed mods ({profiles.retiredCasualReview?.profileParticleModsKept.length ?? 0}).
-        </p>
-        {profiles.retiredCasualReview?.error ? (
-          <p className="t-meta mt-3 text-error" role="alert">
-            {profiles.retiredCasualReview.error}
-          </p>
-        ) : null}
-        <div className="mt-5 flex flex-wrap justify-end gap-2">
-          <button
-            type="button"
-            className="btn btn-ghost"
-            disabled={profiles.retiredCasualInFlight}
-            onClick={profiles.cancelRetiredCasualReview}
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={controlsBusy || running || profiles.retiredCasualInFlight}
-            onClick={() => void profiles.confirmRetiredCasualReview()}
-          >
-            {profiles.retiredCasualInFlight ? <Loading>Removing…</Loading> : "Remove and switch"}
-          </button>
-        </div>
-      </Modal>
-
-      {settings ??
-        (hasInactiveLibrary ? (
-          <SetupPage
-            actions={
-              <button
-                type="button"
-                onClick={() => setProfileMenuRequest((request) => request + 1)}
-                disabled={controlsBusy}
-                className="btn btn-primary"
-              >
-                Choose profile
-              </button>
-            }
-          >
-            <Page title="Choose a profile">
-              <p className="mt-5 text-ink-muted">
-                {running
-                  ? "Close TF2 before switching to a saved profile."
-                  : "Switching profiles replaces your installed TF2 setup."}
-              </p>
-            </Page>
-          </SetupPage>
-        ) : library?.rootMismatch && onReviewLibraryMove && onMoveLibrary ? (
-          <LibraryMove
-            running={running}
-            busy={controlsBusy}
-            onReview={onReviewLibraryMove}
-            onMove={onMoveLibrary}
-            onChangeInstall={onChangeInstall}
-          />
-        ) : (
-          <SetupPage
-            actions={
-              <button
-                type="button"
-                onClick={onChangeInstall}
-                disabled={controlsBusy}
-                className="btn btn-ghost"
-              >
-                Change TF2 folder
-              </button>
-            }
-          >
-            <Page title="Profiles">
-              <p className="mt-5 text-ink-muted">
-                {library ? libraryStatusCopy(library) : <Loading>Loading profiles…</Loading>}
-              </p>
-            </Page>
-          </SetupPage>
-        ))}
+              <Page title="Profiles">
+                <p className="mt-5 text-ink-muted">
+                  {library ? libraryStatusCopy(library) : <Loading>Loading profiles…</Loading>}
+                </p>
+              </Page>
+            </SetupPage>
+          ))}
+      </div>
 
       <SwitchProgressList
         switchStep={progress.state.visibleStep}

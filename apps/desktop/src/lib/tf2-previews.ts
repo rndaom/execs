@@ -32,7 +32,8 @@ import {
   DIRECT_FLAT_TEXTURES_ID,
   DIRECT_SENTRY_OVERLAY_ID,
 } from "./mods-ui";
-import type { ComfigPreviewPreset } from "./tf2-previews-math";
+
+type ComfigPreviewPreset = "ultra" | "high" | "medium" | "low";
 
 export type Tf2BeforeAfterSpec = {
   id: string;
@@ -65,6 +66,9 @@ export const COMFIG_PRESET_PREVIEWS: Readonly<
     alt: "mastercomfig Low preset on ctf_2fort removing map decals, ropes, 3D skybox, and anti-aliasing for higher FPS.",
   },
 };
+
+export const isPreviewPreset = (id: string): id is ComfigPreviewPreset =>
+  Object.hasOwn(COMFIG_PRESET_PREVIEWS, id);
 
 export const COMFIG_MODULE_PREVIEWS: Readonly<Record<string, Tf2BeforeAfterSpec>> = {
   shadows: {

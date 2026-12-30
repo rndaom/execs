@@ -518,12 +518,81 @@
   color: var(--color-ink-muted);
 }
 
+/* ---- pills: on or off ---- */
+
+.panel-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.panel-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  height: 46px;
+  padding: 0 20px;
+  border-radius: var(--radius-pill);
+  background: var(--color-panel-raised);
+  color: var(--color-ink-faint);
+  font-size: 15.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition:
+    background var(--motion) ease,
+    color var(--motion) ease;
+}
+
+.panel-pill small {
+  font-size: 13.5px;
+  font-weight: 400;
+}
+
+.panel-pill:not(:disabled):hover,
+.panel-pill[aria-expanded="true"] {
+  color: var(--color-ink);
+}
+
+.panel-pill[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--color-brand) 16%, var(--color-panel));
+  box-shadow: inset 0 0 0 1.5px var(--color-brand);
+  color: var(--color-ink);
+}
+
+.panel-pill:disabled {
+  opacity: 0.5;
+}
+
+.panel-hint {
+  min-height: 22px;
+  margin-top: 18px;
+  color: var(--color-ink-faint);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.panel-hint code {
+  margin-right: 12px;
+  color: var(--color-ink-muted);
+}
+
 /* ---- cards ---- */
 
 .panel-cards {
   display: grid;
   grid-template-columns: 1fr 1fr;
+  align-items: start;
   gap: 14px 10px;
+}
+
+.panel-cards[data-small] {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.panel-cards[data-small] b {
+  font-size: 12px;
+  letter-spacing: -0.01em;
 }
 
 .panel-cards button {
@@ -589,31 +658,7 @@
   background: var(--color-brand);
 }
 
-/* ---- sliders, switches and short choices ---- */
-
-.panel-slide {
-  display: grid;
-  grid-template-columns: 84px 1fr 34px;
-  align-items: center;
-  gap: 10px;
-  min-height: 36px;
-  font-size: 14px;
-}
-
-.panel-slide[data-wide] {
-  grid-template-columns: 112px 1fr 76px;
-}
-
-.panel-slide .range {
-  width: 100%;
-  min-width: 0;
-}
-
-.panel-slide output {
-  color: var(--color-ink-muted);
-  font-size: 13px;
-  text-align: right;
-}
+/* ---- switches and short choices ---- */
 
 .panel-switch {
   display: flex;
@@ -689,20 +734,6 @@
 :is(.panel-number, .panel-field):focus {
   outline: none;
   box-shadow: inset 0 0 0 1.5px var(--color-brand);
-}
-
-.panel-color input[type="color"] {
-  width: 40px;
-  height: 26px;
-  border: 1px solid var(--color-edge-strong);
-  border-radius: var(--radius-sm);
-  background: none;
-  cursor: pointer;
-}
-
-.panel-color .panel-slide {
-  color: var(--color-ink-muted);
-  font-size: 13px;
 }
 
 /* The way back sits in the margin, so nothing moves when it comes. */

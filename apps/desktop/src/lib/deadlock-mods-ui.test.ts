@@ -11,7 +11,6 @@ import {
   heroModChange,
   heroModNote,
   heroModsArrived,
-  modClashes,
   modNames,
   modsArrived,
   modTrouble,
@@ -154,25 +153,6 @@ describe("mods with the same files", () => {
       samplePaths: [],
     }) as unknown as DeadlockModConflict;
   const conflicts = [conflict("b", "d", 1), conflict("a", "d", 6), conflict("c", "e", 2)];
-
-  it("names one mod with all it wins over or loses to", () => {
-    const mods = ["a", "b", "c", "d", "e", "f"].map((id) => view(id));
-    const told = (clashes: ReturnType<typeof modClashes>) =>
-      clashes.map(({ id, wins, with: others }) => [
-        id,
-        wins ? "wins over" : "loses to",
-        ...others.map(({ winnerId, loserId }) => (wins ? loserId : winnerId)),
-      ]);
-    expect(told(modClashes(mods, conflicts))).toEqual([
-      ["c", "wins over", "e"],
-      ["d", "loses to", "a", "b"],
-    ]);
-    const off = mods.map((mod) => (mod.id === "a" ? { ...mod, enabled: false } : mod));
-    expect(told(modClashes(off, conflicts))).toEqual([
-      ["b", "wins over", "d"],
-      ["c", "wins over", "e"],
-    ]);
-  });
 
   it("moves one mod beside another", () => {
     expect(movedBeside(["a", "b", "c", "d"], "d", "b", "before")).toEqual(["a", "d", "b", "c"]);

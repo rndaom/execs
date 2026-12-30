@@ -58,8 +58,8 @@ export const CROSSHAIR_SCALE_MAX = 64;
 export const COLOR_MIN = 0;
 export const COLOR_MAX = 255;
 /** `tf_dingaling_pitch*` bounds, from the engine's ConVar declaration. */
-export const PITCH_MIN = 1;
-export const PITCH_MAX = 255;
+const PITCH_MIN = 1;
+const PITCH_MAX = 255;
 export const HITSOUND_EFFECT_MAX = 8;
 
 export const CROSSHAIR_FILES = [

@@ -136,6 +136,17 @@ async function open(
       await act(async () => button.click());
       await settle();
     },
+    /** Opens the choices of a setting and takes one. */
+    pick: async (setting: string, choice: string) => {
+      const line = box.querySelector<HTMLElement>(`[data-setting="${setting}"] .panel-choice-line`);
+      if (!line) throw new Error(`no setting "${setting}"`);
+      await act(async () => line.click());
+      const options = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
+      const option = options.find(({ textContent }) => textContent === choice);
+      if (!option) throw new Error(`no "${choice}" for "${setting}"`);
+      await act(async () => option.click());
+      await settle();
+    },
     drag: async (setting: string, values: number[]) => {
       const input = box.querySelector<HTMLInputElement>(`[data-setting="${setting}"] input`);
       if (!input) throw new Error(`no slider "${setting}"`);
@@ -162,22 +173,20 @@ async function open(
 
 it("turns the bars off again when their first change is taken back", async () => {
   const { first, saved, click, takeBack } = await open(HudPanel);
-  await click("Beveled");
-  expect(saved().hpBars).toMatchObject({ enabled: true, shape: "beveled" });
+  await click("Enemies, Enemy color");
+  await click("#E85D04", '[aria-label="Enemy color choices"]');
+  expect(saved().hpBars).toMatchObject({ enabled: true, enemyColor: "#E85D04" });
   await takeBack();
   expect(saved().hpBars).toStrictEqual(first.hpBars);
   expect(saved().hpBars.enabled).toBe(false);
 });
 
-it("leaves the game's own names, numbers and ticks unset again", async () => {
-  const { first, saved, click, takeBack } = await open(HudPanel);
+it("leaves the game's own names and numbers unset again", async () => {
+  const { first, saved, pick, takeBack } = await open(HudPanel);
   expect(first.gameplay).toStrictEqual({});
-  await click("Hidden", '[data-setting="Name above health bars"]');
-  await click("Hidden", '[data-setting="Health numbers"]');
-  await click("500", '[data-setting="Health bar ticks"]');
+  await pick("Name above health bars", "Hidden");
+  await pick("Health numbers", "Hidden");
   expect(saved().gameplay).toStrictEqual({ heroNameMode: 2, showHealthValue: false });
-  expect(saved().performance.overrides.healthBarTickAmount).toBe(500);
-  await takeBack();
   await takeBack();
   await takeBack();
   expect(saved().gameplay).toStrictEqual({});
@@ -187,10 +196,13 @@ it("leaves the game's own names, numbers and ticks unset again", async () => {
 
 it("gives the player's own names, numbers and ticks back in one step", async () => {
   const own = { heroNameMode: 1, showAllyHealthValue: true };
-  const { first, saved, click, takeBack } = await open(HudPanel, { gameplay: own, ticks: 500 });
+  const { first, saved, click, pick, takeBack } = await open(HudPanel, {
+    gameplay: own,
+    ticks: 500,
+  });
   expect(first.performance.overrides.healthBarTickAmount).toBe(500);
   await click("Minimal");
-  await click("Player", '[data-setting="Name above health bars"]');
+  await pick("Name above health bars", "Player");
   expect(saved().hpBars).toMatchObject({ enabled: true, heroNameMode: "player" });
   // The game's own settings stay as the player left them.
   expect(saved().gameplay).toStrictEqual(own);
@@ -210,19 +222,17 @@ it("keeps other names, numbers and ticks a profile has beside its bars", async (
     ticks: 500,
   });
   const pressed = (setting: string) =>
-    box.querySelector(`[data-setting="${setting}"] [aria-pressed="true"]`)?.textContent;
+    box.querySelector(`[data-setting="${setting}"] .panel-choice-value`)?.textContent;
   await settle();
   // Opening the page only shows what the bars say.
   expect(written()).toEqual([0, 0, 0]);
   expect(pressed("Name above health bars")).toBe("Hero");
-  expect(pressed("Health bar ticks")).toBe("1000");
   await click("Deadlock's own", '[data-testid="hp-bar-presets"]');
   expect(written()).toEqual([1, 0, 0]);
   expect(saved().gameplay).toStrictEqual(own);
   expect(saved().performance.overrides.healthBarTickAmount).toBe(500);
   expect(pressed("Name above health bars")).toBe("Hidden");
   expect(pressed("Health numbers")).toBe("Hidden");
-  expect(pressed("Health bar ticks")).toBe("500");
 });
 
 it("turns the crosshair off again when its first change is taken back", async () => {
@@ -240,13 +250,6 @@ it("takes the first drag on Deadlock's own crosshair back as one step", async ()
   await drag("Line length", [20, 24, 28]);
   await takeBack();
   expect(saved().crosshair).toStrictEqual(first.crosshair);
-});
-
-it("takes the first drag on Deadlock's own bars back as one step", async () => {
-  const { first, saved, drag, takeBack } = await open(HudPanel);
-  await drag("Bar width", [110, 120, 130]);
-  await takeBack();
-  expect(saved().hpBars).toStrictEqual(first.hpBars);
 });
 
 it("takes a drag back as one step once the crosshair is on", async () => {

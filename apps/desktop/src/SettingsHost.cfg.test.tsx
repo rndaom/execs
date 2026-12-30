@@ -82,9 +82,9 @@ vi.mock("./scene/ScenePane", async () => {
   };
 });
 
-const DISTANCE = ".panel-slide input";
-const MINIMIZED = '[aria-label="Size"] button:last-child';
-const SHOWN = '[aria-label="Weapons on screen"] button:first-child';
+const DISTANCE = '[data-setting="Distance"] input';
+const MINIMIZED = '[data-setting="Size"] .panel-choice-line';
+const SHOWN = '[data-setting="Weapons on screen"] .panel-choice-line';
 let node: HTMLDivElement;
 let root: Root;
 const noop = () => {};
@@ -171,13 +171,8 @@ function control<T extends HTMLElement>(selector: string): T {
   return element;
 }
 
-function autoReload(): HTMLButtonElement {
-  const found = [...node.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find(
-    (entry) => entry.textContent === "Auto reload",
-  );
-  if (!found) throw new Error("Missing Auto reload");
-  return found;
-}
+const autoReload = () =>
+  control<HTMLButtonElement>('[data-setting="Auto reload"] .panel-choice-line');
 
 describe("real Gameplay save preserves cfg settings", () => {
   it("keeps the weapon panel editable when class cfgs and launch options set the same values", async () => {
@@ -337,7 +332,7 @@ describe("real Gameplay save preserves cfg settings", () => {
         "tf/cfg/medic.cfg": "r_drawviewmodel 0\n",
       });
       await render("home");
-      expect(control(SHOWN).getAttribute("aria-pressed")).toBe("true");
+      expect(control(SHOWN).getAttribute("aria-label")).toBe("Weapons on screen: On");
       await act(async () => vi.advanceTimersByTimeAsync(701));
       expect(writeManagedCfg).not.toHaveBeenCalled();
       await act(async () => control(MINIMIZED).click());
@@ -359,12 +354,9 @@ describe("real Gameplay save preserves cfg settings", () => {
         [path]: `viewmodel_fov ${value}\n`,
       });
       await render("home");
-      const fov = control<HTMLInputElement>(DISTANCE);
-      expect(fov.min).toBe("1");
-      expect(fov.max).toBe("179");
-      expect(fov.step).toBe("1");
-      expect(fov.value).toBe(String(Math.min(179, Math.max(1, Math.round(value)))));
-      expect(fov.closest("label")?.textContent).toContain(`${value}°`);
+      expect(control<HTMLInputElement>(DISTANCE).value).toBe(
+        Number.isInteger(value) ? String(value) : `${value}°`,
+      );
       await act(async () => control(MINIMIZED).click());
       await act(async () => vi.advanceTimersByTimeAsync(701));
       expect(writeManagedCfg.mock.calls[0][1]).toContain(`viewmodel_fov ${value}\n`);
@@ -376,24 +368,20 @@ describe("real Gameplay save preserves cfg settings", () => {
     ["71", 71],
     ["1", 1],
     ["179", 179],
-  ])(
-    "selects whole viewmodel FOV values when the slider moves to %s",
-    async (selected, expected) => {
-      const { render, writeManagedCfg } = fixture({ "tf/cfg/config.cfg": "viewmodel_fov 45\n" });
-      await render("home");
-      const fov = control<HTMLInputElement>(DISTANCE);
-      expect(fov.step).toBe("1");
-      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-      if (!setValue) throw new Error("Input value setter is unavailable");
-      await act(async () => {
-        setValue.call(fov, selected);
-        fov.dispatchEvent(new Event("input", { bubbles: true }));
-      });
-      expect(fov.closest("label")?.textContent).toContain(`${expected}°`);
-      await act(async () => vi.advanceTimersByTimeAsync(701));
-      expect(writeManagedCfg.mock.calls[0][1]).toContain(`viewmodel_fov ${expected}\n`);
-    },
-  );
+  ])("selects whole viewmodel FOV values when it is set to %s", async (selected, expected) => {
+    const { render, writeManagedCfg } = fixture({ "tf/cfg/config.cfg": "viewmodel_fov 45\n" });
+    await render("home");
+    const fov = control<HTMLInputElement>(DISTANCE);
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    if (!setValue) throw new Error("Input value setter is unavailable");
+    await act(async () => {
+      setValue.call(fov, selected);
+      fov.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(fov.value).toBe(String(expected));
+    await act(async () => vi.advanceTimersByTimeAsync(701));
+    expect(writeManagedCfg.mock.calls[0][1]).toContain(`viewmodel_fov ${expected}\n`);
+  });
 
   it.each(["vanilla", "comfig"] as const)(
     "uses override autoexec only for the %s layer",
@@ -475,7 +463,7 @@ describe("coming back to execs", () => {
     // The save is due before the read is done.
     await wait(701);
     expect(writeManagedCfg).not.toHaveBeenCalled();
-    expect(control(MINIMIZED).getAttribute("aria-pressed")).toBe("true");
+    expect(control(MINIMIZED).getAttribute("aria-label")).toBe("Size: Minimized");
     await go();
     await wait(0);
     expect(distance()).toBe("90");
@@ -493,7 +481,7 @@ describe("coming back to execs", () => {
     files[MANAGED] = "viewmodel_fov 90\ntf_use_min_viewmodels 0\n";
     await comeBack();
     expect(distance()).toBe("90");
-    expect(control(MINIMIZED).getAttribute("aria-pressed")).toBe("true");
+    expect(control(MINIMIZED).getAttribute("aria-label")).toBe("Size: Minimized");
     await wait(701);
     expect(files[MANAGED]).toContain("viewmodel_fov 90");
     expect(files[MANAGED]).toContain("tf_use_min_viewmodels 1");

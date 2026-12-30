@@ -183,6 +183,11 @@
   min-height: 0;
 }
 
+/* A blank line in a file with Windows line endings holds only a carriage return, which has no height. */
+.files-text .cm-editor .cm-line {
+  min-height: 1lh;
+}
+
 .files-text .cm-editor .cm-lineNumbers .cm-gutterElement {
   padding: 0 14px 0 12px;
 }

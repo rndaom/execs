@@ -14,6 +14,7 @@ import { defaultGameplay, type GameplaySettings, seedGameplay } from "../../lib/
 import type { SceneClassId } from "../../lib/scene-ui";
 import { TestUndo } from "../undo-test-helpers";
 import { CrosshairPanel, type CrosshairPaneProps } from "./CrosshairPanel";
+import * as number from "./choices-test-helpers";
 import type { Aim, PanelHost } from "./host";
 
 let root: Root;
@@ -445,7 +446,7 @@ describe("picking a crosshair", () => {
   it("never lets an older look land on a taken back shape", async () => {
     live();
     await render();
-    await fill(".crosshair-look .panel-slide input", "48");
+    await number.type("Size", "48");
     await click(tile("Circle"));
     await act(async () => void steps.press());
     await wait();
@@ -478,7 +479,7 @@ describe("picking a crosshair", () => {
 
   it("sets size and color at once, and sees through a mistyped color", async () => {
     await render();
-    await fill('input[aria-label="Size"], .crosshair-look .panel-slide input', "48");
+    await number.type("Size", "48");
     await wait();
     expect(settings.cl_crosshair_scale).toBe(48);
     await click(element('[aria-label="Cyan"]'));
@@ -607,7 +608,7 @@ describe("drawing", () => {
     await wait();
     const name = record?.shape ?? "";
     expect(name).toMatch(/^design-/);
-    await fill(".panel-slide input[max]", "4");
+    await number.type("Radius", "4");
     await wait();
     expect(record?.shape).toBe(name);
     expect(Object.keys(record?.library ?? {}).filter((key) => key.startsWith("design-"))).toEqual([
@@ -620,7 +621,7 @@ describe("drawing", () => {
   });
 
   it.each(["the pointer", "the arrow keys"])(
-    "takes back at once a slider that starts a new crosshair, moved by %s",
+    "takes back at once a number that starts a new crosshair, moved by %s",
     async (by) => {
       live();
       await render();
@@ -629,7 +630,7 @@ describe("drawing", () => {
         if (by === "the pointer") await act(async () => window.dispatchEvent(new Event(type)));
       };
       await pointer("pointerdown");
-      for (const value of ["3", "4", "5"]) await fill(".panel-slide input[max]", value);
+      for (const value of ["3", "4", "5"]) await number.type("Radius", value);
       await pointer("pointerup");
       await wait();
       expect(record?.shape).toMatch(/^design-/);
@@ -648,10 +649,7 @@ describe("drawing", () => {
     });
     await render();
     await click(named("Draw"));
-    const radius = [...box.querySelectorAll(".panel-body .panel-slide, .panel-slide")].find(
-      (entry) => entry.querySelector("span")?.textContent === "Radius",
-    );
-    expect(radius?.querySelector("input")?.value).toBe("6");
+    expect(number.shown("Radius")).toBe("6");
   });
 
   it("edits a design that is not in use without choosing it", async () => {

@@ -1,21 +1,22 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CopySettings, type CopySettingsSource } from "./components/CopySettings";
+import { ContextMenuItem } from "./components/ui/ContextMenu";
+import { Modal } from "./components/ui/Modal";
 import { useAppStatus } from "./hooks/useAppStatus";
 import { useOpenLink } from "./hooks/useOpenLink";
 import { draftRecordKey } from "./hooks/useSeededDraft";
 import { useSetting } from "./hooks/useSetting";
 import { forgetSoundUrl, soundKey, useSoundPlayer } from "./hooks/useSoundPlayer";
 import type { Api } from "./lib/api";
-import {
-  type ContentIndex,
-  type HitsoundKind,
-  type HitsoundRecord,
-  type HitsoundSlotChange,
-  isTauri,
-  type PickedHitsound,
-  type ProfileFile,
+import type {
+  ContentIndex,
+  HitsoundKind,
+  HitsoundRecord,
+  HitsoundSlotChange,
+  PickedHitsound,
+  ProfileFile,
 } from "./lib/bridge";
-import { allCfgLines, cfgLines, unsetCvars } from "./lib/cfg-lines";
+import { cfgLines, unsetCvars } from "./lib/cfg-lines";
 import {
   clampGameplay,
   type GameplayLayer,
@@ -24,7 +25,6 @@ import {
 } from "./lib/gameplay-ui";
 import {
   boostOf,
-  choiceLabel,
   packChangeNeeded,
   pickForChoice,
   type SlotDraft,
@@ -33,6 +33,7 @@ import {
   sameChoice,
   seedSoundsDraft,
   slotChange,
+  soundLines,
   soundParts,
   soundRules,
   soundsChangeName,
@@ -42,24 +43,17 @@ import {
   trimStartOf,
 } from "./lib/hitsound-ui";
 import { copySettingsBlocked } from "./lib/settings-ui";
-import {
-  type IncomingSounds,
-  readSoundPreviewLevel,
-  type SoundPreviewLevel,
-  writeSoundPreviewLevel,
-} from "./lib/sound-library";
-import { Page, PageColumn, PageColumns } from "./scene/panel/Page";
-import { PanelFind, PanelGroup, PanelSlide } from "./scene/panel/Panel";
-import { SoundFiles } from "./sounds/SoundFiles";
+import { gameBananaAddedNote, type IncomingSounds, savedEntry } from "./lib/sound-library";
+import { Page } from "./scene/panel/Page";
+import { PageMenu } from "./scene/panel/PageMenu";
 import { type LibrarySlot, SoundLibrary } from "./sounds/SoundLibrary";
-import { PreviewLevel } from "./sounds/SoundPlay";
-import { ROLE_NOUNS, SLOT_TITLES, SoundSlot } from "./sounds/SoundSlot";
+import { PreviewVolume, usePreviewLevel } from "./sounds/SoundPlay";
+import { SoundProblems } from "./sounds/SoundProblems";
+import { ROLE_NOUNS, SoundSlot } from "./sounds/SoundSlot";
 import { type AddedSounds, useSoundLibrary } from "./sounds/useSoundLibrary";
 
-const TABS = [
-  { id: "sounds", label: "Hit and kill sound" },
-  { id: "library", label: "Sound library" },
-];
+const KINDS = ["hit", "kill"] as const;
+const COMFIG_HITS = "https://comfig.app/hits/";
 
 function forgetPicked(files: PickedHitsound[]) {
   for (const file of files) {
@@ -68,7 +62,7 @@ function forgetPicked(files: PickedHitsound[]) {
 }
 
 /**
- * The hit and the kill sound, and the library to choose them from. Files go
+ * The hit and the kill sound over the library to choose them from. Files go
  * into the profile's sound pack; the cvars go into the same managed cfg that
  * the crosshair and viewmodel settings use.
  */
@@ -170,11 +164,10 @@ export function SoundsPane({
     tab: "sounds",
   });
   const setDraft = (update: (draft: SoundsDraft) => SoundsDraft) =>
-    change((now) => ({ ...update(now), lines: allCfgLines("sounds") }));
+    change((now) => ({ ...update(now), lines: soundLines(now.lines) }));
   const player = useSoundPlayer(api, JSON.stringify([profileId, record]));
-  const canPlay = isTauri();
 
-  // The library chooses for one slot at a time.
+  // The library chooses for one sound at a time.
   const [target, setTarget] = useState<HitsoundKind>("hit");
   const [picked, setPicked] = useState<AddedSounds>({ files: [] });
   const [added, setAdded] = useState<IncomingSounds | null>(null);
@@ -182,17 +175,24 @@ export function SoundsPane({
   const [picking, setPicking] = useState(false);
   const [sources, setSources] = useState<ContentIndex | null>(null);
   const [sourcesError, setSourcesError] = useState<string | null>(null);
-  const [previewLevel, setPreviewLevel] = useState(readSoundPreviewLevel);
-  const library = useSoundLibrary(api, picked, target);
-  const [view, setView] = useState("sounds");
-  // Browse on a slot opens the library and lands in its search box.
-  const search = useRef<HTMLDivElement>(null);
-  const focusSearch = useRef(false);
-  useEffect(() => {
-    if (view !== "library" || !focusSearch.current) return;
-    focusSearch.current = false;
-    search.current?.querySelector("input")?.focus();
-  }, [view]);
+  const [deleting, setDeleting] = useState(false);
+  const { preview, level, setPreview } = usePreviewLevel(player);
+  // The profile's own file for this sound, unless the library has it anyway.
+  const saved = record?.[target] ?? null;
+  const extra = useMemo(() => (saved ? savedEntry(saved) : null), [saved]);
+  const comfigId = saved?.source === "comfig" && saved.hash ? `comfig:${saved.hash}` : null;
+  const library = useSoundLibrary(
+    api,
+    picked,
+    target,
+    useMemo(
+      () => ({
+        extra: picked.files.some(({ token }) => token === saved?.token) ? null : extra,
+        extraId: comfigId,
+      }),
+      [extra, picked, saved, comfigId],
+    ),
+  );
   const customFilesKey = useMemo(
     () =>
       sourceFiles
@@ -233,17 +233,6 @@ export function SoundsPane({
 
   // Leaving the pane must not leave a sound playing in the background.
   useEffect(() => () => player.stop(), [player.stop]);
-  const { setPreviewVolume } = player;
-  useEffect(() => {
-    setPreviewVolume(previewLevel.muted ? 0 : previewLevel.volume);
-  }, [setPreviewVolume, previewLevel]);
-  function changePreviewLevel(next: Partial<SoundPreviewLevel>) {
-    setPreviewLevel((current) => {
-      const level = { ...current, ...next };
-      writeSoundPreviewLevel(level);
-      return level;
-    });
-  }
 
   function patchSlot(kind: HitsoundKind, update: Partial<SlotDraft>) {
     setDraft((current) => ({ ...current, [kind]: { ...current[kind], ...update } }));
@@ -264,6 +253,7 @@ export function SoundsPane({
     if (!entry) return;
     patchSlot(kind, {
       choice: { kind: "installed", entry },
+      enabled: true,
       boost: boostOf(entry),
       trimStartMs: trimStartOf(entry),
       trimEndMs: trimEndOf(entry),
@@ -311,7 +301,7 @@ export function SoundsPane({
   useEffect(() => () => forgetPicked(pickedFiles.current), []);
 
   // A GameBanana hit or kill sound arrives once: it replaces the added files,
-  // aims the library at its slot and shows only those sounds' source.
+  // and the library shows them for the sound they were made for.
   const handledIncoming = useRef<number | null>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs once per handoff key; what it calls reads the state of that moment.
   useEffect(() => {
@@ -320,150 +310,154 @@ export function SoundsPane({
     replacePicked({ files: incoming.sounds, from: "GameBanana" });
     setAdded(incoming);
     setTarget(incoming.slot);
-    library.setFilter("all");
-    library.setSort("suggested");
+    library.setFilter("own");
     library.setQuery("");
-    setView("library");
     onIncomingHandled?.(incoming.key);
-    document
-      .getElementById("sound-library")
-      ?.scrollIntoView?.({ block: "start", behavior: "smooth" });
   }, [incoming, onIncomingHandled]);
 
-  const preview = (
-    <PreviewLevel level={previewLevel} player={player} onChange={changePreviewLevel} />
+  const locked = running ? "Close TF2 to change this." : busy ? "Another change is saving." : null;
+  const menu = (copy?: { start: () => void; item: object }) => (
+    <PageMenu>
+      {(close) => (
+        <>
+          {copy ? (
+            <ContextMenuItem
+              {...copy.item}
+              onSelect={() => {
+                close();
+                copy.start();
+              }}
+            >
+              Copy to profiles…
+            </ContextMenuItem>
+          ) : null}
+          {record ? (
+            <ContextMenuItem
+              data-testid="sounds-remove"
+              disabled={locked !== null}
+              title={locked ?? undefined}
+              onSelect={() => {
+                close();
+                setDeleting(true);
+              }}
+            >
+              Delete the sound files…
+            </ContextMenuItem>
+          ) : null}
+          <ContextMenuItem
+            onSelect={() => {
+              close();
+              void openLink(COMFIG_HITS);
+            }}
+          >
+            Sounds by comfig.app
+          </ContextMenuItem>
+        </>
+      )}
+    </PageMenu>
   );
   return (
     <Page
       title="Sounds"
       testId="settings-sounds"
       actions={
-        <>
-          {view === "library" ? (
-            <button
-              type="button"
-              data-testid="sounds-choose-file"
-              className="panel-link"
-              disabled={picking || !canPlay}
-              title={
-                canPlay ? "WAV, MP3 or Ogg Vorbis, up to 30 seconds." : "Needs the desktop app."
-              }
-              onClick={() => void chooseFile()}
-            >
-              {picking ? "Reading…" : "Import…"}
-            </button>
-          ) : null}
-          {copySettings ? (
-            <CopySettings
-              scope="sounds"
-              source={copySettings}
-              blockedReason={copySettingsBlocked(running, busy, unsaved)}
-            />
-          ) : null}
-        </>
-      }
-      tabs={TABS}
-      tab={view}
-      onTab={setView}
-      find={
-        view === "library" ? (
-          <div ref={search} style={{ display: "contents" }}>
-            <PanelFind placeholder="Search sounds" term={library.query} onTerm={library.setQuery} />
-          </div>
-        ) : null
+        copySettings ? (
+          <CopySettings
+            scope="sounds"
+            source={copySettings}
+            blockedReason={copySettingsBlocked(running, busy, unsaved)}
+          >
+            {(start, item) => menu({ start, item })}
+          </CopySettings>
+        ) : (
+          menu()
+        )
       }
     >
-      <div hidden={view !== "sounds"} data-testid="sounds-view-sounds">
-        <PageColumns>
-          {(["hit", "kill"] as const).map((kind) => (
-            <PageColumn key={kind}>
-              <SoundSlot
-                api={api}
-                kind={kind}
-                slot={draft[kind]}
-                player={player}
-                previewLevel={previewLevel.muted ? 0 : previewLevel.volume / 100}
-                recordIdentity={JSON.stringify([profileId, record?.[kind] ?? null])}
-                canPlay={canPlay}
-                repeatDelay={kind === "hit" ? draft.repeatDelay : undefined}
-                onRepeatDelay={(repeatDelay) =>
-                  setDraft((current) => ({ ...current, repeatDelay }))
-                }
-                onPlay={() => toggle(kind, draft[kind].choice)}
-                onChange={(update) => patchSlot(kind, update)}
-                onBrowse={() => {
-                  setTarget(kind);
-                  focusSearch.current = true;
-                  setView("library");
-                }}
-              />
-            </PageColumn>
-          ))}
-          <PageColumn>
-            <PanelGroup title="Game audio">
-              {(
-                [
-                  ["gameVolume", "Game volume"],
-                  ["musicVolume", "Music volume"],
-                ] as const
-              ).map(([setting, label]) => (
-                <PanelSlide
-                  key={setting}
-                  label={label}
-                  wide
-                  value={Math.round(draft[setting] * 100)}
-                  min={0}
-                  max={100}
-                  shown={`${Math.round(draft[setting] * 100)}%`}
-                  onChange={(value) =>
-                    setDraft((current) => ({ ...current, [setting]: value / 100 }))
-                  }
-                />
-              ))}
-              {preview}
-            </PanelGroup>
-            <SoundFiles
-              record={record}
-              draft={draft}
-              sources={sources}
-              sourcesError={sourcesError}
-              removeBlocked={
-                running ? "Close TF2 to change this." : busy ? "Another change is saving." : null
-              }
-              onUseSaved={takeSaved}
-              onOpenModsPack={onOpenModsPack}
-              onRemove={onRemove}
-            />
-          </PageColumn>
-        </PageColumns>
+      <SoundProblems
+        record={record}
+        sources={sources}
+        sourcesError={sourcesError}
+        onOpenModsPack={onOpenModsPack}
+      />
+      <div className="sound-cards">
+        {KINDS.map((kind) => (
+          <SoundSlot
+            key={kind}
+            api={api}
+            kind={kind}
+            slot={draft[kind]}
+            chosen={target === kind}
+            player={player}
+            previewLevel={level}
+            recordIdentity={JSON.stringify([profileId, record?.[kind] ?? null])}
+            repeatDelay={draft.repeatDelay}
+            onEveryHit={
+              kind === "hit" && draft.repeatDelay > 0
+                ? () => setDraft((current) => ({ ...current, repeatDelay: 0 }))
+                : undefined
+            }
+            onChoose={() => setTarget(kind)}
+            onChange={(update) => patchSlot(kind, update)}
+          />
+        ))}
       </div>
-      <div hidden={view !== "library"} id="sound-library" data-testid="sounds-view-library">
-        <SoundLibrary
-          library={library}
-          slots={(["hit", "kill"] as const).map(
-            (kind): LibrarySlot<HitsoundKind> => ({
-              id: kind,
-              title: SLOT_TITLES[kind],
-              name: `${kind} sound`,
-              noun: ROLE_NOUNS[kind],
-              sound: choiceLabel(draft[kind].choice),
-              has: (entry) => sameChoice(draft[kind].choice, entry.choiceFor(kind)),
-              suits: kind,
-            }),
-          )}
-          target={target}
-          onTarget={setTarget}
-          player={player}
-          canPlay={canPlay}
-          preview={preview}
-          added={added}
-          onAddedSeen={() => setAdded(null)}
-          pickError={pickError}
-          onPlay={(entry) => toggle(target, entry.choiceFor(target))}
-          onUse={(entry) => assign(target, entry.choiceFor(target))}
-          onOpenCredits={() => void openLink("https://comfig.app/hits/")}
-        />
-      </div>
+      <SoundLibrary
+        library={library}
+        slots={KINDS.map(
+          (kind): LibrarySlot<HitsoundKind> => ({
+            id: kind,
+            tag: kind === "hit" ? "Hit" : "Kill",
+            title: `Choose a ${kind} sound`,
+            noun: ROLE_NOUNS[kind],
+            has: (entry) => sameChoice(draft[kind].choice, entry.choiceFor(kind)),
+            suits: kind,
+          }),
+        )}
+        target={target}
+        player={player}
+        canPlay={library.available}
+        tools={<PreviewVolume preview={preview} onChange={setPreview} />}
+        note={added && library.filter === "own" ? gameBananaAddedNote(added) : null}
+        problem={pickError}
+        importing={{
+          busy: picking,
+          blocked: null,
+          formats: "WAV, MP3 or Ogg Vorbis, up to 30 seconds.",
+          run: () => void chooseFile(),
+        }}
+        onPlay={(entry) => toggle(target, entry.choiceFor(target))}
+        onUse={(entry) =>
+          entry === extra || entry.id === comfigId
+            ? takeSaved(target)
+            : assign(target, entry.choiceFor(target))
+        }
+      />
+      <Modal
+        open={deleting}
+        role="alertdialog"
+        title="Delete the sound files?"
+        description="TF2's own sounds play again. It can't be undone."
+        onClose={() => setDeleting(false)}
+      >
+        <div className="pane-actions mt-5 justify-end">
+          <button type="button" className="btn btn-ghost" onClick={() => setDeleting(false)}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="btn btn-danger"
+            data-testid="sounds-remove-confirm"
+            disabled={locked !== null}
+            onClick={() => {
+              setDeleting(false);
+              onRemove();
+            }}
+          >
+            Delete files
+          </button>
+        </div>
+      </Modal>
     </Page>
   );
 }

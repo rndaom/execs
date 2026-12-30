@@ -1,85 +1,115 @@
-import { Play, Stop } from "@phosphor-icons/react";
+import { Play, SpeakerHigh, SpeakerX, Stop } from "@phosphor-icons/react";
+import { useEffect, useState } from "react";
+import { ContextMenuItem } from "../components/ui/ContextMenu";
 import type { SoundPlayer } from "../hooks/useSoundPlayer";
-import type { SoundPreviewLevel } from "../lib/sound-library";
-import { PanelLinks, PanelSlide } from "../scene/panel/Panel";
+import {
+  readSoundPreviewLevel,
+  type SoundPreviewLevel,
+  writeSoundPreviewLevel,
+} from "../lib/sound-library";
+import { PageMenu } from "../scene/panel/PageMenu";
 import "./sounds.css";
 
 export function PlayButton({
   verb = "Play",
   clipName,
   playing,
-  disabled = false,
+  big = false,
   testId,
   onClick,
 }: {
   verb?: string;
   clipName: string;
   playing: boolean;
-  disabled?: boolean;
+  /** The one to press on its card. */
+  big?: boolean;
   testId?: string;
   onClick: () => void;
 }) {
+  const size = big ? 19 : 14;
   return (
     <button
       type="button"
       data-testid={testId}
+      data-big={big || undefined}
       aria-label={`${playing ? "Stop" : verb} ${clipName}`}
       aria-pressed={playing}
-      disabled={disabled}
-      title={disabled ? "Needs the desktop app." : playing ? "Stop" : "Play"}
+      title={playing ? "Stop" : "Play"}
       onClick={onClick}
       className="sound-play"
     >
-      {playing ? <Stop size={14} weight="fill" /> : <Play size={14} weight="fill" />}
+      {playing ? <Stop size={size} weight="fill" /> : <Play size={size} weight="fill" />}
     </button>
   );
 }
 
-/** How loud previews are, whatever TF2 plays a sound at. */
-export function PreviewLevel({
-  level,
-  player,
+/** How loud this page plays sounds, kept for the app and never part of a profile. */
+export function usePreviewLevel({ setPreviewVolume }: SoundPlayer) {
+  const [preview, setPreview] = useState(readSoundPreviewLevel);
+  const heard = preview.muted ? 0 : preview.volume;
+  useEffect(() => setPreviewVolume(heard), [setPreviewVolume, heard]);
+  return {
+    preview,
+    /** 0 to 1 */
+    level: heard / 100,
+    setPreview: (next: SoundPreviewLevel) => {
+      writeSoundPreviewLevel(next);
+      setPreview(next);
+    },
+  };
+}
+
+const LEVELS = [25, 50, 75, 100];
+
+/** Only for listening here; the game plays a sound at the sound's own volume. */
+export function PreviewVolume({
+  preview,
   onChange,
 }: {
-  level: SoundPreviewLevel;
-  player: SoundPlayer;
-  onChange: (next: Partial<SoundPreviewLevel>) => void;
+  preview: SoundPreviewLevel;
+  onChange: (next: SoundPreviewLevel) => void;
 }) {
+  const levels = [...new Set([...LEVELS, preview.volume])]
+    .filter((volume) => volume > 0)
+    .sort((a, b) => a - b);
+  const silent = preview.muted || preview.volume === 0;
   return (
-    <div className="sound-preview">
-      <PanelSlide
-        label="Preview volume"
-        wide
-        value={level.volume}
-        min={0}
-        max={100}
-        shown={`${level.muted ? 0 : level.volume}%`}
-        onChange={(volume) => onChange({ volume, muted: false })}
-      />
-      <PanelLinks label="Only in execs">
-        <button
-          type="button"
-          className="panel-link"
-          aria-label="Mute previews"
-          aria-pressed={level.muted}
-          onClick={() => onChange({ muted: !level.muted })}
-        >
-          {level.muted ? "Unmute" : "Mute"}
-        </button>
-        <button
-          type="button"
-          className="panel-link"
-          disabled={!player.playing}
-          onClick={player.stop}
-        >
-          Stop
-        </button>
-      </PanelLinks>
-      {player.error ? (
-        <p role="alert" className="panel-note text-warn">
-          {player.error}
-        </p>
-      ) : null}
-    </div>
+    <PageMenu
+      label="Preview volume"
+      title="Preview volume"
+      icon={
+        silent ? (
+          <SpeakerX size={20} aria-hidden="true" />
+        ) : (
+          <SpeakerHigh size={20} aria-hidden="true" />
+        )
+      }
+    >
+      {(close) => (
+        <>
+          {levels.map((volume) => (
+            <ContextMenuItem
+              key={volume}
+              checked={!silent && volume === preview.volume}
+              onSelect={() => {
+                close();
+                onChange({ volume, muted: false });
+              }}
+            >
+              {`${volume}%`}
+            </ContextMenuItem>
+          ))}
+          <ContextMenuItem
+            checked={silent}
+            onSelect={() => {
+              close();
+              onChange({ ...preview, muted: true });
+            }}
+          >
+            Muted
+          </ContextMenuItem>
+        </>
+      )}
+    </PageMenu>
   );
 }

@@ -50,7 +50,7 @@ export function DeadlockFilesPane({
   onDirtyChange?: (dirty: boolean) => void;
   /** A file to open, asked for on another page. */
   open?: { path: string } | null;
-  onRepairGameinfo: () => Promise<void>;
+  onRepairGameinfo: () => Promise<unknown>;
   onResetGameinfo: () => Promise<void>;
 }) {
   const cfgFiles: DeadlockCfgFile[] = detail.cfgFiles;

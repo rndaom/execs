@@ -24,6 +24,7 @@ import {
   type CrosshairSourceStatus,
   type FilesContext,
   type FilesSource,
+  type GameBananaDownloadVariant,
   type GameResolution,
   isTauri,
   type LaunchSyncStatus,
@@ -38,9 +39,11 @@ import {
   type SteamWriteStatus,
   type StockCrosshairSprite,
 } from "./lib/bridge";
+import { showModsInCasual } from "./lib/casual-ui";
 import { withoutLines } from "./lib/cfg-lines";
 import { cfgProvenance } from "./lib/cfg-provenance";
 import { CFG_INCOMPLETE_MESSAGE, mapsFromFiles, usesCfgState } from "./lib/cfg-state";
+import { useAddChecks, useChecks } from "./lib/checks";
 import {
   type ComfigUiState,
   canUseTransparentViewmodels,
@@ -59,11 +62,14 @@ import { blockingFindingsForFile, cfgFileMeta, hitAnalysisLimit } from "./lib/fi
 import { gameplayPath } from "./lib/gameplay-ui";
 import { hudOverlayCrosshairState, hudShownName } from "./lib/hud-ui";
 import { recommendedLaunchOptions } from "./lib/launch-ui";
+import { modChecks } from "./lib/mod-checks";
 import {
+  installedModSelection,
   type ModInstallFailure,
   type ModInstallResult,
   type ModSelection,
   PRELOADER_REPO_URL,
+  visibleModSelection,
 } from "./lib/mods-ui";
 import type { SceneModChange } from "./lib/scene-ui";
 import { SettingsBusyQueue } from "./lib/settings-busy-ui";
@@ -962,6 +968,30 @@ export function SettingsHost({
     if (saved) onError(null, `files:validation:${draft.profile}:${draft.path}`);
     return saved;
   }
+  const { store: checksStore } = useChecks();
+  const [casualOpened, setCasualOpened] = useState(0);
+  useAddChecks("2:mods", {
+    checks: detail
+      ? modChecks(modsPayload, detail.mods ?? [], detail.name, running, {
+          onDownload: downloadAgain,
+          onRemove: (mod) => modWrites("mods").removeMod(mod.id),
+          onRecover: recoverMods,
+          onApplyAgain: () =>
+            applyMods(
+              visibleModSelection(
+                installedModSelection(modsPayload),
+                modsPayload?.profileParticleSources ?? [],
+              ),
+            ),
+          onShowInCasual: () => showInCasual(true),
+          onOpenCasual: () => {
+            checksStore.close();
+            setCasualOpened((times) => times + 1);
+            onNavigate?.("mods");
+          },
+        })
+      : [],
+  });
   useEffect(() => {
     if (!filesSaver) return;
     filesSaver.current = saveFileDraft;
@@ -1028,6 +1058,22 @@ export function SettingsHost({
       cancelled = true;
     };
   }, [api, tab, visible, refreshKey, profileId]);
+
+  // The list of what to check needs the packs' state on every page.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refreshKey is the next read.
+  useEffect(() => {
+    if (wantsPreloader || !profileId || running || externalBusy) return;
+    let cancelled = false;
+    void api
+      .getPreloaderStatus()
+      .then((payload) => {
+        if (!cancelled) setModsPayload(payload);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [api, profileId, refreshKey, running, externalBusy]);
 
   async function refreshModsStatus() {
     setModsPayload(await api.getPreloaderStatus());
@@ -1287,7 +1333,8 @@ export function SettingsHost({
     };
   }
 
-  function pane(tab: SettingsTab, paneActive: boolean) {
+  /** The changes to the profile's packs, as the page that makes them. */
+  function modWrites(tab: SettingsTab) {
     // This closure belongs to the originating retained pane, even after the
     // user navigates elsewhere while its save is queued or in flight.
     const write = writeFor(tab);
@@ -1425,6 +1472,84 @@ export function SettingsHost({
       if (installed && packs.length > 0) options?.onInstalled?.(packs, turnedOff);
       return installed || (failure ?? false);
     }
+
+    return { write, setMods, removeMod, steps, installedStep, installReviewedMod };
+  }
+
+  function applyMods({ addons, particleMods, profileParticleMods }: ModSelection) {
+    return writeFor("mods")(
+      async () => {
+        try {
+          setModsReport(await api.applyPreloaderMods(addons, particleMods, profileParticleMods));
+        } finally {
+          // A failed apply still restored the previous install
+          // backend-side; the pane must reflect that, not the stale state.
+          await refreshModsStatus().catch(() => {});
+        }
+      },
+      { success: "Mods applied", failure: "Could not apply", pending: "Applying mods…" },
+    );
+  }
+
+  function showInCasual(show: boolean) {
+    return writeFor("mods")(async () => {
+      if (!modsPayload) return;
+      try {
+        await showModsInCasual(api, modsPayload, show, setModsPayload);
+      } catch (err) {
+        // One of the two can have changed; the page shows what is true.
+        await refreshModsStatus().catch(() => {});
+        throw err;
+      }
+    });
+  }
+
+  function recoverMods() {
+    return writeFor("mods")(
+      async () => {
+        setModsPayload(await api.recoverPreloader());
+      },
+      { success: "Recovery finished", failure: "Could not recover" },
+    );
+  }
+
+  /** Puts a fresh download in the place of a damaged pack. */
+  async function downloadAgain(mod: ModRecord): Promise<boolean> {
+    if (mod.source.kind !== "gamebanana") return false;
+    const { id, url } = mod.source;
+    const section = url.includes("/sounds/") ? "sound" : "mod";
+    const failure = `Could not download ${mod.name}`;
+    const source = `${profileId}:mods:again:${mod.id}`;
+    let files: GameBananaDownloadVariant[];
+    try {
+      files = await api.gameBananaDownloadVariants(id, section);
+    } catch (err) {
+      toast.failSave(err, failure, source, false);
+      return false;
+    }
+    const fitting = files.filter(({ supported, splitPart }) => supported && !splitPart);
+    if (fitting.length !== 1) {
+      toast.failSave(
+        fitting.length === 0
+          ? "GameBanana has no file for it any more."
+          : "It has several files. Install the one you want from Mods.",
+        failure,
+        source,
+        false,
+      );
+      return false;
+    }
+    const { installReviewedMod, removeMod } = modWrites("mods");
+    const installed = await installReviewedMod(
+      () => api.prepareGameBananaMod(id, fitting[0].id, section),
+      { success: "Mod installed", failure, pending: "Installing mod…" },
+      { download: true },
+    );
+    return installed === true && removeMod(mod.id);
+  }
+
+  function pane(tab: SettingsTab, paneActive: boolean) {
+    const { write, setMods, removeMod, steps, installedStep, installReviewedMod } = modWrites(tab);
 
     if (tab === "home") {
       if (!detail) return null;
@@ -1641,30 +1766,18 @@ export function SettingsHost({
           }}
           onReviewHudImport={() => onNavigate?.("hud")}
           onDismissHudImport={() => setModsHudImportRequired(null)}
-          onApply={(addons, particleMods, profileParticleMods) => {
-            void write(
-              async () => {
-                try {
-                  setModsReport(
-                    await api.applyPreloaderMods(addons, particleMods, profileParticleMods),
-                  );
-                } finally {
-                  // A failed apply still restored the previous install
-                  // backend-side; the pane must reflect that, not the stale state.
-                  await refreshModsStatus().catch(() => {});
-                }
-              },
-              { success: "Mods applied", failure: "Could not apply", pending: "Applying mods…" },
-            );
-          }}
-          onToggleBypass={(enabled) => {
+          onApply={(addons, particleMods, profileParticleMods) =>
+            void applyMods({ addons, particleMods, profileParticleMods })
+          }
+          onShowInCasual={(show) => void showInCasual(show)}
+          onRetryPreload={() => {
             void write(async () => {
-              setModsPayload(await api.setGameinfoBypass(enabled));
+              setModsPayload(await api.setProfilePreload(true));
             });
           }}
-          onTogglePreload={(enabled) => {
+          onPutGameinfoBack={() => {
             void write(async () => {
-              setModsPayload(await api.setProfilePreload(enabled));
+              setModsPayload(await api.setGameinfoBypass(false));
             });
           }}
           onRevert={() => {
@@ -1680,14 +1793,8 @@ export function SettingsHost({
               { success: "TF2's own files restored", failure: "Could not restore" },
             );
           }}
-          onRecover={() => {
-            void write(
-              async () => {
-                setModsPayload(await api.recoverPreloader());
-              },
-              { success: "Recovery finished", failure: "Could not recover" },
-            );
-          }}
+          casualOpenRequest={casualOpened}
+          onRecover={() => void recoverMods()}
           onRepair={async () => {
             setModsPayload((current) =>
               current ? { ...current, repairInProgress: true } : current,

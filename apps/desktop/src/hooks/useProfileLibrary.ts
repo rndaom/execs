@@ -3,6 +3,7 @@ import type { Api } from "../lib/api";
 import type {
   AbsorbDelta,
   CustomFolderRepair,
+  PackChangesLeft,
   PackDecision,
   ProfileImportReview,
   ProfileLibrary,
@@ -30,12 +31,8 @@ function hudReviewProfile(error: unknown, requested: string | null, active: stri
 
 export type ProfileLibraryState = {
   library: ProfileLibrary | null;
-  /** A pack delta the user has not answered yet. Deferred, never discarded. */
-  packPrompt: AbsorbDelta | null;
-  /** Dismissed for now — re-offered after the next switch or TF2 session. */
-  packPromptDeferred: boolean;
-  deferPackPrompt: () => void;
-  refreshPackPrompt: () => void;
+  /** The custom files that the active profile and TF2 don't agree on. */
+  packChanges: AbsorbDelta | null;
   /** Absorb reported `config.cfg` drift; the Binds pane re-syncs on this. */
   bindSyncRequest: number | null;
   /** Binds TF2 changed in config.cfg since the request's profile last absorbed it. */
@@ -59,13 +56,15 @@ export type ProfileLibraryState = {
   importedProfile: ProfileSummary | null;
   dismissImport: () => void;
   exportProfile: (id: string, expectedReviewRevision: string) => Promise<void>;
-  switchProfile: (id: string) => Promise<void>;
+  /** Resolves true once the profile is active. */
+  switchProfile: (id: string) => Promise<boolean>;
   retiredCasualReview: (RetiredCasualReview & { name: string; error?: string }) | null;
   retiredCasualInFlight: boolean;
-  confirmRetiredCasualReview: () => Promise<void>;
+  /** Resolves true once the profile is active. */
+  confirmRetiredCasualReview: () => Promise<boolean>;
   cancelRetiredCasualReview: () => void;
   switchHandoff: { kind: "kept" | "retained"; message: string; ownerId: string | null } | null;
-  captureKeptPacks: () => Promise<void>;
+  captureKeptPacks: () => Promise<boolean>;
   dismissSwitchHandoff: () => void;
   deleteTarget: ProfileSummary | null;
   deleting: boolean;
@@ -75,9 +74,13 @@ export type ProfileLibraryState = {
   cancelDelete: () => void;
   folderRepair: { id: string; name: string; plan: CustomFolderRepair[]; error?: string } | null;
   reviewFolderRepair: (id: string) => Promise<void>;
-  repairFolders: () => Promise<void>;
+  /** Resolves true once the folders have their new names. */
+  repairFolders: (id: string, plan: CustomFolderRepair[]) => Promise<boolean>;
   cancelFolderRepair: () => void;
-  answerPackPrompt: (decisions: PackDecision[]) => Promise<void>;
+  /** Settles these packs and leaves the others open. Resolves true once saved. */
+  answerPackChanges: (decisions: PackDecision[]) => Promise<boolean>;
+  /** Asks about a kept pack again. */
+  reopenPackChange: (pack: string) => Promise<boolean>;
   setLibrary: (library: ProfileLibrary) => void;
   reset: () => void;
 };
@@ -103,7 +106,8 @@ export function useProfileLibrary(
     progress: SwitchProgressController;
     setError: SetOperationError;
     setBusy: (busy: boolean) => void;
-    onHudReviewRequired?: (profileId: string) => void;
+    /** `asked` when it is in the way of something the player just did. */
+    onHudReviewRequired?: (profileId: string, asked: boolean) => void;
   },
 ): ProfileLibraryState {
   const [library, setLibrary] = useState<ProfileLibrary | null>(null);
@@ -118,14 +122,13 @@ export function useProfileLibrary(
   const deleteInFlight = useRef(false);
   const [folderRepair, setFolderRepair] = useState<ProfileLibraryState["folderRepair"]>(null);
   const [packReview, setPackReview] = useState<string | null>(null);
-  const [packPrompt, setPackPrompt] = useState<AbsorbDelta | null>(null);
-  const [packPromptProfile, setPackPromptProfile] = useState<string | null>(null);
+  const [packChanges, setPackChanges] = useState<AbsorbDelta | null>(null);
+  const [packChangesProfile, setPackChangesProfile] = useState<string | null>(null);
   const [bindSync, setBindSync] = useState<{
     request: number;
     changes: Record<string, string | null>;
   } | null>(null);
   const bindSyncRequest = bindSync?.request ?? null;
-  const [packPromptDeferred, setPackPromptDeferred] = useState(false);
   const [absorbNonce, setAbsorbNonce] = useState(0);
   const [importStage, setImportStage] = useState<ProfileLibraryState["importStage"]>(null);
   const [importReview, setImportReview] = useState<ProfileImportReview | null>(null);
@@ -143,6 +146,15 @@ export function useProfileLibrary(
     configDrift: false,
     bindChanges: {} as Record<string, string | null>,
   });
+
+  const showPackChanges = useCallback(({ library, delta, packReview }: PackChangesLeft) => {
+    setLibrary(library);
+    // Each result is a complete current snapshot. An old question must not
+    // outlive its files or be presented as a choice for a different profile.
+    setPackChanges(hasPackChanges(delta) ? delta : null);
+    setPackChangesProfile(library.activeProfileId);
+    setPackReview(packReview ?? null);
+  }, []);
 
   // Load the library for a confirmed root.
   useEffect(() => {
@@ -256,13 +268,7 @@ export function useProfileLibrary(
         Object.assign(control.bindChanges, result.configBindChanges ?? {});
         if (gate !== control.gate) return;
         control.completed = key;
-        setLibrary(result.library);
-        // Each result is a complete current snapshot. An old question must not
-        // outlive its files or be presented as a choice for a different profile.
-        setPackPrompt(hasPackChanges(result.delta) ? result.delta : null);
-        setPackPromptProfile(result.library.activeProfileId);
-        setPackReview(result.packReview ?? null);
-        setPackPromptDeferred(false);
+        showPackChanges(result);
         setAbsorbNonce((value) => value + 1);
         if (control.configDrift) {
           const changes = control.bindChanges;
@@ -280,7 +286,7 @@ export function useProfileLibrary(
           const reviewId = hudReviewProfile(err, activeProfileId, activeProfileId);
           if (reviewId && onHudReviewRequired) {
             setError(null, "profiles:absorb");
-            onHudReviewRequired(reviewId);
+            onHudReviewRequired(reviewId, false);
             return;
           }
           setError(
@@ -307,6 +313,7 @@ export function useProfileLibrary(
     quitNonce,
     setError,
     onHudReviewRequired,
+    showPackChanges,
     absorbRetry,
   ]);
 
@@ -484,23 +491,24 @@ export function useProfileLibrary(
   const switchProfile = useCallback(
     async (id: string) => {
       if (!library || running || busy || progress.state.active || library.activeProfileId === id) {
-        return;
+        return false;
       }
       // The native switch reconciles the outgoing profile. A fresh absorb of
       // the target will report its own delta when the switch settles.
       progress.start();
       setBusy(true);
       let reviewId: string | null = null;
+      let switched = false;
       try {
         setLibrary(await api.switchProfile(id));
+        switched = true;
         setSwitchHandoff(null);
         setImportedProfile(null);
         setImportStage(null);
         setImportReview(null);
         setError(null, "profiles:switch");
         progress.complete();
-        setPackPrompt(null);
-        setPackPromptDeferred(false);
+        setPackChanges(null);
       } catch (err) {
         reviewId = hudReviewProfile(err, id, library.activeProfileId);
         const { code, message } = parseInvokeError(err);
@@ -545,7 +553,8 @@ export function useProfileLibrary(
       } finally {
         setBusy(false);
       }
-      if (reviewId) onHudReviewRequired?.(reviewId);
+      if (reviewId) onHudReviewRequired?.(reviewId, true);
+      return switched;
     },
     [api, library, running, busy, progress, setError, setBusy, onHudReviewRequired],
   );
@@ -558,7 +567,7 @@ export function useProfileLibrary(
       busy ||
       progress.state.active
     ) {
-      return;
+      return false;
     }
     const { profileId, revision } = retiredCasualReview;
     retiredCasualInFlightRef.current = true;
@@ -579,7 +588,7 @@ export function useProfileLibrary(
       setBusy(false);
     }
     try {
-      if (cleared) await switchProfile(profileId);
+      return cleared && (await switchProfile(profileId));
     } finally {
       retiredCasualInFlightRef.current = false;
       setRetiredCasualInFlight(false);
@@ -591,14 +600,14 @@ export function useProfileLibrary(
   }, []);
 
   const captureKeptPacks = useCallback(async () => {
-    if (switchHandoff?.kind !== "kept" || running || busy) return;
+    if (switchHandoff?.kind !== "kept" || running || busy) return false;
     if (library?.activeProfileId !== switchHandoff.ownerId) {
       setSwitchHandoff(null);
       setError(
         "The active profile changed. Choose the profile to switch to again.",
         "profiles:switch",
       );
-      return;
+      return false;
     }
     setBusy(true);
     try {
@@ -606,11 +615,13 @@ export function useProfileLibrary(
       setSwitchHandoff(null);
       setAbsorbNonce((value) => value + 1);
       setError(null, "profiles:switch");
+      return true;
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Could not capture kept packs.",
         "profiles:switch",
       );
+      return false;
     } finally {
       setBusy(false);
     }
@@ -676,8 +687,7 @@ export function useProfileLibrary(
         setLibrary(next);
         setSwitchHandoff(null);
         setDeleteTarget(null);
-        setPackPrompt(null);
-        setPackPromptDeferred(false);
+        setPackChanges(null);
         setImportedProfile((current) => (current?.id === target.id ? null : current));
         setError(null, `profiles:delete:${target.id}`);
       } catch (error) {
@@ -707,7 +717,7 @@ export function useProfileLibrary(
         setDeleting(false);
         setBusy(false);
       }
-      if (reviewId) onHudReviewRequired?.(reviewId);
+      if (reviewId) onHudReviewRequired?.(reviewId, true);
     },
     [api, deleteTarget, library, running, busy, progress, setBusy, setError, onHudReviewRequired],
   );
@@ -718,52 +728,50 @@ export function useProfileLibrary(
     setDeleteError(null);
   }, []);
 
-  const answerPackPrompt = useCallback(
-    async (decisions: PackDecision[]) => {
-      if (!packPrompt || packPromptProfile !== activeProfileId || running || busy) return;
+  /** Writes one answer. After a failure everything is read again before the next one. */
+  const settlePacks = useCallback(
+    async (work: (profileId: string) => Promise<PackChangesLeft>) => {
+      if (!activeProfileId || running || busy) return false;
       setBusy(true);
       let reviewId: string | null = null;
+      let settled = false;
       try {
-        if (!packReview || !packPromptProfile)
-          throw new Error("Refresh the custom files review before applying choices.");
-        setLibrary(
-          await api.resolvePackChanges({
-            profileId: packPromptProfile,
-            fingerprint: packReview,
-            decisions,
-          }),
-        );
+        showPackChanges(await work(activeProfileId));
         setError(null, "profiles:packs");
-        setPackPrompt(null);
-        setPackPromptDeferred(false);
         setAbsorbNonce((value) => value + 1);
+        settled = true;
       } catch (err) {
         reviewId = hudReviewProfile(err, activeProfileId, activeProfileId);
-        if (reviewId && onHudReviewRequired) {
-          setPackPromptDeferred(true);
-          setError(null, "profiles:packs");
-        } else
+        if (reviewId && onHudReviewRequired) setError(null, "profiles:packs");
+        else
           setError(
             err instanceof Error ? err.message : "Could not update packs.",
             "profiles:packs",
           );
+        absorb.current.completed = null;
+        setAbsorbRetry((value) => value + 1);
       } finally {
         setBusy(false);
       }
-      if (reviewId) onHudReviewRequired?.(reviewId);
+      if (reviewId) onHudReviewRequired?.(reviewId, true);
+      return settled;
     },
-    [
-      api,
-      packPrompt,
-      packPromptProfile,
-      packReview,
-      activeProfileId,
-      running,
-      busy,
-      setError,
-      setBusy,
-      onHudReviewRequired,
-    ],
+    [activeProfileId, running, busy, setError, setBusy, onHudReviewRequired, showPackChanges],
+  );
+
+  const answerPackChanges = useCallback(
+    async (decisions: PackDecision[]) => {
+      if (!packReview || packChangesProfile !== activeProfileId) return false;
+      return settlePacks((profileId) =>
+        api.resolvePackChanges({ profileId, fingerprint: packReview, decisions }),
+      );
+    },
+    [api, packReview, packChangesProfile, activeProfileId, settlePacks],
+  );
+
+  const reopenPackChange = useCallback(
+    (pack: string) => settlePacks((profileId) => api.reopenPackChange(profileId, pack)),
+    [api, settlePacks],
   );
 
   const reviewFolderRepair = useCallback(
@@ -789,23 +797,29 @@ export function useProfileLibrary(
     [api, library, running, busy, setBusy, setError],
   );
 
-  const repairFolders = useCallback(async () => {
-    if (!folderRepair || running || busy) return;
-    setBusy(true);
-    try {
-      setLibrary(await api.repairCustomFolders(folderRepair.id, folderRepair.plan));
-      setFolderRepair(null);
-      setPackPrompt(null);
-      setAbsorbNonce((value) => value + 1);
-    } catch (err) {
-      const error = err instanceof Error ? err.message : "Could not repair folder names.";
-      setFolderRepair((current) =>
-        current?.id === folderRepair.id ? { ...current, error } : current,
-      );
-    } finally {
-      setBusy(false);
-    }
-  }, [api, folderRepair, running, busy, setBusy]);
+  const repairFolders = useCallback(
+    async (id: string, plan: CustomFolderRepair[]) => {
+      if (running || busy) return false;
+      setBusy(true);
+      try {
+        setLibrary(await api.repairCustomFolders(id, plan));
+        setFolderRepair(null);
+        setPackChanges(null);
+        absorb.current.completed = null;
+        setAbsorbNonce((value) => value + 1);
+        setError(null, `profiles:folder-review:${id}`);
+        return true;
+      } catch (err) {
+        const error = err instanceof Error ? err.message : "Could not repair folder names.";
+        setFolderRepair((current) => (current?.id === id ? { ...current, error } : current));
+        if (folderRepair?.id !== id) setError(error, `profiles:folder-review:${id}`);
+        return false;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [api, folderRepair, running, busy, setBusy, setError],
+  );
 
   const reset = useCallback(() => {
     setLibrary(null);
@@ -814,9 +828,8 @@ export function useProfileLibrary(
     setDeleteTarget(null);
     setDeleteError(null);
     setFolderRepair(null);
-    setPackPrompt(null);
-    setPackPromptProfile(null);
-    setPackPromptDeferred(false);
+    setPackChanges(null);
+    setPackChangesProfile(null);
     setBindSync(null);
     setAbsorbNonce(0);
     setImportedProfile(null);
@@ -833,14 +846,7 @@ export function useProfileLibrary(
 
   return {
     library,
-    packPrompt: packPromptProfile === activeProfileId ? packPrompt : null,
-    packPromptDeferred,
-    deferPackPrompt: () => setPackPromptDeferred(true),
-    refreshPackPrompt: () => {
-      if (running || busy) return;
-      absorb.current.completed = null;
-      setAbsorbRetry((value) => value + 1);
-    },
+    packChanges: packChangesProfile === activeProfileId ? packChanges : null,
     bindSyncRequest,
     bindSyncChanges: bindSync?.changes ?? NO_BIND_CHANGES,
     refreshKey: `${library?.activeProfileId ?? ""}:${absorbNonce}`,
@@ -882,7 +888,8 @@ export function useProfileLibrary(
     reviewFolderRepair,
     repairFolders,
     cancelFolderRepair: () => setFolderRepair(null),
-    answerPackPrompt,
+    answerPackChanges,
+    reopenPackChange,
     setLibrary,
     reset,
   };

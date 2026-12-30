@@ -109,6 +109,9 @@ beforeEach(() => {
   };
   comfig = { preset: "medium", modules: {}, addons: [] };
   api = {
+    getPreloaderStatus: vi.fn(async () => ({
+      status: { gameinfoFound: true, untrackedModified: [], patchedFiles: [], addons: [] },
+    })),
     getActiveProfileDetail: vi.fn(async () => detail),
     getFilesContext: vi.fn(async () => ({
       profileId: detail.id,
@@ -341,23 +344,20 @@ describe("crosshair writes through the real host outcome contract", () => {
 });
 
 describe("sound acknowledgements through the real host", () => {
-  /** Rows of the hit sound, by their label. */
-  const slide = (label: string) => {
-    const row = [
-      ...document.querySelectorAll<HTMLLabelElement>('[data-testid="sounds-hit"] .panel-slide'),
-    ].find((entry) => entry.querySelector("span")?.textContent === label);
-    const field = row?.querySelector("input");
-    if (!field) throw new Error(`Missing ${label}`);
-    return field;
+  const card = <T extends HTMLElement>(selector: string) => {
+    const found = document.querySelector<T>(`[data-testid="sounds-hit"] ${selector}`);
+    if (!found) throw new Error(`Missing ${selector}`);
+    return found;
   };
-  const boost = (label: string) => {
-    const choice = [
-      ...document.querySelectorAll<HTMLButtonElement>(
-        '[data-testid="sounds-hit"] .panel-pick button',
-      ),
-    ].find((entry) => entry.textContent === label);
-    if (!choice) throw new Error(`Missing ${label}`);
-    return choice;
+  const volume = () => card<HTMLInputElement>('[aria-label="Hit sound volume"]');
+  const lower = () => card<HTMLButtonElement>('[aria-label="Lower on big hits"]');
+  const boost = async (label: string) => {
+    await click(card('[aria-label="Hit sound options"]'));
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find(
+      (entry) => entry.textContent === label,
+    );
+    if (!item) throw new Error(`Missing ${label}`);
+    return item;
   };
   it.each(["volume", "pitch", "boost", "source"])(
     "saves a newer %s edit after an older boost lands",
@@ -368,27 +368,22 @@ describe("sound acknowledgements through the real host", () => {
         await pending.promise;
         return apply(...args);
       });
-      if (field === "source") vi.stubGlobal("__TAURI_INTERNALS__", {});
       await render({ tab: "sounds" });
-      await click(boost("+6 dB"));
+      await click(await boost("Boost +6 dB"));
       await elapsed();
       expect(api.applyHitsoundsWithSettings).toHaveBeenCalledTimes(1);
-      if (field === "volume") await input(slide("Volume"), "40");
-      if (field === "pitch") await input(slide("At 10 damage"), "80");
-      if (field === "boost") await click(boost("+12 dB"));
+      if (field === "volume") await input(volume(), "40");
+      if (field === "pitch") await click(lower());
+      if (field === "boost") await click(await boost("Boost +12 dB"));
       if (field === "source") {
-        await act(async () =>
-          [...document.querySelectorAll<HTMLElement>(".panel-tabs button")]
-            .find((tab) => tab.textContent === "Sound library")
-            ?.click(),
-        );
-        await click('[data-testid="sounds-choose-file"]');
+        await click('[data-testid="sounds-import"]');
         await click(`[data-testid="sounds-assign-hit-own:${"b".repeat(32)}"]`);
       }
       await act(async () => pending.resolve(null));
-      if (field === "volume") expect(slide("Volume").value).toBe("40");
-      if (field === "pitch") expect(slide("At 10 damage").value).toBe("80");
-      if (field === "boost") expect(boost("+12 dB").getAttribute("aria-pressed")).toBe("true");
+      if (field === "volume") expect(volume().value).toBe("40");
+      if (field === "pitch") expect(lower().getAttribute("aria-pressed")).toBe("true");
+      if (field === "boost")
+        expect((await boost("Boost +12 dB")).getAttribute("aria-checked")).toBe("true");
       if (field === "source")
         expect(element('[data-testid="sounds-hit-name"]').textContent).toBe("Next sound.wav");
       await elapsed();
@@ -399,7 +394,7 @@ describe("sound acknowledgements through the real host", () => {
         field === "volume" || field === "pitch" ? 1 : 2,
       );
       if (field === "volume") expect(cfg).toContain("tf_dingaling_volume 0.4\n");
-      if (field === "pitch") expect(cfg).toContain("tf_dingaling_pitchmindmg 80\n");
+      if (field === "pitch") expect(cfg).toContain("tf_dingaling_pitchmindmg 130\n");
       if (field === "boost") expect(api.applyHitsoundsWithSettings.mock.calls[1][3].boost).toBe(12);
       if (field === "source")
         expect(api.applyHitsoundsWithSettings.mock.calls[1][3].pick).toEqual({
@@ -414,7 +409,7 @@ describe("sound acknowledgements through the real host", () => {
   it("keeps a failed boost retryable and discards its draft on a profile switch", async () => {
     api.applyHitsoundsWithSettings.mockRejectedValueOnce(new Error("pack refused"));
     await render({ tab: "sounds" });
-    await click(boost("+6 dB"));
+    await click(await boost("Boost +6 dB"));
     await elapsed();
     expect(props.onPendingChange).toHaveBeenLastCalledWith(true);
     await render({ running: true });
@@ -422,11 +417,11 @@ describe("sound acknowledgements through the real host", () => {
     await elapsed();
     expect(api.applyHitsoundsWithSettings).toHaveBeenCalledTimes(2);
     await render({ running: true });
-    await input(slide("Volume"), "40");
+    await input(volume(), "40");
     detail = { ...detail, id: "B", hitsound: null };
     cfg = "tf_dingaling_volume 0.9\n";
     await render({ refreshKey: 2 });
-    expect(slide("Volume").value).toBe("90");
+    expect(volume().value).toBe("90");
     await render({ running: false });
     await elapsed();
     expect(api.writeManagedCfg).not.toHaveBeenCalled();

@@ -5,12 +5,14 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ToastProvider } from "./components/ui/Toast";
 import { AppStatusProvider } from "./hooks/useAppStatus";
+import { press, waitFor } from "./lib/binds-test-helpers";
 import { BridgeError } from "./lib/bridge";
 import type { PreviewState } from "./lib/preview";
 import { createPreviewApi } from "./lib/preview-bridge";
 import type { SettingsTab } from "./lib/settings-ui";
 import { resetViewmodelCatalogCache } from "./lib/viewmodel-catalog-cache";
 import { SettingsHost } from "./SettingsHost";
+import { pick } from "./scene/panel/choices-test-helpers";
 
 type State = { tab: SettingsTab; running: boolean; externalBusy: boolean };
 let root: Root;
@@ -86,8 +88,11 @@ const byId = (id: string) => box.querySelector<HTMLElement>(`[data-testid="${id}
 const undo = () => byId("scene-undo")?.textContent ?? null;
 const pressUndo = () => act(async () => byId("scene-undo")?.click());
 const toast = () => byId("toast")?.textContent ?? "";
-const isOn = (label: string) =>
-  inSight('[role="switch"]', label).getAttribute("aria-checked") === "true";
+/** What a setting's line says. */
+const word = (setting: string) =>
+  inSight(".panel-choice-line", setting).parentElement?.querySelector(".panel-choice-value")
+    ?.textContent;
+const isOn = (label: string) => word(label) === "On";
 const text = async (path: string) => {
   const { files } = (await api.getActiveProfileDetail()) ?? { files: [] };
   return files.some((file) => file.path === path) ? (await api.readProfileFile(path)).text : null;
@@ -96,6 +101,10 @@ const layer = async () => (await api.getActiveProfileDetail())?.layer;
 /** Chooses TF2's own graphics, or a preset of mastercomfig. */
 const quality = (label: string) =>
   act(async () => {
+    if (label === "TF2's own") {
+      byId("graphics-comfig")?.click();
+      return;
+    }
     const row = [...box.querySelectorAll<HTMLElement>('[data-testid="graphics-quality"] button')];
     const found = row.find((item) => item.textContent?.startsWith(label));
     if (!found) throw new Error(`Missing ${label}`);
@@ -137,27 +146,14 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function addBind(command: string, key: string) {
-  const input = byId("bind-custom-command");
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, command);
-    input?.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await act(async () => byId("bind-record-custom")?.click());
-  await wait(1);
-  await act(async () =>
-    window.dispatchEvent(
-      new KeyboardEvent("keydown", { key, code: key, bubbles: true, cancelable: true }),
-    ),
-  );
-}
-
 it("keeps a bind that is made while mastercomfig is removed", async () => {
   await open("settings-comfig", "comfig");
   await quality("TF2's own");
   await wait(100);
   await set({ tab: "binds" });
-  await addBind("say gg", "F11");
+  await waitFor("say gg");
+  await wait(1);
+  await press("F11");
   await settle();
   expect(await layer()).toBe("vanilla");
   expect(await text("tf/cfg/execs_binds.cfg")).toContain('"say gg"');
@@ -175,7 +171,7 @@ it("writes a setting that is changed while mastercomfig is removed to where its 
   await wait(100);
   await set({ tab: "gameplay" });
   const before = isOn("Auto reload");
-  await click("Auto reload", '[role="switch"]');
+  await click("Auto reload");
   await settle();
   expect(toast()).not.toContain("Could not save");
   expect(isOn("Auto reload")).toBe(!before);
@@ -187,10 +183,9 @@ it("saves a module that was set just before mastercomfig is removed", async () =
   await open("settings-comfig", "comfig");
   const saved = vi.spyOn(api, "setComfigModules");
   const leave = vi.spyOn(api, "leaveComfig");
-  await click("Details");
-  const modules = [...box.querySelectorAll<HTMLElement>('.panel [role="switch"]')];
-  await act(async () => modules[0].click());
-  await click("Quality");
+  await act(async () =>
+    box.querySelector<HTMLElement>('[data-setting="Shadows"] [aria-label="Next"]')?.click(),
+  );
   await wait(100);
   await quality("TF2's own");
   await settle();
@@ -210,7 +205,7 @@ it.each(["slowly", "quickly"])(
     await quality("TF2's own");
     await settle();
     await set({ tab: "gameplay" });
-    await click("Auto reload", '[role="switch"]');
+    await click("Auto reload");
     await settle();
     await pressUndo();
     if (how === "slowly") await settle();
@@ -226,7 +221,7 @@ it.each(["slowly", "quickly"])(
 it("builds the hidden weapon although Mods is opened at once", async () => {
   await open("settings-gameplay", "viewmodels");
   const build = vi.spyOn(api, "buildSelectedViewmodelPack");
-  await click("Hidden");
+  await pick("In your hands", "Hidden");
   const go = hold("getPreloaderStatus");
   await set({ tab: "mods" });
   await go();
@@ -234,7 +229,7 @@ it("builds the hidden weapon although Mods is opened at once", async () => {
   expect(build).toHaveBeenCalledOnce();
   expect(toast()).not.toContain("Could not");
   await set({ tab: "viewmodels" });
-  expect(inSight("button", "Hidden").getAttribute("aria-pressed")).toBe("true");
+  expect(word("In your hands")).toBe("Hidden");
   expect(undo()).toContain("Undo");
 });
 
@@ -242,12 +237,12 @@ it("keeps a hidden weapon and an add-on that could not be tried, and saves them 
   await open("settings-comfig", "viewmodels");
   const build = vi.spyOn(api, "buildSelectedViewmodelPack");
   const addons = vi.spyOn(api, "setComfigAddons");
-  await click("Hidden");
+  await pick("In your hands", "Hidden");
   await set({ externalBusy: true });
   await settle();
   expect(build).not.toHaveBeenCalled();
-  expect(inSight("button", "Hidden").getAttribute("aria-pressed")).toBe("true");
-  await click("Transparent", '[role="switch"]');
+  expect(word("In your hands")).toBe("Hidden");
+  await click("Transparent");
   await settle();
   expect(addons).not.toHaveBeenCalled();
   expect(isOn("Transparent")).toBe(true);
@@ -263,7 +258,7 @@ it("keeps an add-on that TF2 refused because it had just started", async () => {
   const set_ = vi
     .spyOn(api, "setComfigAddons")
     .mockRejectedValueOnce(new BridgeError("Close TF2 first.", "GameRunning"));
-  await click("Transparent", '[role="switch"]');
+  await click("Transparent");
   await settle();
   expect(isOn("Transparent")).toBe(true);
   expect(undo()).toContain("Undo");
@@ -276,22 +271,21 @@ it("keeps an add-on that TF2 refused because it had just started", async () => {
 
 it("goes back to the saved add-ons when one can't be saved, and Undo to what was there before", async () => {
   await open("settings-comfig", "comfig");
-  await click("Add-ons");
-  const [first, second] = [...box.querySelectorAll<HTMLElement>('.panel [role="switch"]')].map(
-    (item) => item.textContent ?? "",
-  );
+  await act(async () => box.querySelector<HTMLElement>('[data-setting="Add-ons"]')?.click());
+  const [first, second] = ["Low memory", "Flat mouse"];
+  const isOn = (label: string) => inSight("button", label).getAttribute("aria-pressed") === "true";
   const was = [isOn(first), isOn(second)];
   const work = api.setComfigAddons;
-  await click(first, '[role="switch"]');
+  await click(first);
   await settle();
   api.setComfigAddons = async () => {
     throw new Error("Disk full.");
   };
-  await click(second, '[role="switch"]');
+  await click(second);
   await settle();
   expect([isOn(first), isOn(second)]).toEqual([!was[0], was[1]]);
   api.setComfigAddons = work;
-  await click(second, '[role="switch"]');
+  await click(second);
   await settle();
   await pressUndo();
   await settle();
@@ -304,7 +298,6 @@ it("goes back to the saved add-ons when one can't be saved, and Undo to what was
 
 it("tells that a deleted sound can't come back, and leaves what is there", async () => {
   await open("settings-sounds", "sounds");
-  await click("Sound library");
   await act(async () =>
     box
       .querySelector<HTMLElement>('[data-testid="sounds-row-stock:1"] [aria-label^="Use"]')
@@ -313,9 +306,9 @@ it("tells that a deleted sound can't come back, and leaves what is there", async
   await settle();
   expect((await api.getActiveProfileDetail())?.hitsound?.hit?.name).toBe("quack");
   const written = await text("tf/cfg/overrides/execs_gameplay.cfg");
-  await click("Hit and kill sound");
-  await act(async () => byId("sounds-remove")?.click());
-  await act(async () => byId("sounds-remove-confirm")?.click());
+  await act(async () => box.querySelector<HTMLElement>('button[aria-label="More"]')?.click());
+  for (const id of ["sounds-remove", "sounds-remove-confirm"])
+    await act(async () => document.querySelector<HTMLElement>(`[data-testid="${id}"]`)?.click());
   await settle();
   await pressUndo();
   await settle();
@@ -326,7 +319,7 @@ it("tells that a deleted sound can't come back, and leaves what is there", async
 
 it("takes a setting back with Ctrl+Z from a colour field, and leaves a text field alone", async () => {
   await open("settings-comfig", "gameplay");
-  await click("Auto reload", '[role="switch"]');
+  await click("Auto reload");
   const press = (type: string) =>
     act(async () => {
       const input = document.createElement("input");
