@@ -99,7 +99,7 @@ async function press(name: string) {
 }
 
 const shownTabs = () =>
-  [...box.querySelectorAll<HTMLButtonElement>(".page-bar button")].filter(
+  [...box.querySelectorAll<HTMLButtonElement>(".page-bar button, .page-top nav button")].filter(
     (entry) => !entry.closest("[hidden]"),
   );
 
@@ -383,13 +383,11 @@ describe("DeadlockWorkspace", () => {
     await show(api, { initialTab: "sounds" });
     expect(box.querySelector('[data-testid="deadlock-sounds-pane"]')).not.toBeNull();
 
-    await pageTab("Sound library");
-    await click('[data-testid="deadlock-sounds-pick-file"]');
-    await click('[data-testid^="sounds-assign-body-"]');
+    await click('[data-testid="sounds-import"]');
     await pass(SAVED);
     expect(save).toHaveBeenCalled();
 
-    await pageTab("Game sounds");
+    await click('[data-testid="deadlock-sounds-pane"] .page-actions button');
     await click('[data-testid="deadlock-sounds-open-mods"]');
     expect(box.textContent).toContain("execs Custom Sounds");
   });
@@ -652,21 +650,21 @@ describe("DeadlockWorkspace", () => {
 
     await show(api, { initialTab: "sounds", initialModsTask: "browse" });
 
-    const showInMods = () =>
-      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-sounds-open-mods"]');
+    const showInMods = async () => {
+      await click('[data-testid="deadlock-sounds-pane"] .page-actions button');
+      await click('[data-testid="deadlock-sounds-open-mods"]');
+      await flushUi();
+    };
     const chosen = () =>
       shownTabs().find((tab) => tab.getAttribute("aria-pressed") === "true")?.textContent;
 
-    expect(showInMods()).not.toBeNull();
-    await act(async () => showInMods()?.click());
-    await flushUi();
+    await showInMods();
     expect(chosen()).toContain("Installed");
 
     await pageTab("Browse");
     expect(chosen()).toBe("Browse");
     await click('[data-testid="deadlock-tab-sounds"]');
-    await act(async () => showInMods()?.click());
-    await flushUi();
+    await showInMods();
     expect(chosen()).toContain("Installed");
   });
 

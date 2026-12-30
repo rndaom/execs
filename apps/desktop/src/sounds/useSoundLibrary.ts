@@ -5,11 +5,9 @@ import {
   comfigEntries,
   filterSoundLibrary,
   ownEntry,
-  pageSoundLibrary,
   readSoundFavorites,
   type SoundFilter,
   type SoundLibraryEntry,
-  type SoundSort,
   soundAccessibleNames,
   stockEntries,
   writeSoundFavorites,
@@ -18,13 +16,23 @@ import {
 /** Files added by hand, or every sound from one GameBanana upload. */
 export type AddedSounds = { files: PickedHitsound[]; from?: string };
 
+/** Tiles to start with, and how many more come when the end is near. */
+const STEP = 60;
+
 /** The library's sources, and what of it is on screen. */
 export function useSoundLibrary(
   api: Pick<Api, "listStockHitsounds" | "comfigHitsoundIndex">,
   picked: AddedSounds,
   target: HitsoundKind,
-  /** Off for a game that has none of TF2's own sounds. */
-  stock = true,
+  {
+    stock = true,
+    extra = null,
+  }: {
+    /** Off for a game that has none of TF2's own sounds. */
+    stock?: boolean;
+    /** One more sound for the slot being chosen. */
+    extra?: SoundLibraryEntry | null;
+  } = {},
 ) {
   const [stockStems, setStockStems] = useState<string[] | null>(null);
   const [comfigIndex, setComfigIndex] = useState<ComfigHitsound[] | null>(null);
@@ -33,10 +41,9 @@ export function useSoundLibrary(
   const [loading, setLoading] = useState(true);
   const [reloadKey, setReloadKey] = useState(0);
   const [query, setQuery] = useState("");
-  const [sort, setSort] = useState<SoundSort>("suggested");
   const [filter, setFilter] = useState<SoundFilter>("all");
   const [favorites, setFavorites] = useState<Set<string>>(readSoundFavorites);
-  const [page, setPage] = useState(0);
+  const [limit, setLimit] = useState(STEP);
 
   useEffect(() => {
     void reloadKey;
@@ -72,17 +79,18 @@ export function useSoundLibrary(
 
   const all = useMemo<SoundLibraryEntry[]>(
     () => [
+      ...(extra ? [extra] : []),
       ...picked.files.map((file) => ownEntry(file, picked.from)),
       ...(stock ? stockEntries() : []),
       ...comfigEntries(comfigIndex ?? []),
     ],
-    [picked, stock, comfigIndex],
+    [extra, picked, stock, comfigIndex],
   );
   const rows = useMemo(
-    () => filterSoundLibrary(all, query, sort, { filter, favorites, target }),
-    [all, query, sort, filter, favorites, target],
+    () => filterSoundLibrary(all, query, { filter, favorites, target }),
+    [all, query, filter, favorites, target],
   );
-  const paged = useMemo(() => pageSoundLibrary(rows, page), [rows, page]);
+  const shown = useMemo(() => rows.slice(0, limit), [rows, limit]);
   const names = useMemo(() => soundAccessibleNames(all), [all]);
   const single = useMemo(() => {
     const labels = new Map<string, boolean>();
@@ -92,13 +100,13 @@ export function useSoundLibrary(
   const first = <T>(set: (value: T) => void) => {
     return (value: T) => {
       set(value);
-      setPage(0);
+      setLimit(STEP);
     };
   };
   return {
-    total: all.length,
-    count: rows.length,
-    paged,
+    shown,
+    /** Shows more of them, or undefined when all of them are. */
+    more: limit < rows.length ? () => setLimit((now) => now + STEP) : undefined,
     names,
     /** Whether no other sound has the same name. */
     single: (entry: SoundLibraryEntry) => single.get(entry.label) === true,
@@ -108,11 +116,8 @@ export function useSoundLibrary(
     reload: () => setReloadKey((current) => current + 1),
     query,
     setQuery: first(setQuery),
-    sort,
-    setSort: first(setSort),
     filter,
     setFilter: first(setFilter),
-    setPage,
     favorites,
     toggleFavorite: (id: string) =>
       setFavorites((current) => {

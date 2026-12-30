@@ -242,9 +242,7 @@ describe("Launch workspace", () => {
     sync = { ...sync, inSync: true, steamRunning: false };
     status = "written";
     await render();
-    expect(element('[data-testid="launch-steam-status"]').textContent).toBe(
-      "In Steam",
-    );
+    expect(element('[data-testid="launch-steam-status"]').textContent).toBe("In Steam");
     expect(box.querySelector('[data-testid="launch-steam-retry"]')).toBeNull();
   });
 

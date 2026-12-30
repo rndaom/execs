@@ -6,7 +6,7 @@ import type {
   HitsoundSlotChange,
   PickedHitsound,
 } from "./bridge";
-import { type CfgLines, isLinePart, lineParts, linesFromParts } from "./cfg-lines";
+import { allCfgLines, type CfgLines, isLinePart, lineParts, linesFromParts } from "./cfg-lines";
 import { communityHitsoundLabel } from "./community-hitsounds";
 import type { GameplaySettings } from "./gameplay-ui";
 import { LOST, type Parts, type SettingRules } from "./setting";
@@ -98,9 +98,6 @@ export type SoundsDraft = {
   kill: SlotDraft;
   /** Seconds between hit sounds; 0 plays every damage instance. */
   repeatDelay: number;
-  /** TF2's Game volume and Music volume, 0–1 as the cvars store them. */
-  gameVolume: number;
-  musicVolume: number;
   /** The sound cvars the managed cfg has a line for. */
   lines: CfgLines;
 };
@@ -146,10 +143,20 @@ export function seedSoundsDraft(
     hit: slot("hit"),
     kill: slot("kill"),
     repeatDelay: cvars.tf_dingalingaling_repeat_delay,
-    gameVolume: cvars.volume,
-    musicVolume: cvars.snd_musicvolume,
     lines,
   };
+}
+
+/** TF2's own volumes are in the same part of the cfg, and nothing here sets them. */
+const VOLUMES = ["volume", "snd_musicvolume"];
+
+/** The lines a change writes: all of them, but a volume only where there was one. */
+export function soundLines(before: CfgLines): CfgLines {
+  return Object.fromEntries(
+    Object.entries(allCfgLines("sounds")).filter(
+      ([name]) => !VOLUMES.includes(name) || before[name],
+    ),
+  );
 }
 
 /** The managed cvars this draft implies, merged over the rest of the file. */
@@ -168,8 +175,6 @@ export function soundsToCvars(draft: SoundsDraft, base: GameplaySettings): Gamep
     tf_dingaling_lasthit_pitchmindmg: draft.kill.pitchMin,
     tf_dingaling_lasthit_pitchmaxdmg: draft.kill.pitchMax,
     tf_dingalingaling_last_effect: effectOf(draft.kill),
-    volume: draft.gameVolume,
-    snd_musicvolume: draft.musicVolume,
   };
 }
 
@@ -384,13 +389,7 @@ export function serializeSoundsDraft(draft: SoundsDraft): string {
       value.pitchMin,
       value.pitchMax,
     ]);
-  return JSON.stringify([
-    slot(draft.hit),
-    slot(draft.kill),
-    draft.repeatDelay,
-    draft.gameVolume,
-    draft.musicVolume,
-  ]);
+  return JSON.stringify([slot(draft.hit), slot(draft.kill), draft.repeatDelay]);
 }
 
 /** What Undo calls the way back from one saved draft to another. */
@@ -400,12 +399,8 @@ export function soundsChangeName(before: SoundsDraft, after: SoundsDraft): strin
       serializeSoundsDraft({ ...before, [kind]: after[kind] }) !== serializeSoundsDraft(before) ||
       (kind === "hit" && before.repeatDelay !== after.repeatDelay),
   );
-  const names = [
-    ...changed.map((kind) => (kind === "hit" ? "Hit sound" : "Kill sound")),
-    ...(before.gameVolume === after.gameVolume ? [] : ["Game volume"]),
-    ...(before.musicVolume === after.musicVolume ? [] : ["Music volume"]),
-  ];
-  return names.length === 1 ? names[0] : "sound changes";
+  if (changed.length !== 1) return "sound changes";
+  return changed[0] === "hit" ? "Hit sound" : "Kill sound";
 }
 
 type SlotSound = Pick<SlotDraft, "choice" | "boost" | "trimStartMs" | "trimEndMs">;
@@ -434,8 +429,6 @@ export function soundsFromParts(parts: Parts): SoundsDraft {
     hit,
     kill,
     repeatDelay: parts.repeatDelay as number,
-    gameVolume: parts.gameVolume as number,
-    musicVolume: parts.musicVolume as number,
     lines: linesFromParts(parts),
   };
 }

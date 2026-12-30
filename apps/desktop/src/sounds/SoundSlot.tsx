@@ -1,21 +1,26 @@
+import { DotsThree, SpeakerHigh } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
-import { Tf2PitchTester } from "../components/Tf2PitchTester";
-import { WaveformTrimEditor } from "../components/ui/WaveformTrimEditor";
+import { ContextMenuItem } from "../components/ui/ContextMenu";
+import { Switch } from "../components/ui/Switch";
 import { type SoundPlayer, soundKey } from "../hooks/useSoundPlayer";
 import type { Api } from "../lib/api";
 import type { HitsoundKind, Tf2HitsoundWaveform } from "../lib/bridge";
 import {
   BOOST_STEPS,
+  boostOf,
   choiceIdentity,
   choiceLabel,
   choiceSourceLabel,
   PITCH_STYLES,
+  type PitchStyleId,
   pickForChoice,
   pitchStyleOf,
   type SlotDraft,
 } from "../lib/hitsound-ui";
-import { PanelGroup, PanelPick, PanelSlide, PanelSwitch } from "../scene/panel/Panel";
+import { playDamageSweep, playPitchedHitsound } from "../lib/tf2-sound-tester";
+import { PageMenu } from "../scene/panel/PageMenu";
 import { PlayButton } from "./SoundPlay";
+import { SoundWave, silenceTrim } from "./SoundWave";
 
 export const SLOT_TITLES: Record<HitsoundKind, string> = {
   hit: "Hit sound",
@@ -24,144 +29,200 @@ export const SLOT_TITLES: Record<HitsoundKind, string> = {
 /** Plural nouns for accessible names: "Use Electro for hits". */
 export const ROLE_NOUNS: Record<HitsoundKind, string> = { hit: "hits", kill: "kills" };
 
-/** One of the two sounds TF2 plays: the same rows in the same order for both. */
+/** The pitch from a small hit on the left to a big one on the right. */
+const PITCH_LINES: Record<Exclude<PitchStyleId, "custom">, { path: string; name: string }> = {
+  same: { path: "M3 12H25", name: "Same pitch on every hit" },
+  lower: { path: "M3 6 25 18", name: "Lower on big hits" },
+  higher: { path: "M3 18 25 6", name: "Higher on big hits" },
+};
+
+/** One of the two sounds TF2 plays. The library below chooses for the card in use. */
 export function SoundSlot({
   api,
   kind,
   slot,
+  chosen,
   player,
   previewLevel,
   recordIdentity,
-  canPlay,
-  repeatDelay,
-  onRepeatDelay,
-  onPlay,
+  repeatDelay = 0,
+  onEveryHit,
+  onChoose,
   onChange,
-  onBrowse,
 }: {
   api: Api;
   kind: HitsoundKind;
   slot: SlotDraft;
+  /** The library below is for this one. */
+  chosen: boolean;
   player: SoundPlayer;
   /** 0 to 1 */
   previewLevel: number;
   recordIdentity: string;
-  canPlay: boolean;
-  /** Seconds between hit sounds; kills have none. */
+  /** Seconds without another hit sound; kills have none. */
   repeatDelay?: number;
-  /** Absent when the slider has nothing to take back. */
-  onRepeatDelay?: (seconds: number) => void;
-  onPlay: () => void;
+  onEveryHit?: () => void;
+  onChoose: () => void;
   onChange: (update: Partial<SlotDraft>) => void;
-  onBrowse: () => void;
 }) {
   const title = SLOT_TITLES[kind];
-  const pick = pickForChoice(kind, slot.choice);
-  const stock = slot.choice.kind === "stock";
-  const retired = slot.choice.kind === "installed" && slot.choice.entry.source === "community";
+  const { choice } = slot;
+  const pick = pickForChoice(kind, choice);
+  const retired = choice.kind === "installed" && choice.entry.source === "community";
+  const canEdit = choice.kind !== "stock" && !retired;
+  const waveform = useWaveform(api, kind, slot, recordIdentity);
   const pitch = pitchStyleOf(slot);
-  const canTrim = !stock && !retired;
-  const waveform = useWaveform(api, kind, slot, canTrim, recordIdentity);
+  const sound = {
+    api,
+    pick,
+    volumePercent: slot.volume,
+    previewLevel,
+    // An installed file has its loudness and its trim in it already.
+    boostDb: canEdit ? slot.boost - (choice.kind === "installed" ? boostOf(choice.entry) : 0) : 0,
+    trimStartMs: slot.trimStartMs ?? 0,
+    trimEndMs: slot.trimEndMs,
+    applyTrimSlice: choice.kind !== "installed",
+  };
+  const id = `slot:${kind}`;
+  const hear = (test: string, run: () => Promise<void>) =>
+    player.playing === test ? player.stop() : player.playTest(test, run);
+  const silence = canEdit ? silenceTrim(waveform, slot) : null;
+  const trimmed = Boolean(slot.trimStartMs) || slot.trimEndMs !== undefined;
   return (
-    <section aria-label={title} data-testid={`sounds-${kind}`}>
-      <PanelGroup title={title}>
-        <PanelSwitch
+    // biome-ignore lint/a11y/useKeyWithClickEvents: its name is the button for this.
+    <section
+      aria-label={title}
+      data-testid={`sounds-${kind}`}
+      data-setting={title}
+      data-chosen={chosen || undefined}
+      data-off={!slot.enabled || undefined}
+      className="sound-card"
+      onClick={onChoose}
+    >
+      <header>
+        <button
+          type="button"
+          className="sound-role"
+          aria-pressed={chosen}
+          aria-label={`Choose a ${kind} sound`}
+          onClick={onChoose}
+        >
+          {kind === "hit" ? "Hit" : "Kill"}
+        </button>
+        {canEdit || onEveryHit ? (
+          <PageMenu label={`${title} options`} icon={<DotsThree size={22} weight="bold" />}>
+            {(close) => {
+              const item = (run: () => void) => () => {
+                close();
+                run();
+              };
+              return (
+                <>
+                  {canEdit ? (
+                    <>
+                      {BOOST_STEPS.map((boost) => (
+                        <ContextMenuItem
+                          key={boost}
+                          checked={slot.boost === boost}
+                          onSelect={item(() => onChange({ boost }))}
+                        >
+                          {boost === 0 ? "No boost" : `Boost +${boost} dB`}
+                        </ContextMenuItem>
+                      ))}
+                      <ContextMenuItem
+                        disabled={!silence}
+                        onSelect={item(() => silence && onChange(silence))}
+                      >
+                        Trim silence
+                      </ContextMenuItem>
+                      <ContextMenuItem
+                        disabled={!trimmed}
+                        onSelect={item(() => onChange({ trimStartMs: 0, trimEndMs: undefined }))}
+                      >
+                        Play the whole clip
+                      </ContextMenuItem>
+                    </>
+                  ) : null}
+                  {onEveryHit ? (
+                    <ContextMenuItem
+                      detail={`Now ${repeatDelay.toFixed(2)} s apart`}
+                      onSelect={item(onEveryHit)}
+                    >
+                      Play on every hit
+                    </ContextMenuItem>
+                  ) : null}
+                </>
+              );
+            }}
+          </PageMenu>
+        ) : null}
+        <Switch
           label={`Play on ${ROLE_NOUNS[kind]}`}
-          on={slot.enabled}
+          checked={slot.enabled}
           onChange={(enabled) => onChange({ enabled })}
         />
-        <div className="panel-row sound-chosen">
-          <PlayButton
-            clipName={`${choiceLabel(slot.choice)} (${title.toLowerCase()}, ${choiceSourceLabel(slot.choice)})`}
-            playing={player.playing === soundKey(pick)}
-            disabled={!canPlay}
-            testId={`sounds-${kind}-play`}
-            onClick={onPlay}
-          />
-          <span className="panel-row-text">
-            <b data-testid={`sounds-${kind}-name`} title={choiceLabel(slot.choice)}>
-              {choiceLabel(slot.choice)}
-            </b>
-            <small>{choiceSourceLabel(slot.choice)}</small>
-          </span>
-          <button
-            type="button"
-            className="panel-link"
-            aria-label={`Browse sounds for ${ROLE_NOUNS[kind]}`}
-            onClick={onBrowse}
-          >
-            Browse
-          </button>
-        </div>
-        <PanelSlide
-          label="Volume"
-          wide
-          value={slot.volume}
-          min={0}
-          max={100}
-          shown={`${slot.volume}%`}
-          onChange={(volume) => onChange({ volume })}
+      </header>
+      <div className="sound-name">
+        <PlayButton
+          big
+          clipName={`${choiceLabel(choice)} (${title.toLowerCase()}, ${choiceSourceLabel(choice)})`}
+          playing={player.playing === id}
+          testId={`sounds-${kind}-play`}
+          onClick={() => hear(id, () => playPitchedHitsound({ ...sound, playbackRate: 1 }))}
         />
-        {canTrim ? (
-          <PanelPick
-            label="Boost"
-            title
-            options={BOOST_STEPS.map((db) => ({ id: db, label: db === 0 ? "Off" : `+${db} dB` }))}
-            value={slot.boost}
-            onPick={(boost) => onChange({ boost })}
-          />
-        ) : null}
-        <PanelPick
-          label="Pitch on big hits"
-          title
-          options={[
-            ...PITCH_STYLES,
-            ...(pitch === "custom" ? [{ id: "custom" as const, label: "Custom" }] : []),
-          ]}
-          value={pitch}
-          onPick={(id) => {
-            const style = PITCH_STYLES.find((candidate) => candidate.id === id);
-            if (style) onChange({ pitchMin: style.pitchMin, pitchMax: style.pitchMax });
-          }}
-        />
-        <Tf2PitchTester
-          api={api}
-          kind={kind}
-          pick={pick}
-          pitchMin={slot.pitchMin}
-          pitchMax={slot.pitchMax}
-          volumePercent={slot.volume}
-          previewLevel={previewLevel}
-          boostDb={stock ? 0 : slot.boost}
-          trimStartMs={slot.trimStartMs ?? 0}
-          trimEndMs={slot.trimEndMs}
-          applyTrimSlice={slot.choice.kind !== "installed"}
-          repeatDelaySeconds={repeatDelay}
-          disabled={!canPlay}
-          player={player}
-        />
-        {repeatDelay !== undefined && onRepeatDelay ? (
-          <PanelSlide
-            label="Repeat delay"
-            wide
-            value={Math.round(repeatDelay * 100)}
+        <b data-testid={`sounds-${kind}-name`} title={choiceSourceLabel(choice)}>
+          {choiceLabel(choice)}
+        </b>
+      </div>
+      <SoundWave
+        waveform={waveform}
+        trimStartMs={slot.trimStartMs}
+        trimEndMs={slot.trimEndMs}
+        playing={player.playing === id}
+        testId={`sounds-${kind}-waveform`}
+        onTrim={canEdit ? onChange : undefined}
+      />
+      <footer>
+        <label title={`${slot.volume}%`}>
+          <SpeakerHigh size={18} aria-hidden="true" />
+          <input
+            type="range"
+            className="range"
+            aria-label={`${title} volume`}
+            aria-valuetext={`${slot.volume}%`}
             min={0}
             max={100}
-            shown={repeatDelay === 0 ? "Every hit" : `${repeatDelay.toFixed(2)} s`}
-            onChange={(value) => onRepeatDelay(value / 100)}
+            value={slot.volume}
+            onChange={(event) => onChange({ volume: Number(event.target.value) })}
           />
-        ) : null}
-        {canTrim ? (
-          <WaveformTrimEditor
-            waveform={waveform}
-            trimStartMs={slot.trimStartMs ?? 0}
-            trimEndMs={slot.trimEndMs}
-            plain
-            testIdPrefix={`sounds-${kind}-waveform`}
-            onChange={({ trimStartMs, trimEndMs }) => onChange({ trimStartMs, trimEndMs })}
-          />
-        ) : null}
-      </PanelGroup>
+        </label>
+        <fieldset className="sound-pitch" aria-label={`${title} pitch`}>
+          <span aria-hidden="true">Pitch</span>
+          {PITCH_STYLES.map(({ id: style, pitchMin, pitchMax }) => {
+            const { path, name } = PITCH_LINES[style];
+            return (
+              <button
+                key={style}
+                type="button"
+                aria-label={name}
+                aria-pressed={pitch === style}
+                title={name}
+                data-testid={`sounds-${kind}-pitch-${style}`}
+                onClick={() => {
+                  if (pitch !== style) onChange({ pitchMin, pitchMax });
+                  player.playTest(`pitch:${kind}`, () =>
+                    playDamageSweep({ ...sound, pitchMin, pitchMax }),
+                  );
+                }}
+              >
+                <svg width="28" height="24" aria-hidden="true">
+                  <path d={path} />
+                </svg>
+              </button>
+            );
+          })}
+        </fieldset>
+      </footer>
     </section>
   );
 }
@@ -170,7 +231,6 @@ function useWaveform(
   api: Api,
   kind: HitsoundKind,
   slot: SlotDraft,
-  wanted: boolean,
   recordIdentity: string,
 ): Tf2HitsoundWaveform | null {
   const key = soundKey(pickForChoice(kind, slot.choice));
@@ -180,10 +240,7 @@ function useWaveform(
   );
   useEffect(() => {
     void recordIdentity;
-    if (!wanted || typeof api.inspectTf2HitsoundWaveform !== "function") {
-      setLoaded(null);
-      return;
-    }
+    if (typeof api.inspectTf2HitsoundWaveform !== "function") return;
     let cancelled = false;
     api
       .inspectTf2HitsoundWaveform(JSON.parse(key) as ReturnType<typeof pickForChoice>)
@@ -196,7 +253,7 @@ function useWaveform(
     return () => {
       cancelled = true;
     };
-  }, [api, wanted, key, recordIdentity, sound]);
+  }, [api, key, recordIdentity, sound]);
   // Trims belong to one sound, so never offer them on another sound's waveform.
   return loaded?.sound === sound ? loaded.waveform : null;
 }

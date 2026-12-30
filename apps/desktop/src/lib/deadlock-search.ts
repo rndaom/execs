@@ -69,10 +69,9 @@ const ENTRIES: readonly SettingEntry<DeadlockTab>[] = [
   ...on("binds", [["Custom commands"]], "custom"),
   ...on(
     "sounds",
-    plain([...DEADLOCK_HITSOUND_SLOTS.map(({ label }) => label), "Preview"]),
+    plain([...DEADLOCK_HITSOUND_SLOTS.map(({ label }) => label), "Sound library"]),
     "sounds",
   ),
-  ...on("sounds", [["Sound library"]], "library"),
   ...on("sounds", [["Sound mods"]], "mods"),
   ...on("files", [["gameinfo.gi", "convars search paths"]]),
   ...on("launch", plain(DEADLOCK_LAUNCH_PRESETS.map(({ label }) => label))),

@@ -118,11 +118,10 @@ These are the settings most players change. If your profile changed another one,
 
 ## Sounds
 
-- **Game sounds**: replace the body hit, headshot, kill, death, heavy melee, parry and soul orb sounds. **Import…** takes a WAV, MP3 or OGG up to 8 MB, or drop one on a sound. Trim the ends, set volume and pitch, and hear it once or as **Rapid burst ×5**.
-- **Sound library**: clips from comfig.app for the same sounds.
+- **Game sounds**: click a body hit, headshot, kill, death, heavy melee, parry or soul orb sound, then a clip from comfig.app below to use it there. **+** takes a WAV, MP3 or OGG up to 8 MB, or drop one on a sound. The line in between plays your sound and sets its volume and pitch; drag the ends of the bars to trim it. **Default** is Deadlock's own sound.
 - **Sound mods**: GameBanana's Deadlock sounds, for abilities, voice lines and music. Listen first, then install.
 
-Your own sounds become one mod, **execs Custom Sounds**. **Remove all** takes it out again.
+Your own sounds become one mod, **execs Custom Sounds**. **Use Deadlock's own for all** in the **⋯** menu takes it out again.
 
 ## Mods
 

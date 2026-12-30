@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import type { SettingsCopyScope, SettingsCopyTarget } from "../lib/bridge";
 import { Modal } from "./ui/Modal";
 import { Loading } from "./ui/Spinner";
@@ -36,11 +36,17 @@ export function CopySettings({
   scope,
   source,
   blockedReason,
+  children,
 }: {
   scope: SettingsCopyScope;
   source: CopySettingsSource;
   /** Why copying is unavailable right now, such as unsaved changes. */
   blockedReason: string | null;
+  /** Something else that opens it, such as a menu; a button without it. */
+  children?: (
+    start: () => void,
+    item: { "data-testid": string; disabled: boolean; title: string },
+  ) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const [targets, setTargets] = useState<SettingsCopyTarget[] | null>(null);
@@ -75,18 +81,20 @@ export function CopySettings({
 
   const copy = COPY[scope];
   const count = selected.length;
+  const item = {
+    "data-testid": `copy-settings-${scope}`,
+    disabled: blockedReason !== null,
+    title: blockedReason ?? copy.title,
+  };
   return (
     <>
-      <button
-        type="button"
-        className="panel-link"
-        data-testid={`copy-settings-${scope}`}
-        disabled={blockedReason !== null}
-        title={blockedReason ?? copy.title}
-        onClick={start}
-      >
-        Copy to profiles…
-      </button>
+      {children ? (
+        children(start, item)
+      ) : (
+        <button type="button" className="panel-link" {...item} onClick={start}>
+          Copy to profiles…
+        </button>
+      )}
       <Modal
         open={open}
         title={copy.title}

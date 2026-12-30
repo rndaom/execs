@@ -303,7 +303,6 @@ it("goes back to the saved add-ons when one can't be saved, and Undo to what was
 
 it("tells that a deleted sound can't come back, and leaves what is there", async () => {
   await open("settings-sounds", "sounds");
-  await click("Sound library");
   await act(async () =>
     box
       .querySelector<HTMLElement>('[data-testid="sounds-row-stock:1"] [aria-label^="Use"]')
@@ -312,9 +311,9 @@ it("tells that a deleted sound can't come back, and leaves what is there", async
   await settle();
   expect((await api.getActiveProfileDetail())?.hitsound?.hit?.name).toBe("quack");
   const written = await text("tf/cfg/overrides/execs_gameplay.cfg");
-  await click("Hit and kill sound");
-  await act(async () => byId("sounds-remove")?.click());
-  await act(async () => byId("sounds-remove-confirm")?.click());
+  await act(async () => box.querySelector<HTMLElement>('button[aria-label="More"]')?.click());
+  for (const id of ["sounds-remove", "sounds-remove-confirm"])
+    await act(async () => document.querySelector<HTMLElement>(`[data-testid="${id}"]`)?.click());
   await settle();
   await pressUndo();
   await settle();

@@ -66,11 +66,13 @@ export const WRITTEN_IN_PLACE: readonly {
   { tab: "crosshair", file: "crosshair/ColorPicker.tsx", names: [["Color", "crosshair"]] },
   {
     tab: "sounds",
-    file: "SoundsPane.tsx",
-    part: "sounds",
-    names: [["Hit and kill sound", "hitsound killsound"], ["Game volume"], ["Music volume"]],
+    file: "sounds/SoundSlot.tsx",
+    names: [
+      ["Hit sound", "hitsound ding pitch"],
+      ["Kill sound", "killsound last hit pitch"],
+    ],
   },
-  { tab: "sounds", file: "SoundsPane.tsx", part: "library", names: [["Sound library"]] },
+  { tab: "sounds", file: "sounds/SoundLibrary.tsx", names: [["Sound library"]] },
   {
     tab: "mods",
     file: "ModsPane.tsx",

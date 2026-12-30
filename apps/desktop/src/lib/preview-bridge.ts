@@ -49,6 +49,7 @@ import {
   type GameBananaMod,
   type GameBananaSection,
   type GameBananaSort,
+  type HitsoundPick,
   type HitsoundRecord,
   type HitsoundSlotChange,
   type HudBackup,
@@ -3656,8 +3657,13 @@ export function createPreviewApi(state: PreviewState): Api {
       return requireDetail();
     },
     // --- hit and kill sounds ------------------------------------------------
-    async hitsoundBytes() {
-      throw notInPreview("Auditioning sounds");
+    async hitsoundBytes(pick: HitsoundPick) {
+      return buildPreviewHitsoundWav({
+        source: { kind: "custom", sha256: "", name: pick.kind },
+        trimStartMs: 0,
+        gainDb: 0,
+        pitchPct: 100,
+      });
     },
     async inspectTf2HitsoundWaveform() {
       // Realistic preview waveform: ~65 ms leading silence, sharp ding attack + decay, ~75 ms tail.

@@ -17,13 +17,6 @@ const saving =
     return going ? save(going.text, going.pack) : true;
   };
 
-const openLibrary = (box: HTMLElement) =>
-  act(async () =>
-    [...box.querySelectorAll<HTMLButtonElement>(".panel-tabs button")]
-      .find((tab) => tab.textContent === "Sound library")
-      ?.click(),
-  );
-
 it("retries a failed stock read and offers comfig.app but not the retired TF2Hitsounds pack", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal(
@@ -71,8 +64,8 @@ it("retries a failed stock read and offers comfig.app but not the retired TF2Hit
     expect(box.querySelector('[data-testid^="sounds-row-community:"]')).toBeNull();
     expect(box.textContent).not.toContain("TF2Hitsounds");
     expect(box.textContent).toContain("Game archive unavailable");
-    expect(box.textContent).not.toContain("Boost");
-    expect(box.textContent).not.toContain("Repeat delay");
+    // Nothing to boost or to trim, so neither card has more to it.
+    expect(box.querySelector('[aria-label="Hit sound options"]')).toBeNull();
     const retry = () =>
       [...box.querySelectorAll("button")].find((button) =>
         button.textContent?.includes("Try again"),
@@ -99,7 +92,12 @@ it("keeps a retired TF2Hitsounds sound playable without offering its catalog", a
       removeEventListener = vi.fn();
     },
   );
-  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  vi.stubGlobal(
+    "AudioContext",
+    class {
+      state = "running";
+    },
+  );
   const box = document.createElement("div");
   document.body.append(box);
   const root = createRoot(box);
@@ -144,13 +142,9 @@ it("keeps a retired TF2Hitsounds sound playable without offering its catalog", a
         </ToastProvider>,
       ),
     );
-    expect(box.querySelector('[data-testid="sounds-retired-source"]')?.textContent).toContain(
-      "It still plays",
-    );
     expect(box.querySelector('[data-testid^="sounds-row-community:"]')).toBeNull();
-    await openLibrary(box);
     await act(async () =>
-      box.querySelector<HTMLButtonElement>('[data-testid="sounds-choose-file"]')?.click(),
+      box.querySelector<HTMLButtonElement>('[data-testid="sounds-import"]')?.click(),
     );
     const own = box.querySelector(
       '[data-testid="sounds-row-own:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]',
@@ -176,7 +170,7 @@ it("keeps a retired TF2Hitsounds sound playable without offering its catalog", a
     ]) {
       const section = box.querySelector(`[data-testid="sounds-${slot}"]`);
       expect(section?.getAttribute("aria-label")).toBe(title);
-      expect(section?.textContent).toContain("Volume");
+      expect(section?.querySelector(`[aria-label="${title} volume"]`)).not.toBeNull();
     }
     expect(box.querySelector('[data-testid="sounds-hit-play"]')?.getAttribute("aria-label")).toBe(
       "Play Bubble Pop (hit sound, Community pack · saved by execs)",
@@ -185,7 +179,7 @@ it("keeps a retired TF2Hitsounds sound playable without offering its catalog", a
       box.querySelector<HTMLButtonElement>('[data-testid="sounds-hit-play"]')?.click(),
     );
     expect(hitsoundBytes).toHaveBeenLastCalledWith({ kind: "installed", slot: "hit" });
-    expect(box.textContent).not.toContain("Boost");
+    expect(box.querySelector('[aria-label="Hit sound options"]')).toBeNull();
   } finally {
     await act(async () => root.unmount());
     box.remove();
@@ -238,10 +232,12 @@ it("discloses competing mounted sound paths without claiming a playback winner",
         </AppStatusProvider>,
       ),
     );
-    const panel = box.querySelector('[data-testid="sounds-source-conflicts"]');
-    expect(panel?.textContent).toContain("tf/custom/other-hits.vpk → sound/ui/hitsound.wav");
-    expect(panel?.textContent).toContain("tf/custom/creator/sound/ui/killsound.wav");
-    expect(panel?.textContent).toContain("so TF2 may play theirs");
+    expect(box.querySelector('[data-testid="sounds-conflict-hit"]')?.textContent).toBe(
+      "other-hits.vpk has its own hit sound, so TF2 may play that one.",
+    );
+    expect(box.querySelector('[data-testid="sounds-conflict-kill"]')?.textContent).toBe(
+      "creator has its own kill sound, so TF2 may play that one.",
+    );
     expect(box.textContent).toContain(
       "Some packs couldn't be checked: Could not inspect unreadable.vpk",
     );
@@ -343,17 +339,14 @@ it("shows a dormant saved WAV and restores it without rewriting the sound pack",
         </AppStatusProvider>,
       ),
     );
-    expect(box.querySelector('[data-testid="sounds-saved-hit"]')?.textContent).toContain(
-      "Hit sound “Quack” is saved, but Notes plays.",
-    );
+    const quack = () => box.querySelector<HTMLElement>('[data-testid="sounds-assign-hit-saved"]');
+    expect(quack()?.textContent).toBe("Quack");
     expect(box.querySelector('[data-testid="sounds-hit-name"]')?.textContent).toBe("Notes");
     expect(onSave).not.toHaveBeenCalled();
 
-    await act(async () =>
-      box.querySelector<HTMLButtonElement>('[data-testid="sounds-use-saved-hit"]')?.click(),
-    );
+    await act(async () => quack()?.click());
     expect(box.querySelector('[data-testid="sounds-hit-name"]')?.textContent).toBe("Quack");
-    expect(box.querySelector('[data-testid="sounds-saved-hit"]')).toBeNull();
+    expect(quack()?.textContent).toBe("QuackHit");
     await act(async () => new Promise((resolve) => setTimeout(resolve, 800)));
     expect(onSave).toHaveBeenCalledOnce();
     expect(onSave.mock.calls[0]?.[1]).toBeNull();
@@ -365,7 +358,7 @@ it("shows a dormant saved WAV and restores it without rewriting the sound pack",
   }
 });
 
-it("browses for the slot that asked and keeps focus on the chosen sound", async () => {
+it("chooses for the card in use and keeps focus on the chosen sound", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal(
     "Audio",
@@ -412,19 +405,10 @@ it("browses for the slot that asked and keeps focus on the chosen sound", async 
       if (!found) throw new Error(`Missing ${name}`);
       return found;
     };
-    const searchBox = () => box.querySelector<HTMLInputElement>('input[type="search"]');
-    // The pane opens on the two slots; the library waits on its own tab.
-    const slots = box.querySelector<HTMLElement>('[data-testid="sounds-view-sounds"]');
-    const library = box.querySelector<HTMLElement>('[data-testid="sounds-view-library"]');
-    expect(slots?.hidden).toBe(false);
-    expect(library?.hidden).toBe(true);
-    expect(searchBox()).toBeNull();
-
-    await act(async () => word("Browse sounds for kills").click());
-    expect(slots?.hidden).toBe(true);
-    expect(library?.hidden).toBe(false);
-    expect(word("Sound library").getAttribute("aria-pressed")).toBe("true");
-    expect(document.activeElement).toBe(searchBox());
+    const heading = () => box.querySelector(".sound-library h2")?.textContent;
+    expect(heading()).toBe("Choose a hit sound");
+    await act(async () => word("Choose a kill sound").click());
+    expect(heading()).toBe("Choose a kill sound");
     expect(box.querySelector('[data-testid="sounds-assign-hit-stock:1"]')).toBeNull();
     const use = button("sounds-assign-kill-stock:1");
     expect(use.getAttribute("aria-label")).toBe("Use Electro (TF2's own) for kills");
@@ -436,13 +420,14 @@ it("browses for the slot that asked and keeps focus on the chosen sound", async 
     expect(document.activeElement).toBe(use);
     expect(box.querySelector('[data-testid="sounds-hit-name"]')?.textContent).not.toBe("Electro");
 
-    // The other slot's choice is named on its row.
-    await act(async () => word("Hit sound").click());
-    expect(box.querySelector('[data-testid="sounds-row-stock:1"]')?.textContent).toContain(
-      "your kill sound",
+    // Anything on the other card brings the library back to it; both sounds are marked.
+    await act(async () => word("Lower on big hits").click());
+    expect(heading()).toBe("Choose a hit sound");
+    expect(box.querySelector('[data-testid="sounds-row-stock:1"]')?.textContent).toBe(
+      "ElectroKill",
     );
 
-    const search = searchBox();
+    const search = box.querySelector<HTMLInputElement>('input[type="search"]');
     if (!search) throw new Error("Missing search");
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
@@ -459,7 +444,7 @@ it("browses for the slot that asked and keeps focus on the chosen sound", async 
   }
 });
 
-it("stars comfig.app sounds into Favorites and filters by source", async () => {
+it("stars comfig.app sounds into Favorites", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   window.localStorage.removeItem("execs.sounds.favorites");
   const box = document.createElement("div");
@@ -503,19 +488,15 @@ it("stars comfig.app sounds into Favorites and filters by source", async () => {
         </AppStatusProvider>,
       ),
     );
-    expect(
-      box.querySelector(`[data-testid="sounds-row-comfig:${"c".repeat(128)}"]`)?.textContent,
-    ).toContain("made as a kill sound");
     await click(`sounds-favorite-${bell}`);
     expect(JSON.parse(window.localStorage.getItem("execs.sounds.favorites") ?? "[]")).toEqual([
       bell,
     ]);
-    await show("Favorites 1");
+    await show("Favorites");
     expect(rows()).toEqual([`sounds-row-${bell}`]);
-    await show("comfig.app");
-    expect(rows()).toHaveLength(2);
-    await show("TF2's own");
-    expect(rows().every((id) => id?.startsWith("sounds-row-stock:"))).toBe(true);
+    await show("Yours");
+    expect(rows()).toEqual([]);
+    expect(box.querySelector('[data-testid="sounds-empty"]')?.textContent).toContain("Import one");
   } finally {
     await act(async () => root.unmount());
     box.remove();
@@ -529,7 +510,7 @@ it("remembers the preview level and mute", async () => {
   window.localStorage.removeItem("execs.sounds.preview");
   const box = document.createElement("div");
   document.body.append(box);
-  const root = createRoot(box);
+  let root = createRoot(box);
   const api = {
     comfigHitsoundIndex: async () => [],
     listStockHitsounds: async () => ["hitsound"],
@@ -552,49 +533,44 @@ it("remembers the preview level and mute", async () => {
         </AppStatusProvider>,
       ),
     );
-  const preview = () => box.querySelector(".sound-preview");
-  const output = () => preview()?.querySelector("output")?.textContent;
-  const link = (name: string) =>
-    [...(preview()?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(
-      (button) => button.textContent === name,
+  const levels = () =>
+    [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].map(
+      (item) => `${item.textContent}${item.getAttribute("aria-checked") === "true" ? " on" : ""}`,
+    );
+  const open = () =>
+    act(async () =>
+      box.querySelector<HTMLButtonElement>('button[aria-label="Preview volume"]')?.click(),
+    );
+  const pick = (name: string) =>
+    act(async () =>
+      [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')]
+        .find((item) => item.textContent === name)
+        ?.click(),
     );
   try {
     await render();
-    expect(output()).toBe("50%");
-    expect(link("Stop")?.disabled).toBe(true);
-    const slider = preview()?.querySelector<HTMLInputElement>("input");
-    if (!slider) throw new Error("Missing preview volume");
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(slider, "20");
-      slider.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    expect(output()).toBe("20%");
-    await act(async () => link("Mute")?.click());
-    expect(output()).toBe("0%");
+    await open();
+    expect(levels()).toEqual(["25%", "50% on", "75%", "100%", "Muted"]);
+    await pick("25%");
+    expect(levels()).toEqual([]);
+    await open();
+    await pick("Muted");
     expect(JSON.parse(window.localStorage.getItem("execs.sounds.preview") ?? "{}")).toEqual({
-      volume: 20,
+      volume: 25,
       muted: true,
     });
-    await act(async () => root.unmount());
-    const again = createRoot(box);
-    await act(async () =>
-      again.render(
-        <AppStatusProvider value={{ error: null, setError: vi.fn(), busy: false, running: false }}>
-          <SoundsPane
-            api={api}
-            profileId="A"
-            record={null}
-            layer="vanilla"
-            effective={{}}
-            managedText=""
-            onSave={async () => true}
-            onRemove={() => {}}
-          />
-        </AppStatusProvider>,
-      ),
+    // A level from before is kept, also when it is none of the four.
+    window.localStorage.setItem(
+      "execs.sounds.preview",
+      JSON.stringify({ volume: 40, muted: false }),
     );
-    expect(output()).toBe("0%");
-    await act(async () => again.unmount());
+    await act(async () => root.unmount());
+    root = createRoot(box);
+    await render();
+    await open();
+    expect(levels()).toEqual(["25%", "40% on", "50%", "75%", "100%", "Muted"]);
+    await pick("40%");
+    await act(async () => root.unmount());
   } finally {
     box.remove();
     window.localStorage.removeItem("execs.sounds.preview");
@@ -660,15 +636,12 @@ it("lists a GameBanana kill sound once, aimed at its slot, without saving anythi
   try {
     await act(async () => root.render(pane(incoming)));
     expect(handled).toHaveBeenCalledWith(1);
-    expect(
-      box.querySelector('fieldset[aria-label="Choosing for"] [aria-pressed="true"]')?.textContent,
-    ).toBe("Kill sound");
+    expect(box.querySelector(".sound-library h2")?.textContent).toBe("Choose a kill sound");
     const note = box.querySelector('[data-testid="sounds-gamebanana-added"]')?.textContent;
     expect(note).toContain("Added 2 sounds from “Oof pack”.");
     expect(note).toContain("1 file couldn't be used.");
     const row = box.querySelector('[data-testid="sounds-row-own:t2"]');
-    expect(row?.textContent).toContain("From GameBanana");
-    expect(row?.textContent).not.toContain("Your file");
+    expect(row?.querySelector(".sound-use")?.getAttribute("title")).toContain("From GameBanana");
     expect(box.querySelector('[data-testid="sounds-assign-kill-own:t1"]')).not.toBeNull();
     // Arriving in the library is not a choice: nothing is saved.
     expect(onSave).not.toHaveBeenCalled();
@@ -676,71 +649,6 @@ it("lists a GameBanana kill sound once, aimed at its slot, without saving anythi
     // The same handoff does not replace a file added since.
     await act(async () => root.render(pane({ ...incoming })));
     expect(box.querySelectorAll('[data-testid^="sounds-row-own:"]')).toHaveLength(2);
-  } finally {
-    await act(async () => root.unmount());
-    box.remove();
-    vi.unstubAllGlobals();
-  }
-});
-
-it("saves game and music volume with the profile and keeps an exact saved level", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal(
-    "Audio",
-    class {
-      pause = vi.fn();
-      addEventListener = vi.fn();
-      removeEventListener = vi.fn();
-    },
-  );
-  const box = document.createElement("div");
-  document.body.append(box);
-  const root = createRoot(box);
-  const onSave = vi.fn(async (_text: string, _pack: unknown) => true);
-  const api = {
-    comfigHitsoundIndex: async () => [],
-    listStockHitsounds: async () => ["hitsound"],
-    getHitsoundSources: async () => ({ hits: {}, incomplete: [] }),
-  } as unknown as Api;
-  const slide = (name: string) =>
-    [...box.querySelectorAll(".panel-slide")].find((entry) => entry.textContent?.startsWith(name));
-  const slider = (name: string) => slide(name)?.querySelector("input");
-  try {
-    await act(async () =>
-      root.render(
-        <AppStatusProvider value={{ error: null, setError: vi.fn(), busy: false, running: false }}>
-          <SoundsPane
-            api={api}
-            profileId="A"
-            record={null}
-            layer="vanilla"
-            // What TF2's own options saved into config.cfg.
-            effective={{ volume: "0.015000", snd_musicvolume: "0.300000" }}
-            managedText=""
-            onSave={saving(onSave)}
-            onRemove={() => {}}
-          />
-        </AppStatusProvider>,
-      ),
-    );
-    expect(slider("Game volume")?.value).toBe("2");
-    expect(slider("Music volume")?.value).toBe("30");
-    expect(onSave).not.toHaveBeenCalled();
-
-    const music = slider("Music volume");
-    if (!music) throw new Error("music volume slider missing");
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(music, "10");
-      music.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    expect(slide("Music volume")?.textContent).toContain("10%");
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 800)));
-    expect(onSave).toHaveBeenCalledOnce();
-    const [text, pack] = onSave.mock.calls[0] ?? [];
-    expect(pack).toBeNull();
-    // The untouched game volume keeps TF2's exact level; music takes the slider.
-    expect(text).toContain("volume 0.015\n");
-    expect(text).toContain("snd_musicvolume 0.1\n");
   } finally {
     await act(async () => root.unmount());
     box.remove();
@@ -868,17 +776,18 @@ it("treats a picked sound as saved once the profile holds it", async () => {
 });
 
 it("does not offer a trim on the previous sound's waveform", async () => {
-  const inspect = vi
-    .fn()
-    .mockResolvedValueOnce({
-      durationMs: 400,
-      peaks: [90, 90, 90],
-      suggestedTrimStartMs: 0,
-      suggestedTrimEndMs: 400,
-    })
-    .mockReturnValue(new Promise(() => {}));
+  const inspect = vi.fn((pick: { kind: string; name?: string }) =>
+    pick.name === "Chime"
+      ? new Promise<never>(() => {})
+      : Promise.resolve({
+          durationMs: 400,
+          peaks: [90, 90, 90],
+          suggestedTrimStartMs: 0,
+          suggestedTrimEndMs: 400,
+        }),
+  );
   const pane = await renderSounds({ inspectTf2HitsoundWaveform: inspect }, {});
-  const handle = () => pane.find<HTMLButtonElement>("sounds-hit-waveform-handle-end");
+  const handle = () => pane.find<HTMLButtonElement>("sounds-hit-waveform-end");
   try {
     const use = (hash: string) =>
       act(async () =>
@@ -887,7 +796,7 @@ it("does not offer a trim on the previous sound's waveform", async () => {
     await use("b");
     expect(handle()?.disabled).toBe(false);
     await use("c");
-    expect(inspect).toHaveBeenCalledTimes(2);
+    expect(inspect).toHaveBeenLastCalledWith(expect.objectContaining({ name: "Chime" }));
     expect(handle()?.disabled).toBe(true);
   } finally {
     await pane.close();
@@ -895,7 +804,6 @@ it("does not offer a trim on the previous sound's waveform", async () => {
 });
 
 it("stops an added sound before a new file replaces it, and frees it on leaving", async () => {
-  vi.stubGlobal("__TAURI_INTERNALS__", {});
   const create = vi.spyOn(URL, "createObjectURL");
   const revoke = vi.spyOn(URL, "revokeObjectURL");
   create.mockReturnValueOnce("blob:one").mockReturnValueOnce("blob:two");
@@ -920,11 +828,10 @@ it("stops an added sound before a new file replaces it, and frees it on leaving"
   const button = (label: string) =>
     pane.box.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
   try {
-    await openLibrary(pane.box);
-    await act(async () => pane.find<HTMLButtonElement>("sounds-choose-file")?.click());
+    await act(async () => pane.find<HTMLButtonElement>("sounds-import")?.click());
     await act(async () => button("Preview one.wav (Your file)")?.click());
     expect(button("Stop one.wav (Your file)")).not.toBeNull();
-    await act(async () => pane.find<HTMLButtonElement>("sounds-choose-file")?.click());
+    await act(async () => pane.find<HTMLButtonElement>("sounds-import")?.click());
     expect(revoke).toHaveBeenCalledWith("blob:one");
     expect(pane.box.querySelector('button[aria-label^="Stop "]')).toBeNull();
     await act(async () => button("Preview two.wav (Your file)")?.click());
@@ -993,6 +900,9 @@ it("lets go of the older sounds with one that can't come back, but not of the vo
     );
     await settled();
     const kill = pane.undo.label;
+    await act(async () =>
+      pane.box.querySelector<HTMLElement>('[aria-label="Choose a hit sound"]')?.click(),
+    );
     expect(kill).not.toBeNull();
     await pick(bell.hash);
     // Until it is written, the player's own file is still there.
@@ -1017,12 +927,81 @@ it("asks before it deletes the saved files", async () => {
     { record: { hit: { name: "Pop", source: "file" } }, onRemove },
   );
   try {
-    await act(async () => pane.find<HTMLButtonElement>("sounds-remove")?.click());
+    await act(async () =>
+      pane.box.querySelector<HTMLButtonElement>('button[aria-label="More"]')?.click(),
+    );
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>('[data-testid="sounds-remove"]')?.click(),
+    );
     expect(onRemove).not.toHaveBeenCalled();
     await act(async () =>
       document.querySelector<HTMLButtonElement>('[data-testid="sounds-remove-confirm"]')?.click(),
     );
     expect(onRemove).toHaveBeenCalledOnce();
+  } finally {
+    await pane.close();
+  }
+});
+
+it("leaves TF2's own volumes to TF2 unless the profile already sets them", async () => {
+  const onSave = vi.fn(async (_text: string, _pack: unknown, _unset: string[]) => true);
+  const save: Save = async (take) => {
+    const going = take();
+    return going ? onSave(going.text, going.pack, going.unset) : true;
+  };
+  const effective = { volume: "0.015000", snd_musicvolume: "0.300000" };
+  const pane = await renderSounds({}, { effective, onSave: save });
+  const use = (index: number) =>
+    act(async () => pane.find<HTMLButtonElement>(`sounds-assign-hit-stock:${index}`)?.click());
+  try {
+    await use(1);
+    await settled();
+    expect(onSave.mock.calls[0]?.[2]).toEqual(["volume", "snd_musicvolume"]);
+    await pane.render({ effective, onSave: save, managedText: "snd_musicvolume 0.3\n" });
+    await use(2);
+    await settled();
+    expect(onSave.mock.calls[1]?.[0]).toContain("snd_musicvolume 0.3\n");
+    expect(onSave.mock.calls[1]?.[2]).toEqual(["volume"]);
+  } finally {
+    await pane.close();
+  }
+});
+
+it("keeps boost, trim and a repeat delay in the menu of their card", async () => {
+  const onSave = vi.fn(async (_text: string, _pack: unknown) => true);
+  const pane = await renderSounds(
+    {
+      inspectTf2HitsoundWaveform: async () => ({
+        durationMs: 400,
+        peaks: [4, 90, 4],
+        suggestedTrimStartMs: 60,
+        suggestedTrimEndMs: 300,
+      }),
+    },
+    {
+      record: { hit: { name: "Bell", source: "comfig", hash: "b".repeat(128), boost: 0 } },
+      effective: { tf_dingalingaling: "1", tf_dingalingaling_repeat_delay: "0.15" },
+      onSave: saving(onSave),
+    },
+  );
+  const choose = async (name: string) => {
+    await act(async () =>
+      pane.box.querySelector<HTMLButtonElement>('[aria-label="Hit sound options"]')?.click(),
+    );
+    const items = [...document.querySelectorAll<HTMLElement>('[role^="menuitem"]')];
+    await act(async () => items.find((item) => item.textContent?.startsWith(name))?.click());
+  };
+  try {
+    await choose("Boost +6 dB");
+    await choose("Trim silence");
+    await choose("Play on every hit");
+    await settled();
+    const [text, pack] = onSave.mock.calls.at(-1) ?? [];
+    expect(pack).toMatchObject({ hit: { boost: 6, trimStartMs: 60, trimEndMs: 300 } });
+    expect(text).toContain("tf_dingalingaling_repeat_delay 0\n");
+    // With no delay left there is nothing to take back.
+    await choose("nothing");
+    expect(document.querySelector('[role="menu"]')?.textContent).not.toContain("every hit");
   } finally {
     await pane.close();
   }

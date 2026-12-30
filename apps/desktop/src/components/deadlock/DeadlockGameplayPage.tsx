@@ -20,9 +20,10 @@ import {
   TELEMETRY_SHOW_OPTIONS,
 } from "../../lib/deadlock-gameplay-ui";
 import { Page } from "../../scene/panel/Page";
+import { PageMenu } from "../../scene/panel/PageMenu";
 import { PanelHint, PanelPick, PanelPill, PanelPills } from "../../scene/panel/Panel";
 import { useKept } from "../../scene/panel/useKept";
-import { ContextMenu, ContextMenuItem, type ContextMenuPosition } from "../ui/ContextMenu";
+import { ContextMenuItem } from "../ui/ContextMenu";
 import "./gameplay.css";
 
 type KeysOf<Value> = {
@@ -107,7 +108,6 @@ export function DeadlockGameplayPage({
   const own = PAGE_KEYS.filter((key) => draft[key] !== undefined);
   const kept = useKept(detail.id, own);
   const [tried, setTried] = useState<SwitchKey | null>(null);
-  const [menu, setMenu] = useState<ContextMenuPosition | null>(null);
   const missing =
     !status.userConvarsFound &&
     !status.remoteUserConvarsFound &&
@@ -122,50 +122,43 @@ export function DeadlockGameplayPage({
       testId="deadlock-gameplay"
       actions={
         own.length > 0 ? (
-          <button
-            type="button"
-            className="page-icon"
-            aria-label="Back to Deadlock's own"
-            aria-haspopup="menu"
+          <PageMenu
+            label="Back to Deadlock's own"
+            icon={<ArrowCounterClockwise size={20} aria-hidden="true" />}
             title={blocked ?? "Back to Deadlock's own"}
             disabled={disabled}
-            onClick={(event) => {
-              const { right, bottom } = event.currentTarget.getBoundingClientRect();
-              setMenu({ x: right - 256, y: bottom + 4 });
-            }}
           >
-            <ArrowCounterClockwise size={20} />
-          </button>
+            {(close) => (
+              <>
+                {own.map((key) => (
+                  <ContextMenuItem
+                    key={key}
+                    onSelect={() => {
+                      close();
+                      patch({ [key]: undefined });
+                    }}
+                  >
+                    {GAMEPLAY_NAMES[key]}
+                  </ContextMenuItem>
+                ))}
+                {own.length > 1 ? (
+                  <ContextMenuItem
+                    onSelect={() => {
+                      close();
+                      const rest = { ...draft };
+                      for (const key of own) delete rest[key];
+                      replace(rest, "Gameplay changes");
+                    }}
+                  >
+                    Everything here
+                  </ContextMenuItem>
+                ) : null}
+              </>
+            )}
+          </PageMenu>
         ) : null
       }
     >
-      {menu ? (
-        <ContextMenu label="Back to Deadlock's own" position={menu} onClose={() => setMenu(null)}>
-          {own.map((key) => (
-            <ContextMenuItem
-              key={key}
-              onSelect={() => {
-                patch({ [key]: undefined });
-                setMenu(null);
-              }}
-            >
-              {GAMEPLAY_NAMES[key]}
-            </ContextMenuItem>
-          ))}
-          {own.length > 1 ? (
-            <ContextMenuItem
-              onSelect={() => {
-                const rest = { ...draft };
-                for (const key of own) delete rest[key];
-                replace(rest, "Gameplay changes");
-                setMenu(null);
-              }}
-            >
-              Everything here
-            </ContextMenuItem>
-          ) : null}
-        </ContextMenu>
-      ) : null}
       {missing ? (
         <p className="panel-note text-warn" role="status">
           Start Deadlock once, so that it makes its settings files.

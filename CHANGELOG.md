@@ -58,7 +58,7 @@ User-facing changes only. The release workflow publishes the matching
   turns them on again and puts your own changes that still fit into the new `gameinfo.gi`.
 - Deadlock Launch options are kept per profile and in step with Steam.
 - Sounds: trim the start and end of a hit or kill sound, cut silence with one click, and hear how
-  it sounds for a small hit, a normal shot, a crit or a rapid burst.
+  it sounds for a small hit, a normal shot and a crit.
 - Graphics and Casual setup have before and after pictures from TF2 for presets, visual modules and
   add-ons.
 - Mods: sounds on GameBanana can be played from their card.
@@ -92,9 +92,11 @@ User-facing changes only. The release workflow publishes the matching
   Files and Inventory fill it with your files and your backpack.
 - Binds: click anywhere on an action and press a key: it now replaces the old one, and + gives an
   action another key. A key that is already used asks right there whether to use it here or keep it.
-- Sounds: click a sound in the library to use it. Pitch is one choice, the same, lower or higher on
-  big hits, and Boost shows only for a sound that can use it. A pitch or repeat delay you set before
-  still works.
+- Sounds is one page: a card each for the hit and the kill sound, with its waveform, and the library
+  below. Click a card, then a sound to use it. Pitch is one choice, the same, lower or higher on big
+  hits, and Boost shows only for a sound that can use it. A pitch or repeat delay you set before
+  stays. The Game volume and Music volume sliders are gone: set them in TF2's options. Levels a
+  profile already has are kept.
 - App settings is one short column. Details open when you click a line, a bar shows what takes up
   space, and Health opens by itself only when something is wrong.
 - Launch options: click an option to turn it on or off. The ones in use are lit, pointing at one says
