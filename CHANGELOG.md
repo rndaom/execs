@@ -5,6 +5,8 @@ User-facing changes only. The release workflow publishes the matching
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-30
+
 ### Added
 
 - Home, a new first page drawn from your own TF2. Your nine classes stand there with the mods in your
