@@ -1108,6 +1108,10 @@ fn scan_launch_options(raw: &str, mode: CfgScanMode) -> Result<(), ProfileError>
     Ok(())
 }
 
+/// mastercomfig's own cfg. Its `console_off` alias, which a player turns on with
+/// `console=off`, is the one place a cfg may turn the console off.
+const MASTERCOMFIG_CFG: &str = "tf/custom/mastercomfig-base.vpk/cfg/comfig/comfig.cfg";
+
 fn check_cfg_command(
     path: &str,
     command: &[String],
@@ -1158,7 +1162,7 @@ fn check_cfg_command(
     if name == "bindtoggle" && value.as_deref() == Some("escape") && command.len() > 2 {
         return Err(hostile_cfg(path, "bindtoggle escape"));
     }
-    if name == "con_enable" && value.as_deref().is_some_and(reads_as_zero) && !engine_top {
+    if turns_console_off(command) && !engine_top {
         return Err(hostile_cfg(path, "con_enable 0"));
     }
     if name == "alias" {
@@ -1187,14 +1191,14 @@ fn check_cfg_command(
             }
         }
         if command.len() > 2 {
-            scan_cfg_payload(
-                path,
-                &command[2..].join(" "),
-                mode,
-                engine_managed,
-                depth + 1,
-                budget,
-            )?;
+            let own_switch = value.as_deref() == Some("console_off")
+                && path.eq_ignore_ascii_case(MASTERCOMFIG_CFG);
+            scan_cfg_commands(&command[2..].join(" "), path, budget, |inner, budget| {
+                if own_switch && turns_console_off(inner) {
+                    return Ok(());
+                }
+                check_cfg_command(path, inner, mode, engine_managed, false, depth + 1, budget)
+            })?;
         }
         return Ok(());
     }
@@ -1216,6 +1220,11 @@ fn check_cfg_command(
         }
     }
     Ok(())
+}
+
+fn turns_console_off(command: &[String]) -> bool {
+    command[0].eq_ignore_ascii_case("con_enable")
+        && command.get(1).is_some_and(|value| reads_as_zero(value))
 }
 
 /// Source reads a convar's integer value as `(int)atof(text)`. Mirrored in cfglint.
@@ -2087,6 +2096,39 @@ mod tests {
         ];
         let err = preflight_encoded_7z_header(&encoded_header).unwrap_err();
         assert!(err.message().contains("dictionary"), "{}", err.message());
+    }
+
+    #[test]
+    fn mastercomfigs_own_console_switch_can_be_imported() {
+        let switch = b"alias console_off\"con_filter_enable 1;con_enable 0;alias console_level echo console=off\"\nalias console=off\"alias console console_off\"";
+        let own = "tf/custom/mastercomfig-base.vpk/cfg/comfig/comfig.cfg";
+        validate_imported_cfg(own, switch).unwrap();
+
+        for elsewhere in [
+            "tf/custom/other.vpk/cfg/comfig/comfig.cfg",
+            "tf/cfg/overrides/autoexec.cfg",
+        ] {
+            let err = validate_imported_cfg(elsewhere, switch).unwrap_err();
+            assert!(
+                err.message().contains("blocked command"),
+                "{}",
+                err.message()
+            );
+        }
+        for hostile in [
+            "con_enable 0",
+            "alias other \"con_enable 0\"",
+            "bind f \"con_enable 0\"",
+            "alias console_off \"con_enable 0;unbind escape\"",
+            "alias console_off \"connect bad.example\"",
+        ] {
+            let err = validate_imported_cfg(own, hostile.as_bytes()).unwrap_err();
+            assert!(
+                err.message().contains("blocked command"),
+                "{hostile}: {}",
+                err.message()
+            );
+        }
     }
 
     #[test]
