@@ -161,15 +161,15 @@ async function saveCurrentAs() {
   await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
 }
 
-it.each([
-  ["first-existing", true] as const,
-  ["home", false] as const,
-])("opens the welcome tour only for the first profile (%s)", async (preview, opens) => {
-  const api = createPreviewApi(preview);
-  const save = vi.spyOn(api, "saveCurrentAs");
-  await act(async () => root.render(<App api={api} preview={preview} />));
-  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
-  await saveCurrentAs();
-  expect(save).toHaveBeenCalledWith("Spare");
-  expect(box.querySelector('[data-testid="welcome-tour"]') !== null).toBe(opens);
-});
+it.each([["first-existing", true] as const, ["home", false] as const])(
+  "opens the welcome tour only for the first profile (%s)",
+  async (preview, opens) => {
+    const api = createPreviewApi(preview);
+    const save = vi.spyOn(api, "saveCurrentAs");
+    await act(async () => root.render(<App api={api} preview={preview} />));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    await saveCurrentAs();
+    expect(save).toHaveBeenCalledWith("Spare");
+    expect(box.querySelector('[data-testid="welcome-tour"]') !== null).toBe(opens);
+  },
+);
