@@ -1,3 +1,5 @@
+import { ADDON_NAMES } from "./mods-ui";
+
 export type ProfileHealth = {
   id: string;
   name: string;
@@ -182,7 +184,7 @@ function offlineItem(health: InstallHealth): HealthItem {
   if (needsDownload.length === 0) lines.push("Switching profiles works offline.");
   for (const profile of needsDownload)
     lines.push(
-      `Switching to ${profile.name} needs a connection to download ${profile.uncachedDownloads.join(", ")}.`,
+      `Switching to ${profile.name} needs a connection to download ${profile.uncachedDownloads.map((name) => ADDON_NAMES[name] ?? name).join(", ")}.`,
     );
   lines.push(
     health.hudCatalogAgeSeconds === null

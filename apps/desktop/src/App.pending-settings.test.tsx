@@ -319,7 +319,7 @@ it("only says Saving… while something that is no setting is written", async ()
   await act(async () => vi.advanceTimersByTimeAsync(1));
   await click("Casual setup");
   const preloads = [...box.querySelectorAll<HTMLElement>('[role="switch"]')].find((item) =>
-    item.textContent?.includes("Preload on launch"),
+    item.textContent?.includes("Show mods in Casual"),
   );
   await act(async () => preloads?.click());
   await act(async () => vi.advanceTimersByTimeAsync(1000));

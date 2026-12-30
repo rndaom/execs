@@ -77,10 +77,15 @@ export const WRITTEN_IN_PLACE: readonly {
     tab: "mods",
     file: "ModsPane.tsx",
     part: "casual",
+    names: [["Casual setup", "casual preloader"]],
+  },
+  {
+    tab: "mods",
+    file: "components/CasualSetup.tsx",
+    part: "casual",
     names: [
-      ["Casual setup", "casual preloader"],
-      ["Preload on launch", "casual"],
-      ["Particles", "casual effects"],
+      ["Show mods in Casual", "preload on launch material bypass sv_pure"],
+      ["From your mods", "particles effects casual"],
     ],
   },
   {

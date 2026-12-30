@@ -38,20 +38,35 @@ Every pack you added is here, newest first, with its picture if it has one. With
 
 ## Casual setup
 
-Valve's Casual servers use sv_pure, which normally blocks custom materials and particles. Casual setup gets selected ones through:
+Valve's Casual servers use sv_pure, which normally blocks custom materials and particles. **Show mods in Casual**, the switch at the top, gets yours through. It does two things:
 
-- **Preload on launch**: TF2 opens the offline itemtest map once at startup to load your content, then returns to the menu.
-- **Material bypass**: edits one line in `gameinfo.txt` so preloaded materials stay active. The original is backed up first.
-- **Add-ons and particles**: the add-ons (Flat Textures, Developer Textures, No Burning Overlay, No Sentry Shield Overlay, each with a before/after **Preview**) and particle files from your installed mods. Changes wait in a bar at the bottom of the page: **Apply changes** downloads the add-ons' verified author files, packs them into one pack of their own and patches the particle files, and **Discard changes** goes back. Applying turns Preload on.
+- TF2 opens the offline itemtest map once at startup to load your content, then returns to the menu. This belongs to the profile.
+- One line in `gameinfo.txt` changes, so your mods' textures stay on during a match. The original is backed up first. This file is the same for all your profiles.
+
+If only one of the two worked, or a TF2 update took the second one out, the page says so and has a button that finishes it. If Steam doesn't have the launch option yet, close Steam and click **Try again**.
+
+Below the switch is a picture of each thing you can turn on. Click one to turn it on or off:
+
+- **Flat textures**: plain walls and floors, so players stand out.
+- **Developer textures**: walls and floors become a grey grid.
+- **No fire on screen**: no flames over your screen while you burn.
+- **Clear sentry shield**: see through the shield of a wrangled sentry.
+- **From your mods**: the particle files of your installed mods. They show the author's picture if execs has shown it before, and otherwise an icon of what they change: rocket trails, explosions, the healing beam, blood, crits or something else.
+
+Point at one of the first four to see normal TF2 beside it, and who made it.
+
+Changes wait in a bar at the bottom of the page: **Apply changes** downloads the add-ons' verified author files, packs them into one pack of their own and patches TF2's particle files, and **Discard changes** goes back. Applying also makes TF2 load your content at startup; if the page then says that the part for textures is off, click **Turn it on**.
 
 **Custom packs** says beside each pack when something keeps it from working on Casual servers.
 
-Each particle file comes whole from one mod; overlapping files aren't merged. When two sources supply the same file, execs shows which one wins and lets you choose. Particles from your own mods always win over library particles.
+Each particle file comes whole from one mod; overlapping files aren't merged. When two sources supply the same file, execs shows which one wins and lets you choose. Particles from your own mods always win over older choices.
 
-**Restore TF2's own files…** puts back the original particle files and `gameinfo.txt` and removes the add-ons. Your mods stay in the profile.
+If something else changed one of TF2's particle files, **Repair** lets Steam check TF2's files and then applies your choices again.
+
+**Restore TF2's own files…** in the ⋯ menu puts back the original particle files and `gameinfo.txt` and removes the add-ons. Your mods stay in the profile. **Credits** in the same menu names the authors.
 
 Choices saved from the old cueki library still show and can be removed. They reapply only while their original download is still on this PC; the library itself is retired.
 
 ### Credits
 
-[Flat Textures](https://gamebanana.com/mods/295065) by flewvar, with textures credited to JarateKing. [Developer Textures Overhaul v2](https://gamebanana.com/mods/336110), reworked by FPS_Engineer from a pack reuploaded and continued by ayrtonSilna (the original creator is unidentified). The two overlay choices from [Square Series](https://gamebanana.com/mods/435309), submitted by ghytd. Casual setup is built on the ideas of [casual-pre-loader](https://github.com/cueki/casual-pre-loader).
+Flat textures is [Flat Textures](https://gamebanana.com/mods/295065) by flewvar, with textures credited to JarateKing. Developer textures is [Developer Textures Overhaul v2](https://gamebanana.com/mods/336110), reworked by FPS_Engineer from a pack reuploaded and continued by ayrtonSilna (the original creator is unidentified). No fire on screen and Clear sentry shield are No Burning Overlay and No Sentry Shield Overlay from [Square Series](https://gamebanana.com/mods/435309), submitted by ghytd. Casual setup is built on the ideas of [casual-pre-loader](https://github.com/cueki/casual-pre-loader).

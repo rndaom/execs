@@ -149,6 +149,7 @@ import {
   previewUpdate,
   previewVanillaLayer,
 } from "./preview";
+import { previewCasual } from "./preview-casual";
 import {
   conflictsAmong,
   previewDeadlockHero,
@@ -1072,7 +1073,6 @@ export function createPreviewApi(state: PreviewState): Api {
     return requireActiveDeadlockProfile();
   }
   let previewDownloadBytes = 1_088_218;
-  const previewPackPictures = new Map<string, string>();
   let previewHudBackups: HudBackup[] = [
     {
       id: "live/preview/rayshud",
@@ -1184,10 +1184,15 @@ export function createPreviewApi(state: PreviewState): Api {
         ? previewUnfitHudSchema(3)
         : PREVIEW_HUD_SCHEMA;
   let hudOwnershipPending = state === "hud-ownership";
+  const casualProblems = state === "settings-casual-problems";
+  const casualPreview =
+    state === "settings-casual" || casualProblems ? previewCasual(casualProblems) : null;
+  const previewPackPictures = new Map(casualPreview?.pictures);
   let mods: ModRecord[] =
-    state === "settings-mods" ? PREVIEW_PROFILE_MODS.map((m) => ({ ...m })) : [];
+    casualPreview?.mods ??
+    (state === "settings-mods" ? PREVIEW_PROFILE_MODS.map((m) => ({ ...m })) : []);
   const savedMods = new Map<string, ModRecord[]>();
-  let modsPayload: PreloaderStatusPayload = PREVIEW_MODS_STATUS;
+  let modsPayload: PreloaderStatusPayload = casualPreview?.payload ?? PREVIEW_MODS_STATUS;
   let pendingModImport: {
     token: string;
     id: number;
@@ -1284,7 +1289,7 @@ export function createPreviewApi(state: PreviewState): Api {
 
   /** Only packs that are still installed can offer particles. */
   function particleSources() {
-    return PREVIEW_PARTICLE_SOURCES.filter((source) =>
+    return (casualPreview?.sources ?? PREVIEW_PARTICLE_SOURCES).filter((source) =>
       mods.some((mod) => mod.id === source.modId && !mod.inactivePack),
     );
   }
