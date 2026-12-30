@@ -73,3 +73,28 @@ it("explains why copying waits", async () => {
   expect(trigger?.disabled).toBe(true);
   expect(trigger?.title).toContain("Close TF2");
 });
+
+it("waits behind a menu button where the page has no room for its words", async () => {
+  const review = vi.fn(async () => []);
+  const show = (blockedReason: string | null) =>
+    act(async () =>
+      root.render(
+        <CopySettings
+          scope="binds"
+          source={{ review, copy: vi.fn() }}
+          blockedReason={blockedReason}
+          inMenu
+        />,
+      ),
+    );
+  const more = () => box.querySelector<HTMLButtonElement>('[aria-label="More"]');
+  await show("Close TF2 to copy settings to other profiles.");
+  expect(button("Copy to profiles…")).toBeUndefined();
+  await act(async () => more()?.click());
+  expect(button("Copy to profiles…")?.disabled).toBe(true);
+  expect(button("Copy to profiles…")?.title).toContain("Close TF2");
+  await show(null);
+  await act(async () => button("Copy to profiles…")?.click());
+  expect(review).toHaveBeenCalledOnce();
+  expect(document.body.querySelector('[role="menu"]')).toBeNull();
+});

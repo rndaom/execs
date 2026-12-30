@@ -8,20 +8,22 @@ import {
   useRef,
   useState,
 } from "react";
-import { BindRow, type RowBinding } from "./binds/BindRow";
-import { CustomBinds } from "./binds/CustomBinds";
+import { ActionFinder, WaitingForKey } from "./binds/ActionFinder";
+import { Board, isFixedKey } from "./binds/Board";
+import { type Choice, findChoices } from "./binds/choices";
+import { KeyMenu, KeyTaken } from "./binds/KeyMenu";
+import { bindName, drawnKey, keysOffTheDrawing } from "./binds/keys";
+import { useKeyRecorder } from "./binds/useKeyRecorder";
 import { CopySettings, type CopySettingsSource } from "./components/CopySettings";
 import { useAppStatus } from "./hooks/useAppStatus";
 import { AutosaveActivity } from "./hooks/useAutosave";
 import { draftRecordKey } from "./hooks/useSeededDraft";
 import { useSetting } from "./hooks/useSetting";
-import { createBindMouseReleaseGuard, setNativeBindMouseCapture } from "./lib/bind-mouse-capture";
 import {
-  actionBindings,
   applyCustomBind,
   applyRecordedBind,
   autoexecFilePath,
-  BIND_GROUPS,
+  BIND_ACTIONS,
   BIND_RULES,
   type BindActionId,
   type BindSourceMap,
@@ -32,61 +34,35 @@ import {
   bindParts,
   bindsFilePath,
   bindText,
+  canonicalBindKey,
   clearManagedKey,
   ensureAutoexecExecLine,
   normalizeBindCommand,
-  ownedCustomBinds,
   recorderOutcomeForKey,
   removeOwnedCustomBind,
   removeOwnedManagedBind,
-  searchBindActions,
-  sourceKeyFromKeyboardEvent,
-  sourceKeyFromMouseButton,
-  sourceKeyFromWheelDelta,
   UNBINDABLE_KEY_NOTICE_MS,
   validateCustomBind,
 } from "./lib/binds-ui";
 import { mapsFromFiles } from "./lib/cfg-state";
 import { copySettingsBlocked } from "./lib/settings-ui";
-import { Page, PageColumns } from "./scene/panel/Page";
-import { PanelFind, PanelGroup, PanelRows } from "./scene/panel/Panel";
+import { useFoundSetting } from "./scene/panel/found";
+import { Page } from "./scene/panel/Page";
 import { useKept } from "./scene/panel/useKept";
+import "./binds/keyboard.css";
 
-const TABS = [
-  { id: "yours", label: "Your binds" },
-  ...BIND_GROUPS.map(({ id, title }) => ({ id, label: title })),
-  { id: "custom", label: "Custom" },
-];
-/** Your binds always has these, and everything else that has a key. */
-const BASICS: readonly BindActionId[] = [
-  "forward",
-  "back",
-  "moveleft",
-  "moveright",
-  "jump",
-  "duck",
-  "attack",
-  "attack2",
-  "reload",
-  "slot1",
-  "slot2",
-  "slot3",
-  "lastinv",
-  "voice",
-  "medic",
-];
-/** A longer category runs on into the next column. */
-const LONG_GROUP = 12;
-
-/** What a recorded key is for. */
+/** What a key is picked for. */
 type Target = {
-  /** The row it was asked in. */
-  row: string;
   actionId: BindActionId | "custom";
   command: string;
   /** The key it takes the place of; without one it is a key more. */
   replaces: string | null;
 };
+/** The search and the strip that waits for a key; anything else is a key. */
+const FINDER = "finder";
+const WAITING = "waiting";
+const CLOSED = { open: false, term: "" };
+const NO_KEYS: readonly string[] = [];
 
 export type BindsPaneProps = {
   /** The profile this draft belongs to; a switch must never reuse it. */
@@ -123,20 +99,16 @@ export function BindsPane({
   const { running, busy } = useAppStatus();
   const [recording, setRecording] = useState<Target | null>(null);
   const [recorderNotice, setRecorderNotice] = useState<string | null>(null);
-  const mouseReleaseGuard = useRef<ReturnType<typeof createBindMouseReleaseGuard> | null>(null);
-  const [pendingKey, setPendingKey] = useState<{
-    target: Target;
-    key: string;
-    command: string;
-    source: string;
-  } | null>(null);
-  const [keyNotice, setKeyNotice] = useState<{ row: string; text: string } | null>(null);
-  const [groupId, setGroupId] = useState("yours");
-  const [query, setQuery] = useState("");
-  const [customCommand, setCustomCommand] = useState("");
-  const customValidation = useMemo(() => validateCustomBind(customCommand), [customCommand]);
-  const searching = query.trim().length > 0;
-  const activeGroupId = searching ? "yours" : groupId;
+  /** A key picked for something that already does something else. */
+  const [taken, setTaken] = useState<{ target: Target; key: string } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  /** The key whose menu is open. */
+  const [selected, setSelected] = useState<string | null>(null);
+  const [cursor, setCursor] = useState("w");
+  const [find, setFind] = useState(CLOSED);
+  const [hovered, setHovered] = useState<Choice | null>(null);
+  /** The keys of the action that was found last. */
+  const [shown, setShown] = useState(NO_KEYS);
   const path = bindsFilePath(layer);
   const {
     value: draft,
@@ -162,22 +134,11 @@ export function BindsPane({
   // The draft changes immediately, even while its previous save is in flight.
   // SettingsHost still blocks profile operations and incomplete loads.
   const canRecord = active && !(blocked ?? busy);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another profile or layer, or leaving the page, ends what was begun.
   useEffect(() => {
-    const guard = createBindMouseReleaseGuard(window);
-    mouseReleaseGuard.current = guard;
-    return () => {
-      guard.dispose();
-      mouseReleaseGuard.current = null;
-    };
-  }, []);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: A profile or layer change invalidates an unfinished key review.
-  useEffect(() => {
-    setRecording(null);
-    setRecorderNotice(null);
-    setPendingKey(null);
-    setKeyNotice(null);
-    setCustomCommand("");
-  }, [profileId, path]);
+    settle();
+    setNotice(null);
+  }, [profileId, path, active]);
   // What TF2 would bind at startup if the managed file held `text`.
   const previewFor = useCallback(
     (text: string) => {
@@ -231,203 +192,172 @@ export function BindsPane({
   );
   const preview = useMemo(() => previewFor(draft), [previewFor, draft]);
 
-  // The key that had the focus may be gone once another one takes its place.
-  const focusRow = useRef<string | null>(null);
+  const binds = useMemo(
+    () =>
+      Object.fromEntries(
+        Object.entries(preview.binds).map(([key, command]) => [canonicalBindKey(key), command]),
+      ),
+    [preview],
+  );
+  const originOf = (key: string) => {
+    const source = preview.sources[key];
+    if (binds[key] === undefined) return undefined;
+    if (!source) return "Set in a startup cfg";
+    const line = `${source.file}, line ${source.line}`;
+    return source.file === path ? `Added in execs (${line})` : `Set in ${line}`;
+  };
+
+  const keys = useRef<HTMLDivElement | null>(null);
+  const finder = useRef<HTMLInputElement | null>(null);
+  const waiting = useRef<HTMLDivElement | null>(null);
+  /** Where the keyboard goes once what has it is gone. */
+  const focusNext = useRef<string | null>(null);
   useLayoutEffect(() => {
-    const row = focusRow.current;
-    focusRow.current = null;
-    if (row === null || (document.activeElement && document.activeElement !== document.body))
-      return;
-    document.getElementById(`bind-record-${row}`)?.focus({ preventScroll: true });
+    const next = focusNext.current;
+    if (next === null) return;
+    focusNext.current = null;
+    const goal =
+      next === FINDER
+        ? finder.current
+        : next === WAITING
+          ? waiting.current
+          : drawnKey(keys.current, next);
+    goal?.focus({ preventScroll: true });
   });
+
+  /** Ends whatever waits for the player. */
+  function settle() {
+    setRecording(null);
+    setRecorderNotice(null);
+    setTaken(null);
+    setSelected(null);
+    setFind(CLOSED);
+    setShown(NO_KEYS);
+  }
 
   /**
    * `text` with `key` off the action, or null when a later cfg binds it again.
    * Deleting the pane's own line is enough only when nothing earlier binds the
    * key; otherwise an `unbind` keeps an inherited binding from coming back.
    */
-  const freeKey = useCallback(
-    (text: string, actionId: string, key: string, keepOwnCommand: boolean) => {
-      const known = bindActionById(actionId);
-      const rest = known
-        ? removeOwnedManagedBind(text, known.id, key)
-        : removeOwnedCustomBind(text, key);
-      const left = previewFor(rest).binds[key];
-      if (left === undefined || (keepOwnCommand && !bindActionForCommand(left))) return rest;
-      const cleared = clearManagedKey(text, key);
-      return previewFor(cleared).binds[key] === undefined ? cleared : null;
-    },
-    [previewFor],
-  );
-  const boundLater = useCallback(
-    (row: string, text: string, key: string) => {
-      const origin = previewFor(text).sources[key];
-      setKeyNotice({
-        row,
-        text: `${bindKeyLabel(key)} is bound again later by ${
-          origin ? `${origin.file}, line ${origin.line}` : "another startup CFG"
-        }. Change it in Files.`,
-      });
-    },
-    [previewFor],
-  );
+  function freeKey(text: string, actionId: string, key: string, keepOwnCommand: boolean) {
+    const known = bindActionById(actionId);
+    const rest = known
+      ? removeOwnedManagedBind(text, known.id, key)
+      : removeOwnedCustomBind(text, key);
+    const left = previewFor(rest).binds[key];
+    if (left === undefined || (keepOwnCommand && !bindActionForCommand(left))) return rest;
+    const cleared = clearManagedKey(text, key);
+    return previewFor(cleared).binds[key] === undefined ? cleared : null;
+  }
+  function boundLater(text: string, key: string) {
+    const origin = previewFor(text).sources[key];
+    setNotice(
+      `${bindKeyLabel(key)} is bound again later by ${
+        origin ? `${origin.file}, line ${origin.line}` : "another startup CFG"
+      }. Change it in Files.`,
+    );
+  }
 
   /** Gives the key to the target and frees the one it takes the place of, as one change. */
-  const assign = useCallback(
-    ({ row, actionId, command, replaces }: Target, key: string) => {
-      const custom = actionId === "custom";
-      const set = custom
-        ? applyCustomBind(draft, key, command)
-        : applyRecordedBind(draft, actionId, key);
-      let next = set;
-      const shownIn = row.startsWith("custom-") ? `custom-${key}` : row;
-      focusRow.current = shownIn;
-      if (replaces && replaces !== key) {
-        const freed = freeKey(set, actionId, replaces, !custom);
-        if (freed === null) boundLater(shownIn, clearManagedKey(set, replaces), replaces);
-        else next = freed;
-      }
-      if (next !== draft) change(next, actionId);
-    },
-    [draft, change, freeKey, boundLater],
-  );
-
-  useEffect(() => {
-    if (recording === null || !canRecord) {
+  function assign({ actionId, command, replaces }: Target, key: string) {
+    const custom = actionId === "custom";
+    const set = custom
+      ? applyCustomBind(draft, key, command)
+      : applyRecordedBind(draft, actionId, key);
+    focusNext.current = key;
+    const after = previewFor(set);
+    const origin = after.sources[key];
+    if (
+      origin &&
+      origin.file !== path &&
+      normalizeBindCommand(after.binds[key]) !== normalizeBindCommand(command)
+    ) {
+      boundLater(set, key);
       return;
     }
+    let next = set;
+    if (replaces && replaces !== key) {
+      const freed = freeKey(set, actionId, replaces, !custom);
+      if (freed === null) boundLater(clearManagedKey(set, replaces), replaces);
+      else next = freed;
+    }
+    if (next !== draft) change(next, actionId);
+  }
 
-    let armed = false;
-    const armTimer = window.setTimeout(() => {
-      armed = true;
-    }, 0);
-    let cancelled = false;
-    void setNativeBindMouseCapture(true).catch(() => {
-      if (!cancelled) {
-        setKeyNotice({
-          row: recording.row,
-          text: "Mouse capture could not start. Try recording again.",
-        });
-        setRecording(null);
+  /** Leaves a key without anything to do. */
+  function removeKey(key: string) {
+    const actionId = bindActionForCommand(binds[key])?.id ?? "custom";
+    focusNext.current = key;
+    const next = freeKey(draft, actionId, key, false);
+    if (next === null) boundLater(clearManagedKey(draft, key), key);
+    else change(next, actionId);
+  }
+
+  /** Waits for a key for the target. */
+  function record(target: Target) {
+    settle();
+    setNotice(null);
+    if (!canRecord) return;
+    focusNext.current = WAITING;
+    setRecording(target);
+  }
+  function stopRecording() {
+    const target = recording ?? taken?.target;
+    settle();
+    if (target) focusNext.current = target.replaces ?? FINDER;
+  }
+
+  /** The key that was pressed or clicked while one was waited for. */
+  function take(target: Target, key: string) {
+    settle();
+    if (target.actionId === "custom") {
+      const { problem } = validateCustomBind(target.command, key);
+      if (problem) {
+        focusNext.current = FINDER;
+        setNotice(problem);
+        return;
       }
-    });
+    }
+    const current = binds[key];
+    if (current && normalizeBindCommand(current) !== normalizeBindCommand(target.command))
+      setTaken({ target, key });
+    else assign(target, key);
+  }
 
-    let finished = false;
-    function finish(key: string | null) {
-      if (finished) return;
+  useKeyRecorder({
+    on: recording !== null && canRecord,
+    chords: false,
+    leftClick: false,
+    onKey(key) {
+      if (!recording) return true;
       const outcome = recorderOutcomeForKey(key);
       if (outcome.kind === "unbindable") {
-        // Keep listening: the recorder must not sit open with no explanation
-        // just because the key is outside TF2's table.
+        // Keep listening: it must not wait on without a word because the key
+        // is outside TF2's table.
         setRecorderNotice(outcome.message);
-        return;
+        return false;
       }
-      finished = true;
-      const target = recording;
-      setRecording(null);
-      if (outcome.kind === "cancel" || !target) return;
-      focusRow.current = target.row;
-      if (target.actionId === "custom") {
-        const { problem } = validateCustomBind(target.command, outcome.key);
-        if (problem) {
-          setKeyNotice({ row: target.row, text: problem });
-          return;
-        }
-      }
-      const current = preview.binds[outcome.key];
-      if (current && normalizeBindCommand(current) !== normalizeBindCommand(target.command)) {
-        const origin = preview.sources[outcome.key];
-        setPendingKey({
-          target,
-          key: outcome.key,
-          command: current,
-          source: origin ? `${origin.file}:${origin.line}` : "another startup CFG",
-        });
-        return;
-      }
-      assign(target, outcome.key);
-    }
-
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.repeat) {
-        return;
-      }
-      event.preventDefault();
-      event.stopPropagation();
-      finish(sourceKeyFromKeyboardEvent(event));
-    }
-
-    function onMouseDown(event: MouseEvent) {
-      if (!armed) {
-        return;
-      }
-      // The tabs and the search end capture; their click must not become mouse1.
-      const navigation =
-        event.button === 0 && event.target instanceof Element
-          ? event.target.closest("[data-bind-navigation], .page-bar")
-          : null;
-      if (navigation) {
-        // The recording row's own click stops it; clearing here would restart it.
-        if (navigation.getAttribute("aria-pressed") === "true") return;
-        setRecording(null);
-        setRecorderNotice(null);
-        return;
-      }
-      event.preventDefault();
-      event.stopPropagation();
-      mouseReleaseGuard.current?.capture(event.button);
-      finish(sourceKeyFromMouseButton(event.button));
-    }
-
-    function onMouseUp(event: MouseEvent) {
-      // Some hosts deliver the side-button release without a DOM press.
-      if (!armed || event.defaultPrevented || event.button < 3) return;
-      event.preventDefault();
-      event.stopPropagation();
-      mouseReleaseGuard.current?.capture(event.button);
-      mouseReleaseGuard.current?.release(event);
-      finish(sourceKeyFromMouseButton(event.button));
-    }
-
-    function onBlur() {
-      setRecording(null);
-      setRecorderNotice(null);
-    }
-
-    function onWheel(event: WheelEvent) {
-      if (!armed || event.deltaY === 0) {
-        return;
-      }
-      event.preventDefault();
-      event.stopPropagation();
-      finish(sourceKeyFromWheelDelta(event.deltaY));
-    }
-
-    window.addEventListener("keydown", onKeyDown, true);
-    window.addEventListener("mousedown", onMouseDown, true);
-    window.addEventListener("mouseup", onMouseUp, true);
-    window.addEventListener("blur", onBlur);
-    window.addEventListener("wheel", onWheel, { capture: true, passive: false });
-    return () => {
-      cancelled = true;
-      void setNativeBindMouseCapture(false).catch(() => {});
-      window.clearTimeout(armTimer);
-      window.removeEventListener("keydown", onKeyDown, true);
-      window.removeEventListener("mousedown", onMouseDown, true);
-      window.removeEventListener("mouseup", onMouseUp, true);
-      window.removeEventListener("blur", onBlur);
-      window.removeEventListener("wheel", onWheel, true);
-    };
-  }, [recording, canRecord, preview, assign]);
+      if (outcome.kind === "cancel") stopRecording();
+      else take(recording, outcome.key);
+      return true;
+    },
+    onStop: settle,
+    onFail() {
+      stopRecording();
+      setNotice("Mouse capture could not start. Try again.");
+    },
+  });
 
   useEffect(() => {
     if (!canRecord) {
       setRecording(null);
+      setTaken(null);
     }
   }, [canRecord]);
 
   // The notice is transient: it explains one rejected key, then gets out of the
-  // way so the recorder line reads true again.
+  // way so the strip reads true again.
   useEffect(() => {
     if (recorderNotice === null) {
       return;
@@ -436,190 +366,180 @@ export function BindsPane({
     return () => window.clearTimeout(timer);
   }, [recorderNotice]);
 
-  /** Starts listening for the target's key, or stops when its row already does. */
-  function record(target: Target) {
-    if (!canRecord) return;
-    setRecorderNotice(null);
-    setPendingKey(null);
-    setKeyNotice(null);
-    setRecording((current) => (current?.row === target.row ? null : target));
-  }
+  // An action chosen in All settings: its key gets the keyboard, or the search
+  // for it when it has none.
+  const found = useFoundSetting("Binds");
+  const foundCommand = BIND_ACTIONS.find(({ label }) => label === found?.name)?.command;
+  const foundKeys = foundCommand
+    ? Object.keys(binds).filter((key) => normalizeBindCommand(binds[key]) === foundCommand)
+    : NO_KEYS;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only another action is shown again.
+  useEffect(() => {
+    if (!found || !foundCommand) return;
+    settle();
+    if (foundKeys.length > 0) setShown(foundKeys);
+    else setFind({ open: true, term: found.name });
+  }, [found]);
 
-  /** Remove one key from an action so it runs nothing. */
-  function removeKey(row: string, actionId: string, key: string) {
-    const next = freeKey(draft, actionId, key, false);
-    if (next === null) {
-      boundLater(row, clearManagedKey(draft, key), key);
+  const typed = useMemo(() => validateCustomBind(find.term), [find.term]);
+  const groups = useMemo(
+    () => (find.open ? findChoices(find.term, binds, typed, { byKey: true }) : []),
+    [find, binds, typed],
+  );
+  const searching = find.open && find.term.trim().length > 0;
+  const target = recording ?? taken?.target ?? null;
+  const lit = recording
+    ? recording.replaces
+      ? [recording.replaces]
+      : NO_KEYS
+    : find.open
+      ? (hovered?.keys ?? NO_KEYS)
+      : shown;
+  // A key without a place on the drawing stays until the page is left, to give
+  // it something else to do.
+  const others = useKept(
+    `${profileId} ${active}`,
+    keysOffTheDrawing(Object.keys(binds)).map(({ key }) => key),
+  );
+
+  function onKey(key: string) {
+    if (recording) {
+      take(recording, key);
       return;
     }
-    setKeyNotice(null);
-    focusRow.current = row;
-    change(next, actionId);
+    const again = selected === key;
+    settle();
+    setNotice(null);
+    if (!again) setSelected(key);
   }
-
-  function cancelCapture() {
-    setRecording(null);
-    setRecorderNotice(null);
-    setPendingKey(null);
-  }
-
-  const bindingsFor = (id: BindActionId) =>
-    actionBindings(preview.binds, preview.sources, draft, path, id);
-  const customOwned = new Set(ownedCustomBinds(draft).map((bind) => bind.key));
-  const customRows = Object.entries(preview.binds).filter(
-    ([key, command]) =>
-      (!bindActionForCommand(command) || customOwned.has(key)) &&
-      (!searching ||
-        `${key} ${bindKeyLabel(key)} ${command}`
-          .toLowerCase()
-          .includes(query.trim().toLowerCase())),
-  );
-  const showCustom =
-    activeGroupId === "custom" || (activeGroupId === "yours" && customRows.length > 0);
-  const matches = searching
-    ? searchBindActions(query, (id) => bindingsFor(id).map((binding) => binding.key))
-    : null;
-  const single = activeGroupId !== "yours";
-  // A row that loses its key stays until the page is left, to give it another.
-  const bound = useKept(
-    `${profileId} ${active}`,
-    BIND_GROUPS.flatMap(({ ids }) => ids).filter((id) => bindingsFor(id).length > 0),
-  );
-  const shows = (id: BindActionId) =>
-    matches ? matches.has(id) : single || BASICS.includes(id) || bound.has(id);
-  const visibleGroups = BIND_GROUPS.filter((group) => !single || group.id === activeGroupId)
-    .map((group) => ({ ...group, ids: group.ids.filter((id) => shows(id)) }))
-    .filter((group) => group.ids.length > 0);
-
-  const row = (
-    id: string,
-    actionId: BindActionId | "custom",
-    label: string,
-    command: string,
-    keys: RowBinding[],
-  ) => {
-    const pending = pendingKey?.target.row === id ? pendingKey : null;
-    const listening = recording?.row === id ? recording : null;
-    return {
-      id,
-      label,
-      keys,
-      listening: listening !== null,
-      replaces: listening?.replaces ?? null,
-      notice: listening ? recorderNotice : null,
-      canRecord,
-      onRecord: (replaces: string | null) => record({ row: id, actionId, command, replaces }),
-      onRemove: (binding: RowBinding) => removeKey(id, actionId, binding.key),
-      keyNotice: keyNotice?.row === id ? keyNotice.text : null,
-      conflict: pending
-        ? {
-            ...pending,
-            onAssign: () => {
-              setPendingKey(null);
-              assign(pending.target, pending.key);
-            },
-            onKeep: () => {
-              focusRow.current = id;
-              setPendingKey(null);
-            },
-          }
-        : null,
-    };
-  };
-  const groups = visibleGroups.map((group) => (
-    <PanelGroup key={group.id} title={single ? undefined : group.title}>
-      <PanelRows>
-        {group.ids.map((actionId) => {
-          const action = bindActionById(actionId);
-          return action ? (
-            <BindRow
-              key={actionId}
-              {...row(actionId, actionId, action.label, action.command, bindingsFor(actionId))}
-            />
-          ) : null;
-        })}
-      </PanelRows>
-    </PanelGroup>
-  ));
 
   return (
     <Page
       title="Binds"
       testId="settings-binds"
       actions={
-        copySettings ? (
-          <CopySettings
-            scope="binds"
-            source={copySettings}
-            blockedReason={copySettingsBlocked(running, busy, unsaved)}
-          />
-        ) : null
-      }
-      tabs={TABS}
-      tab={activeGroupId}
-      onTab={(id) => {
-        cancelCapture();
-        setQuery("");
-        setGroupId(id);
-      }}
-      find={
-        <PanelFind
-          placeholder="Search actions or keys"
-          term={query}
-          onTerm={(term) => {
-            cancelCapture();
-            setQuery(term);
-          }}
-        />
+        <>
+          {target ? (
+            <WaitingForKey
+              box={waiting}
+              name={bindName(target.command)}
+              hint={recording ? (recorderNotice ?? "Press or click a key") : null}
+              onStop={stopRecording}
+            />
+          ) : (
+            <ActionFinder
+              input={finder}
+              term={find.term}
+              open={find.open}
+              groups={groups}
+              typed={typed}
+              disabled={!canRecord}
+              onTerm={(term) => setFind({ open: true, term })}
+              onOpen={() => {
+                if (find.open) return;
+                settle();
+                setFind({ open: true, term: "" });
+              }}
+              onClose={() => setFind(CLOSED)}
+              onActive={setHovered}
+              onPick={({ actionId, command, keys: its }) => {
+                if (its.length === 0) {
+                  record({ actionId, command, replaces: null });
+                  return;
+                }
+                settle();
+                setShown(its);
+                focusNext.current = its[0];
+              }}
+            />
+          )}
+          {copySettings ? (
+            <CopySettings
+              scope="binds"
+              source={copySettings}
+              blockedReason={copySettingsBlocked(running, busy, unsaved)}
+              inMenu
+            />
+          ) : null}
+        </>
       }
     >
-      {searching && groups.length === 0 && !showCustom ? (
-        <p data-testid="bind-search-empty" className="panel-note">
-          Nothing found for "{query.trim()}".
-        </p>
-      ) : null}
-      {groups.length > 0 ? (
-        <PageColumns flow={!single || visibleGroups[0].ids.length > LONG_GROUP}>
-          {groups}
-        </PageColumns>
-      ) : null}
-      {showCustom ? (
-        <CustomBinds
-          titled={!single}
-          command={customCommand}
-          validation={customValidation}
-          onCommand={(command) => {
-            cancelCapture();
-            setCustomCommand(command);
-          }}
-          recorder={
-            <BindRow
-              {...row("custom", "custom", "Key for this command", customCommand.trim(), [])}
-              canRecord={canRecord && !customValidation.problem}
-            />
+      <div ref={keys} className="binds" data-waiting={recording !== null}>
+        <Board
+          binds={binds}
+          titles={(key) =>
+            isFixedKey(key)
+              ? "Esc always opens TF2's menu"
+              : binds[key] && `${bindName(binds[key])}\n${originOf(key)}`
           }
-        >
-          {customRows.map(([key, command]) => {
-            const id = `custom-${key}`;
-            const binding = {
-              key,
-              source: preview.sources[key] ?? null,
-              owned: customOwned.has(key) && preview.sources[key]?.file === path,
-            };
-            const actions = row(id, "custom", command, command, [binding]);
-            return (
-              <BindRow
-                key={key}
-                {...actions}
-                onRecord={(replaces) => {
-                  // The field takes the command too, to change it there.
-                  setCustomCommand(command);
-                  if (!validateCustomBind(command).problem) actions.onRecord(replaces);
-                }}
-              />
-            );
-          })}
-        </CustomBinds>
+          others={keysOffTheDrawing(others)}
+          cursor={foundKeys[0] ?? cursor}
+          selected={selected ?? taken?.key ?? null}
+          lit={new Set(lit)}
+          among={
+            searching
+              ? new Set(groups.flatMap(({ choices }) => choices.flatMap((c) => c.keys)))
+              : null
+          }
+          disabled={!canRecord}
+          onCursor={(key) => {
+            setCursor(key);
+            if (!shown.includes(key)) setShown(NO_KEYS);
+          }}
+          onKey={onKey}
+        />
+        {selected ? (
+          <KeyMenu
+            key={selected}
+            keyName={selected}
+            command={binds[selected]}
+            source={originOf(selected)}
+            binds={binds}
+            disabled={!canRecord}
+            onPick={({ actionId, command }) => {
+              const key = selected;
+              settle();
+              const now = binds[key];
+              if (now !== undefined && normalizeBindCommand(now) === normalizeBindCommand(command))
+                focusNext.current = key;
+              else assign({ actionId, command, replaces: null }, key);
+            }}
+            onMove={() =>
+              record({
+                actionId: bindActionForCommand(binds[selected])?.id ?? "custom",
+                command: binds[selected],
+                replaces: selected,
+              })
+            }
+            onRemove={() => {
+              settle();
+              removeKey(selected);
+            }}
+            onClose={(back) => {
+              setSelected(null);
+              if (back) focusNext.current = selected;
+            }}
+          />
+        ) : null}
+        {taken ? (
+          <KeyTaken
+            keyName={taken.key}
+            command={binds[taken.key]}
+            source={originOf(taken.key)}
+            wanted={bindName(taken.target.command)}
+            onUse={() => {
+              settle();
+              assign(taken.target, taken.key);
+            }}
+            onKeep={() => record(taken.target)}
+            onClose={(back) => (back ? stopRecording() : record(taken.target))}
+          />
+        ) : null}
+      </div>
+      {notice ? (
+        <p role="status" data-testid="bind-notice" className="panel-note text-warn">
+          {notice}
+        </p>
       ) : null}
     </Page>
   );

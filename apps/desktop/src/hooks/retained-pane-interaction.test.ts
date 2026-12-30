@@ -1,32 +1,30 @@
-import { JSDOM } from "jsdom";
+// @vitest-environment jsdom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BindsPane } from "../BindsPane";
 import { Modal } from "../components/ui/Modal";
 import type { Api } from "../lib/api";
-import { savesText } from "../lib/binds-test-helpers";
+import { keysOf, savesText, waitFor } from "../lib/binds-test-helpers";
 import { AutosaveActivity } from "./useAutosave";
 import { type SoundPlayer, useSoundPlayer } from "./useSoundPlayer";
 
 const appStatus = vi.hoisted(() => ({ running: false, busy: false }));
 vi.mock("./useAppStatus", () => ({ useAppStatus: () => appStatus }));
 
-let dom: JSDOM;
+let box: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
   appStatus.running = false;
   appStatus.busy = false;
-  dom = new JSDOM("<!doctype html><div id='root'></div>");
-  vi.stubGlobal("window", dom.window);
-  vi.stubGlobal("document", dom.window.document);
-  vi.stubGlobal("HTMLElement", dom.window.HTMLElement);
+  box = document.createElement("div");
+  document.body.append(box);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  root = createRoot(dom.window.document.getElementById("root") as HTMLElement);
+  root = createRoot(box);
 });
 afterEach(async () => {
   await act(async () => root.unmount());
-  dom.window.close();
+  box.remove();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -49,30 +47,25 @@ describe("retained pane interactions", () => {
         ),
       );
     await act(async () => render(true));
-    const record = document.querySelector<HTMLButtonElement>('[data-testid="bind-record-jump"]');
-    expect(record).not.toBeNull();
-    await act(async () => record?.click());
-    expect(
-      document.querySelector('[data-testid="bind-row-jump"]')?.getAttribute("data-recording"),
-    ).toBe("true");
+    const waits = () => document.querySelector('[data-testid="bind-waiting"]') !== null;
+    await waitFor("jump", "jump");
+    expect(waits()).toBe(true);
     await act(async () => render(false));
-    const key = new dom.window.KeyboardEvent("keydown", {
+    const key = new window.KeyboardEvent("keydown", {
       key: "x",
       code: "KeyX",
       bubbles: true,
       cancelable: true,
     });
-    await act(async () => dom.window.dispatchEvent(key));
+    await act(async () => window.dispatchEvent(key));
     expect(key.defaultPrevented).toBe(false);
     expect(save).not.toHaveBeenCalled();
     await act(async () => render(true));
-    expect(
-      document.querySelector('[data-testid="bind-row-jump"]')?.getAttribute("data-recording"),
-    ).toBe("false");
-    await act(async () => record?.click());
+    expect(waits()).toBe(false);
+    await waitFor("jump", "jump");
     await act(async () =>
-      dom.window.dispatchEvent(
-        new dom.window.KeyboardEvent("keydown", {
+      window.dispatchEvent(
+        new window.KeyboardEvent("keydown", {
           key: "x",
           code: "KeyX",
           bubbles: true,
@@ -80,7 +73,7 @@ describe("retained pane interactions", () => {
         }),
       ),
     );
-    await act(async () => new Promise((resolve) => dom.window.setTimeout(resolve, 750)));
+    await act(async () => new Promise((resolve) => window.setTimeout(resolve, 750)));
     expect(save).toHaveBeenCalledTimes(1);
     expect(save.mock.calls[0][0]).toContain("bind x +jump");
   });
@@ -104,12 +97,10 @@ describe("retained pane interactions", () => {
 
     appStatus.running = true;
     await act(async () => render(true));
+    await waitFor("jump", "jump");
     await act(async () =>
-      document.querySelector<HTMLButtonElement>('[data-testid="bind-record-jump"]')?.click(),
-    );
-    await act(async () =>
-      dom.window.dispatchEvent(
-        new dom.window.KeyboardEvent("keydown", {
+      window.dispatchEvent(
+        new window.KeyboardEvent("keydown", {
           key: "x",
           code: "KeyX",
           bubbles: true,
@@ -121,7 +112,7 @@ describe("retained pane interactions", () => {
     expect(save).not.toHaveBeenCalled();
 
     await act(async () => render(true));
-    expect(document.querySelector('[data-testid="bind-cap-jump-x"]')?.textContent).toBe("X");
+    expect(keysOf("Jump")).toEqual(["x"]);
     appStatus.running = false;
     await act(async () => render(true));
     await act(async () => Promise.resolve());
@@ -143,7 +134,7 @@ describe("retained pane interactions", () => {
     expect(document.querySelector('[role="dialog"]')).not.toBeNull();
     await act(async () => render(false));
     expect(document.querySelector('[role="dialog"]')).toBeNull();
-    const escapeKey = new dom.window.KeyboardEvent("keydown", {
+    const escapeKey = new window.KeyboardEvent("keydown", {
       key: "Escape",
       bubbles: true,
       cancelable: true,
@@ -154,7 +145,7 @@ describe("retained pane interactions", () => {
     await act(async () => render(true));
     await act(async () =>
       document.dispatchEvent(
-        new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+        new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
       ),
     );
     expect(close).toHaveBeenCalledTimes(1);

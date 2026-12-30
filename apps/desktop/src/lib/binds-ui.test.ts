@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  actionBindings,
   applyRecordedBind,
   autoexecFilePath,
   autoexecHasExecLine,
@@ -491,21 +490,6 @@ describe("display and paths", () => {
       { actionId: "jump", key: "space" },
       { actionId: "jump", key: "mouse3" },
     ]);
-    expect(
-      actionBindings(
-        { space: "+jump", mouse3: "+jump", w: "+forward" },
-        {
-          space: { file: "tf/cfg/config.cfg", line: 5 },
-          mouse3: { file: "tf/cfg/execs_binds.cfg", line: 4 },
-        },
-        withSecond,
-        "tf/cfg/execs_binds.cfg",
-        "jump",
-      ),
-    ).toEqual([
-      { key: "space", source: { file: "tf/cfg/config.cfg", line: 5 }, owned: false },
-      { key: "mouse3", source: { file: "tf/cfg/execs_binds.cfg", line: 4 }, owned: true },
-    ]);
     expect(removeOwnedManagedBind(withSecond, "jump", "mouse3")).toBe(original);
   });
 
@@ -523,15 +507,7 @@ describe("display and paths", () => {
       reload: ["r"],
     });
     expect(text).not.toContain("unbind");
-    expect(
-      actionBindings(
-        { mouse1: "+attack; say_team pushing" },
-        {},
-        "",
-        "tf/cfg/execs_binds.cfg",
-        "attack",
-      ),
-    ).toEqual([]);
+    expect(bindActionForCommand("+attack; say_team pushing")).toBeUndefined();
   });
 
   it("places the owned file on the comfig or vanilla layer", () => {

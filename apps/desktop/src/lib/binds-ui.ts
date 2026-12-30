@@ -736,36 +736,6 @@ export function autoexecFilePath(layer: BindsLayer): string {
   return ownedCfgPath(layer, "autoexec.cfg");
 }
 
-function bindEntries(binds: BindMap): Array<[string, string]> {
-  return binds instanceof Map ? [...binds.entries()] : Object.entries(binds);
-}
-
-export function actionBindings(
-  binds: BindMap,
-  sources: BindSourceMap,
-  managedText: string,
-  managedPath: string,
-  actionId: BindActionId,
-): Array<{ key: string; source: { file: string; line: number } | null; owned: boolean }> {
-  const action = bindActionById(actionId);
-  if (!action) return [];
-  const wanted = normalizeBindCommand(action.command);
-  const ownedKeys = new Set(
-    ownedManagedBindKeys(managedText)
-      .filter((bind) => bind.actionId === actionId)
-      .map((bind) => bind.key),
-  );
-  return bindEntries(binds).flatMap(([key, command]) => {
-    if (normalizeBindCommand(command) !== wanted) return [];
-    const normalizedKey = canonicalBindKey(key);
-    const source = sources[normalizedKey] ?? sources[key.toLowerCase()] ?? null;
-    const owned =
-      ownedKeys.has(normalizedKey) &&
-      (source === null || source.file.toLowerCase() === managedPath.toLowerCase());
-    return [{ key: normalizedKey, source, owned }];
-  });
-}
-
 /** Only a completed absorb that observed config.cfg drift may update managed binds. */
 export function shouldSyncTrackedBinds(bindSyncRequest: number | null, running: boolean): boolean {
   return bindSyncRequest !== null && !running;

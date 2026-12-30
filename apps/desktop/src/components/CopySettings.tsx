@@ -1,5 +1,7 @@
-import { useState } from "react";
+import { DotsThree } from "@phosphor-icons/react";
+import { useRef, useState } from "react";
 import type { SettingsCopyScope, SettingsCopyTarget } from "../lib/bridge";
+import { ContextMenu, ContextMenuItem, type ContextMenuPosition } from "./ui/ContextMenu";
 import { Modal } from "./ui/Modal";
 import { Loading } from "./ui/Spinner";
 import { SwitchRow } from "./ui/Switch";
@@ -36,13 +38,18 @@ export function CopySettings({
   scope,
   source,
   blockedReason,
+  inMenu = false,
 }: {
   scope: SettingsCopyScope;
   source: CopySettingsSource;
   /** Why copying is unavailable right now, such as unsaved changes. */
   blockedReason: string | null;
+  /** Behind a ⋯ button instead of in sight. */
+  inMenu?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const [menu, setMenu] = useState<ContextMenuPosition | null>(null);
+  const more = useRef<HTMLButtonElement | null>(null);
   const [targets, setTargets] = useState<SettingsCopyTarget[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
@@ -75,18 +82,47 @@ export function CopySettings({
 
   const copy = COPY[scope];
   const count = selected.length;
+  const trigger = {
+    "data-testid": `copy-settings-${scope}`,
+    disabled: blockedReason !== null,
+    title: blockedReason ?? copy.title,
+  };
   return (
     <>
-      <button
-        type="button"
-        className="panel-link"
-        data-testid={`copy-settings-${scope}`}
-        disabled={blockedReason !== null}
-        title={blockedReason ?? copy.title}
-        onClick={start}
-      >
-        Copy to profiles…
-      </button>
+      {inMenu ? (
+        <button
+          ref={more}
+          type="button"
+          className="page-more"
+          aria-label="More"
+          aria-haspopup="menu"
+          aria-expanded={menu !== null}
+          onClick={(event) => {
+            const at = event.currentTarget.getBoundingClientRect();
+            setMenu({ x: at.right - 256, y: at.bottom + 4 });
+          }}
+        >
+          <DotsThree size={24} weight="bold" aria-hidden="true" />
+        </button>
+      ) : (
+        <button type="button" className="panel-link" {...trigger} onClick={start}>
+          Copy to profiles…
+        </button>
+      )}
+      {menu ? (
+        <ContextMenu label="More" position={menu} onClose={() => setMenu(null)}>
+          <ContextMenuItem
+            {...trigger}
+            onSelect={() => {
+              setMenu(null);
+              more.current?.focus();
+              start();
+            }}
+          >
+            Copy to profiles…
+          </ContextMenuItem>
+        </ContextMenu>
+      ) : null}
       <Modal
         open={open}
         title={copy.title}

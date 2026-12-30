@@ -3,7 +3,20 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BindsPane, type BindsPaneProps } from "./BindsPane";
-import { savesText } from "./lib/binds-test-helpers";
+import {
+  choose,
+  clearKey,
+  clickOn,
+  does,
+  drawn,
+  keysOf,
+  moveFrom,
+  press,
+  savesText,
+  searchFor,
+  setKey,
+  waitFor,
+} from "./lib/binds-test-helpers";
 import { ownedCustomBinds } from "./lib/binds-ui";
 import { TestUndo } from "./scene/undo-test-helpers";
 
@@ -39,35 +52,8 @@ async function render(overrides: Partial<BindsPaneProps> = {}) {
     ),
   );
 }
-function button(id: string) {
-  const found = box.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`);
-  if (!found) throw new Error(id);
-  return found;
-}
-async function tab(name: string) {
-  const found = [...box.querySelectorAll<HTMLButtonElement>(".panel-tabs button")].find(
-    (button) => button.textContent === name,
-  );
-  await act(async () => found?.click());
-}
-async function command(value: string) {
-  await tab("Custom");
-  const input = box.querySelector<HTMLInputElement>('[data-testid="bind-custom-command"]');
-  if (!input) throw new Error("command");
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value);
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-}
-async function record(key: string, code: string) {
-  await act(async () => button("bind-record-custom").click());
-  await act(async () => vi.advanceTimersByTimeAsync(1));
-  await act(async () =>
-    window.dispatchEvent(
-      new KeyboardEvent("keydown", { key, code, bubbles: true, cancelable: true }),
-    ),
-  );
-}
+const byId = (id: string) => box.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+const settled = () => act(async () => vi.advanceTimersByTimeAsync(701));
 
 describe("Custom Binds", () => {
   it("reviews an inherited conflict, saves a custom command, reloads and removes it", async () => {
@@ -78,14 +64,13 @@ describe("Custom Binds", () => {
       bindSources: { f6: { file: "tf/cfg/config.cfg", line: 3 } },
     };
     await render(props);
-    await command("say gg; explode");
-    await record("F6", "F6");
-    expect(box.querySelector('[data-testid="bind-row-custom"]')?.textContent).toContain("Jump");
+    await waitFor("say gg; explode");
+    expect(byId("bind-waiting")?.textContent).toContain("say gg; explode");
+    await press("F6");
+    expect(byId("bind-menu")?.getAttribute("aria-label")).toBe("F6, Jump");
     expect(save).not.toHaveBeenCalled();
-    await act(async () =>
-      box.querySelector<HTMLButtonElement>('[data-testid="bind-conflict-custom"] button')?.click(),
-    );
-    await act(async () => vi.advanceTimersByTimeAsync(701));
+    await clickOn(box.querySelector<HTMLElement>('[data-testid="bind-taken"] button'));
+    await settled();
     const text = save.mock.calls.at(-1)?.[0] ?? "";
     expect(ownedCustomBinds(text)).toEqual([{ key: "f6", command: "say gg; explode" }]);
     await render({
@@ -94,42 +79,43 @@ describe("Custom Binds", () => {
       effectiveBinds: { f6: "say gg; explode" },
       bindSources: { f6: { file: "tf/cfg/execs_binds.cfg", line: 2 } },
     });
-    expect(box.querySelector('[data-testid="bind-row-custom-f6"]')?.textContent).toContain(
-      "say gg; explode",
-    );
-    await act(async () => button("bind-remove-custom-f6-f6").click());
-    await act(async () => vi.advanceTimersByTimeAsync(701));
+    expect(does("f6")).toBe("say gg; explode");
+    await clearKey("f6");
+    await settled();
     expect(ownedCustomBinds(save.mock.calls.at(-1)?.[0] ?? "")).toEqual([]);
   });
   it("defers custom saves while TF2 runs and resets command text for another profile", async () => {
     const save = vi.fn(async (_text: string) => undefined);
     status.running = true;
     await render({ onSave: savesText(save) });
-    await command("say gg");
-    await record("F7", "F7");
-    await act(async () => vi.advanceTimersByTimeAsync(701));
+    await setKey("f7", "say gg");
+    await settled();
     expect(save).not.toHaveBeenCalled();
+    expect(does("f7")).toBe("say gg");
     status.running = false;
     await render({ onSave: savesText(save) });
-    await act(async () => vi.advanceTimersByTimeAsync(701));
+    await settled();
     expect(ownedCustomBinds(save.mock.calls.at(-1)?.[0] ?? "")).toEqual([
       { key: "f7", command: "say gg" },
     ]);
+    await searchFor("say hi");
     await render({ profileId: "B", onSave: savesText(save) });
-    expect(box.querySelector<HTMLInputElement>('[data-testid="bind-custom-command"]')?.value).toBe(
-      "",
-    );
-    expect(box.querySelector('[data-testid="bind-row-custom-f7"]')).toBeNull();
+    expect(box.querySelector<HTMLInputElement>(".action-finder input")?.value).toBe("");
+    expect(does("f7")).toBe("not bound");
   });
-  it("refuses cfglint blocks and payload quote escapes before recording", async () => {
+  it("refuses cfglint blocks and payload quote escapes", async () => {
     const save = vi.fn(async (_text: string) => undefined);
     await render({ onSave: savesText(save) });
+    await clickOn(drawn("f7"));
     for (const text of ['say "gg"', "con_enable 0", "alias bind nope"]) {
-      await command(text);
-      expect(button("bind-record-custom").disabled).toBe(true);
+      await searchFor(text);
+      expect(byId("bind-choice-typed")).toBeNull();
       expect(box.querySelector('[aria-invalid="true"]')).not.toBeNull();
+      expect(box.querySelector(".choice-note")?.textContent).toBeTruthy();
+      await press("Enter");
     }
-    await act(async () => vi.advanceTimersByTimeAsync(701));
+    expect(does("f7")).toBe("not bound");
+    await settled();
     expect(save).not.toHaveBeenCalled();
   });
   it("uses the same conflict review when assigning a fixed action over a custom key", async () => {
@@ -139,19 +125,44 @@ describe("Custom Binds", () => {
       managedText: 'bind f6 "say gg" // execs:custom-bind\n',
       effectiveBinds: { f6: "say gg" },
     });
-    await act(async () => button("bind-record-jump").click());
-    await act(async () =>
-      window.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "F6", code: "F6", bubbles: true, cancelable: true }),
-      ),
-    );
-    expect(box.querySelector('[data-testid="bind-row-jump"]')?.textContent).toContain("say gg");
-    await act(async () =>
-      box.querySelector<HTMLButtonElement>('[data-testid="bind-conflict-jump"] button')?.click(),
-    );
-    await act(async () => vi.advanceTimersByTimeAsync(701));
+    await waitFor("jump", "jump");
+    await press("F6");
+    expect(byId("bind-menu")?.textContent).toContain("say gg");
+    await clickOn(box.querySelector<HTMLElement>('[data-testid="bind-taken"] button'));
+    await settled();
     expect(save.mock.calls.at(-1)?.[0]).toContain("bind f6 +jump\n");
     expect(save.mock.calls.at(-1)?.[0]).not.toContain("execs:custom-bind");
+  });
+  it("opens the command of a key to change it, and keeps the key", async () => {
+    const save = vi.fn(async (_text: string) => undefined);
+    await render({
+      onSave: savesText(save),
+      managedText: 'bind f6 "say gg" // execs:custom-bind\n',
+      effectiveBinds: { f6: "say gg" },
+    });
+    await clickOn(drawn("f6"));
+    await clickOn(box.querySelector<HTMLElement>('[aria-label="Edit command"]'));
+    const input = box.querySelector<HTMLInputElement>('[data-testid="bind-menu"] input');
+    expect(input?.value).toBe("say gg");
+    expect(document.activeElement).toBe(input);
+    // The command it already has is a longer one's beginning, not another choice.
+    await searchFor("say gg wp");
+    await press("Enter");
+    await settled();
+    expect(ownedCustomBinds(save.mock.calls.at(-1)?.[0] ?? "")).toEqual([
+      { key: "f6", command: "say gg wp" },
+    ]);
+  });
+  it("takes a command nobody knows only when it is chosen, with a word about it", async () => {
+    await render();
+    await clickOn(drawn("f7"));
+    await searchFor("my_alias");
+    expect(box.querySelector(".choice-note")?.textContent).toContain("not in this offline catalog");
+    await press("Enter");
+    expect(does("f7")).toBe("not bound");
+    await press("ArrowDown");
+    await press("Enter");
+    expect(does("f7")).toBe("my_alias");
   });
 });
 
@@ -179,13 +190,9 @@ describe("Undo for a bind", () => {
     await act(async () => vi.advanceTimersByTimeAsync(701));
     await show();
   };
-  async function press(action: string, key: string) {
-    await act(async () => button(`bind-record-${action}`).click());
-    await act(async () =>
-      window.dispatchEvent(
-        new KeyboardEvent("keydown", { key, code: key, bubbles: true, cancelable: true }),
-      ),
-    );
+  async function bindTo(action: string, key: string) {
+    await waitFor(action, action);
+    await press(key);
   }
   beforeEach(async () => {
     steps = new TestUndo();
@@ -195,7 +202,7 @@ describe("Undo for a bind", () => {
   });
 
   it("names the action, saves the file as it was and leaves no step for it", async () => {
-    await press("duck", "F6");
+    await bindTo("duck", "F6");
     await saved();
     expect(text).toContain("bind f6 +duck");
     expect(steps.label).toBe("Duck");
@@ -206,9 +213,9 @@ describe("Undo for a bind", () => {
   });
 
   it("takes back a key that is not saved yet before the step ahead of it", async () => {
-    await press("duck", "F6");
+    await bindTo("duck", "F6");
     await saved();
-    await press("reload", "F7");
+    await bindTo("reload", "F7");
     await act(async () => void steps.press());
     await saved();
     expect(onSave).toHaveBeenCalledOnce();
@@ -217,7 +224,7 @@ describe("Undo for a bind", () => {
   });
 
   it("gives up a step once something else changed the file", async () => {
-    await press("duck", "F6");
+    await bindTo("duck", "F6");
     await saved();
     text = "bind x +jump\n";
     await show();
@@ -229,7 +236,7 @@ describe("Undo for a bind", () => {
   });
 
   it("takes back only the keys of the step when another one changed elsewhere", async () => {
-    await press("duck", "F6");
+    await bindTo("duck", "F6");
     await saved();
     text = `${text}bind x +reload\n`;
     await show();
@@ -241,7 +248,7 @@ describe("Undo for a bind", () => {
   it("puts a key back in its place among the lines of the file", async () => {
     text = "// mine\nbind space +jump\nbind f6 +duck\necho hello\n";
     await show();
-    await act(async () => button("bind-remove-duck-f6").click());
+    await clearKey("f6");
     await saved();
     expect(text).not.toContain("bind f6 +duck");
     await act(async () => void steps.press());
@@ -287,25 +294,14 @@ describe("Changing a key", () => {
       await show();
     };
   }
-  const keys = (row: string) =>
-    [...box.querySelectorAll(`[data-testid="bind-key-${row}"] .bind-change`)].map(
-      (cap) => cap.textContent,
-    );
-  const click = (id: string) => act(async () => button(id).click());
-  const press = (key: string) =>
-    act(async () =>
-      window.dispatchEvent(
-        new KeyboardEvent("keydown", { key, code: key, bubbles: true, cancelable: true }),
-      ),
-    );
-  const hint = (row: string) => document.getElementById(`bind-hint-${row}`)?.textContent;
+  const notice = () => byId("bind-notice")?.textContent;
 
-  it("replaces the key of the row, and one Undo brings it back", async () => {
+  it("moves an action to another key, and one Undo brings it back", async () => {
     const saved = await open("bind f6 +jump\n");
-    await click("bind-record-jump");
-    expect(hint("jump")).toBe("Press a key instead of F6 · Esc cancels");
+    await moveFrom("f6");
+    expect(byId("bind-waiting")?.textContent).toBe("JumpPress or click a key");
     await press("F7");
-    expect(keys("jump")).toEqual(["F7"]);
+    expect(keysOf("Jump")).toEqual(["f7"]);
     await saved();
     expect(managed).toBe("bind f7 +jump\n");
     expect(steps.label).toBe("Jump");
@@ -317,71 +313,88 @@ describe("Changing a key", () => {
 
   it("frees a key that config.cfg binds", async () => {
     const saved = await open("", { config: "bind f6 +jump\n" });
-    await click("bind-change-jump-f6");
-    await press("F7");
+    await moveFrom("f6");
+    await clickOn(drawn("f7"));
     await saved();
     expect(managed).toContain("bind f7 +jump\nunbind f6\n");
-    expect(keys("jump")).toEqual(["F7"]);
+    expect(keysOf("Jump")).toEqual(["f7"]);
   });
 
   it("does not hand the old key back to another action", async () => {
     const saved = await open("bind f6 +jump\n", { config: "bind f6 +duck\n" });
-    await click("bind-record-jump");
+    await moveFrom("f6");
     await press("F7");
     await saved();
     expect(managed).toBe("bind f7 +jump\nunbind f6\n");
-    expect(keys("duck")).toEqual([]);
+    expect(keysOf("Duck")).toEqual([]);
   });
 
   it("leaves the player's own command on the old key alone", async () => {
     const saved = await open("bind f6 +jump\n", { before: 'bind f6 "say gg"\n' });
-    await click("bind-record-jump");
+    await moveFrom("f6");
     await press("F7");
     await saved();
     expect(managed).toBe("bind f7 +jump\n");
-    expect(box.querySelector('[data-testid="bind-row-custom-f6"]')).not.toBeNull();
+    expect(does("f6")).toBe("say gg");
   });
 
   it("says which key stays when a later cfg binds it", async () => {
     const saved = await open("", { later: "bind f6 +jump\n" });
-    await click("bind-record-jump");
+    await moveFrom("f6");
     await press("F7");
-    expect(box.querySelector('[data-testid="bind-key-notice-jump"]')?.textContent).toBe(
+    expect(notice()).toBe(
       "F6 is bound again later by tf/cfg/autoexec.cfg, line 2. Change it in Files.",
     );
     await saved();
     expect(managed).toContain("bind f7 +jump\n");
     expect(managed).not.toContain("unbind");
-    expect(keys("jump").sort()).toEqual(["F6", "F7"]);
+    expect(keysOf("Jump")).toEqual(["f6", "f7"]);
   });
 
-  it("adds a key only with the plus", async () => {
+  it("changes nothing on a key that a later cfg binds, and says so", async () => {
+    const saved = await open("", { later: "bind f6 +jump\n" });
+    await setKey("f6", "duck", "duck");
+    expect(notice()).toBe(
+      "F6 is bound again later by tf/cfg/autoexec.cfg, line 2. Change it in Files.",
+    );
+    expect(does("f6")).toBe("Jump");
+    await saved();
+    expect(onSave).not.toHaveBeenCalled();
+    await clickOn(drawn("f7"));
+    expect(notice()).toBeUndefined();
+  });
+
+  it("gives an action a second key from the menu of that key", async () => {
     const saved = await open("bind f6 +jump\n");
-    await click("bind-add-jump");
-    expect(hint("jump")).toBe("Press a key · Esc cancels");
-    await press("F7");
+    await setKey("f7", "jump", "jump");
     await saved();
     expect(managed).toBe("bind f6 +jump\nbind f7 +jump\n");
+    await moveFrom("f7");
+    await press("F8");
+    expect(keysOf("Jump")).toEqual(["f6", "f8"]);
   });
 
-  it("replaces the key that was clicked, and the first one from the row", async () => {
-    const saved = await open("bind f6 +jump\nbind f7 +jump\n");
-    await click("bind-change-jump-f7");
-    await press("F8");
-    expect(keys("jump")).toEqual(["F6", "F8"]);
-    await click("bind-record-jump");
-    await press("F9");
+  it("replaces what a key does without a question, since its menu says it", async () => {
+    const saved = await open("bind f6 +jump\n");
+    await setKey("f6", "duck", "duck");
+    expect(byId("bind-taken")).toBeNull();
     await saved();
-    expect(managed).toBe("bind f8 +jump\nbind f9 +jump\n");
+    expect(managed).toContain("bind f6 +duck\n");
+    expect(managed).not.toContain("+jump");
+    expect(steps.label).toBe("Duck");
+    onSave.mockClear();
+    await setKey("f6", "duck", "duck");
+    await saved();
+    expect(onSave).not.toHaveBeenCalled();
   });
 
   it("changes nothing for the same key, and drops a key for one already there", async () => {
     const saved = await open("bind f6 +jump\nbind f7 +jump\n");
-    await click("bind-record-jump");
+    await moveFrom("f6");
     await press("F6");
     await saved();
     expect(onSave).not.toHaveBeenCalled();
-    await click("bind-record-jump");
+    await moveFrom("f6");
     await press("F7");
     await saved();
     expect(managed).toBe("bind f7 +jump\n");
@@ -389,15 +402,15 @@ describe("Changing a key", () => {
 
   it("asks about a taken key before it lets go of the old one", async () => {
     const saved = await open("bind f6 +jump\nbind f7 +duck\n");
-    await click("bind-record-jump");
+    await moveFrom("f6");
     await press("F7");
-    expect(hint("jump")).toBe("F7 is bound to Duck.");
+    expect(byId("bind-menu")?.getAttribute("aria-label")).toBe("F7, Duck");
     await saved();
     expect(onSave).not.toHaveBeenCalled();
-    const here = box.querySelector<HTMLButtonElement>('[data-testid="bind-conflict-jump"] button');
-    here?.focus();
-    await act(async () => here?.click());
-    expect(document.activeElement).toBe(button("bind-record-jump"));
+    const here = byId("bind-taken")?.querySelector("button") ?? null;
+    expect(here?.textContent).toBe("Use for Jump");
+    await clickOn(here);
+    expect(document.activeElement).toBe(drawn("f7"));
     await saved();
     expect(managed).toBe("bind f7 +jump\n");
     await act(async () => void steps.press());
@@ -405,26 +418,42 @@ describe("Changing a key", () => {
     expect(managed).toBe("bind f6 +jump\nbind f7 +duck\n");
   });
 
+  it("waits for another key when the taken one keeps what it does", async () => {
+    const saved = await open("bind f6 +jump\nbind f7 +duck\n");
+    await moveFrom("f6");
+    await press("F7");
+    await clickOn(byId("bind-taken")?.querySelectorAll("button")[1] ?? null);
+    expect(byId("bind-taken")).toBeNull();
+    await press("F8");
+    await saved();
+    expect(managed).toBe("bind f7 +duck\nbind f8 +jump\n");
+  });
+
   it("moves a custom command to another key", async () => {
     const saved = await open('bind f6 "say gg" // execs:custom-bind\n');
-    await click("bind-record-custom-f6");
+    await moveFrom("f6");
     await press("F7");
     await saved();
     expect(ownedCustomBinds(managed)).toEqual([{ key: "f7", command: "say gg" }]);
     expect(managed).not.toContain("f6");
-    expect(document.activeElement).toBe(button("bind-record-custom-f7"));
+    expect(document.activeElement).toBe(drawn("f7"));
   });
 
-  it("keeps the focus in the row whose key is gone, and Escape for itself", async () => {
+  it("gives the keyboard back to the key, and Escape for itself", async () => {
     await open("bind f6 +jump\n");
-    button("bind-change-jump-f6").focus();
-    await click("bind-change-jump-f6");
-    const cancel = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
-    await act(async () => window.dispatchEvent(cancel));
+    await clickOn(drawn("f6"));
+    const closing = await press("Escape");
+    expect(closing.defaultPrevented).toBe(true);
+    expect(byId("bind-menu")).toBeNull();
+    expect(document.activeElement).toBe(drawn("f6"));
+    await moveFrom("f6");
+    const cancel = await press("Escape");
     expect(cancel.defaultPrevented).toBe(true);
-    expect(keys("jump")).toEqual(["F6"]);
-    await click("bind-change-jump-f6");
-    await press("F7");
-    expect(document.activeElement).toBe(button("bind-record-jump"));
+    expect(keysOf("Jump")).toEqual(["f6"]);
+    expect(document.activeElement).toBe(drawn("f6"));
+    await clickOn(drawn("f6"));
+    await choose("nothing");
+    expect(does("f6")).toBe("not bound");
+    expect(document.activeElement).toBe(drawn("f6"));
   });
 });

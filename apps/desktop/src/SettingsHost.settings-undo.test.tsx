@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ToastProvider } from "./components/ui/Toast";
 import { AppStatusProvider } from "./hooks/useAppStatus";
+import { press, waitFor } from "./lib/binds-test-helpers";
 import { BridgeError } from "./lib/bridge";
 import type { PreviewState } from "./lib/preview";
 import { createPreviewApi } from "./lib/preview-bridge";
@@ -137,28 +138,14 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function addBind(command: string, key: string) {
-  const input = byId("bind-custom-command");
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, command);
-    input?.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await act(async () => byId("bind-record-custom")?.click());
-  await wait(1);
-  await act(async () =>
-    window.dispatchEvent(
-      new KeyboardEvent("keydown", { key, code: key, bubbles: true, cancelable: true }),
-    ),
-  );
-}
-
 it("keeps a bind that is made while mastercomfig is removed", async () => {
   await open("settings-comfig", "comfig");
   await quality("TF2's own");
   await wait(100);
   await set({ tab: "binds" });
-  await click("Custom");
-  await addBind("say gg", "F11");
+  await waitFor("say gg");
+  await wait(1);
+  await press("F11");
   await settle();
   expect(await layer()).toBe("vanilla");
   expect(await text("tf/cfg/execs_binds.cfg")).toContain('"say gg"');

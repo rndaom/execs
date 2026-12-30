@@ -1,24 +1,19 @@
 import { ArrowCounterClockwise, Mouse, Plus, X } from "@phosphor-icons/react";
-import { type actionBindings, bindActionForCommand, bindKeyLabel } from "../lib/binds-ui";
 import "./binds.css";
 
-export type RowBinding = ReturnType<typeof actionBindings>[number] & {
-  /** What the key cap says, where the key's own name isn't enough. */
-  label?: string;
-  /** Where the key comes from, in place of the cfg it is set in. */
-  title?: string;
+export type RowBinding = {
+  key: string;
+  /** What the key cap says. */
+  label: string;
+  /** Where the key comes from. */
+  title: string;
 };
-
-const capLabel = ({ key, label }: Pick<RowBinding, "key" | "label">) => label ?? bindKeyLabel(key);
 
 /** A recorded key that already does something else. */
 export type BindConflict = {
-  key: string;
-  command: string;
-  source?: string;
-  /** What the key cap says, and what the key does already, when `command` can't tell. */
-  label?: string;
-  taken?: string;
+  /** What the key cap says, and what the key does already. */
+  label: string;
+  taken: string;
   /** The two answers, where the key stays with what it does already. */
   words?: { assign: string; keep: string };
   onAssign: () => void;
@@ -66,11 +61,11 @@ export function BindRow({
   const adding = listening && replaces === null;
   const replaced = keys.find(({ key }) => key === replaces);
   const spoken = first
-    ? `Change ${capLabel(keys[0])} for ${label}${
-        keys.length > 1 ? `. Keys: ${keys.map(capLabel).join(", ")}` : ""
+    ? `Change ${keys[0].label} for ${label}${
+        keys.length > 1 ? `. Keys: ${keys.map((key) => key.label).join(", ")}` : ""
       }`
     : `Set a key for ${label}`;
-  const taken = conflict ? takenBy(conflict) : null;
+  const taken = conflict?.taken ?? null;
   return (
     <li
       data-setting={label}
@@ -98,11 +93,11 @@ export function BindRow({
             id={`bind-hint-${id}`}
             data-testid={listening && notice ? "bind-recorder-notice" : undefined}
             aria-live="polite"
-            title={conflict?.source ? `${taken} Set in ${conflict.source}` : (taken ?? undefined)}
+            title={taken ?? undefined}
           >
             {listening
               ? (notice ??
-                `Press a key${replaced ? ` instead of ${capLabel(replaced)}` : ""} · Esc cancels`)
+                `Press a key${replaced ? ` instead of ${replaced.label}` : ""} · Esc cancels`)
               : taken}
           </small>
         </span>
@@ -125,7 +120,7 @@ export function BindRow({
             <button
               type="button"
               className="panel-link"
-              aria-label={`Use ${capLabel(conflict)} for ${label}`}
+              aria-label={`Use ${conflict.label} for ${label}`}
               onClick={conflict.onAssign}
             >
               {conflict.words?.assign ?? "Use here"}
@@ -183,14 +178,6 @@ export function BindRow({
   );
 }
 
-function takenBy({ key, command, taken }: BindConflict): string {
-  if (taken) return taken;
-  const action = bindActionForCommand(command);
-  return action
-    ? `${bindKeyLabel(key)} is bound to ${action.label}.`
-    : `${bindKeyLabel(key)} already runs ${command}.`;
-}
-
 function KeyCap({
   actionId,
   actionLabel,
@@ -210,10 +197,7 @@ function KeyCap({
   onRecord: () => void;
   onRemove: (binding: RowBinding) => void;
 }) {
-  const name = capLabel(binding);
-  const origin = binding.source
-    ? `${binding.source.file}, line ${binding.source.line}`
-    : "a startup cfg";
+  const name = binding.label;
   return (
     <span
       data-testid={`bind-cap-${actionId}-${binding.key}`}
@@ -227,14 +211,7 @@ function KeyCap({
         disabled={disabled}
         tabIndex={tabbable ? undefined : -1}
         aria-label={`Change ${name} for ${actionLabel}`}
-        title={
-          recording
-            ? "Click here for Mouse 1"
-            : (binding.title ??
-              (binding.owned
-                ? `Added in execs (${origin})`
-                : `Set in ${origin}. Changing it adds an unbind to the execs binds file.`))
-        }
+        title={recording ? "Click here for Mouse 1" : binding.title}
         className="bind-change"
         onClick={onRecord}
       >

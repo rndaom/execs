@@ -86,12 +86,12 @@ User-facing changes only. The release workflow publishes the matching
   moved from Gameplay to Weapon.
 - Graphics fits in one list: the presets and the settings most players change. The preset decides the
   rest, and any other mastercomfig module your profile changed still shows, so you can take it back.
-- Binds opens on Your binds: the basic actions and everything that has a key. The other tabs and the
-  search still have every action.
+- Binds is a keyboard and mouse that show what every key does. Click a key to give it an action or a
+  command, move it to another key, or clear it. Find an action shows which keys an action is on, and
+  lets you press one for an action that has none. Keys that aren't drawn, such as the numpad, show
+  when they are bound.
 - Binds, Sounds, Mods, Launch options and App settings use the whole window in one common layout, and
   Files and Inventory fill it with your files and your backpack.
-- Binds: click anywhere on an action and press a key: it now replaces the old one, and + gives an
-  action another key. A key that is already used asks right there whether to use it here or keep it.
 - Sounds: click a sound in the library to use it. Pitch, repeat delay and trimming are always in
   view.
 - Mods: click a mod to see its author's pictures in execs. Install starts at once when there is only
@@ -202,7 +202,6 @@ User-facing changes only. The release workflow publishes the matching
 - Setup: a TF2 folder picked with Browse stays selected when the install scan finishes.
 - App settings: cancelling the unsaved changes prompt during an uninstall frees the Uninstall
   buttons.
-- Binds: clicking a recording row again stops it, and a key's remove icon no longer binds Mouse 1.
 - The tidy-up summary after an update no longer goes missing when execs is busy at that moment.
 - HUD: number options are kept within their limits as you type and are never saved empty.
 - Mods: the GameBanana link on an installed sound pack opens the sound's page instead of an

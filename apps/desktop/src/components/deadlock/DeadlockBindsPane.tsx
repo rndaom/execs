@@ -263,8 +263,6 @@ export function DeadlockBindsPane({
       keyNotice: keyNotice?.row === id ? keyNotice.text : null,
       conflict: asked
         ? {
-            key: asked.key,
-            command: "",
             label,
             taken: `${label} is bound to ${asked.usedBy.join(", ")}.`,
             words: asked.replaces
@@ -300,8 +298,6 @@ export function DeadlockBindsPane({
               key: slot,
               label: formatDeadlockKeyChord(key, modifier),
               title: owned ? "Set in execs" : "Set in Deadlock",
-              source: null,
-              owned,
             },
           ]
         : [],
@@ -500,7 +496,7 @@ export function DeadlockBindsPane({
                 key={entry.key}
                 {...rowState(id)}
                 label={entry.command}
-                keys={[{ key: entry.key, label, title: "Set in execs", source: null, owned: true }]}
+                keys={[{ key: entry.key, label, title: "Set in execs" }]}
                 full
                 onRecord={(replaces) =>
                   record({ kind: "command", row: id, command: entry.command, replaces })
