@@ -109,6 +109,8 @@ User-facing changes only. The release workflow publishes the matching
 
 ### Fixed
 
+- Profiles: a profile ZIP with mastercomfig in it can be imported again. execs refused it
+  because mastercomfig has its own switch for turning the console off.
 - With several Steam accounts on one computer, execs uses the one you logged into last again. Current
   Steam versions no longer mark it the old way, so launch options and synced settings could go to
   another account.
