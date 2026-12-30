@@ -1,3 +1,4 @@
+import { Warning } from "@phosphor-icons/react";
 import { Children, type CSSProperties, type ReactNode, useContext, useRef } from "react";
 import { useShowFound } from "./found";
 import { PanelNotice, type PanelTab, PanelTabs } from "./Panel";
@@ -13,6 +14,7 @@ export function Page({
   tab,
   onTab,
   find,
+  inline = false,
   fill = false,
   testId,
   children,
@@ -27,6 +29,8 @@ export function Page({
   onTab?: (id: string) => void;
   /** A `PanelFind`, at the end of the tabs' line. */
   find?: ReactNode;
+  /** The tabs are on the title's own line. */
+  inline?: boolean;
   /** The page is as tall as the window and its content scrolls by itself. */
   fill?: boolean;
   testId?: string;
@@ -35,29 +39,59 @@ export function Page({
   const notice = useContext(PanelNotice);
   const page = useRef<HTMLElement | null>(null);
   useShowFound(page, title, { tabs, tab, onTab });
-  const tabbed = tabs && tabs.length > 1;
+  const words =
+    tabs && tabs.length > 1 ? (
+      <PanelTabs tabs={tabs} selected={tab ?? tabs[0].id} onSelect={(id) => onTab?.(id)} />
+    ) : null;
   return (
     <section ref={page} className="page" data-fill={fill || undefined} data-testid={testId}>
-      <header className="page-top">
+      <header className="page-top" data-inline={inline || undefined}>
         <div>
           <h1 data-pane-heading tabIndex={-1}>
             {title}
           </h1>
           {note ? <p className="panel-note">{note}</p> : null}
         </div>
+        {inline ? words : null}
         {actions ? <div className="page-actions">{actions}</div> : null}
       </header>
-      {tabbed || find ? (
+      {(words && !inline) || find ? (
         <div className="page-bar">
-          {tabbed ? (
-            <PanelTabs tabs={tabs} selected={tab ?? tabs[0].id} onSelect={(id) => onTab?.(id)} />
-          ) : null}
+          {inline ? null : words}
           {find}
         </div>
       ) : null}
       {notice}
       {children}
     </section>
+  );
+}
+
+/** One line about the page, or with `problem` about what needs the player, and what settles it. */
+export function PageLine({
+  problem = false,
+  testId,
+  actions,
+  children,
+}: {
+  problem?: boolean;
+  testId?: string;
+  actions?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      className="page-line"
+      role={problem ? "alert" : undefined}
+      data-problem={problem || undefined}
+      data-testid={testId}
+    >
+      <span>
+        {problem ? <Warning size={17} aria-hidden="true" /> : null}
+        {children}
+      </span>
+      {actions}
+    </div>
   );
 }
 

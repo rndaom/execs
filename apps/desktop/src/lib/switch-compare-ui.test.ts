@@ -58,7 +58,7 @@ describe("switch comparison", () => {
     expect(sections[3].rows.map((row) => row.label)).toEqual(["scout.cfg", "config.cfg"]);
     expect(sections[3].note).toContain("Steam uploads it when it syncs");
     expect(sections[4].rows).toEqual([
-      { label: "Flat Textures v1", from: "Installed", to: "Removed" },
+      { label: "Flat textures", from: "Installed", to: "Removed" },
     ]);
   });
 });

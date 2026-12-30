@@ -58,7 +58,7 @@ it("holds the startup screen over an inert app until the first pane has loaded",
   expect(box.querySelector('[data-testid="boot-splash"]')).toBeNull();
   expect(box.querySelector("[inert]")).toBeNull();
   expect(box.querySelector('[data-testid="settings-pane-binds"]')?.textContent).toContain(
-    "Movement",
+    "Forward",
   );
 });
 
@@ -144,3 +144,32 @@ it("names the file that stopped the first install check and checks again", async
   expect(box.querySelector('[role="alert"]')).toBeNull();
   expect(box.querySelector('[data-testid="first-run-existing"]')).not.toBeNull();
 });
+
+async function saveCurrentAs() {
+  const field = [...box.querySelectorAll("input")].find((input) =>
+    ["My setup", "Save current as…"].includes(input.placeholder),
+  );
+  const type = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+  await act(async () => {
+    type?.call(field, "Spare");
+    field?.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const save = [...box.querySelectorAll("button")].find((button) =>
+    ["Save", "Save profile"].includes(button.textContent ?? ""),
+  );
+  await act(async () => save?.click());
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+}
+
+it.each([["first-existing", true] as const, ["home", false] as const])(
+  "opens the welcome tour only for the first profile (%s)",
+  async (preview, opens) => {
+    const api = createPreviewApi(preview);
+    const save = vi.spyOn(api, "saveCurrentAs");
+    await act(async () => root.render(<App api={api} preview={preview} />));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    await saveCurrentAs();
+    expect(save).toHaveBeenCalledWith("Spare");
+    expect(box.querySelector('[data-testid="welcome-tour"]') !== null).toBe(opens);
+  },
+);

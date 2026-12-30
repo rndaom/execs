@@ -7,11 +7,14 @@ export type ContextMenuPosition = { x: number; y: number };
 export function ContextMenu({
   label,
   position,
+  narrow = false,
   onClose,
   children,
 }: {
   label: string;
   position: ContextMenuPosition;
+  /** For a few short words. */
+  narrow?: boolean;
   onClose: () => void;
   children: ReactNode;
 }) {
@@ -42,9 +45,13 @@ export function ContextMenu({
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
     observer?.observe(element);
     window.addEventListener("resize", place);
-    element
-      .querySelector<HTMLButtonElement>("button:not(:disabled)")
-      ?.focus({ preventScroll: true });
+    const chosen = element.querySelector<HTMLButtonElement>(
+      '[role="menuitemradio"][aria-checked="true"]:not(:disabled)',
+    );
+    chosen?.scrollIntoView?.({ block: "center" });
+    (chosen ?? element.querySelector<HTMLButtonElement>("button:not(:disabled)"))?.focus({
+      preventScroll: true,
+    });
 
     const closeOutside = (event: PointerEvent) => {
       if (!element.contains(event.target as Node)) close.current();
@@ -99,7 +106,7 @@ export function ContextMenu({
       ref={menu}
       role="menu"
       aria-label={label}
-      className="overlay menu-enter fixed z-[100] max-h-[calc(100dvh-16px)] w-64 max-w-[calc(100vw-16px)] overflow-y-auto p-1 text-sm text-ink"
+      className={`overlay menu-enter fixed z-[100] max-h-[calc(100dvh-16px)] ${narrow ? "w-44" : "w-64"} max-w-[calc(100vw-16px)] overflow-y-auto p-1 text-sm text-ink`}
       style={{ left: position.x, top: position.y }}
       onContextMenu={(event) => event.preventDefault()}
       onKeyDown={moveFocus}
@@ -113,22 +120,41 @@ export function ContextMenu({
 export function ContextMenuItem({
   detail,
   checked,
+  chosen,
   onSelect,
   children,
   ...props
 }: Omit<ButtonHTMLAttributes<HTMLButtonElement>, "onClick"> & {
   detail?: string;
   checked?: boolean;
+  /** One of several, and whether it is the one in use. */
+  chosen?: boolean;
   onSelect: () => void;
 }) {
   const content = (
     <>
       <span className="min-w-0 flex-1 truncate">{children}</span>
       {detail ? <span className="shrink-0 text-xs text-ink-faint">{detail}</span> : null}
+      {chosen ? (
+        <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-brand" />
+      ) : null}
     </>
   );
   const className =
     "flex w-full items-center gap-4 rounded-md px-2.5 py-1.5 text-left text-ink-muted transition-colors duration-150 hover:bg-edge hover:text-ink focus:bg-edge focus:text-ink focus:outline-none disabled:cursor-default disabled:opacity-40";
+  if (chosen !== undefined)
+    return (
+      <button
+        {...props}
+        type="button"
+        role="menuitemradio"
+        aria-checked={chosen}
+        className={chosen ? `${className} font-medium text-ink` : className}
+        onClick={onSelect}
+      >
+        {content}
+      </button>
+    );
   return checked === undefined ? (
     <button {...props} type="button" role="menuitem" className={className} onClick={onSelect}>
       {content}

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  addLaunchPreset,
   appendLaunchOption,
   buildLaunchPreset,
   forbiddenLaunchNotice,
@@ -10,14 +11,15 @@ import {
   launchOptionGroups,
   launchPresetConflict,
   launchPresetPresent,
+  launchPresetValue,
   launchSteamCopy,
   launchSteamState,
   launchSyncAction,
   launchSyncWarning,
   REMEMBERED_LAUNCH_PRESETS,
   recommendedLaunchOptions,
-  rememberedLaunchOptions,
   removeLaunchOption,
+  removeLaunchPreset,
   searchLaunchPresets,
   steamWrapperPrefix,
   strippedLaunchNotice,
@@ -51,7 +53,7 @@ describe("launch UI helpers", () => {
     for (const state of states) {
       expect(launchSteamCopy(state, false)).not.toMatch(/quit Steam/i);
     }
-    expect(launchSteamCopy("in-steam", false)).toBe("Saved to this profile and in Steam.");
+    expect(launchSteamCopy("in-steam", false)).toBe("In Steam");
     expect(launchSteamCopy("unsaved", true)).toContain("after TF2 closes");
   });
 });
@@ -197,14 +199,39 @@ describe("launch option editing", () => {
 });
 
 describe("options TF2 remembers", () => {
-  it("names video-mode and console options that outlive the profile", () => {
-    expect(rememberedLaunchOptions("-novid -w 1920 -h 1080 -windowed -console")).toEqual([
-      "Open developer console",
-      "Resolution",
-      "Windowed mode",
-    ]);
-    expect(rememberedLaunchOptions("-novid -nojoy")).toEqual([]);
-    expect(REMEMBERED_LAUNCH_PRESETS.fullscreen).toContain("Video settings");
+  it("says where to change video mode and console back", () => {
+    for (const id of ["resolution", "windowed", "fullscreen", "noborder"] as const)
+      expect(REMEMBERED_LAUNCH_PRESETS[id]).toContain("Video settings");
+    expect(REMEMBERED_LAUNCH_PRESETS.console).toContain("Advanced options");
+  });
+});
+
+describe("options as pills", () => {
+  it("takes every spelling of an option out and leaves the rest as written", () => {
+    expect(removeLaunchPreset('-sw  -novid -windowed +exec "a b"', preset("windowed"))).toBe(
+      '-novid +exec "a b"',
+    );
+    expect(removeLaunchPreset("-w 1920 -novid -height 1080", preset("resolution"))).toBe("-novid");
+    expect(removeLaunchPreset("gamemoderun %command% -novid", preset("novid"))).toBe(
+      "gamemoderun %command%",
+    );
+    expect(removeLaunchPreset('+echo "-x" -novid', preset("novid"))).toBe('+echo "-x" -novid');
+  });
+
+  it("replaces only what an option can't be used with", () => {
+    expect(addLaunchPreset("-novid -full", preset("windowed"), "-windowed")).toBe(
+      "-novid -windowed",
+    );
+    expect(addLaunchPreset("-novid", preset("console"), "-console")).toBe("-novid -console");
+  });
+
+  it("shows the number an option was given", () => {
+    expect(launchPresetValue("-refresh 144", preset("freq"))).toBe("144 Hz");
+    expect(launchPresetValue("-h 1080 -w 1920", preset("resolution"))).toBe("1920 × 1080");
+    expect(launchPresetValue("-w 1920", preset("resolution"))).toBe("1920 × ?");
+    expect(launchPresetValue("-particles 1", preset("particles"))).toBeNull();
+    expect(launchPresetValue("-particles 4", preset("particles"))).toBe("4");
+    expect(launchPresetValue("-novid", preset("console"))).toBeNull();
   });
 });
 

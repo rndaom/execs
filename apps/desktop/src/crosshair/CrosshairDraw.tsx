@@ -20,14 +20,8 @@ import {
   CUSTOM_CROSSHAIR_SHAPE,
   isBuiltinCrosshairShape,
 } from "../lib/crosshair-ui";
-import {
-  PanelGroup,
-  PanelPick,
-  PanelSlide,
-  PanelSwitch,
-  PanelTile,
-  PanelTiles,
-} from "../scene/panel/Panel";
+import { PanelChoice, PanelOnOff, PanelStep } from "../scene/panel/Choices";
+import { PanelGroup, PanelTile, PanelTiles } from "../scene/panel/Panel";
 import { CrosshairThumb } from "./CrosshairThumb";
 import type { PreviewPixels } from "./crosshairPixels";
 import { type CrosshairUse, useCrosshairLook } from "./useCrosshair";
@@ -110,14 +104,14 @@ export function CrosshairDraw({
   );
   const { style } = design;
   const dot = style === "dot";
-  const slide = (
+  const number = (
     name: string,
     value: number,
     { min, max }: { min: number; max: number },
     change: (value: number) => Partial<CrosshairDesign>,
-    more?: { step?: number; shown?: string },
+    more?: { step?: number; unit?: string },
   ) => (
-    <PanelSlide
+    <PanelStep
       label={name}
       value={value}
       min={min}
@@ -220,13 +214,13 @@ export function CrosshairDraw({
       </PanelGroup>
       <PanelGroup title="Lines">
         {dot
-          ? slide(
+          ? number(
               "Radius",
               Math.max(design.dotSize, design.size / 4),
               DESIGN_LIMITS.dotSize,
               (dotSize) => ({ dotSize, size: dotSize * 4 }),
             )
-          : slide(
+          : number(
               RADIUS_STYLES.includes(style) ? "Radius" : "Length",
               design.size,
               { min: DESIGN_LIMITS.size.min, max: maxDesignSize(design) },
@@ -234,27 +228,30 @@ export function CrosshairDraw({
             )}
         {dot
           ? null
-          : slide("Thickness", design.thickness, DESIGN_LIMITS.thickness, (thickness) => ({
+          : number("Thickness", design.thickness, DESIGN_LIMITS.thickness, (thickness) => ({
               thickness,
             }))}
-        {gapApplies(style) ? slide("Gap", design.gap, DESIGN_LIMITS.gap, (gap) => ({ gap })) : null}
-        {slide(
+        {gapApplies(style)
+          ? number("Gap", design.gap, DESIGN_LIMITS.gap, (gap) => ({ gap }))
+          : null}
+        {number(
           "Rotation",
           design.rotation ?? 0,
           { min: 0, max: 355 },
           (rotation) => ({ rotation }),
-          {
-            step: 5,
-            shown: `${design.rotation ?? 0}°`,
-          },
+          { step: 5, unit: "°" },
         )}
-        {slide("Outline", design.outline, DESIGN_LIMITS.outline, (outline) => ({ outline }))}
-        {slide("Opacity", design.opacity, DESIGN_LIMITS.opacity, (opacity) => ({ opacity }), {
-          shown: `${Math.round((design.opacity / 255) * 100)}%`,
-        })}
+        {number("Outline", design.outline, DESIGN_LIMITS.outline, (outline) => ({ outline }))}
+        {number(
+          "Opacity",
+          Math.round((design.opacity / 255) * 100),
+          { min: Math.ceil((DESIGN_LIMITS.opacity.min / 255) * 100), max: 100 },
+          (percent) => ({ opacity: Math.round((percent / 100) * 255) }),
+          { step: 5, unit: "%" },
+        )}
         {style === "arms"
           ? ARMS.map((arm) => (
-              <PanelSwitch
+              <PanelOnOff
                 key={arm}
                 label={`${arm[0].toUpperCase()}${arm.slice(1)}`}
                 on={design.arms?.[arm] !== false}
@@ -274,13 +271,13 @@ export function CrosshairDraw({
               />
             ))
           : null}
-        <PanelSwitch
+        <PanelOnOff
           label="Shadow"
           on={design.shadow}
           disabled={disabled}
           onChange={(shadow) => patch({ shadow })}
         />
-        <PanelSwitch
+        <PanelOnOff
           label="Smooth edges"
           on={design.smooth === true}
           disabled={disabled}
@@ -289,7 +286,7 @@ export function CrosshairDraw({
       </PanelGroup>
       <PanelGroup title="Dot">
         {dot ? null : (
-          <PanelSwitch
+          <PanelOnOff
             label="In the middle"
             on={design.dot}
             disabled={disabled}
@@ -297,8 +294,9 @@ export function CrosshairDraw({
           />
         )}
         {dot || design.dot ? (
-          <PanelPick
-            label="Dot shape"
+          <PanelChoice
+            label="Shape"
+            setting="Dot shape"
             options={[
               { id: "round", label: "Round" },
               { id: "square", label: "Square" },
@@ -309,7 +307,7 @@ export function CrosshairDraw({
           />
         ) : null}
         {design.dot && !dot
-          ? slide("Size", design.dotSize, DESIGN_LIMITS.dotSize, (dotSize) => ({ dotSize }))
+          ? number("Size", design.dotSize, DESIGN_LIMITS.dotSize, (dotSize) => ({ dotSize }))
           : null}
       </PanelGroup>
     </>

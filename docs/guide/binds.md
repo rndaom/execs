@@ -1,19 +1,28 @@
 # Binds
 
-Click an action, then press a key or mouse button: it replaces the key the action has. Esc cancels. **Your binds** has the basic actions and everything that has a key. The other tabs have every action of their kind, and the search finds any of them by name or by key. Keys you add are saved to the profile's `execs_binds.cfg` (in `tf/cfg/overrides/` with mastercomfig, otherwise `tf/cfg/`) and run every time TF2 starts.
+The keyboard and mouse show what each key does when TF2 starts. Click a key to choose something else for it. Keys you change are saved to the profile's `execs_binds.cfg` (in `tf/cfg/overrides/` with mastercomfig, otherwise `tf/cfg/`) and run every time TF2 starts.
 
-- **Mouse buttons**: right and middle click record as `mouse2` and `mouse3`; Mouse 4 and 5 record without the side buttons navigating the app.
-- **Keys TF2 names differently**: `;` `'` `,` `.` `/` `\` `-` `=`, Right Shift, Pause and similar keys are saved with TF2's own key names.
-- **A key that already does something**: execs says what it is bound to. **Use here** gives it the new action, **Keep** leaves it.
-- **A second key**: point at the action and click **+**. With several keys, click the one you want to change; clicking the action itself changes the first.
-- **The old key** stops doing the action. If a cfg of yours runs your own command on it, that command works again. If a cfg that runs later binds the old key again, execs says which one.
-- **Removing a key** (the × on it) leaves it doing nothing. If `config.cfg` also binds that key, execs writes an `unbind` so the old bind can't come back.
+- **An action**: pick it from the list, or type a part of its name. Only this key changes: an action can have several keys.
+- **A command of your own**: type it in the same field and choose it. Separate several commands with a semicolon, for example `say gg; voicemenu 2 6`. The pencil opens it again.
+- **Move to another key**: press or click the new key. The old key stops doing the action. If a cfg of yours runs your own command on the old key, that command works again.
+- **Nothing**: the key does nothing any more. If `config.cfg` also binds it, execs writes an `unbind` so the old bind can't come back.
 
-## Custom commands
+Point at a key to see which file sets it. Esc always opens TF2's menu, so it can't be changed.
 
-In **Custom**, type a command, then record a key. Separate several commands with a semicolon, for example `say gg; voicemenu 2 6`.
+## Find an action
 
-Every change saves on its own, and **Undo** at the top takes it back. **Copy to profiles…** gives other profiles the same binds.
+Type an action, a command or a key. The keys it is on light up, and Enter goes to them. If it has no key yet, press or click the one you want; Esc cancels.
+
+- **A key that already does something**: execs says what it does. **Use for** gives it the new action, **Keep** leaves it and waits for another key.
+- **Mouse buttons**: press Mouse 4, Mouse 5, the middle or the right button, or turn the wheel. For Mouse 1, click it on the drawing.
+
+## Other keys and layouts
+
+- **Numpad, arrows, Insert and similar keys** show beside or below the keyboard once something is bound to them. To bind one, click a key that does it already, choose **Add another key** or **Move to another key**, and press it. For an action without a key, find it and press the one you want.
+- **Other keyboard layouts**: TF2 names a key by its place on a US keyboard, so execs draws that one. On a French keyboard, for example, the key labelled A is Q here.
+- **A key that a later cfg binds again** can't be changed here. execs says which file and line does it.
+
+Every change saves on its own, and **Undo** at the top takes it back. **Copy to profiles…**, in the ⋯ menu, gives other profiles the same binds.
 
 ## Binds changed in TF2
 

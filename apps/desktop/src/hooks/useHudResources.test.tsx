@@ -139,7 +139,7 @@ async function options() {
   await click("Options");
 }
 const tabs = () => box.querySelector(".panel-tabs") !== null;
-const outline = () => box.querySelector('[role="switch"]');
+const outline = () => box.querySelector(".panel-choice-line");
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -312,7 +312,7 @@ describe("reading the profile's HUD", () => {
     running = true;
     await options();
     await click("Hide outline");
-    expect(outline()?.getAttribute("aria-checked")).toBe("true");
+    expect(outline()?.getAttribute("aria-label")).toMatch(/: On$/);
     api.getHudSchema.mockRejectedValueOnce(new Error("Schema offline"));
     refreshKey += 1;
     await render();
@@ -322,7 +322,7 @@ describe("reading the profile's HUD", () => {
     await act(async () => vi.advanceTimersByTimeAsync(1000));
     expect(api.applyHudOptions).not.toHaveBeenCalled();
     await click("Try again");
-    expect(outline()?.getAttribute("aria-checked")).toBe("true");
+    expect(outline()?.getAttribute("aria-label")).toMatch(/: On$/);
     await act(async () => vi.advanceTimersByTimeAsync(1000));
     expect(api.applyHudOptions).toHaveBeenCalledWith({ enabled: "true" });
   });

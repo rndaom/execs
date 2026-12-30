@@ -8,6 +8,7 @@ import {
   gameBananaVariantFacts,
   gameBananaVariantOversized,
 } from "../lib/gamebanana-browser-ui";
+import { keepOpenedPicture } from "../lib/pack-pictures";
 import type { SceneInstall } from "./useSceneInstall";
 import "./scene.css";
 
@@ -103,7 +104,14 @@ export function ModPictures({
     >
       <div className={pictures.length > 0 ? "scene-shot" : "scene-shot is-empty"}>
         {pictures[index] ? (
-          <img key={pictures[index]} src={pictures[index]} alt={mod.name} />
+          <img
+            key={pictures[index]}
+            src={pictures[index]}
+            alt={mod.name}
+            onLoad={() => {
+              if (index === 0 && mod.images?.length) keepOpenedPicture(mod, pictures[0]);
+            }}
+          />
         ) : working ? null : (
           <span className="t-meta">No picture</span>
         )}

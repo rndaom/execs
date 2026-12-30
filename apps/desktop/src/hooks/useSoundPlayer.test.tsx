@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Api } from "../lib/api";
-import { playPitchedHitsound, playRapidBurstHitsound } from "../lib/tf2-sound-tester";
+import { playDamageSweep, playPitchedHitsound } from "../lib/tf2-sound-tester";
 import { type SoundPlayer, useSoundPlayer } from "./useSoundPlayer";
 
 let root: Root;
@@ -132,8 +132,7 @@ describe("installed sound auditions", () => {
 
 describe("pitch tests", () => {
   const options = { api, pick, playbackRate: 1, volumePercent: 80, previewLevel: 1, boostDb: 0 };
-  const burst = () =>
-    playRapidBurstHitsound({ ...options, pitchMin: 100, pitchMax: 100, repeatDelaySeconds: 0 });
+  const sweep = () => playDamageSweep({ ...options, pitchMin: 100, pitchMax: 100 });
   let sources: { stop: ReturnType<typeof vi.fn>; onended: (() => void) | null }[];
 
   beforeEach(() => {
@@ -164,11 +163,11 @@ describe("pitch tests", () => {
     vi.stubGlobal("__TAURI_INTERNALS__", {});
   });
 
-  it("stops every hit of a burst with Stop", async () => {
+  it("stops every hit of a pitch test with Stop", async () => {
     await render("A");
-    await act(async () => player.playTest("burst", burst));
-    expect(player.playing).toBe("burst");
-    expect(sources).toHaveLength(6);
+    await act(async () => player.playTest("pitch", sweep));
+    expect(player.playing).toBe("pitch");
+    expect(sources).toHaveLength(3);
     await act(async () => player.stop());
     expect(player.playing).toBeNull();
     for (const source of sources) expect(source.stop).toHaveBeenCalledOnce();
@@ -184,7 +183,7 @@ describe("pitch tests", () => {
 
   it("silences a running test when an ordinary preview starts", async () => {
     await render("A");
-    await act(async () => player.playTest("burst", burst));
+    await act(async () => player.playTest("pitch", sweep));
     await play();
     for (const source of sources) expect(source.stop).toHaveBeenCalledOnce();
     expect(audio.play).toHaveBeenCalledOnce();

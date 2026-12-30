@@ -51,8 +51,8 @@ describe("app data storage", () => {
       root.render(<StorageUsage api={{ getStorageUsage, clearDownloadCaches }} />),
     );
     expect(node.querySelector('[data-testid="storage-profiles"]')?.textContent).toContain("5.0 MB");
-    expect(node.querySelector('[data-testid="storage-logs"]')).toBeNull();
-    expect(node.querySelector('[data-testid="storage-protected"]')?.textContent).toContain(
+    expect(node.querySelector('[data-testid="storage-restorePoints"]')).toBeNull();
+    expect(node.querySelector('[data-testid="storage-other"]')?.textContent).toContain(
       "At least 2 KB",
     );
     const clear = node.querySelector<HTMLButtonElement>('[data-testid="storage-clear"]');

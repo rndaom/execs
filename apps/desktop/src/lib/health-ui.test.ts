@@ -80,7 +80,7 @@ describe("installation health", () => {
     expect(profiles.lines[0]).toContain("missing 12 saved files (tf/cfg/a.cfg, …)");
     expect(profiles.lines[1]).toContain("whose download is missing");
     expect(byId(items, "offline").lines[0]).toBe(
-      "Switching to Main needs a connection to download Flat Textures v1.",
+      "Switching to Main needs a connection to download Flat textures.",
     );
   });
 

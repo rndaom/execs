@@ -1,5 +1,7 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import type { SettingsCopyScope, SettingsCopyTarget } from "../lib/bridge";
+import { PageMenu } from "../scene/panel/PageMenu";
+import { ContextMenuItem } from "./ui/ContextMenu";
 import { Modal } from "./ui/Modal";
 import { Loading } from "./ui/Spinner";
 import { SwitchRow } from "./ui/Switch";
@@ -28,6 +30,29 @@ const COPY: Record<SettingsCopyScope, { title: string; description: string }> = 
   },
 };
 
+/** The same as the only thing in the page's menu. */
+export function CopySettingsMenu(props: Omit<Parameters<typeof CopySettings>[0], "children">) {
+  return (
+    <CopySettings {...props}>
+      {(start, item) => (
+        <PageMenu>
+          {(close) => (
+            <ContextMenuItem
+              {...item}
+              onSelect={() => {
+                close();
+                start();
+              }}
+            >
+              Copy to profiles…
+            </ContextMenuItem>
+          )}
+        </PageMenu>
+      )}
+    </CopySettings>
+  );
+}
+
 /**
  * "Copy to profiles…" for a settings pane. It copies the active profile's
  * saved settings, so it waits for unsaved changes, TF2 and other writes.
@@ -36,11 +61,17 @@ export function CopySettings({
   scope,
   source,
   blockedReason,
+  children,
 }: {
   scope: SettingsCopyScope;
   source: CopySettingsSource;
   /** Why copying is unavailable right now, such as unsaved changes. */
   blockedReason: string | null;
+  /** What opens it: a menu with `item` as one of its choices. */
+  children: (
+    start: () => void,
+    item: { "data-testid": string; disabled: boolean; title: string },
+  ) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const [targets, setTargets] = useState<SettingsCopyTarget[] | null>(null);
@@ -75,18 +106,14 @@ export function CopySettings({
 
   const copy = COPY[scope];
   const count = selected.length;
+  const item = {
+    "data-testid": `copy-settings-${scope}`,
+    disabled: blockedReason !== null,
+    title: blockedReason ?? copy.title,
+  };
   return (
     <>
-      <button
-        type="button"
-        className="panel-link"
-        data-testid={`copy-settings-${scope}`}
-        disabled={blockedReason !== null}
-        title={blockedReason ?? copy.title}
-        onClick={start}
-      >
-        Copy to profiles…
-      </button>
+      {children(start, item)}
       <Modal
         open={open}
         title={copy.title}

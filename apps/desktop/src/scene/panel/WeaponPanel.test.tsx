@@ -16,6 +16,7 @@ import { type GameplaySettings, seedGameplay } from "../../lib/gameplay-ui";
 import { PREVIEW_VIEWMODEL_CATALOG as CATALOG } from "../../lib/preview-viewmodels";
 import { resetViewmodelCatalogCache } from "../../lib/viewmodel-catalog-cache";
 import { TestUndo } from "../undo-test-helpers";
+import { line, pick, shown } from "./choices-test-helpers";
 import type { PanelHost } from "./host";
 import { useComfigAddons } from "./useComfigSettings";
 import { useHiddenWeapons } from "./useHiddenWeapons";
@@ -173,14 +174,16 @@ function button(name: string, within: ParentNode = document) {
   if (!found) throw new Error(`No button "${name}"`);
   return found;
 }
-function choice(label: string, name: string) {
-  const picks = document.querySelector(`fieldset[aria-label="${label}"]`);
-  if (!picks) throw new Error(`No choice "${label}"`);
-  return button(name, picks);
-}
 const click = (one: HTMLElement) => act(async () => one.click());
+const item = (name: string) => {
+  const found = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+    ({ textContent }) => textContent === name,
+  );
+  if (!found) throw new Error(`No "${name}" in the menu`);
+  return found;
+};
 const settle = () => act(async () => vi.advanceTimersByTimeAsync(700));
-const hands = (name: string) => choice(`${held.weapon.name} in your hands`, name);
+const HANDS = "In your hands";
 const hidden = () =>
   Object.fromEntries((record?.buildRecipe?.choices ?? []).map((one) => [one.groupId, one.mode]));
 
@@ -230,10 +233,10 @@ afterEach(async () => {
 describe("all weapons", () => {
   it("changes every setting TF2 has for the weapon in view with one click", async () => {
     await render();
-    await click(choice("Weapons on screen", "Off"));
-    await click(choice("Size", "Minimized"));
-    await click(choice("Side", "Left-handed"));
-    await click(button("Bullet tracers"));
+    await pick("Weapons on screen", "Off");
+    await pick("Size", "Minimized");
+    await pick("Side", "Left-handed");
+    await click(line("Bullet tracers"));
     expect(patch.mock.calls.map(([update]) => update)).toEqual([
       { r_drawviewmodel: 0 },
       { tf_use_min_viewmodels: 1 },
@@ -246,13 +249,11 @@ describe("all weapons", () => {
   it("doesn't call one weapon shown while all are off, and turns them on from there", async () => {
     draft = { ...draft, r_drawviewmodel: 0 };
     await render();
-    for (const name of ["Shown", "Hands only", "Hidden"]) {
-      expect(hands(name).getAttribute("aria-pressed")).toBe("false");
-      expect(hands(name).disabled).toBe(true);
-    }
+    expect(shown(HANDS)).toBe("Nothing");
+    expect(line(HANDS).disabled).toBe(true);
     await click(button("Turn weapons on"));
     expect(patch).toHaveBeenLastCalledWith({ r_drawviewmodel: 1 });
-    expect(hands("Shown").getAttribute("aria-pressed")).toBe("true");
+    expect(shown(HANDS)).toBe("Shown");
     expect(text()).not.toContain("Turn weapons on");
   });
 
@@ -260,21 +261,20 @@ describe("all weapons", () => {
     await render();
     expect(document.querySelector("h1")?.textContent).toBe("Weapon");
     expect(document.querySelector("h2")?.textContent).toBe("Scattergun");
-    expect(
-      [...document.querySelectorAll(".panel-titled > span")].map((e) => e.textContent),
-    ).toEqual(["Weapons on screen", "Size", "Side"]);
+    expect(line(HANDS).getAttribute("aria-label")).toBe("In your hands: Shown");
+    expect(line("Side").getAttribute("aria-label")).toBe("Side: Right-handed");
   });
 
-  it("keeps an imported fraction of the distance until the slider moves", async () => {
+  it("keeps an imported fraction of the distance until it is changed", async () => {
     draft = { ...draft, viewmodel_fov: 70.5 };
     await render();
-    expect(document.querySelector("output")?.textContent).toBe("70.5°");
+    expect(shown("Distance")).toBe("70.5°");
     expect(patch).not.toHaveBeenCalled();
   });
 
   it("switches transparency with its own Undo, and says when the HUD doesn't draw it", async () => {
     await render();
-    await click(button("Transparent"));
+    await click(line("Transparent"));
     await settle();
     expect(addons).toEqual(["transparent-viewmodels"]);
     expect(undo.label).toBe("transparent");
@@ -283,16 +283,16 @@ describe("all weapons", () => {
     expect(addons).toEqual([]);
 
     hudShowsClear = false;
-    await click(button("Transparent"));
-    expect(text()).toContain("This HUD doesn't show it.");
-    expect(button("Transparent").disabled).toBe(false);
+    await click(line("Transparent"));
+    expect(text()).toContain("This HUD doesn't show transparent weapons.");
+    expect(line("Transparent").disabled).toBe(false);
   });
 
   it("leads to Graphics where the profile has no mastercomfig", async () => {
     pane = { ...pane, canBeTransparent: false };
     await render();
-    expect(document.querySelector('[role="switch"][aria-label="Transparent"]')).toBeNull();
-    await click(button("Graphics"));
+    expect(shown("Transparent")).toBe("Needs mastercomfig");
+    await click(line("Transparent"));
     expect(onNavigate).toHaveBeenCalledWith("comfig");
   });
 });
@@ -301,28 +301,28 @@ describe("one weapon", () => {
   it("hides it with its inspecting, builds by itself and goes back", async () => {
     await render();
     expect(text()).toContain("Hiding it also hides Baby Face's Blaster.");
-    await click(hands("Hidden"));
+    await pick(HANDS, "Hidden");
     expect(stage.hide).toHaveBeenLastCalledWith("all");
     expect(api.buildSelectedViewmodelPack).not.toHaveBeenCalled();
     await settle();
     expect(api.buildSelectedViewmodelPack).toHaveBeenCalledTimes(1);
     expect(hidden()).toEqual({ "scout/sg": "full", "scout/sg-inspect": "full" });
     expect(text()).toContain("Always the same for Baby Face's Blaster.");
-    expect(hands("Hidden").getAttribute("aria-pressed")).toBe("true");
+    expect(shown(HANDS)).toBe("Hidden");
     expect(undo.label).toBe("Scattergun");
 
     await act(async () => void undo.press());
     await settle();
     expect(api.removeViewmodels).toHaveBeenCalledOnce();
-    expect(hands("Shown").getAttribute("aria-pressed")).toBe("true");
+    expect(shown(HANDS)).toBe("Shown");
     expect(stage.hide).toHaveBeenLastCalledWith(null);
   });
 
   it("leaves inspecting alone for hands only, and switches it on its own", async () => {
     await render();
-    await click(hands("Hands only"));
+    await pick(HANDS, "Hands only");
     expect(stage.hide).toHaveBeenLastCalledWith("weapon");
-    await click(button("Shown while inspecting"));
+    await click(line("Shown while inspecting"));
     await settle();
     expect(api.buildSelectedViewmodelPack).toHaveBeenCalledTimes(1);
     expect(hidden()).toEqual({ "scout/sg": "weapon", "scout/sg-inspect": "full" });
@@ -330,30 +330,32 @@ describe("one weapon", () => {
 
   it("carries the choice over to a slot, a class or everything", async () => {
     await render();
-    expect(document.querySelector('[aria-label="Same for"]')).toBeNull();
-    await click(hands("Hidden"));
-    await click(button("Scout's primaries"));
+    expect(document.querySelector('[data-setting="Same for others"]')).toBeNull();
+    await pick(HANDS, "Hidden");
+    await click(line("Same for others"));
+    await click(item("Scout's primaries"));
     await settle();
     expect(Object.keys(hidden())).toEqual(["scout/db", "scout/sg", "scout/sg-inspect", "scout/ss"]);
+    await click(line("Same for others"));
     expect(text()).not.toContain("Scout's primaries");
-    await click(button("Every weapon"));
+    await click(item("Every weapon"));
     await settle();
     expect(Object.keys(hidden())).toHaveLength(CATALOG.groups.length);
-    expect(document.querySelector('[aria-label="Same for"]')).toBeNull();
+    expect(document.querySelector('[data-setting="Same for others"]')).toBeNull();
   });
 
   it("brings along what shares its movements, and tells when it stays partly visible", async () => {
     held = { cls: "soldier", weapon: weapon(354, "Concheror", "secondary") };
     await render();
     expect(text()).toContain("Hiding it also hides Shovel.");
-    await click(hands("Hidden"));
+    await pick(HANDS, "Hidden");
     await settle();
     expect(hidden()).toEqual({ "soldier/s": "full", "soldier/wh": "full" });
     expect(stage.hide).toHaveBeenLastCalledWith("all");
 
     held = { ...held, weapon: weapon(6, "Shovel", "melee") };
     await render();
-    await click(hands("Shown"));
+    await pick(HANDS, "Shown");
     held = { ...held, weapon: weapon(354, "Concheror", "secondary") };
     await render();
     expect(text()).toContain("Partly visible: it moves like Shovel.");
@@ -366,9 +368,9 @@ describe("one weapon", () => {
   it("puts the choice back and reads TF2's files again when it wasn't saved", async () => {
     fail = true;
     await render();
-    await click(hands("Hidden"));
+    await pick(HANDS, "Hidden");
     await settle();
-    expect(hands("Shown").getAttribute("aria-pressed")).toBe("true");
+    expect(shown(HANDS)).toBe("Shown");
     expect(undo.label).toBeNull();
     expect(load).toHaveBeenCalledTimes(2);
     await settle();
@@ -377,7 +379,7 @@ describe("one weapon", () => {
 
   it("saves a choice made just before the panel closes", async () => {
     await render();
-    await click(hands("Hidden"));
+    await pick(HANDS, "Hidden");
     open = false;
     await render();
     await settle();
@@ -389,30 +391,30 @@ describe("one weapon", () => {
     let go!: () => void;
     hold = new Promise((resolve) => (go = resolve));
     await render();
-    await click(hands("Hidden"));
+    await pick(HANDS, "Hidden");
     await settle();
-    await click(hands("Hands only"));
+    await pick(HANDS, "Hands only");
     await act(async () => go());
     await settle();
     expect(hidden()).toEqual({ "scout/sg": "weapon", "scout/sg-inspect": "full" });
 
     hold = new Promise((resolve) => (go = resolve));
-    await click(hands("Hidden"));
+    await pick(HANDS, "Hidden");
     await settle();
-    await click(hands("Hands only"));
+    await pick(HANDS, "Hands only");
     await act(async () => go());
     await settle();
-    expect(hands("Hands only").getAttribute("aria-pressed")).toBe("true");
+    expect(shown(HANDS)).toBe("Hands only");
     expect(hidden()).toEqual({ "scout/sg": "weapon", "scout/sg-inspect": "full" });
   });
 
   it("takes back only the last weapon, and leaves other profiles alone", async () => {
     await render();
-    await click(hands("Hidden"));
+    await pick(HANDS, "Hidden");
     await settle();
     held = { ...held, weapon: weapon(0, "Bat", "melee", true) };
     await render();
-    await click(hands("Hidden"));
+    await pick(HANDS, "Hidden");
     expect(undo.label).toBe("Bat");
     await act(async () => void undo.press());
     await settle();
@@ -424,7 +426,7 @@ describe("one weapon", () => {
     await render();
     await settle();
     expect(undo.label).toBeNull();
-    expect(hands("Shown").getAttribute("aria-pressed")).toBe("true");
+    expect(shown(HANDS)).toBe("Shown");
     expect(record).toBeNull();
   });
 
@@ -455,11 +457,11 @@ describe("one weapon", () => {
   it("can't be changed while TF2 runs, before the files are read, or without its own movements", async () => {
     blocked = "Close TF2 first";
     await render();
-    expect(hands("Hidden").disabled).toBe(true);
+    expect(line(HANDS).disabled).toBe(true);
     blocked = null;
     pane = { ...pane, profilePreload: null };
     await render();
-    expect(hands("Hidden").disabled).toBe(true);
+    expect(line(HANDS).disabled).toBe(true);
     held = { cls: "scout", weapon: HOLIDAY };
     await render();
     expect(text()).toContain("This one can't be hidden on its own.");
@@ -470,7 +472,7 @@ describe("one weapon", () => {
     await render();
     expect(text()).toContain("TF2's files could not be opened.");
     await click(button("Try again"));
-    expect(hands("Shown")).toBeTruthy();
+    expect(shown(HANDS)).toBe("Shown");
   });
 });
 
@@ -481,13 +483,12 @@ describe("your own VPK", () => {
     record = { ...imported, sourceChanged: true };
     await render();
     expect(text()).toContain("Changed outside execs.");
-    await click(hands("Hidden"));
+    await pick(HANDS, "Hidden");
     await settle();
     expect(api.buildSelectedViewmodelPack).not.toHaveBeenCalled();
     await click(button("Cancel"));
-    expect(text()).toContain("Your own VPK decides what shows.");
-    expect(document.querySelector('.panel-pick [aria-pressed="true"]')?.textContent).toBe("On");
-    await click(hands("Hidden"));
+    expect(shown(HANDS)).toBe("Your VPK decides");
+    await pick(HANDS, "Hidden");
     await click(button("Replace"));
     await settle();
     expect(api.buildSelectedViewmodelPack).toHaveBeenCalledTimes(1);
@@ -501,7 +502,7 @@ describe("your own VPK", () => {
 
     record = imported;
     await render();
-    await click(hands("Shown"));
+    await pick(HANDS, "Shown");
     await click(button("Delete"));
     expect(pane.onRemove).toHaveBeenCalledTimes(2);
   });
@@ -509,7 +510,7 @@ describe("your own VPK", () => {
   it("offers no Undo into a pack that is gone", async () => {
     record = imported;
     await render();
-    await click(hands("Hidden"));
+    await pick(HANDS, "Hidden");
     await click(button("Replace"));
     await settle();
     expect(undo.label).toBeNull();
@@ -517,9 +518,9 @@ describe("your own VPK", () => {
 
   it("isn't replaced by taking back a change made before it", async () => {
     await render();
-    await click(hands("Hidden"));
+    await pick(HANDS, "Hidden");
     await settle();
-    await click(hands("Shown"));
+    await pick(HANDS, "Shown");
     await settle();
     expect(undo.label).toBe("Scattergun");
     record = imported;
@@ -534,11 +535,11 @@ describe("your own VPK", () => {
   it("takes back one of two changes that still wait to replace it", async () => {
     record = imported;
     await render();
-    await click(hands("Hidden"));
+    await pick(HANDS, "Hidden");
     await click(button("Replace"));
     held = { ...held, weapon: weapon(0, "Bat", "melee", true) };
     await render();
-    await click(hands("Hidden"));
+    await pick(HANDS, "Hidden");
     await act(async () => void undo.press());
     await settle();
     expect(hidden()).toEqual({ "scout/sg": "full", "scout/sg-inspect": "full" });
@@ -547,7 +548,7 @@ describe("your own VPK", () => {
   it("waits with the question's answer while TF2 runs", async () => {
     record = imported;
     await render();
-    await click(hands("Hidden"));
+    await pick(HANDS, "Hidden");
     blocked = "Close TF2 first";
     await render();
     expect(button("Replace").disabled).toBe(true);
@@ -580,7 +581,7 @@ describe("your own VPK", () => {
 
     record = null;
     await render();
-    await click(hands("Hidden"));
+    await pick(HANDS, "Hidden");
     await settle();
     await click(button("Import…"));
     expect(text()).toContain("Replace what you have hidden?");

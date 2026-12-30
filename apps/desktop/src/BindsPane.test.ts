@@ -1,70 +1,78 @@
-import { JSDOM } from "jsdom";
+// @vitest-environment jsdom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { BindsPane } from "./BindsPane";
-import { savesText } from "./lib/binds-test-helpers";
-import { BIND_ACTIONS, MANAGED_BINDS_HEADER } from "./lib/binds-ui";
+import { BindsPane, type BindsPaneProps } from "./BindsPane";
+import {
+  clearKey,
+  clickOn,
+  drawn,
+  keysOf,
+  moveFrom,
+  savesText,
+  searchFor,
+  setKey,
+  waitFor,
+} from "./lib/binds-test-helpers";
+import { BIND_ACTIONS, bindActionById, bindKeyLabel, MANAGED_BINDS_HEADER } from "./lib/binds-ui";
 
 const status = vi.hoisted(() => ({ running: false, busy: false }));
 vi.mock("./hooks/useAppStatus", () => ({ useAppStatus: () => status }));
 
-let dom: JSDOM;
+let box: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
   vi.useFakeTimers();
   status.running = false;
   status.busy = false;
-  dom = new JSDOM("<!doctype html><div id='root'></div>");
-  vi.stubGlobal("window", dom.window);
-  vi.stubGlobal("document", dom.window.document);
-  vi.stubGlobal("Element", dom.window.Element);
-  vi.stubGlobal("HTMLElement", dom.window.HTMLElement);
+  box = document.createElement("div");
+  document.body.append(box);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  root = createRoot(dom.window.document.getElementById("root") as HTMLElement);
+  root = createRoot(box);
 });
 
 afterEach(async () => {
   await act(async () => root.unmount());
-  dom.window.close();
+  box.remove();
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
+const show = (props: Partial<BindsPaneProps>) =>
+  act(async () =>
+    root.render(
+      createElement(BindsPane, {
+        profileId: "profile-a",
+        layer: "vanilla",
+        effectiveBinds: {},
+        managedText: "",
+        onSave: async () => undefined,
+        ...props,
+      }),
+    ),
+  );
+
 async function pressKey(key: string, code: string) {
   await act(async () => {
-    dom.window.dispatchEvent(
-      new dom.window.KeyboardEvent("keydown", { key, code, bubbles: true, cancelable: true }),
+    window.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key, code, bubbles: true, cancelable: true }),
     );
   });
 }
 
-/** Key caps shown for an action, as the player reads them. */
-function caps(actionId: string): string[] {
-  return [...document.querySelectorAll<HTMLElement>(`[data-testid^="bind-cap-${actionId}-"]`)].map(
-    (cap) => cap.textContent ?? "",
-  );
-}
-
-function tab(name: string): HTMLButtonElement | undefined {
-  return [...document.querySelectorAll<HTMLButtonElement>(".panel-tabs button")].find(
-    (button) => button.textContent === name,
-  );
-}
-
-function capSource(actionId: string, key: string): string {
-  return (
-    document
-      .querySelector(`[data-testid="bind-change-${actionId}-${key}"]`)
-      ?.getAttribute("title") ?? ""
-  );
-}
+/** The keys of an action, as the player reads them. */
+const caps = (actionId: string) =>
+  keysOf(bindActionById(actionId)?.label ?? actionId)
+    .map((key) => bindKeyLabel(key ?? ""))
+    .sort();
+const byId = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+/** Whether the page waits for a key. */
+const waits = () => byId("bind-waiting") !== null;
 
 describe("BindsPane autosave", () => {
   it.each([
-    [0, "mouse1", "Mouse 1"],
     [1, "mouse3", "Mouse 3"],
     [2, "mouse2", "Mouse 2"],
     [3, "mouse4", "Mouse 4"],
@@ -84,38 +92,36 @@ describe("BindsPane autosave", () => {
           }),
         ),
       );
-      await act(async () =>
-        document.querySelector<HTMLButtonElement>('[data-testid="bind-record-jump"]')?.click(),
-      );
+      await waitFor("jump", "jump");
       await act(async () => vi.advanceTimersByTimeAsync(1));
-      const down = new dom.window.MouseEvent("mousedown", {
+      const down = new window.MouseEvent("mousedown", {
         button: Number(button),
         cancelable: true,
         bubbles: true,
       });
-      await act(async () => dom.window.dispatchEvent(down));
+      await act(async () => window.dispatchEvent(down));
       expect(down.defaultPrevented).toBe(true);
       expect(caps("jump")).toEqual([label]);
       // React has already closed recording; holding the button must not let the
       // later release trigger history navigation or activate another control.
       await act(async () => vi.advanceTimersByTimeAsync(100));
-      for (const type of ["mouseup", Number(button) === 0 ? "click" : "auxclick", "contextmenu"]) {
-        const event = new dom.window.MouseEvent(type, {
+      for (const type of ["mouseup", "auxclick", "contextmenu"]) {
+        const event = new window.MouseEvent(type, {
           button: Number(button),
           cancelable: true,
           bubbles: true,
         });
-        await act(async () => dom.window.dispatchEvent(event));
+        await act(async () => window.dispatchEvent(event));
         expect(event.defaultPrevented).toBe(true);
       }
       await act(async () => vi.advanceTimersByTimeAsync(700));
       expect(save).toHaveBeenCalledTimes(1);
       expect(save.mock.calls[0][0]).toContain(`bind ${key} +jump`);
-      const later = new dom.window.MouseEvent("mouseup", {
+      const later = new window.MouseEvent("mouseup", {
         button: Number(button),
         cancelable: true,
       });
-      dom.window.dispatchEvent(later);
+      window.dispatchEvent(later);
       expect(later.defaultPrevented).toBe(false);
     },
   );
@@ -133,51 +139,65 @@ describe("BindsPane autosave", () => {
         }),
       ),
     );
-    await act(async () =>
-      document.querySelector<HTMLButtonElement>('[data-testid="bind-record-jump"]')?.click(),
-    );
+    await waitFor("jump", "jump");
     await act(async () => vi.advanceTimersByTimeAsync(1));
-    const event = new dom.window.MouseEvent("mouseup", { button, cancelable: true });
-    await act(async () => dom.window.dispatchEvent(event));
+    const event = new window.MouseEvent("mouseup", { button, cancelable: true });
+    await act(async () => window.dispatchEvent(event));
     expect(event.defaultPrevented).toBe(true);
     expect(caps("jump")).toEqual([`Mouse ${button + 1}`]);
     await act(async () => vi.advanceTimersByTimeAsync(700));
     expect(save).toHaveBeenCalledTimes(1);
   });
 
-  it("records a side button over category navigation and rejects unsupported buttons", async () => {
+  it("records a side button over a key and rejects unsupported buttons", async () => {
     const save = vi.fn(async (_text: string) => undefined);
-    await act(async () =>
-      root.render(
-        createElement(BindsPane, {
-          profileId: "profile-a",
-          layer: "vanilla",
-          effectiveBinds: {},
-          managedText: "",
-          onSave: savesText(save),
-        }),
-      ),
-    );
-    await act(async () =>
-      document.querySelector<HTMLButtonElement>('[data-testid="bind-record-jump"]')?.click(),
-    );
+    await show({ onSave: savesText(save) });
+    await waitFor("jump", "jump");
     await act(async () => vi.advanceTimersByTimeAsync(1));
     await act(async () =>
-      dom.window.dispatchEvent(
-        new dom.window.MouseEvent("mousedown", { button: 5, cancelable: true }),
-      ),
+      window.dispatchEvent(new window.MouseEvent("mousedown", { button: 5, cancelable: true })),
     );
-    expect(document.querySelector('[data-testid="bind-recorder-notice"]')?.textContent).toContain(
-      "can't be bound",
-    );
+    expect(byId("bind-waiting")?.textContent).toContain("can't be bound");
     expect(save).not.toHaveBeenCalled();
     await act(async () => vi.advanceTimersByTimeAsync(1));
     await act(async () =>
-      tab("Combat")?.dispatchEvent(
-        new dom.window.MouseEvent("mousedown", { button: 3, bubbles: true, cancelable: true }),
+      drawn("g").dispatchEvent(
+        new window.MouseEvent("mousedown", { button: 3, bubbles: true, cancelable: true }),
       ),
     );
     expect(caps("jump")).toEqual(["Mouse 4"]);
+  });
+
+  it("takes a left click for the key it is on, and for nothing beside the keys", async () => {
+    await show({});
+    await waitFor("jump", "jump");
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    const down = new window.MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    await act(async () => box.querySelector("h1")?.dispatchEvent(down));
+    expect(down.defaultPrevented).toBe(false);
+    expect(waits()).toBe(true);
+    await clickOn(drawn("mouse1"));
+    expect(caps("jump")).toEqual(["Mouse 1"]);
+    expect(waits()).toBe(false);
+  });
+
+  it("stops waiting once the player is elsewhere, by mouse or keyboard", async () => {
+    await show({ effectiveBinds: { e: "+jump" } });
+    const elsewhere = document.createElement("input");
+    document.body.append(elsewhere);
+    const typed = new window.KeyboardEvent("keydown", { key: "k", code: "KeyK", cancelable: true });
+    await moveFrom("e");
+    await act(async () =>
+      elsewhere.dispatchEvent(new window.MouseEvent("mousedown", { bubbles: true })),
+    );
+    expect(waits()).toBe(false);
+    await moveFrom("e");
+    await act(async () => elsewhere.focus());
+    expect(waits()).toBe(false);
+    await act(async () => void elsewhere.dispatchEvent(typed));
+    expect(typed.defaultPrevented).toBe(false);
+    expect(caps("jump")).toEqual(["E"]);
+    elsewhere.remove();
   });
 
   it("cancels capture on blur and leaves a later side click alone", async () => {
@@ -193,13 +213,11 @@ describe("BindsPane autosave", () => {
         }),
       ),
     );
-    await act(async () =>
-      document.querySelector<HTMLButtonElement>('[data-testid="bind-record-jump"]')?.click(),
-    );
+    await waitFor("jump", "jump");
     await act(async () => vi.advanceTimersByTimeAsync(1));
-    await act(async () => dom.window.dispatchEvent(new dom.window.Event("blur")));
-    const event = new dom.window.MouseEvent("mouseup", { button: 3, cancelable: true });
-    await act(async () => dom.window.dispatchEvent(event));
+    await act(async () => window.dispatchEvent(new window.Event("blur")));
+    const event = new window.MouseEvent("mouseup", { button: 3, cancelable: true });
+    await act(async () => window.dispatchEvent(event));
     expect(event.defaultPrevented).toBe(false);
     expect(caps("jump")).toEqual([]);
     expect(save).not.toHaveBeenCalled();
@@ -226,20 +244,13 @@ describe("BindsPane autosave", () => {
       ),
     );
     expect(caps("jump")).toEqual(["Space", "X"]);
-    expect(capSource("jump", "space")).toBe(
-      "Set in tf/cfg/config.cfg, line 1. Changing it adds an unbind to the execs binds file.",
-    );
-    expect(capSource("jump", "x")).toBe("Added in execs (tf/cfg/execs_binds.cfg, line 2)");
+    expect(drawn("space").title).toBe("Jump\nSet in tf/cfg/config.cfg, line 1");
+    expect(drawn("x").title).toBe("Jump\nAdded in execs (tf/cfg/execs_binds.cfg, line 2)");
 
-    await act(async () =>
-      document.querySelector<HTMLButtonElement>('[data-testid="bind-add-jump"]')?.click(),
-    );
-    await pressKey("y", "KeyY");
+    await setKey("y", "jump", "jump");
     expect(caps("jump")).toEqual(["Space", "X", "Y"]);
-    expect(capSource("jump", "y")).toBe("Added in execs (tf/cfg/execs_binds.cfg, line 3)");
-    await act(async () =>
-      document.querySelector<HTMLButtonElement>('[data-testid="bind-remove-jump-x"]')?.click(),
-    );
+    expect(drawn("y").title).toContain("Added in execs (tf/cfg/execs_binds.cfg, line 3)");
+    await clearKey("x");
     expect(caps("jump")).toEqual(["Space", "Y"]);
     await act(async () => vi.advanceTimersByTimeAsync(700));
     expect(save.mock.calls.at(-1)?.[0]).toContain("bind y +jump");
@@ -267,20 +278,16 @@ describe("BindsPane autosave", () => {
         }),
       ),
     );
-    expect(caps("jump")).toEqual(["Space", "Shift"]);
+    expect(caps("jump")).toEqual(["Shift", "Space"]);
     expect(caps("duck")).toEqual([]);
 
     // Removing the execs key does not hand Shift back to Duck.
-    await act(async () =>
-      document.querySelector<HTMLButtonElement>('[data-testid="bind-remove-jump-shift"]')?.click(),
-    );
+    await clearKey("shift");
     expect(caps("jump")).toEqual(["Space"]);
     expect(caps("duck")).toEqual([]);
 
     // Removing the config.cfg key adds an unbind instead of editing config.cfg.
-    await act(async () =>
-      document.querySelector<HTMLButtonElement>('[data-testid="bind-remove-jump-space"]')?.click(),
-    );
+    await clearKey("space");
     expect(caps("jump")).toEqual([]);
     await act(async () => vi.advanceTimersByTimeAsync(700));
     const saved = save.mock.calls.at(-1)?.[0] ?? "";
@@ -288,9 +295,7 @@ describe("BindsPane autosave", () => {
     expect(saved).not.toContain("unbindall");
 
     // Recording the key again replaces the pane's own unbind.
-    await act(async () =>
-      document.querySelector<HTMLButtonElement>('[data-testid="bind-record-jump"]')?.click(),
-    );
+    await waitFor("jump", "jump");
     await pressKey(" ", "Space");
     expect(caps("jump")).toEqual(["Space"]);
     await act(async () => vi.advanceTimersByTimeAsync(700));
@@ -318,11 +323,9 @@ describe("BindsPane autosave", () => {
         }),
       ),
     );
-    await act(async () =>
-      document.querySelector<HTMLButtonElement>('[data-testid="bind-remove-jump-space"]')?.click(),
-    );
+    await clearKey("space");
     expect(caps("jump")).toEqual(["Space"]);
-    expect(document.querySelector('[data-testid="bind-key-notice-jump"]')?.textContent).toBe(
+    expect(byId("bind-notice")?.textContent).toBe(
       "Space is bound again later by tf/cfg/autoexec.cfg, line 2. Change it in Files.",
     );
     await act(async () => vi.advanceTimersByTimeAsync(700));
@@ -348,23 +351,20 @@ describe("BindsPane autosave", () => {
         }),
       ),
     );
-    await act(async () =>
-      document.querySelector<HTMLButtonElement>('[data-testid="bind-record-jump"]')?.click(),
-    );
+    await waitFor("jump", "jump");
     await pressKey("r", "KeyR");
-    const question = document.querySelector("#bind-hint-jump");
-    expect(question?.textContent).toBe("R is bound to Reload.");
-    expect(question?.getAttribute("title")).toContain("Set in tf/cfg/config.cfg:1");
+    const question = byId("bind-menu");
+    expect(question?.getAttribute("aria-label")).toBe("R, Reload");
+    expect(question?.querySelector("header b")?.getAttribute("title")).toContain(
+      "Set in tf/cfg/config.cfg, line 1",
+    );
+    expect(document.activeElement).toBe(question);
     await act(async () => vi.advanceTimersByTimeAsync(700));
     expect(save).not.toHaveBeenCalled();
-    await act(async () =>
-      document
-        .querySelector<HTMLButtonElement>('[data-testid="bind-conflict-jump"] button')
-        ?.click(),
-    );
+    await clickOn(document.querySelector<HTMLElement>('[data-testid="bind-taken"] button'));
     expect(startupFiles[0].text).toBe("bind r +reload\n");
     expect(caps("jump")).toEqual(["R"]);
-    expect(capSource("jump", "r")).toBe("Added in execs (tf/cfg/execs_binds.cfg, line 2)");
+    expect(drawn("r").title).toBe("Jump\nAdded in execs (tf/cfg/execs_binds.cfg, line 2)");
   });
 
   it("drops an unfinished key conflict when the profile changes", async () => {
@@ -385,134 +385,41 @@ describe("BindsPane autosave", () => {
         }),
       );
     await act(async () => render("profile-a"));
-    await act(async () =>
-      document.querySelector<HTMLButtonElement>('[data-testid="bind-record-jump"]')?.click(),
-    );
+    await waitFor("jump", "jump");
     await pressKey("r", "KeyR");
-    expect(document.querySelector('[data-testid="bind-conflict-jump"]')).not.toBeNull();
+    expect(byId("bind-taken")).not.toBeNull();
     await act(async () => render("profile-b"));
-    expect(document.querySelector('[data-testid="bind-conflict-jump"]')).toBeNull();
+    expect(byId("bind-taken")).toBeNull();
     expect(save).not.toHaveBeenCalled();
   });
 
-  it("makes every bind action reachable through categories without writing", async () => {
+  it("lists every action without a search, and writes nothing for it", async () => {
     const save = vi.fn(async (_text: string) => undefined);
-    await act(async () =>
-      root.render(
-        createElement(BindsPane, {
-          profileId: "profile-a",
-          layer: "vanilla",
-          effectiveBinds: {},
-          managedText: "",
-          onSave: savesText(save),
-        }),
-      ),
+    await show({ onSave: savesText(save) });
+    await searchFor("");
+    const listed = [...document.querySelectorAll<HTMLElement>('[role="option"]')].map((option) =>
+      option.dataset.testid?.replace("bind-choice-", ""),
     );
-    const reachable = new Set<string>();
-    for (const category of document.querySelectorAll<HTMLButtonElement>(".panel-tabs button")) {
-      await act(async () => category.click());
-      for (const row of document.querySelectorAll<HTMLElement>('[data-testid^="bind-row-"]')) {
-        reachable.add(row.dataset.testid?.replace("bind-row-", "") ?? "");
-      }
-    }
-    expect([...reachable].sort()).toEqual(
-      [...BIND_ACTIONS.map((action) => action.id), "custom"].sort(),
-    );
+    expect(listed.sort()).toEqual(BIND_ACTIONS.map((action) => action.id).sort());
     expect(save).not.toHaveBeenCalled();
   });
 
-  it("cancels recording when a category is clicked instead of binding mouse1", async () => {
+  it("stops waiting with its own button, for good", async () => {
     const save = vi.fn(async (_text: string) => undefined);
-    await act(async () =>
-      root.render(
-        createElement(BindsPane, {
-          profileId: "profile-a",
-          layer: "vanilla",
-          effectiveBinds: { space: "+jump" },
-          managedText: "",
-          onSave: savesText(save),
-        }),
-      ),
-    );
-    await act(async () =>
-      document.querySelector<HTMLButtonElement>('[data-testid="bind-record-jump"]')?.click(),
-    );
-    await act(async () => vi.advanceTimersByTimeAsync(1));
-    const combat = tab("Combat") as HTMLButtonElement;
-    await act(async () => {
-      combat.dispatchEvent(
-        new dom.window.MouseEvent("mousedown", { button: 0, bubbles: true, cancelable: true }),
-      );
-      combat.click();
-    });
-    await act(async () => tab("Movement")?.click());
-    expect(caps("jump")).toEqual(["Space"]);
-    expect(
-      document.querySelector('[data-testid="bind-row-jump"]')?.getAttribute("data-recording"),
-    ).toBe("false");
+    await show({ effectiveBinds: { space: "+jump" }, onSave: savesText(save) });
+    await moveFrom("space");
+    expect(waits()).toBe(true);
+    expect(drawn("space").dataset.lit).toBe("true");
+    await clickOn(document.querySelector<HTMLElement>('[data-testid="bind-waiting"] button'));
+    expect(waits()).toBe(false);
+    expect(document.activeElement).toBe(drawn("space"));
+    await pressKey("x", "KeyX");
     await act(async () => vi.runAllTimersAsync());
+    expect(caps("jump")).toEqual(["Space"]);
     expect(save).not.toHaveBeenCalled();
   });
 
-  it("stops recording when the recording row is clicked again", async () => {
-    await act(async () =>
-      root.render(
-        createElement(BindsPane, {
-          profileId: "profile-a",
-          layer: "vanilla",
-          effectiveBinds: { space: "+jump" },
-          managedText: "",
-          onSave: async () => undefined,
-        }),
-      ),
-    );
-    const row = () => document.querySelector<HTMLButtonElement>('[data-testid="bind-record-jump"]');
-    await act(async () => row()?.click());
-    await act(async () => vi.advanceTimersByTimeAsync(1));
-    expect(row()?.getAttribute("aria-pressed")).toBe("true");
-    await act(async () => {
-      row()?.dispatchEvent(
-        new dom.window.MouseEvent("mousedown", { button: 0, bubbles: true, cancelable: true }),
-      );
-    });
-    await act(async () => row()?.click());
-    expect(row()?.getAttribute("aria-pressed")).toBe("false");
-    expect(caps("jump")).toEqual(["Space"]);
-  });
-
-  it("lets a remove button cancel capture before its click", async () => {
-    const managedText = `${MANAGED_BINDS_HEADER}\nbind x +jump\n`;
-    const save = vi.fn(async (_text: string) => undefined);
-    await act(async () =>
-      root.render(
-        createElement(BindsPane, {
-          profileId: "profile-a",
-          layer: "vanilla",
-          effectiveBinds: { x: "+jump" },
-          managedText,
-          onSave: savesText(save),
-        }),
-      ),
-    );
-    await act(async () =>
-      document.querySelector<HTMLButtonElement>('[data-testid="bind-record-jump"]')?.click(),
-    );
-    await act(async () => vi.advanceTimersByTimeAsync(1));
-    const remove = document.querySelector<HTMLButtonElement>('[data-testid="bind-remove-jump-x"]');
-    await act(async () => {
-      remove
-        ?.querySelector("svg")
-        ?.dispatchEvent(
-          new dom.window.MouseEvent("mousedown", { button: 0, bubbles: true, cancelable: true }),
-        );
-      remove?.click();
-    });
-    await act(async () => vi.advanceTimersByTimeAsync(700));
-    expect(save.mock.calls.at(-1)?.[0]).not.toContain("bind mouse1 +jump");
-    expect(save.mock.calls.at(-1)?.[0]).not.toContain("bind x +jump");
-  });
-
-  it("keeps the recording notice beside its action and Escape leaves the binding intact", async () => {
+  it("says a key can't be bound where it waits, and Escape leaves the binding intact", async () => {
     const save = vi.fn(async (_text: string) => undefined);
     await act(async () =>
       root.render(
@@ -525,14 +432,13 @@ describe("BindsPane autosave", () => {
         }),
       ),
     );
-    await act(async () =>
-      document.querySelector<HTMLButtonElement>('[data-testid="bind-record-jump"]')?.click(),
-    );
+    await moveFrom("space");
     await pressKey("F13", "F13");
-    const notice = document.querySelector('[data-testid="bind-recorder-notice"]');
-    expect(notice?.closest('[data-testid="bind-row-jump"]')).not.toBeNull();
-    expect(notice?.textContent).toContain("can't be bound");
+    expect(byId("bind-waiting")?.textContent).toContain("can't be bound");
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(byId("bind-waiting")?.textContent).toContain("Press or click a key");
     await pressKey("Escape", "Escape");
+    expect(waits()).toBe(false);
     expect(caps("jump")).toEqual(["Space"]);
     expect(save).not.toHaveBeenCalled();
   });
@@ -552,10 +458,8 @@ describe("BindsPane autosave", () => {
 
     status.running = true;
     await act(async () => render());
-    const record = document.querySelector<HTMLButtonElement>('[data-testid="bind-record-jump"]');
-    expect(record?.disabled).toBe(false);
-    await act(async () => record?.click());
-    await pressKey("x", "KeyX");
+    expect(drawn("x").disabled).toBe(false);
+    await setKey("x", "jump", "jump");
     expect(caps("jump")).toEqual(["X"]);
     await act(async () => vi.runAllTimersAsync());
     expect(save).not.toHaveBeenCalled();
@@ -582,9 +486,9 @@ describe("BindsPane autosave", () => {
       ),
     );
 
-    expect(
-      document.querySelector<HTMLButtonElement>('[data-testid="bind-record-jump"]')?.disabled,
-    ).toBe(true);
+    expect(drawn("w").disabled).toBe(true);
+    await waitFor("jump", "jump");
+    expect(waits()).toBe(false);
     expect(document.body.textContent).not.toContain("Close TF2 to change binds");
   });
 
@@ -610,9 +514,7 @@ describe("BindsPane autosave", () => {
       );
 
     await act(async () => render());
-    await act(async () =>
-      document.querySelector<HTMLButtonElement>('[data-testid="bind-record-jump"]')?.click(),
-    );
+    await waitFor("jump", "jump");
     await pressKey("x", "KeyX");
     await act(async () => vi.advanceTimersByTimeAsync(700));
     expect(save).toHaveBeenCalledTimes(1);
@@ -620,11 +522,8 @@ describe("BindsPane autosave", () => {
     status.busy = true;
     await act(async () => render());
     expect(document.body.textContent).not.toContain("Finish the current task first");
-    await act(async () => tab("Combat")?.click());
-    const reload = document.querySelector<HTMLButtonElement>('[data-testid="bind-record-reload"]');
-    expect(reload?.disabled).toBe(false);
-    await act(async () => reload?.click());
-    await pressKey("r", "KeyR");
+    expect(drawn("r").disabled).toBe(false);
+    await setKey("r", "reload", "reload");
     expect(caps("reload")).toEqual(["R"]);
     await act(async () => vi.advanceTimersByTimeAsync(700));
     expect(save).toHaveBeenCalledTimes(1);
@@ -649,9 +548,7 @@ describe("BindsPane autosave", () => {
 
     status.running = true;
     await act(async () => render("profile-a", ""));
-    await act(async () =>
-      document.querySelector<HTMLButtonElement>('[data-testid="bind-record-jump"]')?.click(),
-    );
+    await waitFor("jump", "jump");
     await pressKey("x", "KeyX");
     expect(caps("jump")).toEqual(["X"]);
 

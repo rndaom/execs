@@ -91,13 +91,13 @@ export type DeadlockLaunchPreset = {
 export const DEADLOCK_LAUNCH_PRESETS: readonly DeadlockLaunchPreset[] = [
   {
     id: "novid",
-    label: "Skip intro video",
+    label: "Skip intro",
     token: "-novid",
     detail: "Skip the startup intro animation.",
   },
   {
     id: "console",
-    label: "Enable console",
+    label: "Console",
     token: "-console",
     detail: "Enable the Source 2 developer console on launch.",
   },
@@ -109,19 +109,19 @@ export const DEADLOCK_LAUNCH_PRESETS: readonly DeadlockLaunchPreset[] = [
   },
   {
     id: "vulkan",
-    label: "Vulkan renderer",
+    label: "Vulkan",
     token: "-vulkan",
     detail: "Force the Vulkan rendering backend instead of DirectX 11.",
   },
   {
     id: "dx11",
-    label: "DirectX 11 renderer",
+    label: "DirectX 11",
     token: "-dx11",
     detail: "Force DirectX 11 rendering (Windows / Proton).",
   },
   {
     id: "nojoy",
-    label: "Disable joystick",
+    label: "No joystick",
     token: "-nojoy",
     detail: "Skip controller device initialization when playing mouse and keyboard.",
   },

@@ -114,7 +114,7 @@ export function ConfigImport({
     <Panel
       key="import"
       title="Import"
-      back="Back to Graphics"
+      back="Back to Add-ons"
       onBack={onClose}
       foot={
         <PanelFoot

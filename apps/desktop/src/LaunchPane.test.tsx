@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppStatusProvider } from "./hooks/useAppStatus";
 import { AutosaveActivity, AutosaveDiscard, AutosavePending } from "./hooks/useAutosave";
 import { LaunchPane } from "./LaunchPane";
-import type { LaunchSteamSync, SteamWriteStatus } from "./lib/launch-ui";
+import { LAUNCH_PRESETS, type LaunchSteamSync, type SteamWriteStatus } from "./lib/launch-ui";
 
 let root: Root;
 let box: HTMLDivElement;
@@ -93,16 +93,23 @@ function element<T extends HTMLElement>(selector: string): T {
   if (!value) throw new Error(`Missing ${selector}`);
   return value;
 }
-/** A choice of the open catalog, by its name. */
-function preset(label: string): HTMLButtonElement | undefined {
-  return [
-    ...box.querySelectorAll<HTMLButtonElement>('[data-testid="launch-catalog"] .panel-row'),
-  ].find((entry) => entry.textContent?.startsWith(label));
+/** An option's pill, by its name. */
+function pill(name: string): HTMLButtonElement | undefined {
+  return [...box.querySelectorAll<HTMLButtonElement>(".panel-pill")].find(
+    (entry) => entry.dataset.setting === name,
+  );
 }
-function needPreset(label: string): HTMLButtonElement {
-  const found = preset(label);
-  if (!found) throw new Error(`Missing ${label}`);
+function needPill(name: string): HTMLButtonElement {
+  const found = pill(name);
+  if (!found) throw new Error(`Missing ${name}`);
   return found;
+}
+const isOn = (name: string) => needPill(name).getAttribute("aria-pressed") === "true";
+async function toggle(name: string) {
+  await act(async () => {
+    needPill(name).focus();
+    needPill(name).click();
+  });
 }
 async function click(selector: string) {
   await act(async () => element(selector).click());
@@ -123,21 +130,28 @@ async function debounce() {
 }
 
 describe("Launch workspace", () => {
-  it("removes an option with its quoted value, retains neighbors, and preserves keyboard focus", async () => {
+  it("turns the player's own option off with its quoted value and on again", async () => {
     await render();
-    await click("button[aria-label='Remove +exec \"my config.cfg\"']");
+    await toggle('+exec "my config.cfg"');
     expect(draft).toBe("-novid -particles 1");
-    expect(document.activeElement?.getAttribute("aria-label")).toBe("Remove Reduce beam count");
+    expect(isOn('+exec "my config.cfg"')).toBe(false);
+    expect(document.activeElement).toBe(needPill('+exec "my config.cfg"'));
     expect(save).not.toHaveBeenCalled();
     await debounce();
     expect(save).toHaveBeenCalledTimes(1);
+    await toggle('+exec "my config.cfg"');
+    expect(draft).toBe('-novid -particles 1 +exec "my config.cfg"');
+    profileId = "profile-b";
+    draft = saved = "-novid";
+    await render();
+    expect(pill('+exec "my config.cfg"')).toBeUndefined();
   });
 
-  it("retains a guided value while hidden and only autosaves after Add", async () => {
+  it("keeps a half-filled number while hidden and only autosaves after Add", async () => {
     await render();
-    await click('[data-testid="launch-add-open"]');
-    expect(document.activeElement).toBe(needPreset("Disable joystick"));
-    await act(async () => needPreset("Refresh rate").click());
+    await click('[data-testid="launch-more"]');
+    await toggle("Refresh rate");
+    expect(document.activeElement).toBe(element('[data-testid="launch-value-refresh"]'));
     await input('[data-testid="launch-value-refresh"]', "144");
     expect(element<HTMLButtonElement>('[data-testid="launch-steam-retry"]').disabled).toBe(true);
     await debounce();
@@ -150,37 +164,38 @@ describe("Launch workspace", () => {
     expect(element<HTMLInputElement>('[data-testid="launch-value-refresh"]').value).toBe("144");
     await click('[data-testid="launch-add-submit"]');
     expect(draft).toBe('-novid +exec "my config.cfg" -particles 1 -freq 144');
-    expect(document.activeElement).toBe(element('[data-testid="launch-add-open"]'));
+    expect(needPill("Refresh rate").textContent).toBe("Refresh rate144 Hz");
+    expect(document.activeElement).toBe(needPill("Refresh rate"));
     await debounce();
     expect(save).toHaveBeenCalledTimes(1);
   });
 
-  it("cancels an addition with Escape and never carries it into another profile", async () => {
+  it("closes a number with Escape and never carries it into another profile", async () => {
     await render();
-    await click('[data-testid="launch-add-open"]');
-    await act(async () => needPreset("Open developer console").click());
+    await click('[data-testid="launch-more"]');
+    await toggle("Monitor");
     await act(async () =>
-      needPreset("Open developer console").dispatchEvent(
+      element('[data-testid="launch-value-displayindex"]').dispatchEvent(
         new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
       ),
     );
-    expect(preset("Open developer console")).toBeUndefined();
-    expect(document.activeElement).toBe(element('[data-testid="launch-add-open"]'));
+    expect(box.querySelector(".launch-values")).toBeNull();
+    expect(document.activeElement).toBe(needPill("Monitor"));
     expect([...pending.values()].some(Boolean)).toBe(false);
-    await click('[data-testid="launch-add-open"]');
-    await act(async () => needPreset("Open developer console").click());
+    await toggle("Monitor");
     profileId = "profile-b";
     await render();
-    expect(preset("Open developer console")).toBeUndefined();
+    expect(box.querySelector(".launch-values")).toBeNull();
     expect(draft).toBe(saved);
     expect([...pending.values()].some(Boolean)).toBe(false);
   });
 
-  it("keeps raw editing and chip edits live while TF2 runs, then saves the retained draft on unlock", async () => {
+  it("keeps the string and the pills live while TF2 runs, then saves the retained draft on unlock", async () => {
     running = true;
     await render();
     await input("textarea", '-novid +exec "my config.cfg" -console');
-    await click('button[aria-label="Remove Skip intro video"]');
+    expect(isOn("Console")).toBe(true);
+    await toggle("Skip intro");
     expect(element<HTMLTextAreaElement>("textarea").disabled).toBe(false);
     expect(element<HTMLButtonElement>('[data-testid="launch-steam-retry"]').disabled).toBe(true);
     await debounce();
@@ -222,14 +237,12 @@ describe("Launch workspace", () => {
     await click('[data-testid="launch-steam-retry"]');
     expect(save).toHaveBeenCalledTimes(2);
     expect(element('[data-testid="launch-steam-status"]').textContent).toContain(
-      "Steam has different options and is open",
+      "Steam has different options. Close it",
     );
     sync = { ...sync, inSync: true, steamRunning: false };
     status = "written";
     await render();
-    expect(element('[data-testid="launch-steam-status"]').textContent).toBe(
-      "Saved to this profile and in Steam.",
-    );
+    expect(element('[data-testid="launch-steam-status"]').textContent).toBe("In Steam");
     expect(box.querySelector('[data-testid="launch-steam-retry"]')).toBeNull();
   });
 
@@ -241,7 +254,6 @@ describe("Launch workspace", () => {
     expect(element('[data-testid="launch-steam-status"]').textContent).toContain(
       "different options",
     );
-    expect(element('[data-testid="launch-steps"]').textContent).toContain("Steam");
   });
 
   it("reports an unsaved draft and ignores a comparison made for other options", async () => {
@@ -250,74 +262,105 @@ describe("Launch workspace", () => {
     await render();
     await input("textarea", "-novid");
     expect(element('[data-testid="launch-steam-status"]').textContent).toBe(
-      "Not saved yet. Saves to this profile after TF2 closes.",
+      "Saves after TF2 closes.",
     );
     saved = "-novid";
     await render();
-    expect(element('[data-testid="launch-steam-status"]').textContent).not.toContain("in Steam");
+    expect(element('[data-testid="launch-steam-status"]').textContent).not.toContain("In Steam");
   });
 
   it("copies the exact raw sequence and leaves ambiguous commands to raw editing", async () => {
     draft = '+exec "cfg;name.cfg"; +echo "-an argument"';
     saved = draft;
     await render();
-    expect(box.querySelector('[data-testid="launch-current"]')).toBeNull();
-    expect(element<HTMLButtonElement>('[data-testid="launch-add-open"]').disabled).toBe(true);
+    expect(needPill("Console").disabled).toBe(true);
+    expect(element('[data-testid="launch-text-only"]')).toBeTruthy();
     await click('[data-testid="launch-copy"]');
     expect(clipboard).toHaveBeenCalledWith(draft);
     expect(element('[data-testid="launch-copy"]').textContent).toContain("Copied");
     expect(save).not.toHaveBeenCalled();
   });
 
-  it("shows manual Steam steps only when its write did not complete", async () => {
+  it("keeps the pills as they were while a quoted text is half typed", async () => {
     await render();
-    expect(box.querySelector('[data-testid="launch-steps"]')).toBeNull();
-    status = "steam_open";
-    await render();
-    expect(element('[data-testid="launch-steps"]').textContent).toContain("Steam");
-    status = null;
-    sync = { profileOptions: saved, steamOptions: null, inSync: false, steamRunning: false };
-    await render();
-    expect(element('[data-testid="launch-steps"]').textContent).toContain("Steam");
-    expect(box.querySelector('[data-testid="launch-steam-retry"]')).toBeNull();
-    sync = null;
-    status = "written";
-    await render();
-    expect(box.querySelector('[data-testid="launch-steps"]')).toBeNull();
+    await input("textarea", '-novid -console +exec "my');
+    expect(isOn("Skip intro")).toBe(true);
+    expect(needPill("Skip intro").disabled).toBe(true);
+    await input("textarea", '-novid -console +exec "my config.cfg"');
+    expect(isOn("Console")).toBe(true);
+    expect(needPill("Skip intro").disabled).toBe(false);
   });
 
-  it("adds width and height together and prevents duplicate guided options", async () => {
+  it("says to paste the options into Steam when execs can't write them", async () => {
+    sync = { profileOptions: saved, steamOptions: null, inSync: false, steamRunning: false };
     await render();
-    await click('[data-testid="launch-add-open"]');
-    expect(preset("Skip intro video")).toBeUndefined();
-    await act(async () => needPreset("Resolution").click());
+    expect(element('[data-testid="launch-steam-status"]').textContent).toContain(
+      "Paste them into Steam yourself",
+    );
+    expect(box.querySelector('[data-testid="launch-steam-retry"]')).toBeNull();
+  });
+
+  it("adds and removes width and height together", async () => {
+    await render();
+    await click('[data-testid="launch-more"]');
+    await toggle("Resolution");
     await input('[data-testid="launch-value-width"]', "1920");
+    expect(element<HTMLButtonElement>('[data-testid="launch-add-submit"]').disabled).toBe(true);
     await input('[data-testid="launch-value-height"]', "1080");
     await click('[data-testid="launch-add-submit"]');
     expect(draft).toBe('-novid +exec "my config.cfg" -particles 1 -w 1920 -h 1080');
-    await click('[data-testid="launch-add-open"]');
-    expect(preset("Resolution")).toBeUndefined();
+    expect(needPill("Resolution").textContent).toBe("Resolution1920 × 1080");
+    await toggle("Resolution");
+    expect(draft).toBe('-novid +exec "my config.cfg" -particles 1');
+    await toggle("Resolution");
+    expect(element<HTMLInputElement>('[data-testid="launch-value-width"]').value).toBe("1920");
+    expect(element<HTMLInputElement>('[data-testid="launch-value-height"]').value).toBe("1080");
   });
 
-  it("lists every option, searches by documented purpose, and guards conflicting display modes", async () => {
-    await render();
-    await click('[data-testid="launch-add-open"]');
-    expect(preset("Display index")).toBeDefined();
-    await input(".panel-find input", "display index");
-    expect(needPreset("Display index").textContent).toContain("Linux");
-    expect(preset("Resolution")).toBeUndefined();
-    await act(async () => needPreset("Display index").click());
-    await input('[data-testid="launch-value-displayindex"]', "0");
-    await click('[data-testid="launch-add-submit"]');
-    expect(draft).toContain("-displayindex 0");
-
-    draft = `${draft} -windowed`;
+  it("gives an option back as it was", async () => {
+    draft = "-particles 512";
     saved = draft;
     await render();
-    await click('[data-testid="launch-add-open"]');
-    await input(".panel-find input", "fullscreen");
-    expect(needPreset("Fullscreen mode").disabled).toBe(true);
-    expect(needPreset("Fullscreen mode").textContent).toContain("Remove -windowed first");
+    await toggle("Fewer beams");
+    expect(draft).toBe("");
+    await toggle("Fewer beams");
+    expect(draft).toBe("-particles 512");
+  });
+
+  it("shows the common options first, any one in use, and all of them after More", async () => {
+    draft = saved = "-novid -condebug";
+    await render();
+    expect(pill("Monitor")).toBeUndefined();
+    expect(isOn("Console log")).toBe(true);
+    await toggle("Console log");
+    expect(isOn("Console log")).toBe(false);
+    await click('[data-testid="launch-more"]');
+    expect(box.querySelectorAll(".panel-pill")).toHaveLength(LAUNCH_PRESETS.length);
+    expect(isOn("Monitor")).toBe(false);
+  });
+
+  it("puts one display mode in place of the other", async () => {
+    draft = saved = "-sw -novid";
+    await render();
+    expect(isOn("Windowed")).toBe(true);
+    await toggle("Fullscreen");
+    expect(draft).toBe("-novid -fullscreen");
+    expect(isOn("Windowed")).toBe(false);
+    expect(box.querySelector('[data-testid="launch-remembered"]')).toBeNull();
+  });
+
+  it("says what TF2 keeps once such an option is off", async () => {
+    draft = saved = "-novid -console";
+    await render();
+    expect(box.querySelector('[data-testid="launch-remembered"]')).toBeNull();
+    await toggle("Skip intro");
+    expect(box.querySelector('[data-testid="launch-remembered"]')).toBeNull();
+    await toggle("Console");
+    expect(element('[data-testid="launch-remembered"]').textContent).toBe(
+      "TF2 keeps the console on. Turn it off in its Advanced options.",
+    );
+    await toggle("Console");
+    expect(box.querySelector('[data-testid="launch-remembered"]')).toBeNull();
   });
 });
 

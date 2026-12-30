@@ -72,10 +72,7 @@ async function clickId(id: string) {
   await pass(20);
 }
 const question = () => byId("files-exit-guard");
-const invert = () =>
-  [...box.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find((item) =>
-    item.textContent?.includes("Invert up and down"),
-  );
+const invert = () => box.querySelector<HTMLButtonElement>('button[data-setting="Invert look"]');
 const flip = () => act(async () => invert()?.click());
 const active = async () => (await api.getDeadlockLibrary()).activeProfileId;
 

@@ -12,7 +12,7 @@ The ones you drew can be edited on their picture, and all of yours can be delete
 
 ## Draw
 
-Starts from the crosshair you have. The first change makes a new one of your own, so the original stays. Combine lines, gaps, rotation, a dot, an outline and a shadow. The outline is always black, so it reads on bright maps. **Copy code** shares a design; **Paste code** adds one as a new crosshair.
+Starts from the crosshair you have. The first change makes a new one of your own, so the original stays. Combine lines, gaps, rotation, a dot, an outline and a shadow. Point at a number and use its arrows, holding one to go faster, or type it. The outline is always black, so it reads on bright maps. **Copy code** shares a design; **Paste code** adds one as a new crosshair.
 
 ## Per weapon
 

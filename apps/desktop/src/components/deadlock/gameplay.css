@@ -1,0 +1,77 @@
+/* Numbers and choices share one list: a name, then what it is set to. */
+.play-lines {
+  max-width: 620px;
+  margin: 18px 0 36px;
+}
+
+.play-lines > :is(.panel-choice, .panel-titled) {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  width: auto;
+  height: auto;
+  min-height: 48px;
+  margin: 0;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--color-ink-faint);
+  font-size: 15.5px;
+}
+
+.play-lines > * + * {
+  border-top: 1px solid var(--color-edge);
+}
+
+.play-lines > :is(.panel-choice, .panel-titled) > span:first-child {
+  flex: none;
+  width: 200px;
+}
+
+/* The arrows stand on both sides of the number, which starts where the words do. */
+.play-lines .panel-choice-step {
+  position: static;
+  margin: 0;
+}
+
+.play-lines .panel-choice-step[data-way="-1"] {
+  margin-left: -28px;
+}
+
+.play-lines
+  .panel-choice:is(:hover, :focus-within)
+  :is(.panel-choice-value, .panel-choice-step[data-way]) {
+  transform: none;
+}
+
+.play-lines .panel-choice-value {
+  padding: 0;
+  font-weight: 600;
+}
+
+.play-lines .panel-choice-value input {
+  text-align: left;
+}
+
+.play-lines .panel-pick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 24px;
+  margin: 0;
+}
+
+.play-lines .panel-pick button {
+  min-height: 0;
+  padding: 8px 0;
+  border: 0;
+  color: var(--color-ink-faint);
+  font-size: 15.5px;
+}
+
+.play-lines .panel-pick button:is([aria-pressed="true"], :not(:disabled):hover) {
+  color: var(--color-ink);
+}
+
+.play-lines .panel-pick button[aria-pressed="true"] {
+  font-weight: 600;
+}

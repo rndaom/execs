@@ -12,49 +12,49 @@ export type SteamWriteStatus =
 export const LAUNCH_PRESETS = [
   {
     id: "novid",
-    label: "Skip intro video",
+    label: "Skip intro",
     token: "-novid",
     kind: "flag",
     detail: "Skip the Valve startup video.",
   },
   {
     id: "nojoy",
-    label: "Disable joystick",
+    label: "No joystick",
     token: "-nojoy",
     kind: "flag",
     detail: "Do not initialize Source joystick support.",
   },
   {
     id: "nosteamcontroller",
-    label: "Disable Steam controller",
+    label: "No Steam controller",
     token: "-nosteamcontroller",
     kind: "flag",
     detail: "Skip Source's controller system; Steam Input remains available.",
   },
   {
     id: "nohltv",
-    label: "Disable SourceTV hosting",
+    label: "No SourceTV",
     token: "-nohltv",
     kind: "flag",
     detail: "Do not host SourceTV locally.",
   },
   {
     id: "particles",
-    label: "Reduce beam count",
+    label: "Fewer beams",
     token: "-particles 1",
     kind: "flag",
     detail: "Use the minimum beam allocation documented by comfig.",
   },
   {
     id: "console",
-    label: "Open developer console",
+    label: "Console",
     token: "-console",
     kind: "flag",
     detail: "Show the console when TF2 starts.",
   },
   {
     id: "nostartupsound",
-    label: "Mute menu music",
+    label: "No menu music",
     token: "-nostartupsound",
     kind: "flag",
     detail: "Skip main menu music at startup.",
@@ -75,84 +75,84 @@ export const LAUNCH_PRESETS = [
   },
   {
     id: "windowed",
-    label: "Windowed mode",
+    label: "Windowed",
     token: "-windowed",
     kind: "flag",
     detail: "Start in a window. May override the video mode selected in TF2.",
   },
   {
     id: "fullscreen",
-    label: "Fullscreen mode",
+    label: "Fullscreen",
     token: "-fullscreen",
     kind: "flag",
     detail: "Start fullscreen. May override the video mode selected in TF2.",
   },
   {
     id: "noborder",
-    label: "Borderless window",
+    label: "Borderless",
     token: "-noborder",
     kind: "flag",
     detail: "Remove the window border; use with windowed mode.",
   },
   {
     id: "no_texture_stream",
-    label: "Disable texture streaming",
+    label: "No texture streaming",
     token: "-no_texture_stream",
     kind: "flag",
     detail: "For systems with fast texture access and enough video memory.",
   },
   {
     id: "audiolanguage",
-    label: "English voice lines",
+    label: "English voices",
     token: "-audiolanguage english",
     kind: "flag",
     detail: "Use English voice audio while keeping another game language.",
   },
   {
     id: "vulkan",
-    label: "Vulkan renderer",
+    label: "Vulkan",
     token: "-vulkan",
     kind: "flag",
     detail: "Windows: run TF2 through DXVK. Performance depends on GPU and driver.",
   },
   {
     id: "displayindex",
-    label: "Display index",
+    label: "Monitor",
     token: "-displayindex",
     kind: "displayindex",
     detail: "Linux/macOS: choose a monitor by index; 0 is the primary display.",
   },
   {
     id: "nouserclip",
-    label: "Software clip planes",
+    label: "Software clipping",
     token: "-nouserclip",
     kind: "flag",
     detail: "Use software clipping; performance varies by CPU and GPU.",
   },
   {
     id: "small",
-    label: "Allow small resolutions",
+    label: "Small resolutions",
     token: "-small",
     kind: "flag",
     detail: "Permit compact video modes such as 640 × 360.",
   },
   {
     id: "dev",
-    label: "Developer output",
+    label: "Developer messages",
     token: "-dev",
     kind: "flag",
     detail: "Show extra console messages during debugging.",
   },
   {
     id: "condebug",
-    label: "Log console output",
+    label: "Console log",
     token: "-condebug",
     kind: "flag",
     detail: "Write console output to tf/console.log.",
   },
   {
     id: "conclearlog",
-    label: "Clear console log on launch",
+    label: "Clear console log",
     token: "-conclearlog",
     kind: "flag",
     detail: "Clear tf/console.log at startup; requires -condebug.",
@@ -168,23 +168,36 @@ export type LaunchPresetValues = {
   displayIndex?: string;
 };
 
+const REMEMBERED_DISPLAY = "TF2 remembers this display mode. Change it back in its Video settings.";
+
 /**
  * Options TF2 saves into its own settings (the video mode in the registry or
  * `videoconfig`, `con_enable` in config.cfg), so they keep applying after the
  * option is removed or a profile without it is installed.
  */
 export const REMEMBERED_LAUNCH_PRESETS: Partial<Record<LaunchPresetId, string>> = {
-  resolution:
-    "TF2 remembers this resolution after you remove the option or switch profiles. Change it back in TF2's Video settings.",
-  windowed:
-    "TF2 remembers this display mode after you remove the option or switch profiles. Change it back in TF2's Video settings.",
-  fullscreen:
-    "TF2 remembers this display mode after you remove the option or switch profiles. Change it back in TF2's Video settings.",
-  noborder:
-    "TF2 remembers this display mode after you remove the option or switch profiles. Change it back in TF2's Video settings.",
-  console:
-    "TF2 keeps the console enabled after you remove the option or switch profiles. Turn it off in TF2's Advanced options.",
+  resolution: "TF2 remembers this resolution. Change it back in its Video settings.",
+  windowed: REMEMBERED_DISPLAY,
+  fullscreen: REMEMBERED_DISPLAY,
+  noborder: REMEMBERED_DISPLAY,
+  console: "TF2 keeps the console on. Turn it off in its Advanced options.",
 };
+
+/** Shown before More is chosen; the rest only while in use. */
+const COMMON_LAUNCH_PRESETS: ReadonlySet<string> = new Set<LaunchPresetId>([
+  "novid",
+  "nojoy",
+  "nosteamcontroller",
+  "nohltv",
+  "particles",
+  "console",
+  "nostartupsound",
+  "windowed",
+  "fullscreen",
+  "noborder",
+  "audiolanguage",
+  "vulkan",
+]);
 
 /** An option the page offers, of either game. */
 export type LaunchOption = Pick<LaunchPreset, "kind"> & {
@@ -200,6 +213,8 @@ export type LaunchGame = {
   /** Its name in the Steam Library. */
   title: string;
   options: readonly LaunchOption[];
+  /** The ones shown at first; all of them without it. */
+  common?: ReadonlySet<string>;
   present: (raw: string, option: LaunchOption) => boolean;
   conflict: (raw: string, option: LaunchOption) => string | null;
   /** What the game keeps after an option is removed, by its id. */
@@ -214,19 +229,13 @@ export const TF2_LAUNCH: LaunchGame = {
   name: "TF2",
   title: "Team Fortress 2",
   options: LAUNCH_PRESETS,
+  common: COMMON_LAUNCH_PRESETS,
   present: launchPresetPresent,
   conflict: launchPresetConflict,
   remembered: REMEMBERED_LAUNCH_PRESETS,
   forbidden: forbiddenLaunchTokens,
-  steamOpen: ", or Launch TF2 restarts Steam and writes them",
+  steamOpen: ", or press Launch TF2",
 };
-
-/** Labels of options in `raw` whose effect the game keeps after they are removed. */
-export function rememberedLaunchOptions(raw: string, game = TF2_LAUNCH): string[] {
-  return game.options
-    .filter((option) => game.remembered[option.id] && game.present(raw, option))
-    .map((option) => option.label);
-}
 
 export function searchLaunchPresets(query: string, game = TF2_LAUNCH): LaunchOption[] {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -409,6 +418,51 @@ export function removeLaunchOption(raw: string, group: LaunchOptionGroup): strin
   return before && after ? before + after.replace(/^\s+/, "") : (before || after).trim();
 }
 
+/** Takes an option out everywhere it stands. */
+export function removeLaunchPreset(raw: string, preset: LaunchOption, game = TF2_LAUNCH): string {
+  return removeGroups(raw, (text) => game.present(text, preset));
+}
+
+/** Adds an option in place of the ones it can't be used with. */
+export function addLaunchPreset(
+  raw: string,
+  preset: LaunchOption,
+  option: string,
+  game = TF2_LAUNCH,
+): string {
+  return appendLaunchOption(
+    removeGroups(raw, (text) => game.conflict(text, preset) !== null),
+    option,
+  );
+}
+
+export function removeGroups(raw: string, matches: (text: string) => boolean): string {
+  const group = launchOptionGroups(raw)?.find(({ text }) => matches(text));
+  if (!group) return raw;
+  const rest = removeLaunchOption(raw, group);
+  return rest === raw ? raw : removeGroups(rest, matches);
+}
+
+/** What the player gave this option in `raw`, such as "144 Hz"; null for a plain one. */
+export function launchPresetValue(
+  raw: string,
+  preset: LaunchOption,
+  game = TF2_LAUNCH,
+): string | null {
+  const texts = (launchOptionGroups(raw) ?? [])
+    .map(({ text }) => text)
+    .filter((text) => game.present(text, preset));
+  const given = (text = "") => text.split(/\s+/).slice(1).join(" ");
+  if (preset.kind === "resolution") {
+    const width = given(texts.find((text) => /^-w/i.test(text)));
+    const height = given(texts.find((text) => /^-h/i.test(text)));
+    return width || height ? `${width || "?"} × ${height || "?"}` : null;
+  }
+  const value = texts.map(given).find(Boolean);
+  if (!value || value === given(preset.token)) return null;
+  return preset.kind === "refresh" ? `${value} Hz` : value;
+}
+
 /**
  * Forbidden tokens present in `options`, in the order they are listed above.
  * `-dxlevel` matches its value argument too, and the match is case-insensitive
@@ -528,20 +582,18 @@ export function launchSteamCopy(
 ): string {
   switch (state) {
     case "unsaved":
-      return running
-        ? `Not saved yet. Saves to this profile after ${game.name} closes.`
-        : "Saving to this profile…";
+      return running ? `Saves after ${game.name} closes.` : "Saving…";
     case "in-steam":
-      return "Saved to this profile and in Steam.";
+      return "In Steam";
     case "steam-open":
-      return `Steam has different options and is open. Close Steam to use this profile's options${game.steamOpen}.`;
+      return `Steam has different options. Close it to replace them${game.steamOpen}.`;
     case "steam-closed":
-      return "Steam has different options. Choose which ones to keep.";
+      return "Steam has different options.";
     case "write-failed":
-      return "Steam could not be updated. Try again, or paste the options into Steam yourself.";
+      return "Steam could not be updated. Try again, or paste them into Steam yourself.";
     case "no-account":
-      return "Saved to this profile. No Steam account found, so paste them into Steam yourself.";
+      return "No Steam account found. Paste them into Steam yourself.";
     case "unknown":
-      return "Saved to this profile. Steam's options have not been checked yet.";
+      return "Steam's options have not been checked yet.";
   }
 }

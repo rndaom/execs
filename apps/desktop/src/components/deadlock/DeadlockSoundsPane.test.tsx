@@ -73,20 +73,23 @@ async function show(running = false) {
   await act(async () => root.render(<Shown running={running} />));
   await settle();
 }
-const at = (id: string) => box.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+const at = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
 async function click(target: HTMLElement | null | undefined) {
   if (!target) throw new Error("nothing to click");
   await act(async () => target.click());
   await settle();
 }
+const more = () => box.querySelector<HTMLElement>('button[aria-label="More"]');
 const tab = (id: string) => click(box.querySelector<HTMLElement>(`[data-tab="${id}"]`));
 
 describe("DeadlockSoundsPane", () => {
   it("shows every sound the game can play another one for", async () => {
     await show();
     for (const kind of KINDS) {
-      expect(at(`deadlock-sounds-name-${kind}`)?.textContent).toBe("Deadlock's own");
-      expect(at(`deadlock-sounds-remove-${kind}`)).toBeNull();
+      expect(at(`deadlock-sounds-name-${kind}`)?.textContent).toBe("Default");
+      await click(at(`deadlock-sounds-slot-${kind}`));
+      expect(at(`sounds-assign-${kind}-default`)?.getAttribute("aria-pressed")).toBe("true");
+      expect(at(`deadlock-sounds-edit-${kind}`)).toBeNull();
     }
   });
 
@@ -100,19 +103,16 @@ describe("DeadlockSoundsPane", () => {
 
   it("uses a comfig.app sound and a file, and saves both by itself", async () => {
     await show();
-    await click(at("deadlock-sounds-browse-body"));
     const row = [...box.querySelectorAll('[data-testid^="sounds-row-"]')].find((entry) =>
       entry.textContent?.includes("Soft click"),
     );
     await click(row?.querySelector<HTMLElement>('[data-testid^="sounds-assign-body-"]'));
 
-    await tab("sounds");
     expect(at("deadlock-sounds-name-body")?.textContent).toBe("Soft click");
-    expect(box.querySelector('[data-testid="deadlock-sounds-waveform-body-range"]')).not.toBeNull();
+    expect(at("deadlock-sounds-waveform-body")).not.toBeNull();
 
-    await click(at("deadlock-sounds-browse-heavyMelee"));
-    await click(at("deadlock-sounds-pick-file"));
-    await tab("sounds");
+    await click(at("deadlock-sounds-slot-heavyMelee"));
+    await click(at("sounds-import"));
     expect(at("deadlock-sounds-name-heavyMelee")?.textContent).toBe("custom-ding.wav");
 
     await settle(800);
@@ -131,10 +131,12 @@ describe("DeadlockSoundsPane", () => {
     };
     expect(saved).toHaveBeenLastCalledWith(expected);
 
-    await click(at("deadlock-sounds-remove-body"));
-    expect(at("deadlock-sounds-name-body")?.textContent).toBe("Deadlock's own");
+    await click(at("deadlock-sounds-slot-body"));
+    await click(at("sounds-assign-body-default"));
+    expect(at("deadlock-sounds-name-body")?.textContent).toBe("Default");
+    await click(more());
     await click(at("deadlock-sounds-reset-all"));
-    expect(at("deadlock-sounds-name-heavyMelee")?.textContent).toBe("Deadlock's own");
+    expect(at("deadlock-sounds-name-heavyMelee")?.textContent).toBe("Default");
   });
 
   it("takes a sound file dropped on the sound it is for, and nothing else", async () => {
@@ -147,12 +149,10 @@ describe("DeadlockSoundsPane", () => {
       await settle();
     };
     await drop("parry", "notes.txt");
-    expect(at("deadlock-sounds-slot-parry")?.textContent).toContain(
-      "Drop a .wav, .mp3, or .ogg audio file.",
-    );
+    expect(at("sounds-pick-error")?.textContent).toBe("Drop a .wav, .mp3, or .ogg audio file.");
     await drop("parry", "ping.wav");
     expect(at("deadlock-sounds-name-parry")?.textContent).toBe("ping.wav");
-    expect(at("deadlock-sounds-slot-parry")?.textContent).not.toContain("Drop a");
+    expect(at("sounds-pick-error")).toBeNull();
   });
 
   it("says when its pack is off and leads to it", async () => {
@@ -162,14 +162,13 @@ describe("DeadlockSoundsPane", () => {
     };
     await show();
     expect(at("deadlock-sounds-disabled-warning")).not.toBeNull();
-    await click(at("deadlock-sounds-open-mods"));
+    await click(at("deadlock-sounds-disabled-warning")?.querySelector("button"));
     expect(openMods).toHaveBeenCalledOnce();
   });
 
   it("lets a sound be chosen while Deadlock runs and saves it once the game is closed", async () => {
     await show(true);
-    await tab("library");
-    await click(at("deadlock-sounds-pick-file"));
+    await click(at("sounds-import"));
     await settle(800);
     expect(at("deadlock-sounds-name-body")?.textContent).toBe("custom-ding.wav");
     expect(saved).not.toHaveBeenCalled();

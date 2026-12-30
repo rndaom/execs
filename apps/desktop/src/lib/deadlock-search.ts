@@ -1,8 +1,4 @@
-import {
-  DEADLOCK_BIND_ACTIONS,
-  DEADLOCK_BIND_GROUPS,
-  DEADLOCK_QUICK_CAST_SLOTS,
-} from "./deadlock-binds-ui";
+import { DEADLOCK_BIND_ACTIONS, DEADLOCK_QUICK_CAST_SLOTS } from "./deadlock-binds-ui";
 import { CROSSHAIR_SETTINGS } from "./deadlock-crosshair-ui";
 import { CAMERA_SETTINGS, GAMEPLAY_SETTINGS, GAMEPLAY_WORDS } from "./deadlock-gameplay-ui";
 import { HUD_SETTINGS } from "./deadlock-hpbars-ui";
@@ -57,26 +53,30 @@ const ENTRIES: readonly SettingEntry<DeadlockTab>[] = [
     "gameplay",
     GAMEPLAY_SETTINGS.map((name) => [name, GAMEPLAY_WORDS[name]]),
   ),
-  ...DEADLOCK_BIND_ACTIONS.map(({ label, group }): SettingEntry<DeadlockTab> => {
-    const title = DEADLOCK_BIND_GROUPS.find(({ id }) => id === group)?.title ?? "";
-    return { name: label, tab: "binds", part: group, place: `Binds, ${title}`, also: "key" };
-  }),
   ...on(
     "binds",
-    plain([...DEADLOCK_QUICK_CAST_SLOTS.map(({ label }) => label), "Alternate cast"]),
-    "casting",
+    DEADLOCK_BIND_ACTIONS.map(({ label }) => [label, "key"]),
   ),
-  ...on("binds", [["Custom commands"]], "custom"),
+  ...on(
+    "binds",
+    plain([
+      ...DEADLOCK_QUICK_CAST_SLOTS.map(({ label }) => `${label} quick cast`),
+      "Alternate cast mode",
+      "Custom commands",
+    ]),
+  ),
   ...on(
     "sounds",
-    plain([...DEADLOCK_HITSOUND_SLOTS.map(({ label }) => label), "Preview"]),
+    plain([...DEADLOCK_HITSOUND_SLOTS.map(({ label }) => label), "Sound library"]),
     "sounds",
   ),
-  ...on("sounds", [["Sound library"]], "library"),
   ...on("sounds", [["Sound mods"]], "mods"),
   ...on("files", [["gameinfo.gi", "convars search paths"]]),
   ...on("launch", plain(DEADLOCK_LAUNCH_PRESETS.map(({ label }) => label))),
-  ...WRITTEN_IN_PLACE.filter(({ tab }) => tab === "app").flatMap(({ names }) =>
+  // Health checks TF2's folder.
+  ...WRITTEN_IN_PLACE.filter(
+    ({ tab, names }) => tab === "app" && !names.some(([name]) => name === "Health"),
+  ).flatMap(({ names }) =>
     names.map(
       ([name, also = ""]): SettingEntry<DeadlockTab> => ({
         name,
