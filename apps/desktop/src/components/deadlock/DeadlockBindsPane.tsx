@@ -10,6 +10,7 @@ import {
   cloneDeadlockBindsConfig,
   countManagedDeadlockBinds,
   DEADLOCK_ALT_CAST_OPTIONS,
+  DEADLOCK_BIND_ACTIONS,
   DEADLOCK_BIND_GROUPS,
   DEADLOCK_QUICK_CAST_OPTIONS,
   DEADLOCK_QUICK_CAST_SLOTS,
@@ -36,12 +37,40 @@ import {
   PanelRows,
   PanelSetting,
 } from "../../scene/panel/Panel";
+import { useKept } from "../../scene/panel/useKept";
 
 const TABS = [
-  { id: "all", label: "All" },
+  { id: "yours", label: "Your binds" },
   ...DEADLOCK_BIND_GROUPS.map(({ id, title }) => ({ id, label: title })),
   { id: "casting", label: "Casting" },
   { id: "custom", label: "Custom" },
+];
+/** Your binds always has these, and everything else the profile changed. */
+const BASICS: readonly string[] = [
+  "MoveForward",
+  "MoveBackwards",
+  "MoveLeft",
+  "MoveRight",
+  "Mantle",
+  "Roll",
+  "Crouch",
+  "Attack",
+  "ADS",
+  "Reload",
+  "AbilityMelee",
+  "HeldItem",
+  "AltCast",
+  "Interact",
+  "Ability1",
+  "Ability2",
+  "Ability3",
+  "Ability4",
+  "Item1",
+  "Item2",
+  "Item3",
+  "Item4",
+  "OpenHeroSheet",
+  "PurchaseQuickbuy",
 ];
 /** A longer category runs on into the next column. */
 const LONG_GROUP = 12;
@@ -80,7 +109,7 @@ export function DeadlockBindsPane({
   const { bindsStatus: status } = detail;
   const draft = useMemo(() => cloneDeadlockBindsConfig(config), [config]);
   const live = useMemo(() => cloneDeadlockBindsConfig(status.live), [status.live]);
-  const [groupId, setGroupId] = useState("all");
+  const [groupId, setGroupId] = useState("yours");
   const [query, setQuery] = useState("");
   const [recording, setRecording] = useState<Target | null>(null);
   const [recorderNotice, setRecorderNotice] = useState<string | null>(null);
@@ -97,7 +126,7 @@ export function DeadlockBindsPane({
   const validation = useMemo(() => validateDeadlockConsoleCommand(command), [command]);
   const canRecord = active && !busy;
   const searching = query.trim().length > 0;
-  const activeGroup = searching ? "all" : groupId;
+  const activeGroup = searching ? "yours" : groupId;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: another profile's keys are not the ones asked about.
   useEffect(() => {
@@ -322,21 +351,25 @@ export function DeadlockBindsPane({
   const found = searching
     ? searchDeadlockBindActions(query, (action) => keysOf(action).map(({ label }) => label ?? ""))
     : null;
-  const groups = DEADLOCK_BIND_GROUPS.filter(
-    ({ id }) => activeGroup === "all" || activeGroup === id,
-  )
+  const single = activeGroup !== "yours";
+  // A row that loses its key stays until the page is left, to give it another.
+  const own = useKept(
+    `${detail.id} ${active}`,
+    DEADLOCK_BIND_ACTIONS.map(({ id }) => id).filter(
+      (id) => draft.actions[id] !== undefined || BASICS.includes(id),
+    ),
+  );
+  const groups = DEADLOCK_BIND_GROUPS.filter(({ id }) => !single || activeGroup === id)
     .map((group) => ({
       ...group,
       actions: (found ?? searchDeadlockBindActions("")).filter(
-        (action) => action.group === group.id,
+        (action) => action.group === group.id && (single || searching || own.has(action.id)),
       ),
     }))
     .filter(({ actions }) => actions.length > 0);
-  const single = activeGroup !== "all";
 
   const showCasting =
-    activeGroup === "casting" ||
-    (activeGroup === "all" && (!searching || /quick|cast|alt|ability|item/.test(term)));
+    activeGroup === "casting" || (searching && /quick|cast|alt|ability|item/.test(term));
   const casting = { draft, live, blocked: busy ? "Something else is being saved" : null };
 
   const customAsked = /custom|console|command|bind/.test(term);
@@ -364,8 +397,7 @@ export function DeadlockBindsPane({
             .includes(term)),
     );
   const showCustom =
-    activeGroup === "custom" ||
-    (activeGroup === "all" && (!searching || customAsked || commands.length > 0));
+    activeGroup === "custom" || (activeGroup === "yours" && (customAsked || commands.length > 0));
 
   const managed = countManagedDeadlockBinds(draft);
   const columns = [

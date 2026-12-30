@@ -44,7 +44,14 @@ function button(id: string) {
   if (!found) throw new Error(id);
   return found;
 }
+async function tab(name: string) {
+  const found = [...box.querySelectorAll<HTMLButtonElement>(".panel-tabs button")].find(
+    (button) => button.textContent === name,
+  );
+  await act(async () => found?.click());
+}
 async function command(value: string) {
+  await tab("Custom");
   const input = box.querySelector<HTMLInputElement>('[data-testid="bind-custom-command"]');
   if (!input) throw new Error("command");
   await act(async () => {

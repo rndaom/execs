@@ -232,6 +232,18 @@ export const COMFIG_MODULE_GROUPS: ComfigModuleGroup[] = [
   },
 ];
 
+/** The modules Graphics always shows. The others show once a profile changes them. */
+export const COMFIG_MAIN_MODULES: readonly string[] = [
+  "texture_quality",
+  "anti_aliasing",
+  "shadows",
+  "water",
+  "ragdolls",
+  "motion_blur",
+  "fpscap",
+  "vsync",
+];
+
 export const COMFIG_MODULES: ComfigModule[] = COMFIG_MODULE_GROUPS.flatMap(
   (group) => group.modules,
 );

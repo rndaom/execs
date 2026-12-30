@@ -120,8 +120,8 @@ describe("a setting found in All settings", () => {
 
   it("is over once the player goes on", async () => {
     await open("settings-comfig");
-    await choose(find("Shadows"));
-    expect(reached().part).toBe("details");
+    await choose(find("No footsteps"));
+    expect(reached().part).toBe("addons");
     const graphics = () => box.querySelector<HTMLElement>('.frame-row [data-panel="graphics"]');
     await act(async () => graphics()?.click());
     await act(async () => graphics()?.click());
@@ -140,21 +140,5 @@ describe("a setting found in All settings", () => {
     window.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter" }));
     expect(hold(false)).toBe(true);
     expect(hold(true)).toBe(true);
-  });
-
-  it("starts from the whole list again after a search there", async () => {
-    await open("settings-comfig");
-    await choose(find("Shadows"));
-    const search = box.querySelector<HTMLInputElement>('.panel input[type="search"]');
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
-        search,
-        "water",
-      );
-      search?.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    expect(box.querySelector('.panel [data-setting="Shadows"]')).toBeNull();
-    await choose(find("Shadows"));
-    expect(reached().names).toContain("Shadows");
   });
 });

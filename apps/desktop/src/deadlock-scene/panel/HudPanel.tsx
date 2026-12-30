@@ -5,21 +5,10 @@ import type { DeadlockHpBarConfig, DeadlockModView, GameBananaCategory } from ".
 import { GAMEPLAY_NAMES } from "../../lib/deadlock-gameplay-ui";
 import {
   classifyHpBarsOverlap,
-  DEADLOCK_HPBAR_MAX_BORDER_PX,
-  DEADLOCK_HPBAR_MAX_HEIGHT_PCT,
-  DEADLOCK_HPBAR_MAX_WIDTH_PCT,
-  DEADLOCK_HPBAR_MIN_HEIGHT_PCT,
-  DEADLOCK_HPBAR_MIN_WIDTH_PCT,
   DEADLOCK_HPBAR_PRESETS,
   EXECS_DEADLOCK_HPBARS_MOD_ID,
-  HPBAR_COLOR_PALETTES,
-  HPBAR_CRITICAL_PULSE_OPTIONS,
   HPBAR_NAME_MODE_OPTIONS,
   HPBAR_NAME_NUMBERS,
-  HPBAR_SHAPE_OPTIONS,
-  HPBAR_TICK_AMOUNT_OPTIONS,
-  HPBAR_TICK_STYLE_OPTIONS,
-  HPBAR_TRAIL_SPEED_OPTIONS,
   HPBAR_VALUE_MODE_OPTIONS,
   hpBarsAsPack,
   matchingHpBarPresetId,
@@ -27,7 +16,6 @@ import {
   shownHpBars,
 } from "../../lib/deadlock-hpbars-ui";
 import { modNames } from "../../lib/deadlock-mods-ui";
-import { HEALTH_BAR_TICKS_OFF, withPerfValue } from "../../lib/deadlock-perf-ui";
 import { DEADLOCK_HUD_CATEGORY_ID, deadlockModAsBrowseRecord } from "../../lib/deadlock-ui";
 import { useKeptPackPictures, usePackPictures } from "../../lib/pack-pictures";
 import { OnlineMods } from "../../scene/ModChoices";
@@ -39,10 +27,6 @@ import {
   PanelPick,
   PanelRow,
   PanelRows,
-  PanelSlide,
-  PanelSwitch,
-  PanelTile,
-  PanelTiles,
 } from "../../scene/panel/Panel";
 import type { SceneMoment } from "../moments";
 import { useModOffer } from "../useModOffer";
@@ -85,37 +69,7 @@ const COLORS: readonly {
     play: "ally",
     swatches: ["#FFEFD7", "#6CD99A", "#38B6FF", "#3CE0D0", "#95E06C"],
   },
-  {
-    key: "neutralColor",
-    label: "Trooper color",
-    play: "neutral",
-    swatches: ["#5BEFB5", "#63F5C8", "#C77DFF", "#F2E9E4", "#E7B659"],
-  },
-  {
-    key: "shieldColor",
-    label: "Shield color",
-    play: "shield",
-    swatches: ["#FCB43D", "#FFD15C", "#74C0FC", "#E29AFD", "#FFFFFF"],
-  },
-  {
-    key: "damageDeltaColor",
-    label: "Damage color",
-    play: "hit",
-    swatches: ["#FFE55B", "#FFFFFF", "#FF9F1C", "#FF6B6B"],
-  },
-  {
-    key: "healingColor",
-    label: "Healing color",
-    play: "heal",
-    swatches: ["#5FFF80", "#9BF6FF", "#7BF1A8", "#B7F556"],
-  },
-  {
-    key: "missingBgColor",
-    label: "Empty part color",
-    swatches: ["#181518", "#0B0A0D", "#2B181A", "#242228"],
-  },
 ];
-const OUTLINES = ["#100F12", "#070709", "#262328", "#F2EFEB"];
 
 /** The panel's part of the profile: which bars show now, and how a change reaches them. */
 function useBars(host: DeadlockPanelHost) {
@@ -147,32 +101,6 @@ function useBars(host: DeadlockPanelHost) {
       if (packed || hpValueMode === "always") change({ hpValueMode }, name);
       else gameplay.patch({ showHealthValue: hpValueMode !== "hidden" }, name);
       if (hpValueMode === "on_damage") onPlay("hit");
-    },
-    setAllyNumbers: (showAllyHpValue: boolean) => {
-      const name = GAMEPLAY_NAMES.showAllyHealthValue;
-      if (packed) change({ showAllyHpValue }, name);
-      else gameplay.patch({ showAllyHealthValue: showAllyHpValue }, name);
-      onPlay("ally");
-    },
-    setTicks: (tickAmount: number) => {
-      const name = "Health bar ticks";
-      if (packed) {
-        const { tickStyle } = shown;
-        change(
-          {
-            tickAmount,
-            tickStyle: tickAmount === 0 ? "hidden" : tickStyle === "hidden" ? "stock" : tickStyle,
-          },
-          name,
-        );
-      } else {
-        const next = withPerfValue(
-          performance.draft,
-          "healthBarTickAmount",
-          tickAmount === 0 ? HEALTH_BAR_TICKS_OFF : tickAmount,
-        );
-        performance.replace(next, name);
-      }
     },
   };
 }
@@ -210,29 +138,15 @@ export function HudPanel({ host }: { host: DeadlockPanelHost }) {
 }
 
 function Bars({ host }: { host: DeadlockPanelHost }) {
-  const { shown, change, setNames, setNumbers, setAllyNumbers, setTicks } = useBars(host);
+  const { shown, change, setNames, setNumbers } = useBars(host);
   const disabled = host.blocked !== null;
   const preset = matchingHpBarPresetId(host.hpBars.draft);
-  const ticks = shown.tickStyle === "hidden" ? 0 : shown.tickAmount;
-  const amounts = HPBAR_TICK_AMOUNT_OPTIONS.map(({ value, label }) => ({ id: value, label }));
-  if (!amounts.some(({ id }) => id === ticks)) amounts.push({ id: ticks, label: String(ticks) });
-  amounts.sort((a, b) => a.id - b.id);
-  const pack = host.mods.list.find(({ id }) => id === EXECS_DEADLOCK_HPBARS_MOD_ID);
-  // While the bars are on, the game's own names, numbers and ticks wait for them to go off.
-  const owner =
-    shown.enabled && pack?.enabled !== false ? (
-      <span className="panel-note">Set by these bars</span>
-    ) : undefined;
-  const outlines = Array.from({ length: DEADLOCK_HPBAR_MAX_BORDER_PX + 1 }, (_, id) => ({
-    id,
-    label: id === 0 ? "None" : `${id} px`,
-  }));
 
   return (
     <>
       <Notices host={host} />
       <PanelGroup>
-        <PanelCards testId="hp-bar-presets">
+        <PanelCards small testId="hp-bar-presets">
           {DEADLOCK_HPBAR_PRESETS.map(({ id, label, config }) => (
             <PanelCard
               key={id}
@@ -247,7 +161,7 @@ function Bars({ host }: { host: DeadlockPanelHost }) {
                     hp={1000}
                     maxHp={1500}
                     shield={150}
-                    scale={1.45}
+                    scale={0.95}
                   />
                 </BarPicture>
               }
@@ -261,7 +175,7 @@ function Bars({ host }: { host: DeadlockPanelHost }) {
         </PanelCards>
       </PanelGroup>
 
-      <PanelGroup title="Names and numbers" action={owner}>
+      <PanelGroup>
         <PanelPick
           title
           label={GAMEPLAY_NAMES.heroNameMode}
@@ -278,48 +192,6 @@ function Bars({ host }: { host: DeadlockPanelHost }) {
           disabled={disabled}
           onPick={setNumbers}
         />
-        {shown.enabled && shown.hpValueMode === "hidden" ? null : (
-          <PanelSwitch
-            label={GAMEPLAY_NAMES.showAllyHealthValue}
-            on={shown.showAllyHpValue}
-            disabled={disabled}
-            onChange={setAllyNumbers}
-          />
-        )}
-        <PanelSwitch
-          label="Stamina"
-          on={shown.showStaminaPips}
-          disabled={disabled}
-          onChange={(showStaminaPips) => change({ showStaminaPips }, "Stamina")}
-        />
-      </PanelGroup>
-
-      <PanelGroup title="Colors">
-        <PanelTiles testId="hp-bar-palettes">
-          {HPBAR_COLOR_PALETTES.map(({ id, label, colors }) => (
-            <PanelTile
-              key={id}
-              name={label}
-              picture={
-                <span className="bar-palette">
-                  {[
-                    colors.enemyColor,
-                    colors.allyColor,
-                    colors.neutralColor,
-                    colors.shieldColor,
-                  ].map((background) => (
-                    <i key={background} style={{ background }} />
-                  ))}
-                </span>
-              }
-              on={Object.entries(colors).every(
-                ([key, color]) => shown[key as BarColor].toUpperCase() === color,
-              )}
-              blocked={host.blocked}
-              onPick={() => change(colors, label)}
-            />
-          ))}
-        </PanelTiles>
         {COLORS.map(({ key, label, play, swatches }) => (
           <ColorLine
             key={key}
@@ -330,116 +202,6 @@ function Bars({ host }: { host: DeadlockPanelHost }) {
             onChange={(color) => change({ [key]: color }, label, play)}
           />
         ))}
-      </PanelGroup>
-
-      <PanelGroup title="Shape">
-        <PanelPick
-          label="Bar shape"
-          wrap="words"
-          options={HPBAR_SHAPE_OPTIONS.map(({ value, label }) => ({ id: value, label }))}
-          value={shown.shape}
-          disabled={disabled}
-          onPick={(shape) => change({ shape }, "Bar shape")}
-        />
-        <PanelSlide
-          wide
-          label="Bar width"
-          value={shown.widthPct}
-          min={DEADLOCK_HPBAR_MIN_WIDTH_PCT}
-          max={DEADLOCK_HPBAR_MAX_WIDTH_PCT}
-          shown={`${shown.widthPct}%`}
-          disabled={disabled}
-          onChange={(widthPct) => change({ widthPct }, "Bar width")}
-        />
-        <PanelSlide
-          wide
-          label="Bar height"
-          value={shown.heightPct}
-          min={DEADLOCK_HPBAR_MIN_HEIGHT_PCT}
-          max={DEADLOCK_HPBAR_MAX_HEIGHT_PCT}
-          shown={`${shown.heightPct}%`}
-          disabled={disabled}
-          onChange={(heightPct) => change({ heightPct }, "Bar height")}
-        />
-        <PanelSwitch
-          label="Plain fill"
-          on={shown.flatFill}
-          disabled={disabled}
-          onChange={(flatFill) => change({ flatFill }, "Plain fill")}
-        />
-        {/* The game's own shape brings an outline of one width. */}
-        <PanelPick
-          title
-          label="Bar outline"
-          options={
-            shown.shape === "stock"
-              ? [
-                  { id: 0, label: "Off" },
-                  { id: 1, label: "On" },
-                ]
-              : outlines
-          }
-          value={shown.shape === "stock" ? Math.min(1, shown.borderPx) : shown.borderPx}
-          disabled={disabled}
-          onPick={(borderPx) => change({ borderPx }, "Bar outline")}
-        />
-        <ColorLine
-          label="Outline color"
-          color={shown.borderColor}
-          swatches={OUTLINES}
-          disabled={disabled}
-          onChange={(borderColor) => change({ borderColor }, "Outline color")}
-        />
-      </PanelGroup>
-
-      <PanelGroup title="Ticks" action={owner}>
-        <PanelPick
-          title
-          label="Health bar ticks"
-          options={amounts}
-          value={ticks}
-          disabled={disabled}
-          onPick={setTicks}
-        />
-        {ticks > 0 ? (
-          <PanelPick
-            title
-            wrap="words"
-            label="Tick style"
-            options={HPBAR_TICK_STYLE_OPTIONS.filter(({ value }) => value !== "hidden").map(
-              ({ value, label }) => ({ id: value, label }),
-            )}
-            value={shown.tickStyle}
-            disabled={disabled}
-            onPick={(tickStyle) => change({ tickStyle }, "Tick style")}
-          />
-        ) : null}
-      </PanelGroup>
-
-      <PanelGroup title="Under fire">
-        <PanelSwitch
-          label="Shake when hit"
-          on={shown.damageWiggle}
-          disabled={disabled}
-          onChange={(damageWiggle) => change({ damageWiggle }, "Shake when hit", "hit")}
-        />
-        <PanelPick
-          title
-          wrap="words"
-          label="Damage flash fades"
-          options={HPBAR_TRAIL_SPEED_OPTIONS.map(({ value, label }) => ({ id: value, label }))}
-          value={shown.damageTrailSpeed}
-          disabled={disabled}
-          onPick={(damageTrailSpeed) => change({ damageTrailSpeed }, "Damage flash fades", "hit")}
-        />
-        <PanelPick
-          title
-          label="Low health"
-          options={HPBAR_CRITICAL_PULSE_OPTIONS.map(({ value, label }) => ({ id: value, label }))}
-          value={shown.criticalPulse}
-          disabled={disabled}
-          onPick={(criticalPulse) => change({ criticalPulse }, "Low health", "critical")}
-        />
       </PanelGroup>
     </>
   );

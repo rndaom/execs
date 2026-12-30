@@ -11,7 +11,7 @@ Graphics sets how TF2 looks and performs through [mastercomfig](https://comfig.a
 | High | High quality for modern systems. |
 | Medium | Balanced quality and performance. |
 | Low | Fewer effects, higher performance. |
-| Custom | No preset. Set each module yourself. Only with mastercomfig. |
+| Custom | No preset. Shown only in a profile that already uses it. |
 
 Point at one to see it in your view, click to use it. **Compare presets in game** shows pictures from TF2 side by side. Profiles that still use a retired preset (Medium High, Medium Low, Destitute) keep it until you pick another one.
 
@@ -25,9 +25,11 @@ Both can be undone with **Undo**, and both save a [restore point](profiles.md#re
 
 A profile whose mastercomfig files were changed outside execs is left as it is.
 
-## Details
+## Settings
 
-Every mastercomfig module with its levels. Search by name, or show only the ones you changed from the preset; the arrow beside a module goes back to the preset's level. Point at a visual module to see a before/after picture. With **Custom**, modules you haven't chosen say **Not set**.
+Under the presets are the settings most players change: textures, anti-aliasing, shadows, motion blur, water, ragdolls, the FPS cap and VSync. The arrow beside one goes back to the preset's level. Point at a visual one to see a before/after picture.
+
+The preset decides everything else. If your profile sets another mastercomfig module differently, it shows under **Also changed** so you can change it or take it back. To set more modules, use the [comfig.app](https://comfig.app/app/) customizer (see [Add-ons](#add-ons)) or edit `modules.cfg` in [Files](files.md).
 
 ## Add-ons
 
@@ -43,4 +45,4 @@ The [comfig.app](https://comfig.app/app/) customizer saves extra settings as a `
 
 ## Updates
 
-The line under the presets shows this profile's mastercomfig version. When a newer one is out, the update downloads it for this profile only; other profiles keep the version they have until you update them too.
+When a newer mastercomfig is out, a line under the settings offers it. The update downloads it for this profile only; other profiles keep the version they have until you update them too.

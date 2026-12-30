@@ -12,7 +12,7 @@ import {
 import type { ComfigUiState } from "../../lib/comfig-ui";
 import { createPreviewApi } from "../../lib/preview-bridge";
 import { TestUndo } from "../undo-test-helpers";
-import { changedText, GraphicsPanel } from "./GraphicsPanel";
+import { GraphicsPanel } from "./GraphicsPanel";
 import type { PanelHost } from "./host";
 import { useComfigAddons, useComfigModules } from "./useComfigSettings";
 
@@ -153,7 +153,7 @@ const takeBack = async () => {
   await settle(1000);
 };
 const chosen = () =>
-  box.querySelector('[data-testid="graphics-quality"] [aria-pressed="true"] b')?.textContent;
+  box.querySelector('[data-testid="graphics-quality"] [aria-pressed="true"]')?.textContent;
 async function settle(ms: number) {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(ms);
@@ -206,12 +206,11 @@ describe("GraphicsPanel quality", () => {
     await show(vanilla);
     expect(chosen()).toBe("TF2's own");
     expect(box.querySelector(".panel-tabs")).toBeNull();
-    expect(box.textContent).toContain("restore point");
     expect(latest).not.toHaveBeenCalled();
     await press("Medium");
     expect(api.moveToComfig).toHaveBeenCalledWith("medium");
     expect(chosen()).toBe("Medium");
-    expect(box.querySelector(".panel-tabs")?.textContent).toBe("QualityDetailsAdd-ons");
+    expect(box.querySelector(".panel-tabs")?.textContent).toBe("QualityAdd-ons");
     expect(undo.label).toBe("graphics");
     await takeBack();
     expect(api.undoComfigMove).toHaveBeenCalledOnce();
@@ -332,8 +331,7 @@ describe("GraphicsPanel quality", () => {
     expect(button("TF2's own").disabled).toBe(true);
     await press("Compare presets in game");
     expect(onAside.mock.lastCall?.[0]).not.toBeNull();
-    await press("Details");
-    expect(box.querySelectorAll(".panel-list input:not(:disabled)")).toHaveLength(1);
+    expect(box.querySelectorAll(".panel-list input:not(:disabled)")).toHaveLength(0);
     await press("Add-ons");
     expect(button("Flat mouse").disabled).toBe(true);
     expect(button("Import…").disabled).toBe(true);
@@ -365,7 +363,7 @@ describe("GraphicsPanel quality", () => {
     await show({ layer: "comfig", state: MEDIUM });
     expect(line()).toContain("Network unavailable");
     await press("Try again");
-    expect(line()).toContain("Up to date.");
+    expect(line()).toBeUndefined();
   });
 });
 
@@ -482,19 +480,18 @@ describe("GraphicsPanel undo with restore points", () => {
   });
 });
 
-describe("GraphicsPanel details", () => {
+describe("GraphicsPanel settings", () => {
   beforeEach(async () => {
     await show({ layer: "comfig", state: MEDIUM });
-    await press("Details");
   });
 
   it("saves a burst of changes once and leaves unknown modules as they are", async () => {
     await slide("Water", 3);
     await slide("Water", 4);
-    await slide("Lighting", 0);
+    await slide("Texture quality", 0);
     await settle(1000);
     expect(setModules.mock.calls).toEqual([
-      [{ shadows: "off", killfeed: "off", water: "ultra", lighting: "very_low" }],
+      [{ shadows: "off", killfeed: "off", water: "ultra", texture_quality: "low" }],
     ]);
     await takeBack();
     expect(profile.state.modules).toEqual({ ...MEDIUM.modules, water: "ultra" });
@@ -503,7 +500,6 @@ describe("GraphicsPanel details", () => {
   });
 
   it("goes back to the preset with the arrow or by choosing the preset's level", async () => {
-    expect(box.textContent).toContain("1 changed from Medium.");
     await press("Back to Medium: Medium");
     await settle(1000);
     expect(setModules).toHaveBeenLastCalledWith({ killfeed: "off" });
@@ -511,33 +507,28 @@ describe("GraphicsPanel details", () => {
     await slide("Water", 2);
     await settle(1000);
     expect(setModules).toHaveBeenCalledTimes(1);
-    expect(box.textContent).toContain("All as Medium has them.");
+    expect(box.querySelector(".panel-setting-back")).toBeNull();
   });
 
-  it("does not call a saved level changed when the preset has the same", async () => {
-    await show({ layer: "comfig", state: { ...MEDIUM, modules: { water: "medium" } } });
-    expect(box.textContent).toContain("All as Medium has them.");
-    await show({
-      layer: "comfig",
-      state: { ...MEDIUM, preset: "low", modules: { water: "medium" } },
-    });
-    expect(box.textContent).toContain("1 changed from Low.");
-  });
-
-  it("shows only what was changed", async () => {
-    const find = box.querySelector<HTMLInputElement>(".panel-find input");
-    const type = (text: string) =>
-      act(async () => {
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(find, text);
-        find?.dispatchEvent(new Event("input", { bubbles: true }));
-      });
-    await type("nothing like it ");
-    expect(box.textContent).toContain('Nothing found for "nothing like it".');
-    await type("");
-    await press("Show only these");
-    expect(box.querySelectorAll(".panel-setting")).toHaveLength(1);
-    await press("Show all");
-    expect(box.querySelectorAll(".panel-setting").length).toBeGreaterThan(30);
+  it("adds a setting only once the profile changed it, and keeps it in reach", async () => {
+    const names = () =>
+      [...box.querySelectorAll<HTMLElement>(".panel-setting [data-setting]")].map(
+        ({ dataset }) => dataset.setting,
+      );
+    expect(names()).toHaveLength(8);
+    expect(box.textContent).not.toContain("Also changed");
+    const lighting = (level: string) => ({ ...MEDIUM, modules: { lighting: level } });
+    await show({ layer: "comfig", state: lighting("medium") });
+    expect(names()).not.toContain("Lighting");
+    await show({ layer: "comfig", state: lighting("ultra") });
+    expect(names()).toContain("Lighting");
+    await press("Back to Medium: Medium");
+    await settle(1000);
+    expect(setModules).toHaveBeenLastCalledWith({});
+    expect(names()).toContain("Lighting");
+    await slide("Lighting", 0);
+    await settle(1000);
+    expect(setModules).toHaveBeenLastCalledWith({ lighting: "very_low" });
   });
 
   it("opens the game's pictures for a setting that has them", async () => {
@@ -547,7 +538,7 @@ describe("GraphicsPanel details", () => {
     await act(async () => water?.querySelector("input")?.focus());
     await settle(200);
     expect(onAside.mock.lastCall?.[0]).toMatchObject({ props: { afterLabel: "Ultra" } });
-    await press("Quality");
+    await press("Add-ons");
     expect(onAside).toHaveBeenLastCalledWith(null);
   });
 });
@@ -597,14 +588,5 @@ describe("GraphicsPanel add-ons", () => {
     await takeBack();
     expect(profile.state.addons).toEqual(["no-tutorial"]);
     expect(undo.label).toBeNull();
-  });
-});
-
-describe("changedText", () => {
-  it("counts changes from a preset, and what is set for Custom", () => {
-    expect(changedText("medium", 0)).toBe("All as Medium has them.");
-    expect(changedText("medium", 2)).toBe("2 changed from Medium.");
-    expect(changedText("none", 21)).toBe("21 set.");
-    expect(changedText("none", 0)).toBe("Nothing set yet.");
   });
 });

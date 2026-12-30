@@ -52,7 +52,8 @@ describe("Binds search", () => {
       ),
     );
     expect(rows()).toContain("forward");
-    expect(rows()).toContain("loadout3");
+    expect(rows()).toContain("spy");
+    expect(rows()).not.toContain("loadout3");
 
     await search("spy");
     expect(rows().sort()).toEqual(
@@ -80,5 +81,26 @@ describe("Binds search", () => {
     expect(box.querySelector<HTMLInputElement>('input[type="search"]')?.value).toBe("");
     expect(rows()).toContain("showscores");
     expect(rows()).not.toContain("forward");
+  });
+
+  it("keeps a row that lost its key until the page is left", async () => {
+    const show = (binds: Record<string, string>, profileId = "a") =>
+      act(async () =>
+        root.render(
+          <BindsPane
+            profileId={profileId}
+            layer="vanilla"
+            effectiveBinds={binds}
+            managedText=""
+            onSave={async () => undefined}
+          />,
+        ),
+      );
+    await show({ f9: "load_itempreset 3" });
+    expect(rows()).toContain("loadout3");
+    await show({});
+    expect(rows()).toContain("loadout3");
+    await show({}, "b");
+    expect(rows()).not.toContain("loadout3");
   });
 });

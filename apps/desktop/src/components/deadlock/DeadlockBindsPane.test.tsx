@@ -133,6 +133,8 @@ describe("DeadlockBindsPane", () => {
 
   it("records a key with a modifier and saves it without a button", async () => {
     await show(await makeDetail());
+    expect(at("bind-row-DownDash")).toBeNull();
+    await word("Movement", ".panel-tabs");
     await click("bind-record-DownDash");
     await press("k", "KeyK", { shiftKey: true });
     expect(at("bind-key-DownDash")?.textContent).toContain("Shift + K");
@@ -189,6 +191,7 @@ describe("DeadlockBindsPane", () => {
   it("records a key for a command, and resets everything at once", async () => {
     await show(await makeDetail());
     expect(at("deadlock-binds-reset-all")).toBeNull();
+    await word("Custom", ".panel-tabs");
     await command("disconnect");
     await click("bind-record-command");
     await press("F8", "F8");

@@ -340,19 +340,22 @@ export function PanelTile({
   );
 }
 
-/** Pictures in two columns, for lists that come from the internet. */
+/** Pictures in columns. */
 export function PanelCards({
+  small = false,
   waiting = false,
   children,
   testId,
 }: {
+  /** Three columns instead of two, for a few simple pictures. */
+  small?: boolean;
   /** Shows empty places while the first page is on its way. */
   waiting?: boolean;
   children: ReactNode;
   testId?: string;
 }) {
   return (
-    <div className="panel-cards" data-testid={testId}>
+    <div className="panel-cards" data-small={small ? "true" : undefined} data-testid={testId}>
       {children}
       {waiting
         ? [0, 1, 2, 3, 4, 5].map((place) => (
@@ -748,6 +751,7 @@ export function PanelPick<Id extends string | number>({
   value,
   disabled = false,
   onPick,
+  onTry,
 }: {
   label: string;
   /** Writes the label above the choices. */
@@ -760,6 +764,8 @@ export function PanelPick<Id extends string | number>({
   value: Id | null;
   disabled?: boolean;
   onPick: (id: Id) => void;
+  /** The pointer or the keyboard is on this choice, or on none. */
+  onTry?: (id: Id | null) => void;
 }) {
   const choices = (
     <fieldset
@@ -776,6 +782,12 @@ export function PanelPick<Id extends string | number>({
           aria-pressed={option.id === value}
           data-danger={option.danger ? "true" : undefined}
           disabled={disabled}
+          onPointerEnter={(event) => {
+            if (event.pointerType !== "touch") onTry?.(option.id);
+          }}
+          onPointerLeave={() => onTry?.(null)}
+          onFocus={() => onTry?.(option.id)}
+          onBlur={() => onTry?.(null)}
           onClick={() => {
             if (option.id !== value) onPick(option.id);
           }}

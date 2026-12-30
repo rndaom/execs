@@ -4,7 +4,7 @@ import { useOpenLink } from "../../hooks/useOpenLink";
 import type { Api } from "../../lib/api";
 import { type ComfigMove, type ComfigPreset, parseInvokeError } from "../../lib/bridge";
 import {
-  COMFIG_MODULE_GROUPS,
+  COMFIG_MAIN_MODULES,
   COMFIG_MODULES,
   COMFIG_PRESETS,
   type ComfigModule,
@@ -23,21 +23,18 @@ import {
 } from "../../lib/tf2-previews";
 import { presetComparePair } from "../../lib/tf2-previews-math";
 import { CHANGED_SINCE, type Undone } from "../useSceneUndo";
-import { useFoundSetting } from "./found";
 import type { PanelHost, WriteText } from "./host";
 import {
   Panel,
-  PanelFind,
   PanelGroup,
   PanelLinks,
   PanelPick,
-  PanelRow,
-  PanelRows,
   PanelSetting,
   PanelSlide,
   PanelSwitch,
 } from "./Panel";
 import { useComfigRelease } from "./useComfigRelease";
+import { useKept } from "./useKept";
 import { usePicked } from "./usePicked";
 
 export type GraphicsPane = {
@@ -48,11 +45,10 @@ export type GraphicsPane = {
 
 /** TF2's own settings, or one of mastercomfig's presets. */
 type Quality = "stock" | ComfigPreset;
-type Tab = "quality" | "details" | "addons";
+type Tab = "quality" | "addons";
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "quality", label: "Quality" },
-  { id: "details", label: "Details" },
   { id: "addons", label: "Add-ons" },
 ];
 /** Weapon has the switch for this one. */
@@ -89,7 +85,7 @@ export function GraphicsPanel({ host, pane }: { host: PanelHost; pane: GraphicsP
   own.current = levelOf(saved);
   useEffect(() => () => stage?.setLevel(own.current), [stage]);
 
-  const module = open === "details" && shown ? COMFIG_MODULE_PREVIEWS[shown] : undefined;
+  const module = open === "quality" && comfig && shown ? COMFIG_MODULE_PREVIEWS[shown] : undefined;
   const pair = open === "quality" && pictures ? presetComparePair(quality, compared) : null;
   const { left, right } = pair ?? {};
   useEffect(() => {
@@ -218,45 +214,50 @@ export function GraphicsPanel({ host, pane }: { host: PanelHost; pane: GraphicsP
               {comfig && oldComfigPresetMessage(state.preset) ? (
                 <p className="panel-note">{oldComfigPresetMessage(state.preset)}</p>
               ) : null}
-              <PanelRows testId="graphics-quality">
-                {[
-                  {
-                    id: "stock" as const,
-                    label: "TF2's own",
-                    description: "The game's own video settings.",
-                  },
-                  ...COMFIG_PRESETS.filter(({ id }) => id !== "none" || comfig),
-                ].map(({ id, label, description }) => (
-                  <PanelRow
-                    key={id}
-                    name={label}
-                    note={description}
-                    on={id === quality}
-                    blocked={blocked}
-                    onPick={() => setQuality(id)}
-                    onTry={(here) => {
-                      setPointed(here ? id : null);
-                      if (here) setCompared(id);
+              <PanelGroup>
+                <div data-testid="graphics-quality">
+                  <PanelPick
+                    wrap="words"
+                    label="Quality"
+                    options={[
+                      { id: "stock" as const, label: "TF2's own" },
+                      ...COMFIG_PRESETS.filter(({ id }) => id !== "none" || quality === "none").map(
+                        ({ id, label, description }) => ({ id, label, title: description }),
+                      ),
+                    ]}
+                    value={quality}
+                    disabled={blocked !== null}
+                    onPick={setQuality}
+                    onTry={(id) => {
+                      setPointed(id);
+                      if (id) setCompared(id);
                     }}
                   />
-                ))}
-              </PanelRows>
-              <p className="panel-note">
-                {comfig
-                  ? "Going back to TF2's own makes a restore point first."
-                  : "The presets are mastercomfig's. Choosing one makes a restore point first."}
-              </p>
-              <button
-                type="button"
-                className="panel-link"
-                aria-pressed={pictures}
-                onClick={() => setPictures((on) => !on)}
-              >
-                {pictures ? "Hide pictures" : "Compare presets in game"}
-              </button>
+                </div>
+                <button
+                  type="button"
+                  className="panel-link mt-2"
+                  aria-pressed={pictures}
+                  onClick={() => setPictures((on) => !on)}
+                >
+                  {pictures ? "Hide pictures" : "Compare presets in game"}
+                </button>
+              </PanelGroup>
+              {comfig ? (
+                <Settings
+                  owner={detail.id}
+                  preset={state.preset}
+                  modules={modules}
+                  blocked={blocked}
+                  onLevel={setLevel}
+                  onPoint={point}
+                />
+              ) : (
+                <p className="panel-note">The presets are mastercomfig's.</p>
+              )}
             </>
           )}
-          {release ? (
+          {release?.action || release?.retry ? (
             <PanelGroup>
               <p className="panel-note" aria-live="polite" data-testid="graphics-release">
                 {release.name}. {release.status}{" "}
@@ -285,14 +286,6 @@ export function GraphicsPanel({ host, pane }: { host: PanelHost; pane: GraphicsP
             </PanelGroup>
           ) : null}
         </>
-      ) : open === "details" ? (
-        <Details
-          preset={state.preset}
-          modules={modules}
-          blocked={blocked}
-          onLevel={setLevel}
-          onPoint={point}
-        />
       ) : (
         <AddOns
           host={host}
@@ -332,78 +325,54 @@ function Pictures(props: Pick<Tf2BeforeAfterSpec, "beforeLabel" | "afterLabel" |
   );
 }
 
-function Details({
+function Settings({
+  owner,
   preset,
   modules,
   blocked,
   onLevel,
   onPoint,
 }: {
+  owner: string;
   preset: ComfigPreset;
   modules: Record<string, string>;
   blocked: string | null;
   onLevel: (id: string, level: string) => void;
   onPoint: (id: string, here: boolean) => void;
 }) {
-  const [term, setTerm] = useState("");
-  const [onlyChanged, setOnlyChanged] = useState(false);
-  const found = useFoundSetting("Graphics");
-  useEffect(() => {
-    if (!found) return;
-    setTerm("");
-    setOnlyChanged(false);
-  }, [found]);
-  const isChanged = (id: string) =>
-    Boolean(modules[id]) && modules[id] !== comfigPresetLevel(preset, id);
-  const count = COMFIG_MODULES.filter(({ id }) => isChanged(id)).length;
-  const wanted = term.trim().toLowerCase();
-  const filtered = onlyChanged && count > 0;
-  const groups = COMFIG_MODULE_GROUPS.map((group) => ({
-    ...group,
-    modules: group.modules.filter(
-      (module) =>
-        (!wanted || module.label.toLowerCase().includes(wanted) || module.id.includes(wanted)) &&
-        (!filtered || isChanged(module.id)),
-    ),
-  })).filter((group) => group.modules.length > 0);
+  const others = useKept(
+    `${owner} ${preset}`,
+    COMFIG_MODULES.filter(
+      ({ id }) =>
+        !COMFIG_MAIN_MODULES.includes(id) &&
+        modules[id] &&
+        modules[id] !== comfigPresetLevel(preset, id),
+    ).map(({ id }) => id),
+  );
+  const settings = (list: readonly ComfigModule[]) =>
+    list.map((module) => (
+      <ModuleSetting
+        key={module.id}
+        module={module}
+        preset={preset}
+        level={modules[module.id] ?? ""}
+        blocked={blocked}
+        onLevel={(level) => onLevel(module.id, level)}
+        onPoint={(here) => onPoint(module.id, here)}
+      />
+    ));
   return (
     <>
-      <PanelFind term={term} onTerm={setTerm} />
-      <p className="panel-note" data-testid="graphics-changed">
-        {changedText(preset, count)}{" "}
-        {count > 0 ? (
-          <button type="button" className="panel-link" onClick={() => setOnlyChanged(!filtered)}>
-            {filtered ? "Show all" : "Show only these"}
-          </button>
-        ) : null}
-      </p>
-      {groups.map((group) => (
-        <PanelGroup key={group.id} title={group.label}>
-          {group.modules.map((module) => (
-            <ModuleSetting
-              key={module.id}
-              module={module}
-              preset={preset}
-              level={modules[module.id] ?? ""}
-              blocked={blocked}
-              onLevel={(level) => onLevel(module.id, level)}
-              onPoint={(here) => onPoint(module.id, here)}
-            />
-          ))}
+      <PanelGroup>
+        {settings(COMFIG_MODULES.filter(({ id }) => COMFIG_MAIN_MODULES.includes(id)))}
+      </PanelGroup>
+      {others.size > 0 ? (
+        <PanelGroup title="Also changed">
+          {settings(COMFIG_MODULES.filter(({ id }) => others.has(id)))}
         </PanelGroup>
-      ))}
-      {groups.length === 0 ? (
-        <p className="panel-note">Nothing found for "{term.trim()}".</p>
       ) : null}
     </>
   );
-}
-
-/** Custom has no values of its own to differ from, so its settings are simply the ones set. */
-export function changedText(preset: ComfigPreset, count: number): string {
-  if (preset === "none") return count === 0 ? "Nothing set yet." : `${count} set.`;
-  const label = comfigPresetLabel(preset);
-  return count === 0 ? `All as ${label} has them.` : `${count} changed from ${label}.`;
 }
 
 function ModuleSetting({

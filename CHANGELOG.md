@@ -37,10 +37,10 @@ User-facing changes only. The release workflow publishes the matching
   setups. Settings you never touched stay as Deadlock has them, and going back undoes only what
   execs changed. Mods you added to the game yourself and files you edited in another program are
   kept in a profile, never thrown away.
-- Deadlock HUD: change the shape, size, colors, ticks and damage feedback of the health bars, with a
-  colorblind-safe preset and one inspired by jcStani's CompLock. Play a hit, a heal or low health to
+- Deadlock HUD: pick a health bar from six presets, with a colorblind-safe one and one inspired by
+  jcStani's CompLock, then set names, health numbers and colors. Play a hit, a heal or low health to
   see the bar react, and install HUD mods from GameBanana.
-- Deadlock Crosshair: set lines, dot, outlines, spread and hitmarker, and share the result as a code.
+- Deadlock Crosshair: pick a preset, set the lines, dot and color, and share the result as a code.
 - Deadlock Graphics: start from Competitive or Competitive+ and change any setting, several with
   before and after pictures, or import settings from someone else's config. Four optional mods made
   from your own game files cut particle effects, brighten the lighting, lower map detail and cap
@@ -82,9 +82,12 @@ User-facing changes only. The release workflow publishes the matching
   of a list of letters.
 - Crosshair has three tabs: Pick, Draw and Per weapon. Pointing at a crosshair shows it in your view,
   at the size it has in your game.
-- Comfig is now called Graphics, and Viewmodels is called Weapon. Graphics lists every
-  mastercomfig module with its real levels and shows which ones differ from your preset. Bullet
-  tracers moved from Gameplay to Weapon.
+- Comfig is now called Graphics, and Viewmodels is called Weapon. Bullet tracers
+  moved from Gameplay to Weapon.
+- Graphics fits in one list: the presets and the settings most players change. The preset decides the
+  rest, and any other mastercomfig module your profile changed still shows, so you can take it back.
+- Binds opens on Your binds: the basic actions and everything that has a key. The other tabs and the
+  search still have every action.
 - Binds, Sounds, Mods, Launch options and App settings use the whole window in one common layout, and
   Files and Inventory fill it with your files and your backpack.
 - Binds: click anywhere on an action and press a key: it now replaces the old one, and + gives an

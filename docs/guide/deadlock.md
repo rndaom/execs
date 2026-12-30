@@ -31,21 +31,21 @@ The picture is close to Deadlock, not a copy of it. The camera stands about wher
 
 ### HUD
 
-**HP bars** changes the bars above heroes and troopers. Start from a preset, then set names and numbers, colors, shape, ticks and what happens when you are hit. The buttons at the bottom play a hit, a big hit, a shield, a heal, low health, an ally's bar and a trooper's.
+**HP bars** changes the bars above heroes and troopers. Pick a preset, then choose the name above the bars, health numbers and the enemy and ally colors. Shape, size, ticks and the other colors come with the preset. The buttons at the bottom play a hit, a big hit, a shield, a heal, low health, an ally's bar and a trooper's.
 
-- Your changes save by themselves as a mod called **execs HP Bars** in the profile. **Deadlock's own** removes it. If you only change names, numbers or ticks, execs uses Deadlock's own settings where it can and makes no mod.
-- While that mod is on, it decides four settings: the name above the bars, health numbers, the health numbers of allies, and the ticks. The rows say **Set by these bars**. The values you had before come back when it goes off.
+- Your changes save by themselves as a mod called **execs HP Bars** in the profile. **Deadlock's own** removes it. If you only change names or numbers, execs uses Deadlock's own settings where it can and makes no mod.
+- While that mod is on, it decides four settings: the name above the bars, health numbers, the health numbers of allies, and the ticks. The values you had before come back when it goes off.
 - If another HUD mod covers the bars, **Move above** puts yours back on top. After a Deadlock update, **Repair** makes them again.
 
-**Colorblind safe** is a preset, and there are two more color sets for it under **Colors**. **jcStani style** is inspired by [jcStani's HP bar builder](https://deadlockconfig.com/docs/hpbars/): small flat bars and no ticks.
+**Colorblind safe** has colors that are easier to tell apart. **jcStani style** is inspired by [jcStani's HP bar builder](https://deadlockconfig.com/docs/hpbars/): small flat bars and no ticks.
 
 **HUD mods** lists the ones you have; click one to turn it on or off. Below are GameBanana's, which you can narrow by **Kind**. If one is partly covered by another, change that under **Order in Mods**.
 
 ### Crosshair
 
-Start from a preset, then change the lines, dot, outlines and color. **Spread while shooting** moves the lines when you fire, and **Heroes' own crosshairs** lets heroes keep theirs. **Shoot** shows the spread and the hitmarker, which you can make longer or turn off.
+Pick a preset, then change the lines, the dot and the color. Outlines, opacity, spread and the hitmarker come with the preset.
 
-**Copy code** and **Paste code** share a crosshair. You can also paste the crosshair lines from someone's `citadel_hero_settings.lst`.
+**Copy code** and **Paste code** share a crosshair, with everything it sets. You can also paste the crosshair lines from someone's `citadel_hero_settings.lst`.
 
 If the panel says that Deadlock has no settings on this Steam account yet, start the game once, then switch to the profile again.
 
@@ -103,6 +103,7 @@ If a switch fails partway, execs puts your previous setup back. If Deadlock was 
 
 ## Binds
 
+- **Your binds**: the basic actions and everything you changed. The other tabs have every action, and the search finds any of them.
 - **Keys**: click a key to record a new one: keyboard, mouse button, scroll wheel or a combination such as `Alt + 1`. `Esc` cancels. Most actions can have a second key. If the key is already used, execs asks whether to use it for both.
 - **Casting**: pick **Default**, **Quick**, **Instant** or **Confirm** for each ability and for active items, and how alternate cast works. execs warns you when **Quick** clashes with **Press & hold**, since both act on releasing the key.
 - **Custom**: put any console command on a key, such as `disconnect`.
