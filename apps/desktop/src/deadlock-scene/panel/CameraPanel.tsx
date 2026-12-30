@@ -21,9 +21,9 @@ import type { DeadlockPanelHost } from "./host";
 import "./graphics.css";
 
 const FOVS = [
+  { id: 75, label: "75°" },
+  { id: 80, label: "80°" },
   { id: 90, label: "90° Default" },
-  { id: 100, label: "100°" },
-  { id: 110, label: "110°" },
 ];
 /** Up to here it is the usual 16:9, which needs no line of its own. */
 const ASPECT_OFF = 1.78;

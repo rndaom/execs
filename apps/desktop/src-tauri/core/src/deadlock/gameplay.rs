@@ -35,8 +35,9 @@ pub const MIN_SENSITIVITY: f32 = 0.05;
 pub const MAX_SENSITIVITY: f32 = 20.0;
 pub const MIN_SENSITIVITY_RATIO: f32 = 0.1;
 pub const MAX_SENSITIVITY_RATIO: f32 = 4.0;
-pub const MIN_CAMERA_FOV: u8 = 70;
-pub const MAX_CAMERA_FOV: u8 = 110;
+/// The limits of `citadel_camera_hero_fov` in Deadlock, which moves any other value to the nearest.
+pub const MIN_CAMERA_FOV: u8 = 75;
+pub const MAX_CAMERA_FOV: u8 = 90;
 pub const MIN_ALT_CAST_MS: u16 = 50;
 pub const MAX_ALT_CAST_MS: u16 = 1000;
 
@@ -1153,7 +1154,7 @@ mod tests {
         assert!(validate_and_normalize_gameplay_config(&cfg).is_err());
 
         cfg = DeadlockGameplayConfig {
-            camera_fov: Some(125),
+            camera_fov: Some(91),
             ..Default::default()
         };
         assert!(validate_and_normalize_gameplay_config(&cfg).is_err());
@@ -1176,7 +1177,7 @@ mod tests {
         let cfg = validate_and_normalize_gameplay_config(&DeadlockGameplayConfig {
             mouse_sensitivity: Some(1.37504),
             mouse_zoom_sensitivity_ratio: Some(0.8),
-            camera_fov: Some(100),
+            camera_fov: Some(78),
             alt_cast_hold_ms: Some(150),
             alt_cast_double_tap_ms: Some(250),
             telemetry_net_detailed: Some(true),
@@ -1197,7 +1198,7 @@ mod tests {
         assert_eq!(uc.get("sensitivity").map(String::as_str), Some("1.375"));
         assert_eq!(
             uc.get("citadel_camera_hero_fov").map(String::as_str),
-            Some("100")
+            Some("78")
         );
         assert_eq!(
             uc.get("cl_citadel_ability_alt_cast_hold_time")
@@ -1224,7 +1225,7 @@ mod tests {
         let (data_dir, game_root, steam_root, local_uc, remote_uc) = setup_steam_userdata(&tmp);
 
         let cfg = DeadlockGameplayConfig {
-            camera_fov: Some(102),
+            camera_fov: Some(80),
             reduce_camera_shake: Some(true),
             speedometer_enabled: Some(true),
             console_enabled: Some(true),
@@ -1246,7 +1247,7 @@ mod tests {
         assert!(local_after.contains("\r\n"), "local CRLF preserved");
         assert!(!remote_after.contains("\r\n"), "remote LF preserved");
         for text in [&local_after, &remote_after] {
-            assert!(text.contains("\"citadel_camera_hero_fov\"\t\t\"102\""));
+            assert!(text.contains("\"citadel_camera_hero_fov\"\t\t\"80\""));
             assert!(text.contains("\"citadel_reduce_camera_shake\"\t\t\"true\""));
             assert!(text.contains("\"speedometer_ui_enable\"\t\t\"true\""));
             assert!(text.contains("\"con_enable\"\t\t\"true\""));
@@ -1277,7 +1278,7 @@ mod tests {
         let (data_dir, game_root, steam_root, local_uc, remote_uc) = setup_steam_userdata(&tmp);
 
         let cfg = DeadlockGameplayConfig {
-            camera_fov: Some(104),
+            camera_fov: Some(82),
             speedometer_enabled: Some(true),
             ..Default::default()
         };
@@ -1292,12 +1293,12 @@ mod tests {
         // Simulate Deadlock editing `citadel_camera_hero_fov` and `name` in-game.
         let edited = fs::read_to_string(&local_uc)
             .unwrap()
-            .replace("\"104\"", "\"98\"")
+            .replace("\"82\"", "\"76\"")
             .replace("\"player\"", "\"newname\"");
         fs::write(&local_uc, &edited).unwrap();
         let edited_remote = fs::read_to_string(&remote_uc)
             .unwrap()
-            .replace("\"104\"", "\"98\"")
+            .replace("\"82\"", "\"76\"")
             .replace("\"player\"", "\"newname\"");
         fs::write(&remote_uc, &edited_remote).unwrap();
 
@@ -1311,7 +1312,7 @@ mod tests {
 
         let restored = fs::read_to_string(&local_uc).unwrap();
         assert!(
-            restored.contains("\"citadel_camera_hero_fov\"\t\t\"98\""),
+            restored.contains("\"citadel_camera_hero_fov\"\t\t\"76\""),
             "newer in-game FOV edit preserved"
         );
         assert!(
@@ -1362,15 +1363,15 @@ mod tests {
             apply_gameplay_user_convars(&data_dir, &game_root, &steam_roots, &cfg).unwrap();
         };
 
-        apply(Some(104));
+        apply(Some(82));
         for path in [&local_uc, &remote_uc] {
             let edited = fs::read_to_string(path)
                 .unwrap()
                 .replace("\"1.25\"", "\"2.1\"");
             fs::write(path, edited).unwrap();
         }
-        apply(Some(102));
-        apply(Some(100));
+        apply(Some(80));
+        apply(Some(78));
         apply(None);
 
         for (path, original) in [
@@ -1390,7 +1391,7 @@ mod tests {
         let (data_dir, game_root, steam_root, local, remote) = setup_steam_userdata(&tmp);
         let steam_roots = [steam_root];
         let config = DeadlockGameplayConfig {
-            camera_fov: Some(104),
+            camera_fov: Some(82),
             ..Default::default()
         };
         let apply = |cfg: &DeadlockGameplayConfig| {

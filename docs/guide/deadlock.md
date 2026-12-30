@@ -51,7 +51,7 @@ If the panel says that Deadlock has no settings on this Steam account yet, start
 
 ### Camera
 
-- **Field of view**: 70° to 110°; Deadlock's own is 90°.
+- **Field of view**: 75° to 90°, the range Deadlock allows; its own is 90°.
 - **Aspect ratio**: shows more at the sides, and everything looks narrower.
 - **Reduce camera shake** and **Reduce flashing effects**.
 - **Toggle zoom**: press once to zoom instead of holding.

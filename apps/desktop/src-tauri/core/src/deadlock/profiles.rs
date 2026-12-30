@@ -8427,7 +8427,7 @@ mod tests {
             DeadlockGameplayConfig {
                 mouse_sensitivity: Some(2.1),
                 cancel_with_ability_key: Some(true),
-                camera_fov: Some(105),
+                camera_fov: Some(83),
                 damage_text_mode: Some(2),
                 telemetry_fps_show: Some(2),
                 ..DeadlockGameplayConfig::default()
@@ -8450,9 +8450,9 @@ mod tests {
 
         let local_uc = fs::read_to_string(local_cfg.join("user_convars_0_slot0.vcfg")).unwrap();
         let remote_uc = fs::read_to_string(remote_dir.join("user_convars.vcfg")).unwrap();
-        assert!(local_uc.contains("\"citadel_camera_hero_fov\"\t\t\"105\""));
+        assert!(local_uc.contains("\"citadel_camera_hero_fov\"\t\t\"83\""));
         assert!(local_uc.contains("\"sensitivity\"\t\t\"2.1\""));
-        assert!(remote_uc.contains("\"citadel_camera_hero_fov\"\t\t\"105\""));
+        assert!(remote_uc.contains("\"citadel_camera_hero_fov\"\t\t\"83\""));
         assert!(remote_uc.contains("\"sensitivity\"\t\t\"2.1\""));
 
         let machine = fs::read_to_string(local_cfg.join("machine_convars.vcfg")).unwrap();
@@ -8749,7 +8749,7 @@ mod tests {
                 activate: true,
             },
             &[("autoexec.cfg", "fps_max 240\n")],
-            100,
+            78,
         )
         .unwrap()
         .detail
@@ -8767,7 +8767,7 @@ mod tests {
                 ("extra.cfg", "fps_max 30\n"),
                 ("autoexec.cfg", "fps_max 10\n"),
             ],
-            110,
+            88,
         )
         .is_err());
 
@@ -9681,7 +9681,7 @@ mod tests {
             ..Default::default()
         };
         let gameplay = DeadlockGameplayConfig {
-            camera_fov: Some(104),
+            camera_fov: Some(82),
             ..Default::default()
         };
         let binds = DeadlockBindsConfig {
@@ -9760,7 +9760,7 @@ mod tests {
 
         fn change_gameplay(&self, id: &str) -> Result<DeadlockProfileDetail, ProfileError> {
             let config = DeadlockGameplayConfig {
-                camera_fov: Some(104),
+                camera_fov: Some(82),
                 ..Default::default()
             };
             set_deadlock_gameplay_config_in(
@@ -9965,14 +9965,14 @@ mod tests {
         set_gameplay(
             &main,
             DeadlockGameplayConfig {
-                camera_fov: Some(100),
+                camera_fov: Some(78),
                 ..DeadlockGameplayConfig::default()
             },
         );
         set_gameplay(
             &second,
             DeadlockGameplayConfig {
-                camera_fov: Some(110),
+                camera_fov: Some(88),
                 damage_text_mode: Some(2),
                 mouse_sensitivity: Some(2.1),
                 ..DeadlockGameplayConfig::default()
@@ -10012,7 +10012,7 @@ mod tests {
             crosshair: None,
             perf_patch: None,
             gameplay: Some(DeadlockGameplayConfig {
-                camera_fov: Some(107),
+                camera_fov: Some(85),
                 ..Default::default()
             }),
             binds: None,
@@ -10129,7 +10129,7 @@ mod tests {
         }),
         ("gameplay", |fx, id, steam| {
             let config = DeadlockGameplayConfig {
-                camera_fov: Some(101),
+                camera_fov: Some(79),
                 ..Default::default()
             };
             save_config(set_deadlock_gameplay_config_in, config, fx, id, steam)

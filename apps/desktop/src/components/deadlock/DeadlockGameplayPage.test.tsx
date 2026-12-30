@@ -89,10 +89,10 @@ it("changes nothing when a number is only visited or half typed", async () => {
 });
 
 it("goes back to Deadlock's own all at once, without the camera", async () => {
-  await open({ mouseSensitivity: 2, autoFire: true, cameraFov: 105 });
+  await open({ mouseSensitivity: 2, autoFire: true, cameraFov: 83 });
   await home.press("All back to Deadlock's own");
   await home.settle();
-  expect(home.detail.gameplay).toEqual({ cameraFov: 105 });
+  expect(home.detail.gameplay).toEqual({ cameraFov: 83 });
   await home.takeBack();
-  expect(home.detail.gameplay).toEqual({ mouseSensitivity: 2, autoFire: true, cameraFov: 105 });
+  expect(home.detail.gameplay).toEqual({ mouseSensitivity: 2, autoFire: true, cameraFov: 83 });
 });

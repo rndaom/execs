@@ -751,7 +751,7 @@ export function createPreviewApi(state: PreviewState): Api {
       crosshair: stockDeadlockCrosshairConfig(),
       gameplay: {
         mouseSensitivity: 1.25,
-        cameraFov: 100,
+        cameraFov: 78,
         damageTextMode: 1,
         telemetryFpsShow: 2,
       },
@@ -2511,7 +2511,7 @@ export function createPreviewApi(state: PreviewState): Api {
         gameplay: {
           ...emptyDeadlockGameplayConfig(),
           mouseSensitivity: 1.45,
-          cameraFov: 96,
+          cameraFov: 84,
         },
         binds: {
           ...emptyDeadlockBindsConfig(),
