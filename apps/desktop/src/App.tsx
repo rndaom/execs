@@ -469,10 +469,11 @@ export function App({
   }, [navigateSettings]);
 
   const onSaveCurrent = useCallback(async () => {
+    const firstProfile = !profiles.library?.profiles.length;
     if (await profiles.saveCurrent(draftName)) {
       firstRun.clear();
       setDraftName("");
-      setWelcome("saved");
+      if (firstProfile) setWelcome("saved");
     }
   }, [profiles, firstRun, draftName]);
 

@@ -109,6 +109,8 @@ User-facing changes only. The release workflow publishes the matching
 
 ### Fixed
 
+- Profiles: the welcome tour opens only after your first profile is saved, not after every
+  Save current as….
 - With several Steam accounts on one computer, execs uses the one you logged into last again. Current
   Steam versions no longer mark it the old way, so launch options and synced settings could go to
   another account.
