@@ -23,18 +23,15 @@ function reason({ state, changes, modsOff, replaced }: DeadlockGameinfo): string
   return replaced ? "Deadlock was updated, so some of your settings aren't in use." : null;
 }
 
-/** What needs the player's attention in the profile's gameinfo.gi. */
+/** What needs the player's attention in the open gameinfo.gi. */
 export function GameinfoNotice({
   gameinfo,
   blocked: locked,
   onRepair,
-  onOpen,
 }: {
   gameinfo: DeadlockGameinfo;
   blocked: string | null;
-  onRepair: () => Promise<void>;
-  /** Left out where the file is open already. */
-  onOpen?: () => void;
+  onRepair: () => Promise<unknown>;
 }) {
   const { changes, sure, checked, modsOff, replaced, updating } = gameinfo;
   const text = reason(gameinfo);
@@ -44,11 +41,6 @@ export function GameinfoNotice({
   const repairs = fitting || modsOff || replaced;
   // Lines that may not be the player's own, or that Repair leaves out, are seen without asking.
   const always = !sure || !fitting;
-  const openFile = onOpen ? (
-    <button type="button" className="panel-link" onClick={onOpen}>
-      Open in Files
-    </button>
-  ) : null;
   return (
     <>
       {text ? (
@@ -80,9 +72,7 @@ export function GameinfoNotice({
                 >
                   Repair
                 </button>
-              ) : (
-                openFile
-              )}
+              ) : null}
             </span>
           </span>
         </Alert>
@@ -97,7 +87,6 @@ export function GameinfoNotice({
               Matchmaking may refuse your gameinfo.gi: {checked.join(", ")}{" "}
               {checked.length === 1 ? "differs" : "differ"} from Deadlock's own.
             </span>
-            {openFile}
           </span>
         </Alert>
       ) : null}

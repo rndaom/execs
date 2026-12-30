@@ -128,8 +128,8 @@ export function hasPackChanges(delta: AbsorbDelta): boolean {
 export function previewPackDelta(): AbsorbDelta {
   return {
     ...emptyAbsorbDelta(),
-    packsAdded: ["toonhud"],
-    packsRemoved: ["oldpack"],
+    packsAdded: ["no-weapon-shell-ejection.vpk"],
+    packsRemoved: ["no-explosion-smoke.vpk"],
   };
 }
 

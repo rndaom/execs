@@ -16,8 +16,10 @@ import type {
   DeadlockSetupImportResult,
   GameBananaSection,
 } from "../lib/bridge";
+import { useAddChecks, useSettled } from "../lib/checks";
 import { deadlockBindParts, deadlockBindsFromParts } from "../lib/deadlock-binds-ui";
 import { gameplayChange } from "../lib/deadlock-gameplay-ui";
+import { deadlockModChecks } from "../lib/deadlock-mod-checks";
 import { perfChange, perfFromParts, perfParts } from "../lib/deadlock-perf-ui";
 import { cloneHitsoundConfig } from "../lib/deadlock-sounds-ui";
 import {
@@ -76,7 +78,7 @@ export type DeadlockPagesProps = {
   onRefreshLaunchSync: () => Promise<void>;
   onSaveCfgFile: (path: string, text: string) => Promise<boolean>;
   onDeleteCfgFile: (path: string) => Promise<boolean>;
-  onRepairGameinfo: () => Promise<void>;
+  onRepairGameinfo: () => Promise<unknown>;
   /** The file that Files was last asked to open. */
   openFile: { path: string } | null;
   onOpenFile: (path: string) => void;
@@ -209,6 +211,17 @@ export function DeadlockPages(props: DeadlockPagesProps) {
     onImport: props.onImport,
   });
 
+  const settled = useSettled();
+  useAddChecks(
+    "2:deadlock-mods",
+    deadlockModChecks(profileId, mods.list, detail.conflicts, {
+      change: mods.change,
+      isSettled: (key) => settled.keys.includes(key),
+      settle: settled.settle,
+      unsettle: settled.unsettle,
+    }),
+  );
+
   const [memory, setMemory] = useState<HomeMemory>(() => readHomeMemory(browserStorage()));
   useEffect(() => writeHomeMemory(browserStorage(), memory), [memory]);
   const onMemory = useCallback(
@@ -299,7 +312,6 @@ export function DeadlockPages(props: DeadlockPagesProps) {
             onMemory({ hero });
             onView("looks");
           }}
-          onRepairGameinfo={props.onRepairGameinfo}
           onResetGameinfo={props.onResetGameinfo}
           onOpenGameinfo={() => props.onOpenFile("gameinfo.gi")}
           onChangeInstall={props.onChangeInstall}

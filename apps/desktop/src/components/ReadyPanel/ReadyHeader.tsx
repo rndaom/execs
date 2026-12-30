@@ -1,5 +1,6 @@
 import { Play } from "@phosphor-icons/react";
 import { type ReactNode, useId } from "react";
+import { ChecksChip } from "../checks/Checks";
 import { SaveStatusSlot, useSaveActivity } from "../ui/Toast";
 
 /**
@@ -13,12 +14,8 @@ export function ReadyHeader({
   blockedReason,
   blockedAction,
   onBlocked,
-  launchWarning,
   launchLabel = "Launch TF2",
   launchTestId = "launch-tf2",
-  launchWarningTitle = "Choose which launch options to use before launching TF2.",
-  launchWarningShort = "Options",
-  launchWarningAction,
   gameSwitcher,
   menu,
   onLaunch,
@@ -30,14 +27,8 @@ export function ReadyHeader({
   blockedReason?: string | null;
   blockedAction?: string;
   onBlocked?: () => void;
-  /** Shown beside Launch TF2 when Steam's launch options differ from the profile. */
-  launchWarning?: string | null;
   launchLabel?: string;
   launchTestId?: string;
-  launchWarningTitle?: string;
-  /** What is left of the warning in a narrow window beside Undo. */
-  launchWarningShort?: string;
-  launchWarningAction?: { label: string; onClick: () => void };
   gameSwitcher?: ReactNode;
   menu: ReactNode;
   onLaunch: () => void;
@@ -71,12 +62,13 @@ export function ReadyHeader({
         {menu}
       </div>
 
-      {/* Quiet save progress sits just before the launch controls. The launch
-          note steps aside while a message shows. */}
+      {/* Quiet save progress sits just before the launch controls. */}
       <SaveStatusSlot className="mr-1 ml-auto" />
 
       {/* A pane can place its own action beside Launch TF2. */}
       <div data-header-action="" className="contents" />
+
+      <ChecksChip />
 
       {running ? (
         <div className="t-meta flex shrink-0 items-center gap-2">
@@ -85,35 +77,6 @@ export function ReadyHeader({
         </div>
       ) : (
         <div className="flex min-w-0 items-center justify-end gap-2 max-sm:flex-none">
-          {launchWarning && !launching && !disabled ? (
-            <p
-              data-testid="launch-sync-warning"
-              className="t-meta flex min-w-0 items-center gap-1.5 text-warn group-has-[.save-status]/header:hidden"
-              title={`${launchWarning}. ${launchWarningTitle}`}
-            >
-              <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-warn" />
-              {/* Undo is the only way back, so in a narrow window this one shortens. */}
-              <span className="truncate max-[1240px]:group-has-[.scene-undo]/header:sr-only">
-                {launchWarning}
-              </span>
-              <span
-                aria-hidden="true"
-                className="hidden max-[1240px]:group-has-[.scene-undo]/header:inline"
-              >
-                {launchWarningShort}
-              </span>
-            </p>
-          ) : null}
-          {launchWarning && launchWarningAction && !launching && !disabled ? (
-            <button
-              type="button"
-              data-testid="launch-warning-action"
-              className="panel-link mr-2 shrink-0 text-[13px]! underline underline-offset-4 group-has-[.save-status]/header:hidden"
-              onClick={launchWarningAction.onClick}
-            >
-              {launchWarningAction.label}
-            </button>
-          ) : null}
           <button
             type="button"
             data-testid={launchTestId}

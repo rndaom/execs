@@ -325,32 +325,6 @@ export function findDeadlockMods(
   });
 }
 
-/** One mod and those it wins over, or those it loses to. */
-export type ModClash = { id: string; wins: boolean; with: DeadlockModConflict[] };
-
-/** Who beats whom among the mods that are on, with as few mods named twice as can be. */
-export function modClashes(
-  mods: readonly DeadlockModView[],
-  conflicts: readonly DeadlockModConflict[],
-): ModClash[] {
-  const order = mods.filter(({ enabled }) => enabled).map(({ id }) => id);
-  let left = conflicts.filter(
-    ({ winnerId, loserId }) => order.includes(winnerId) && order.includes(loserId),
-  );
-  const clashes: ModClash[] = [];
-  while (left.length > 0) {
-    const [most] = order
-      .flatMap((id) => [
-        { id, wins: true, with: left.filter(({ winnerId }) => winnerId === id) },
-        { id, wins: false, with: left.filter(({ loserId }) => loserId === id) },
-      ])
-      .sort((a, b) => b.with.length - a.with.length || Number(b.wins) - Number(a.wins));
-    left = left.filter((conflict) => !most.with.includes(conflict));
-    clashes.push({ ...most, with: most.with.sort((a, b) => b.sharedCount - a.sharedCount) });
-  }
-  return clashes.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
-}
-
 /** `ids` with one of them moved right before or after another. */
 export function movedBeside(
   ids: readonly string[],

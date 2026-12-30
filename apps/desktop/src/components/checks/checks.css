@@ -1,0 +1,307 @@
+/* What waits for the player: one list, and one question at a time in a dialog. */
+.check-chip {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  font-size: 13.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color var(--motion) ease;
+}
+
+.check-chip:is(:hover, [aria-expanded="true"]) {
+  background: var(--color-panel-raised);
+}
+
+:is(.check-chip, .check b, .check-said) i {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-brand);
+}
+
+.check-host {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.check-place {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 30;
+  width: min(460px, 100%);
+  --panel-width: 100%;
+}
+
+/* The row stays in sight below it. */
+.check-host:has(.frame) > .check-place {
+  bottom: 60px;
+}
+
+.check-place .panel-list {
+  padding-right: 20px;
+}
+
+.check {
+  min-height: 0;
+  margin-inline: -4px;
+  padding: 22px 4px 24px;
+  overflow: hidden;
+}
+
+.check-entry + .check-entry .check {
+  border-top: 1px solid var(--color-edge);
+}
+
+.check-ask .check {
+  padding-block: 0 16px;
+}
+
+.check header {
+  display: flex;
+  gap: 12px;
+}
+
+.check-icon {
+  flex: none;
+  margin-top: 1px;
+  color: var(--color-ink-faint);
+}
+
+.check header > div {
+  min-width: 0;
+}
+
+.check h2 {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.check header p {
+  margin-top: 3px;
+  color: var(--color-ink-muted);
+  font-size: 13.5px;
+}
+
+.check header p button {
+  color: var(--color-ink-faint);
+  text-decoration: underline;
+  text-decoration-color: var(--color-edge-strong);
+  text-underline-offset: 3px;
+}
+
+.check header p button:hover {
+  color: var(--color-ink);
+}
+
+.check-files {
+  max-height: 200px;
+  margin-top: 10px;
+  padding: 8px 12px;
+  overflow-y: auto;
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  color: var(--color-ink-muted);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.check-foot,
+.check-problem {
+  margin-top: 10px;
+  color: var(--color-ink-faint);
+  font-size: 12.5px;
+}
+
+.check-problem {
+  color: var(--color-error);
+}
+
+:is(.check-rows, .check-pair) {
+  display: grid;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.check-pair {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+:is(.check-rows, .check-pair) > button {
+  min-height: 44px;
+  padding: 10px 14px;
+  overflow: hidden;
+  border: 1px solid var(--color-edge);
+  border-radius: var(--radius-lg);
+  background: rgb(242 235 228 / 0.03);
+  text-align: left;
+  transition:
+    border-color var(--motion) ease,
+    background-color var(--motion) ease,
+    opacity var(--motion) ease,
+    transform var(--motion-move) var(--ease-reversible);
+}
+
+:is(.check-rows, .check-pair) > button:hover:enabled {
+  border-color: var(--color-brand);
+  background: rgb(242 235 228 / 0.06);
+}
+
+:is(.check-rows, .check-pair) > button:active:enabled {
+  transform: translateY(1px);
+}
+
+:is(.check-rows, .check-pair) > button:disabled {
+  opacity: 0.5;
+}
+
+.check button b {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14.5px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.check button small {
+  display: block;
+  color: var(--color-ink-faint);
+  font-size: 12.5px;
+}
+
+.check button img {
+  width: calc(100% + 28px);
+  max-width: none;
+  margin: -10px -14px 10px;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+}
+
+.check button code {
+  display: block;
+  margin-bottom: 8px;
+  color: var(--color-ink-muted);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.check-rows > button[data-for-good] {
+  min-height: 36px;
+  padding: 6px 14px;
+  border-color: transparent;
+  background: none;
+}
+
+.check-rows > button[data-for-good] b {
+  color: var(--color-ink-faint);
+  font-size: 13.5px;
+}
+
+.check-rows > button[data-for-good]:is(:hover:enabled, [data-sure]) b {
+  color: var(--color-error);
+}
+
+.check-rows > button[data-sure] {
+  border-color: var(--color-error);
+}
+
+.check-group {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 20px;
+  color: var(--color-ink-muted);
+  font-size: 13.5px;
+}
+
+.check-entry + .check-entry > .check-group {
+  border-top: 1px solid var(--color-edge);
+}
+
+.check-entry > .check-group + .check-fold .check {
+  border-top: 0;
+}
+
+/* The answer lights up, then the question folds away. */
+.check-fold {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition:
+    grid-template-rows 300ms var(--ease-out),
+    opacity 200ms ease;
+  animation: enter-fade var(--motion) ease backwards;
+}
+
+.check-fold[data-folding] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+
+.check-fold[data-folding] > .check {
+  padding-block: 0;
+  border-color: transparent;
+  transition: padding 300ms var(--ease-out);
+}
+
+.check[data-answered] {
+  pointer-events: none;
+}
+
+.check[data-answered] :is(.check-rows, .check-pair) > button:not([data-picked]) {
+  opacity: 0.35;
+}
+
+:is(.check-rows, .check-pair) > button[data-picked] {
+  border-color: var(--color-brand);
+  background: color-mix(in srgb, var(--color-brand) 18%, transparent);
+  opacity: 1;
+}
+
+:is(.check-rows, .check-pair) > button[data-picked][data-for-good] {
+  border-color: var(--color-error);
+  background: color-mix(in srgb, var(--color-error) 14%, transparent);
+}
+
+.check-none {
+  animation: enter-fade var(--motion-move) ease backwards;
+}
+
+.check-said {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 36px;
+  animation: enter-fade var(--motion-move) ease backwards;
+}
+
+.check-said b {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.check-said i {
+  animation: check-pop 420ms var(--ease-out);
+}
+
+@keyframes check-pop {
+  40% {
+    transform: scale(1.9);
+  }
+}
