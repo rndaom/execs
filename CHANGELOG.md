@@ -109,6 +109,8 @@ User-facing changes only. The release workflow publishes the matching
 
 ### Fixed
 
+- Files: blank lines in files with Windows line endings are shown again. Before, they were squeezed to
+  nothing and their line numbers were drawn on top of each other.
 - With several Steam accounts on one computer, execs uses the one you logged into last again. Current
   Steam versions no longer mark it the old way, so launch options and synced settings could go to
   another account.
