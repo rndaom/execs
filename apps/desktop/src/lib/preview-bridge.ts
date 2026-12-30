@@ -220,6 +220,69 @@ function previewGameBananaOrder(records: GameBananaMod[], sort: GameBananaSort):
     .map(({ record }) => record);
 }
 
+/** The keys TF2 binds in a new `config.cfg`. */
+const TF2_KEYS = `bind 0 slot10
+bind 1 slot1
+bind 2 slot2
+bind 3 slot3
+bind 4 slot4
+bind 5 slot5
+bind 6 slot6
+bind 7 slot7
+bind 8 slot8
+bind 9 slot9
+bind a +moveleft
+bind b lastdisguise
+bind c voice_menu_3
+bind d +moveright
+bind e "voicemenu 0 0"
+bind f +inspect
+bind g +taunt
+bind h +use_action_slot_item
+bind i showmapinfo
+bind j cl_trigger_first_notification
+bind k cl_decline_first_notification
+bind l dropitem
+bind m open_charinfo_direct
+bind n open_charinfo_backpack
+bind p say_party
+bind q lastinv
+bind r +reload
+bind s +back
+bind t "impulse 201"
+bind u say_team
+bind v +voicerecord
+bind w +forward
+bind x voice_menu_2
+bind y say
+bind z voice_menu_1
+bind "\`" toggleconsole
+bind "," changeclass
+bind "." changeteam
+bind "-" disguiseteam
+bind space +jump
+bind tab +showscores
+bind escape cancelselect
+bind ins +klook
+bind end centerview
+bind pgup +lookup
+bind pgdn +lookdown
+bind pause pause
+bind alt +strafe
+bind ctrl +duck
+bind f2 show_quest_log
+bind f5 screenshot
+bind f6 save_replay
+bind f7 abuse_report_queue
+bind f10 "quit prompt"
+bind f12 replay_togglereplaytips
+bind mouse1 +attack
+bind mouse2 +attack2
+bind mouse3 +attack3
+bind mwheelup invprev
+bind mwheeldown invnext
+`;
+
 const PREVIEW_FILES: { path: string; text: string }[] = [
   {
     path: "tf/cfg/overrides/autoexec.cfg",
@@ -239,7 +302,7 @@ const PREVIEW_FILES: { path: string; text: string }[] = [
   },
   {
     path: "tf/cfg/config.cfg",
-    text: "bind w +forward\nbind s +back\nbind space +jump\nfov_desired 90\n",
+    text: `${TF2_KEYS}fov_desired 90\n`,
   },
 ];
 

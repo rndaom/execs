@@ -1,4 +1,4 @@
-import { BIND_GROUPS, bindActionById, searchBindActions } from "./binds-ui";
+import { bindActionById, searchBindActions } from "./binds-ui";
 import { COMFIG_MAIN_MODULES, COMFIG_MODULES } from "./comfig-catalog";
 import { OFFICIAL_ADDONS } from "./first-run-ui";
 import { GAMEPLAY_NAMES, MOUSE_CVARS } from "./gameplay-ui";
@@ -177,13 +177,9 @@ export function foundSettings<Tab extends string>(
 /** Panels, pages and settings with every word of a search. */
 export function searchSettings(query: string): SettingMatch[] {
   const matched: SettingMatch[] = [];
-  const binds = searchBindActions(query, () => []);
-  for (const { id: part, title, ids } of BIND_GROUPS) {
-    for (const id of ids) {
-      const name = binds.has(id) ? bindActionById(id)?.label : undefined;
-      if (name)
-        matched.push({ name, tab: "binds", part, place: `${placeName("binds")}, ${title}` });
-    }
+  for (const id of searchBindActions(query, () => [])) {
+    const name = bindActionById(id)?.label;
+    if (name) matched.push({ name, tab: "binds", part: null, place: placeName("binds") });
   }
   for (const { label } of searchLaunchPresets(query)) {
     matched.push({ name: label, tab: "launch", part: null, place: placeName("launch") });

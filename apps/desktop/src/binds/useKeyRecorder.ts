@@ -34,6 +34,8 @@ export function useKeyRecorder(options: {
   on: boolean;
   /** Whether a modifier held with the key belongs to it; alone it then counts once let go. */
   chords: boolean;
+  /** Off for a page with keys to click: a left click is then no Mouse 1. */
+  leftClick?: boolean;
   /** The Source name of the key, or null for one the game has no name for. True ends it. */
   onKey: (key: string | null, modifier?: KeyModifier) => boolean;
   onStop: () => void;
@@ -89,7 +91,7 @@ export function useKeyRecorder(options: {
       alone = null;
     }
     function onMouseDown(event: MouseEvent) {
-      if (!armed) return;
+      if (!armed || (event.button === 0 && latest.current.leftClick === false)) return;
       const navigation =
         event.button === 0 && event.target instanceof Element
           ? event.target.closest("[data-bind-navigation], .page-bar")

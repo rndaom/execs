@@ -90,12 +90,12 @@ User-facing changes only. The release workflow publishes the matching
   Point at a line to step through its choices, or click it to see them all. A switch beside the
   title turns mastercomfig on or off. The preset decides the rest, and any other mastercomfig module
   your profile changed still shows, so you can take it back.
-- Binds opens on Your binds: the basic actions and everything that has a key. The other tabs and the
-  search still have every action.
+- Binds is a keyboard and mouse that show what every key does. Click a key to give it an action or a
+  command, move it to another key, or clear it. Find an action shows which keys an action is on, and
+  lets you press one for an action that has none. Keys that aren't drawn, such as the numpad, show
+  when they are bound.
 - Binds, Sounds, Mods, Launch options and App settings use the whole window in one common layout, and
   Files and Inventory fill it with your files and your backpack.
-- Binds: click anywhere on an action and press a key: it now replaces the old one, and + gives an
-  action another key. A key that is already used asks right there whether to use it here or keep it.
 - Sounds is one page: a card each for the hit and the kill sound, with its waveform, and the library
   below. Click a card, then a sound to use it. Pitch is one choice, the same, lower or higher on big
   hits, and Boost shows only for a sound that can use it. A pitch or repeat delay you set before
@@ -217,7 +217,6 @@ User-facing changes only. The release workflow publishes the matching
 - Setup: a TF2 folder picked with Browse stays selected when the install scan finishes.
 - App settings: cancelling the unsaved changes prompt during an uninstall frees the Uninstall
   buttons.
-- Binds: clicking a recording row again stops it, and a key's remove icon no longer binds Mouse 1.
 - The tidy-up summary after an update no longer goes missing when execs is busy at that moment.
 - HUD: number options are kept within their limits as you type and are never saved empty.
 - Mods: the GameBanana link on an installed sound pack opens the sound's page instead of an

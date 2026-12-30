@@ -1,6 +1,5 @@
 import { useEffect, useId, useState } from "react";
-import { CopySettings, type CopySettingsSource } from "../../components/CopySettings";
-import { ContextMenuItem } from "../../components/ui/ContextMenu";
+import { CopySettingsMenu, type CopySettingsSource } from "../../components/CopySettings";
 import { useAppStatus } from "../../hooks/useAppStatus";
 import {
   clampInt,
@@ -14,7 +13,6 @@ import {
 import { copySettingsBlocked } from "../../lib/settings-ui";
 import { PanelOnOff, PanelStep } from "./Choices";
 import type { PanelHost } from "./host";
-import { PageMenu } from "./PageMenu";
 import { Panel, PanelGroup } from "./Panel";
 
 type Setting = keyof typeof GAMEPLAY_NAMES;
@@ -92,27 +90,11 @@ export function GameplayPanel({
       back="Close Gameplay"
       onBack={host.onBack}
       action={
-        <CopySettings
+        <CopySettingsMenu
           scope="gameplay"
           source={pane.copySettings}
           blockedReason={copySettingsBlocked(running, busy, unsaved)}
-        >
-          {(start, item) => (
-            <PageMenu>
-              {(close) => (
-                <ContextMenuItem
-                  {...item}
-                  onSelect={() => {
-                    close();
-                    start();
-                  }}
-                >
-                  Copy to profiles…
-                </ContextMenuItem>
-              )}
-            </PageMenu>
-          )}
-        </CopySettings>
+        />
       }
     >
       <PanelGroup>
