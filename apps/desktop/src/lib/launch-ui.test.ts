@@ -15,7 +15,6 @@ import {
   launchSteamCopy,
   launchSteamState,
   launchSyncAction,
-  launchSyncWarning,
   REMEMBERED_LAUNCH_PRESETS,
   recommendedLaunchOptions,
   removeLaunchOption,
@@ -253,23 +252,19 @@ describe("launch sync", () => {
 
   it("launches directly when Steam already has the profile's options", () => {
     expect(launchSyncAction(status(true, true))).toBe("launch");
-    expect(launchSyncWarning(status(true, true))).toBeNull();
   });
 
   it("launches directly when the comparison is unavailable or there is no Steam account", () => {
     expect(launchSyncAction(null)).toBe("launch");
     expect(launchSyncAction(status(false, true, null))).toBe("launch");
-    expect(launchSyncWarning(status(false, true, null))).toBeNull();
   });
 
   it("asks before replacing different options even when Steam is closed", () => {
     expect(launchSyncAction(status(false, false))).toBe("ask");
-    expect(launchSyncWarning(status(false, false))).toBe("Steam has different launch options");
   });
 
   it("asks before closing a running Steam", () => {
     expect(launchSyncAction(status(false, true))).toBe("ask");
-    expect(launchSyncWarning(status(false, true))).toBe("Steam has different launch options");
   });
 });
 

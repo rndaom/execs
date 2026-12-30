@@ -16,10 +16,10 @@ import {
 describe("deadlock-gameplay-ui", () => {
   it("resolves effective values in override -> live -> default order", () => {
     const empty = emptyDeadlockGameplayConfig();
-    const live = { cameraFov: 100, mouseSensitivity: 1.8 };
-    const draft = { cameraFov: 105 };
+    const live = { cameraFov: 78, mouseSensitivity: 1.8 };
+    const draft = { cameraFov: 83 };
 
-    expect(effectiveGameplayValue(draft, live, "cameraFov")).toBe(105);
+    expect(effectiveGameplayValue(draft, live, "cameraFov")).toBe(83);
     expect(effectiveGameplayValue(draft, live, "mouseSensitivity")).toBe(1.8);
     expect(effectiveGameplayValue(empty, {}, "cameraFov")).toBe(
       DEADLOCK_GAMEPLAY_DEFAULTS.cameraFov,
@@ -50,7 +50,7 @@ describe("where the settings are", () => {
 
   it("gives the scene the camera of the game", () => {
     expect(
-      cameraOf({}, { preset: "stock", overrides: { aspectRatio: 2.35 } }, { cameraFov: 100 }),
-    ).toEqual({ fov: 100, aspect: 2.35 });
+      cameraOf({}, { preset: "stock", overrides: { aspectRatio: 2.35 } }, { cameraFov: 78 }),
+    ).toEqual({ fov: 78, aspect: 2.35 });
   });
 });

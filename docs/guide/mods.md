@@ -29,7 +29,7 @@ Every pack you added is here, newest first, with its picture if it has one. With
 - Turn a pack's switch off to keep it in the profile without TF2 loading it.
 - **Add to another profile…** copies the saved pack without downloading it again.
 - **External** marks a pack that execs didn't install, such as one that was already in `tf/custom` when you first saved your setup. It can be turned off or removed like the others, but removing it may delete your only copy. HUDs, split VPKs and packs you kept out of the profile aren't listed here.
-- **Damaged: part of the file is missing** marks a VPK such as a download that was cut off. It can only be removed; add it again from a complete file.
+- **Damaged: part of the file is missing** marks a VPK such as a download that was cut off. [To check](profiles.md#to-check) offers to download it again if it came from GameBanana, or to remove it.
 - **Check for updates** compares GameBanana packs with their listing.
 - A pack used by Casual setup can't be turned off or removed until you change that selection.
 - **Undo** at the top takes back turning a pack on or off, an install or an import, also of a HUD. Removing a pack can't be undone: download it again, or import your original file.
@@ -43,7 +43,7 @@ Valve's Casual servers use sv_pure, which normally blocks custom materials and p
 - TF2 opens the offline itemtest map once at startup to load your content, then returns to the menu. This belongs to the profile.
 - One line in `gameinfo.txt` changes, so your mods' textures stay on during a match. The original is backed up first. This file is the same for all your profiles.
 
-If only one of the two worked, or a TF2 update took the second one out, the page says so and has a button that finishes it. If Steam doesn't have the launch option yet, close Steam and click **Try again**.
+If only one of the two worked, the page says so and has a button that finishes it. If a TF2 update took the second one out, [To check](profiles.md#to-check) lists it and puts it back. If Steam doesn't have the launch option yet, close Steam and click **Try again**.
 
 Below the switch is a picture of each thing you can turn on. Click one to turn it on or off:
 

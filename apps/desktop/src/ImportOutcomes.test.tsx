@@ -54,7 +54,9 @@ beforeEach(() => {
     getHudState: vi.fn(async () => ({ profileId: "A", installed: null, schemaSupported: false })),
     getHudSchema: vi.fn(async () => null),
     getReplacedHud: vi.fn(async () => ({ kind: "stock" })),
-    getPreloaderStatus: vi.fn(async () => ({})),
+    getPreloaderStatus: vi.fn(async () => ({
+      status: { gameinfoFound: true, untrackedModified: [], patchedFiles: [], addons: [] },
+    })),
     getStockCrosshairSprites: vi.fn(async () => ({})),
     getCrosshairContentSources: vi.fn(async () => ({ hits: {}, incomplete: [] })),
     getCrosshairSourceStatus: vi.fn(async () => ({ state: "none" })),

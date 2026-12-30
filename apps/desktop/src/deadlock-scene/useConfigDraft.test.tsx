@@ -80,8 +80,8 @@ async function thereAndBack<T extends object>(
 }
 
 it("leaves out a setting again that was not set before", async () => {
-  expect(await thereAndBack<{ cameraFov?: number }>({}, { cameraFov: 105 })).toEqual([
-    '{"cameraFov":105}',
+  expect(await thereAndBack<{ cameraFov?: number }>({}, { cameraFov: 83 })).toEqual([
+    '{"cameraFov":83}',
     "{}",
   ]);
 });

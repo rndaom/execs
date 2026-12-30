@@ -7,6 +7,7 @@ import { pass } from "../clock-test-helpers";
 import { AUTOSAVE_DELAY_MS } from "../hooks/useAutosave";
 import { useFilesExitGuard } from "../hooks/useFilesExitGuard";
 import { READ_AGAIN_MS } from "../hooks/useReadOnReturn";
+import { ChecksContext, createChecksStore } from "../lib/checks";
 import { createFilesDraftStore } from "../lib/files-drafts";
 import { createPreviewApi } from "../lib/preview-bridge";
 import { createSettingsDraftStore } from "../lib/settings-drafts";
@@ -55,29 +56,37 @@ const click = async (selector: string) => {
   await flushUi();
 };
 
+/** The list of the test that runs. */
+let checks = createChecksStore();
+beforeEach(() => {
+  checks = createChecksStore();
+});
+
 async function show(
   api: ReturnType<typeof createPreviewApi>,
   props: Partial<ComponentProps<typeof DeadlockWorkspace>> = {},
 ) {
   await act(async () =>
     root.render(
-      <ToastProvider>
-        <DeadlockWorkspace
-          api={api}
-          install={SAMPLE_INSTALL}
-          running={false}
-          busy={false}
-          error={null}
-          onDismissError={() => {}}
-          gameSwitcher={<div />}
-          appSettingsOpen={false}
-          onLaunch={() => {}}
-          onChangeInstall={() => {}}
-          onOpenAppSettings={() => {}}
-          onCloseAppSettings={() => {}}
-          {...props}
-        />
-      </ToastProvider>,
+      <ChecksContext.Provider value={checks}>
+        <ToastProvider>
+          <DeadlockWorkspace
+            api={api}
+            install={SAMPLE_INSTALL}
+            running={false}
+            busy={false}
+            error={null}
+            onDismissError={() => {}}
+            gameSwitcher={<div />}
+            appSettingsOpen={false}
+            onLaunch={() => {}}
+            onChangeInstall={() => {}}
+            onOpenAppSettings={() => {}}
+            onCloseAppSettings={() => {}}
+            {...props}
+          />
+        </ToastProvider>
+      </ChecksContext.Provider>,
     ),
   );
   await flushUi();
@@ -130,22 +139,24 @@ async function failToSave(api: ReturnType<typeof createPreviewApi>) {
 }
 
 describe("DeadlockWorkspace", () => {
-  it("offers to repair gameinfo.gi on Mods and switches profiles via header menu", async () => {
+  it("turns the mods on again from the list and switches profiles via header menu", async () => {
     const api = createPreviewApi("deadlock-gameinfo-mismatch");
     const resetGi = vi.spyOn(api, "resetDeadlockProfileGameinfoToStock");
     const switchProfile = vi.spyOn(api, "switchDeadlockProfile");
 
     await show(api, { initialTab: "mods", initialModsTask: "installed" });
 
-    await click('[data-testid="deadlock-repair-gameinfo"]');
-    expect(box.querySelector('[data-testid="toast"]')?.textContent).toBe("Your mods are back on");
-    expect(box.querySelector('[data-testid="deadlock-repair-gameinfo"]')).toBeNull();
-    expect(box.querySelector('[data-testid="deadlock-gameinfo-changes"]')?.textContent).toBe(
-      "minConVars/rate200000",
+    await click('[data-testid="to-check"]');
+    await click('[data-check="gameinfo:off"] [data-choice="repair"]');
+    expect(box.querySelector('[data-testid="check-said"]')?.textContent).toBe("Mods are on");
+    expect(box.querySelector('[data-check="gameinfo:off"]')).toBeNull();
+    expect(box.querySelector('[data-check="gameinfo:misfit"]')?.textContent).toContain(
+      "1 line of yours doesn't fit gameinfo.gi",
     );
 
     // What is left is put in by hand.
-    await click('[data-testid="deadlock-gameinfo-notice"] .panel-link');
+    await click('[data-check="gameinfo:misfit"] [data-choice="open"]');
+    expect(box.querySelector('[data-testid="checks"]')).toBeNull();
     expect(box.querySelector(".files-open h2")?.textContent).toBe("gameinfo.gi");
     const files = await api.getDeadlockCfgFiles();
     expect(files.find(({ path }) => path === "gameinfo.gi")?.text).toContain('"r_farz"');
@@ -407,13 +418,21 @@ describe("DeadlockWorkspace", () => {
     expect(box.textContent).toContain("execs HP Bars");
   });
 
-  it("disables gameinfo Repair and profile Rename controls while Deadlock is running", async () => {
+  it("keeps the list and Rename from changing files while Deadlock is running", async () => {
     const api = createPreviewApi("deadlock-gameinfo-mismatch");
     await show(api, { running: true, initialTab: "mods", initialModsTask: "installed" });
 
+    await click('[data-testid="to-check"]');
     expect(
-      box.querySelector<HTMLButtonElement>('[data-testid="deadlock-repair-gameinfo"]')?.disabled,
+      box.querySelector<HTMLButtonElement>('[data-check="gameinfo:off"] [data-choice="repair"]')
+        ?.disabled,
     ).toBe(true);
+    // Keeping the order changes no file.
+    expect(
+      box.querySelector<HTMLButtonElement>('[data-check^="clash:"] [data-choice="dl-mod-1"]')
+        ?.disabled,
+    ).toBe(false);
+    await click('[data-testid="to-check"]');
 
     // Open profile menu and open More actions for the first profile -> Rename… is disabled while running.
     const moreBtn = box.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]');
@@ -1068,8 +1087,10 @@ describe("DeadlockWorkspace", () => {
     expect(finish).toHaveBeenCalledTimes(2);
     expect(ready).toEqual([false]);
     expect(save).not.toHaveBeenCalled();
-    await press("Finish");
+    await press("to check");
+    await press("Finish it");
     expect(finish).toHaveBeenCalledTimes(3);
+    expect(document.querySelector('[data-check="gameinfo:finish"]')).not.toBeNull();
   });
 
   it("leaves edits alone while the game runs", async () => {

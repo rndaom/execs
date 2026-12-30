@@ -96,9 +96,9 @@ describe("ModsPane profile particle containment", () => {
       },
     };
     await act(async () => root.render(createElement(ModsPane, props({ payload, onShowInCasual }))));
-    expect(document.body.textContent).toContain("A TF2 update turned off part of");
-    expect(onShowInCasual).not.toHaveBeenCalled();
     await act(async () => task("Casual setup").click());
+    expect(document.body.textContent).toContain("A TF2 update turned off the part");
+    expect(onShowInCasual).not.toHaveBeenCalled();
     const restore = [...document.querySelectorAll<HTMLButtonElement>("button")].find(
       (entry) => entry.textContent === "Turn it back on",
     );
@@ -210,7 +210,7 @@ describe("ModsPane profile particle containment", () => {
     expect(reportPending).toHaveBeenLastCalledWith(expect.any(String), false);
   });
 
-  it("defaults to Browse, keeps task state mounted, and routes stale work to Casual setup", async () => {
+  it("defaults to Browse, and keeps the other tabs mounted", async () => {
     const payload = {
       ...PREVIEW_MODS_STATUS,
       status: { ...PREVIEW_MODS_STATUS.status, stale: true },
@@ -223,7 +223,6 @@ describe("ModsPane profile particle containment", () => {
     const casual = task("Casual setup");
     expect(browse.getAttribute("aria-pressed")).toBe("true");
     expect(document.querySelector('[data-testid="mods-yours-list"]')).not.toBeNull();
-    expect(document.querySelector('[data-testid="mods-stale"]')).not.toBeNull();
     expect(document.querySelector('[data-testid="mods-apply"]')).not.toBeNull();
 
     await act(async () => installed.click());

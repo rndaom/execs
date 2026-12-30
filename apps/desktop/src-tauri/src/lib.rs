@@ -931,6 +931,7 @@ pub fn run() {
             commands::absorb::absorb_owned,
             commands::absorb::absorb_packs,
             commands::absorb::resolve_pack_changes,
+            commands::absorb::reopen_pack_change,
             commands::first_run::classify_first_run,
             commands::first_run::apply_unused_wizard,
             commands::first_run::create_fresh_profile,

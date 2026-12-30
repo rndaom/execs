@@ -357,7 +357,6 @@ describe("operation errors across host reloads", () => {
     );
     await act(async () => dismiss?.click());
     expect(errors.error).toBeNull();
-    expect(element("switch-recovery-pending").textContent).toContain("interrupted");
     expect(element<HTMLButtonElement>("launch-tf2").disabled).toBe(true);
     recoveryTargetId = null;
     running = true;

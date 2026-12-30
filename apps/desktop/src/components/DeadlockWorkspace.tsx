@@ -29,7 +29,8 @@ import {
   invokeErrorMessage,
   parseInvokeError,
 } from "../lib/bridge";
-import { gameinfoTrouble } from "../lib/deadlock-gameinfo-ui";
+import { useAddChecks, useChecks, useSettled } from "../lib/checks";
+import { gameinfoChecks, gameinfoFix } from "../lib/deadlock-gameinfo-ui";
 import { searchDeadlock } from "../lib/deadlock-search";
 import {
   DEADLOCK_PANELS,
@@ -37,12 +38,12 @@ import {
   DEADLOCK_TAB_LABELS,
   type DeadlockModsTask,
   type DeadlockTab,
-  deadlockLaunchSyncWarning,
   deadlockPanel,
   draftPage,
   keptMessage,
 } from "../lib/deadlock-ui";
 import { guideUrl } from "../lib/guide";
+import { launchCheck } from "../lib/launch-checks";
 import type { ModInstallResult } from "../lib/mods-ui";
 import { SettingsBusyQueue } from "../lib/settings-busy-ui";
 import { createSettingsDraftStore, type SettingsDraftStore } from "../lib/settings-drafts";
@@ -51,6 +52,7 @@ import { type FrameGame, GameFrame } from "../SettingsLayout";
 import { Page } from "../scene/panel/Page";
 import { UndoButton } from "../scene/UndoButton";
 import { UndoContext, useSceneUndo } from "../scene/useSceneUndo";
+import { ChecksPanel } from "./checks/Checks";
 import { DeadlockProfileMenu } from "./deadlock/DeadlockProfileMenu";
 import {
   type DeadlockStagedPrompt,
@@ -709,8 +711,8 @@ export function DeadlockWorkspace({
   }
   finishRef.current = (from) => void finishChange(from);
 
-  async function handleRepairGameinfo() {
-    await repairGameinfo("Could not repair gameinfo.gi");
+  function handleRepairGameinfo(): Promise<boolean> {
+    return repairGameinfo("Could not repair gameinfo.gi");
   }
 
   /** Before a launch an update by Steam is no failure, because Steam starts the game after it. */
@@ -743,7 +745,7 @@ export function DeadlockWorkspace({
   /** What an update took out of gameinfo.gi is put back before Deadlock starts. */
   async function readyToLaunch(): Promise<boolean> {
     const now = detailRef.current;
-    const fix = now && gameinfoTrouble(now.gameinfo)?.fix;
+    const fix = now && gameinfoFix(now.gameinfo);
     if (now && fix === "finish") {
       const failure = "Deadlock wasn't started: the last change isn't finished";
       return (await finishChange(now, failure)) && mountedRef.current;
@@ -1045,6 +1047,7 @@ export function DeadlockWorkspace({
     toast.finishSave(kept ? `${imported}. ${kept}` : imported, "deadlock:setup-import");
   }
 
+  const { store: checks } = useChecks();
   const labels = (entries: typeof pending) =>
     [...new Set(entries.map((entry) => entry.label))].join(", ");
   const unsaved = pending.filter((entry) => entry.profile === activeDetailId);
@@ -1062,30 +1065,36 @@ export function DeadlockWorkspace({
           : null;
   const review = needsReview && requestExit !== undefined;
 
-  const trouble = detail && gameinfoTrouble(detail.gameinfo);
-  const notice = trouble
-    ? {
-        launchWarning: trouble.text,
-        launchWarningShort: trouble.short,
-        launchWarningTitle: {
-          finish: "Launch finishes the last change first.",
-          repair: "Launch repairs it first.",
-          files: "Open the file to see what is missing.",
-          wait: "Launch waits for Steam.",
-        }[trouble.fix],
-        launchWarningAction: {
-          finish: { label: "Finish", onClick: () => detail && void finishChange(detail) },
-          repair: { label: "Repair", onClick: () => void handleRepairGameinfo() },
-          files: { label: "Open", onClick: () => openInFiles("gameinfo.gi") },
-          wait: undefined,
-        }[trouble.fix],
-      }
-    : {
-        launchWarning: deadlockLaunchSyncWarning(launchSync),
-        launchWarningTitle: "Deadlock starts with those.",
-        launchWarningAction:
-          tab === "launch" ? undefined : { label: "Choose", onClick: () => openTab("launch") },
-      };
+  const settled = useSettled();
+  const pickOptions = async (whose: "profile" | "steam") => {
+    if (!detail) return null;
+    const done =
+      whose === "steam"
+        ? await handleAdoptSteamLaunchOptions()
+        : await handleSaveLaunchOptions(detail.launchOptions, true);
+    if (!done) return null;
+    return {
+      said: whose === "steam" ? `${detail.name} has Steam's options` : "Steam has them now",
+    };
+  };
+  const launch = detail && launchCheck(launchSync, detail.name, pickOptions, { game: "Deadlock" });
+  useAddChecks(
+    "1:deadlock",
+    detail && {
+      checks: gameinfoChecks(detail.gameinfo, detail, {
+        onFinish: () => finishChange(detail),
+        onRepair: () => handleRepairGameinfo(),
+        onOpen: () => {
+          checks.close();
+          openInFiles("gameinfo.gi");
+        },
+        isSettled: (key) => settled.keys.includes(key),
+        settle: settled.settle,
+        unsettle: settled.unsettle,
+      }),
+    },
+  );
+  useAddChecks("3:deadlock-launch", launch ? { checks: [launch] } : null);
 
   const trimmedSetup = setupName.trim();
   const canCreateFirst =
@@ -1107,7 +1116,6 @@ export function DeadlockWorkspace({
         onBlocked={review ? () => requestExit?.(() => {}) : undefined}
         launchLabel="Launch Deadlock"
         launchTestId="launch-deadlock"
-        {...notice}
         gameSwitcher={gameSwitcher}
         onLaunch={() => onLaunch(readyToLaunch)}
         onCancelLaunch={onCancelLaunch}
@@ -1135,207 +1143,212 @@ export function DeadlockWorkspace({
       <SaveAlertSlot />
       <OperationError message={combinedError} onDismiss={clearErrors} />
 
-      {library && detail ? (
+      <div className="check-host">
         <AppStatusProvider value={{ error: null, setError: noError, busy: otherBusy, running }}>
-          <UndoContext.Provider value={undo}>
-            {!appSettingsOpen && !OWN_UNDO.has(tab) ? <UndoButton /> : null}
-            <GameFrame
-              game={DEADLOCK}
-              tab={tab}
-              view={view}
-              onView={(at) => showHome(at === "eye" ? "eye" : "hero")}
-              onTab={openTab}
-              onBack={onCloseAppSettings}
-              onAppSettings={onOpenAppSettings}
-              scrollIdentity={`${install.path}:${detail.id}`}
-              page={appSettingsOpen ? "app" : null}
-              changed={changedTabs}
-              utility={
-                <>
-                  <button
-                    type="button"
-                    data-testid="deadlock-guide-open"
-                    className="settings-nav-item"
-                    title={`Guide for ${appSettingsOpen ? "App settings" : DEADLOCK_TAB_LABELS[tab]}`}
-                    onClick={() =>
-                      void openLink(
-                        guideUrl(
-                          appSettingsOpen ? "app-settings" : "deadlock",
-                          appVersion,
-                          import.meta.env.DEV,
-                        ),
-                      )
-                    }
-                  >
-                    <BookOpen size={16} aria-hidden="true" />
-                    <span className="settings-nav-label">Guide</span>
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="deadlock-app-settings"
-                    data-active={appSettingsOpen ? "true" : "false"}
-                    aria-current={appSettingsOpen ? "page" : undefined}
-                    onClick={onOpenAppSettings}
-                    className="settings-nav-item"
-                  >
-                    <GearSix size={16} aria-hidden="true" />
-                    <span className="settings-nav-label">App settings</span>
-                  </button>
-                </>
-              }
-            >
-              <div className="settings-profile" hidden={appSettingsOpen}>
-                <DeadlockSurface
-                  active={!appSettingsOpen}
-                  api={api}
-                  store={drafts}
-                  install={install}
-                  library={library}
-                  detail={detail}
-                  launchSync={launchSync}
-                  running={running}
-                  switching={switching}
-                  busy={otherBusy}
-                  tab={tab}
-                  onTab={openTab}
-                  view={view}
-                  onView={showHome}
-                  undo={undo}
-                  saveFor={saveFor}
-                  write={write}
-                  modsTask={modsTask}
-                  onModsTask={setModsTask}
-                  filesReset={filesReset}
-                  onDiscardFiles={() => setFilesReset((times) => times + 1)}
-                  onInstall={handleInstallGameBananaMany}
-                  onImport={handleImportMod}
-                  onSaveLaunchOptions={handleSaveLaunchOptions}
-                  onAdoptSteamLaunchOptions={handleAdoptSteamLaunchOptions}
-                  onRefreshLaunchSync={refreshLaunchSync}
-                  onSaveCfgFile={handleSaveCfgFile}
-                  onDeleteCfgFile={handleDeleteCfgFile}
-                  onRepairGameinfo={handleRepairGameinfo}
-                  openFile={openFile}
-                  onOpenFile={openInFiles}
-                  onResetGameinfo={handleResetGameinfo}
-                  onChangeInstall={() => guardExit(onChangeInstall)}
-                  onBeforeSetupReplace={guardExit}
-                  onSetupImported={handleSetupImported}
-                  onSetupImportFailed={() => void handleSetupImportFailed()}
-                />
-              </div>
-              {appSettingsOpen ? appSettingsContent : null}
-            </GameFrame>
-            <DeadlockStagedVpkModal
-              open={!appSettingsOpen}
-              prompt={stagedPrompt}
-              locked={combinedBusy}
-              running={running}
-              onConfirm={handleConfirmStaged}
-              onCancel={handleCancelStaged}
-            />
-          </UndoContext.Provider>
+          <ChecksPanel />
         </AppStatusProvider>
-      ) : appSettingsOpen && appSettingsContent ? (
-        <div className="settings-scroll">
-          <div className="settings-content">{appSettingsContent}</div>
-        </div>
-      ) : (
-        <SetupPage
-          actions={
-            !library && loadFailed ? (
-              <button
-                type="button"
-                data-testid="deadlock-load-retry"
-                onClick={() => {
-                  clearErrors();
-                  setLoadFailed(false);
-                  void refreshState();
-                }}
-                className="btn btn-primary"
+        {library && detail ? (
+          <AppStatusProvider value={{ error: null, setError: noError, busy: otherBusy, running }}>
+            <UndoContext.Provider value={undo}>
+              {!appSettingsOpen && !OWN_UNDO.has(tab) ? <UndoButton /> : null}
+              <GameFrame
+                game={DEADLOCK}
+                tab={tab}
+                view={view}
+                onView={(at) => showHome(at === "eye" ? "eye" : "hero")}
+                onTab={openTab}
+                onBack={onCloseAppSettings}
+                onAppSettings={onOpenAppSettings}
+                scrollIdentity={`${install.path}:${detail.id}`}
+                page={appSettingsOpen ? "app" : null}
+                changed={changedTabs}
+                utility={
+                  <>
+                    <button
+                      type="button"
+                      data-testid="deadlock-guide-open"
+                      className="settings-nav-item"
+                      title={`Guide for ${appSettingsOpen ? "App settings" : DEADLOCK_TAB_LABELS[tab]}`}
+                      onClick={() =>
+                        void openLink(
+                          guideUrl(
+                            appSettingsOpen ? "app-settings" : "deadlock",
+                            appVersion,
+                            import.meta.env.DEV,
+                          ),
+                        )
+                      }
+                    >
+                      <BookOpen size={16} aria-hidden="true" />
+                      <span className="settings-nav-label">Guide</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="deadlock-app-settings"
+                      data-active={appSettingsOpen ? "true" : "false"}
+                      aria-current={appSettingsOpen ? "page" : undefined}
+                      onClick={onOpenAppSettings}
+                      className="settings-nav-item"
+                    >
+                      <GearSix size={16} aria-hidden="true" />
+                      <span className="settings-nav-label">App settings</span>
+                    </button>
+                  </>
+                }
               >
-                Retry
-              </button>
-            ) : inactive ? (
-              <button
-                type="button"
-                onClick={() => setProfileMenuRequest((request) => request + 1)}
-                disabled={combinedBusy}
-                className="btn btn-primary"
-              >
-                Choose profile
-              </button>
-            ) : library ? (
-              <button
-                type="button"
-                data-testid="deadlock-change-install"
-                onClick={onChangeInstall}
-                disabled={combinedBusy || running}
-                className="btn btn-ghost"
-              >
-                Change Deadlock folder
-              </button>
-            ) : null
-          }
-        >
-          {!library ? (
-            <Page title="Profiles">
-              <p className="mt-5 text-ink-muted" role="status">
-                {loadFailed ? "Could not load profiles." : <Loading>Loading profiles…</Loading>}
-              </p>
-            </Page>
-          ) : inactive ? (
-            <Page title="Choose a profile">
-              <p className="mt-5 text-ink-muted">
-                {running
-                  ? "Close Deadlock before switching to a saved profile."
-                  : "Switching profiles replaces your installed Deadlock mods and cfg files."}
-              </p>
-            </Page>
-          ) : (
-            <Page title="Save your first profile">
-              <p className="mt-5 text-ink-muted">
-                {found === 0
-                  ? "No mods found in Deadlock's folder."
-                  : `${found} ${found === 1 ? "mod" : "mods"} found in Deadlock's folder.`}
-              </p>
-              <div className="mt-5 flex max-w-xl flex-wrap items-center gap-2">
-                <label className="sr-only" htmlFor="deadlock-first-profile-name">
-                  Profile name
-                </label>
-                <input
-                  id="deadlock-first-profile-name"
-                  data-testid="deadlock-first-profile-name"
-                  type="text"
-                  maxLength={80}
-                  disabled={running || combinedBusy}
-                  value={setupName}
-                  onChange={(event) => setSetupName(event.target.value)}
-                  className="input min-w-52 flex-1"
-                />
+                <div className="settings-profile" hidden={appSettingsOpen}>
+                  <DeadlockSurface
+                    active={!appSettingsOpen}
+                    api={api}
+                    store={drafts}
+                    install={install}
+                    library={library}
+                    detail={detail}
+                    launchSync={launchSync}
+                    running={running}
+                    switching={switching}
+                    busy={otherBusy}
+                    tab={tab}
+                    onTab={openTab}
+                    view={view}
+                    onView={showHome}
+                    undo={undo}
+                    saveFor={saveFor}
+                    write={write}
+                    modsTask={modsTask}
+                    onModsTask={setModsTask}
+                    filesReset={filesReset}
+                    onDiscardFiles={() => setFilesReset((times) => times + 1)}
+                    onInstall={handleInstallGameBananaMany}
+                    onImport={handleImportMod}
+                    onSaveLaunchOptions={handleSaveLaunchOptions}
+                    onAdoptSteamLaunchOptions={handleAdoptSteamLaunchOptions}
+                    onRefreshLaunchSync={refreshLaunchSync}
+                    onSaveCfgFile={handleSaveCfgFile}
+                    onDeleteCfgFile={handleDeleteCfgFile}
+                    onRepairGameinfo={handleRepairGameinfo}
+                    openFile={openFile}
+                    onOpenFile={openInFiles}
+                    onResetGameinfo={handleResetGameinfo}
+                    onChangeInstall={() => guardExit(onChangeInstall)}
+                    onBeforeSetupReplace={guardExit}
+                    onSetupImported={handleSetupImported}
+                    onSetupImportFailed={() => void handleSetupImportFailed()}
+                  />
+                </div>
+                {appSettingsOpen ? appSettingsContent : null}
+              </GameFrame>
+              <DeadlockStagedVpkModal
+                open={!appSettingsOpen}
+                prompt={stagedPrompt}
+                locked={combinedBusy}
+                running={running}
+                onConfirm={handleConfirmStaged}
+                onCancel={handleCancelStaged}
+              />
+            </UndoContext.Provider>
+          </AppStatusProvider>
+        ) : appSettingsOpen && appSettingsContent ? (
+          <div className="settings-scroll">
+            <div className="settings-content">{appSettingsContent}</div>
+          </div>
+        ) : (
+          <SetupPage
+            actions={
+              !library && loadFailed ? (
                 <button
                   type="button"
-                  data-testid="deadlock-first-capture"
-                  disabled={!canCreateFirst}
-                  onClick={() => void handleCaptureProfile(trimmedSetup)}
+                  data-testid="deadlock-load-retry"
+                  onClick={() => {
+                    clearErrors();
+                    setLoadFailed(false);
+                    void refreshState();
+                  }}
                   className="btn btn-primary"
                 >
-                  Save current setup
+                  Retry
                 </button>
+              ) : inactive ? (
                 <button
                   type="button"
-                  data-testid="deadlock-first-create-empty"
-                  disabled={!canCreateFirst}
-                  onClick={() => void handleCreateProfile(trimmedSetup)}
+                  onClick={() => setProfileMenuRequest((request) => request + 1)}
+                  disabled={combinedBusy}
+                  className="btn btn-primary"
+                >
+                  Choose profile
+                </button>
+              ) : library ? (
+                <button
+                  type="button"
+                  data-testid="deadlock-change-install"
+                  onClick={onChangeInstall}
+                  disabled={combinedBusy || running}
                   className="btn btn-ghost"
                 >
-                  New empty profile
+                  Change Deadlock folder
                 </button>
-              </div>
-            </Page>
-          )}
-        </SetupPage>
-      )}
+              ) : null
+            }
+          >
+            {!library ? (
+              <Page title="Profiles">
+                <p className="mt-5 text-ink-muted" role="status">
+                  {loadFailed ? "Could not load profiles." : <Loading>Loading profiles…</Loading>}
+                </p>
+              </Page>
+            ) : inactive ? (
+              <Page title="Choose a profile">
+                <p className="mt-5 text-ink-muted">
+                  {running
+                    ? "Close Deadlock before switching to a saved profile."
+                    : "Switching profiles replaces your installed Deadlock mods and cfg files."}
+                </p>
+              </Page>
+            ) : (
+              <Page title="Save your first profile">
+                <p className="mt-5 text-ink-muted">
+                  {found === 0
+                    ? "No mods found in Deadlock's folder."
+                    : `${found} ${found === 1 ? "mod" : "mods"} found in Deadlock's folder.`}
+                </p>
+                <div className="mt-5 flex max-w-xl flex-wrap items-center gap-2">
+                  <label className="sr-only" htmlFor="deadlock-first-profile-name">
+                    Profile name
+                  </label>
+                  <input
+                    id="deadlock-first-profile-name"
+                    data-testid="deadlock-first-profile-name"
+                    type="text"
+                    maxLength={80}
+                    disabled={running || combinedBusy}
+                    value={setupName}
+                    onChange={(event) => setSetupName(event.target.value)}
+                    className="input min-w-52 flex-1"
+                  />
+                  <button
+                    type="button"
+                    data-testid="deadlock-first-capture"
+                    disabled={!canCreateFirst}
+                    onClick={() => void handleCaptureProfile(trimmedSetup)}
+                    className="btn btn-primary"
+                  >
+                    Save current setup
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="deadlock-first-create-empty"
+                    disabled={!canCreateFirst}
+                    onClick={() => void handleCreateProfile(trimmedSetup)}
+                    className="btn btn-ghost"
+                  >
+                    New empty profile
+                  </button>
+                </div>
+              </Page>
+            )}
+          </SetupPage>
+        )}
+      </div>
     </section>
   );
 }

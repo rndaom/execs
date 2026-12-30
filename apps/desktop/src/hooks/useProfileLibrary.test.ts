@@ -187,7 +187,7 @@ it.each([
     const active = must(state.library).activeProfileId;
     vi.spyOn(api, "switchProfile").mockRejectedValue(new BridgeError("Choose one HUD", code));
     await act(async () => state.switchProfile("target"));
-    expect(onHudReviewRequired).toHaveBeenCalledWith(owner === "target" ? "target" : active);
+    expect(onHudReviewRequired).toHaveBeenCalledWith(owner === "target" ? "target" : active, true);
     expect(setBusy).toHaveBeenLastCalledWith(false);
     expect(setBusy.mock.invocationCallOrder.at(-1)).toBeLessThan(
       must(onHudReviewRequired.mock.invocationCallOrder.at(-1)),
@@ -320,7 +320,7 @@ it("refuses Cancel and duplicate Confirm until a deferred Casual clear and retry
       }),
   );
   await act(async () => state.switchProfile(target.id));
-  let pending: Promise<void> | undefined;
+  let pending: Promise<boolean> | undefined;
   await act(async () => {
     pending = state.confirmRetiredCasualReview();
     await Promise.resolve();
@@ -369,7 +369,7 @@ it("routes active HUD conflicts from absorb without turning them into a generic 
     new BridgeError("Choose one HUD", "HudLiveReviewRequired"),
   );
   await render();
-  expect(onHudReviewRequired).toHaveBeenCalledWith(library.activeProfileId);
+  expect(onHudReviewRequired).toHaveBeenCalledWith(library.activeProfileId, false);
   expect(setError).toHaveBeenLastCalledWith(null, "profiles:absorb");
 });
 
@@ -388,7 +388,7 @@ it("preserves a profile when switch-first deletion needs a HUD review", async ()
   await act(async () => state.confirmDelete(false, replacement.id));
   expect(remove).not.toHaveBeenCalled();
   expect(state.deleteTarget).toBeNull();
-  expect(onHudReviewRequired).toHaveBeenCalledWith(replacement.id);
+  expect(onHudReviewRequired).toHaveBeenCalledWith(replacement.id, true);
   expect(
     must(state.library).profiles.some((profile) => profile.id === before.activeProfileId),
   ).toBe(true);
@@ -429,18 +429,16 @@ it("defers a new quit until writes finish, then consumes it exactly once", async
   expect(absorb).toHaveBeenCalledTimes(2);
 });
 
-it("replaces a stale deferred pack question with the next complete snapshot", async () => {
+it("replaces a stale pack question with the next complete snapshot", async () => {
   const library = await api.getProfileLibrary();
   vi.spyOn(api, "absorbOwned")
     .mockResolvedValueOnce({ library, delta: previewPackDelta(), configCfgAbsorbed: false })
     .mockResolvedValue({ library, delta: emptyAbsorbDelta(), configCfgAbsorbed: false });
   await render();
-  expect(state.packPrompt?.packsAdded).toEqual(["toonhud"]);
-  await act(async () => state.deferPackPrompt());
-  expect(state.packPromptDeferred).toBe(true);
+  expect(state.packChanges).toEqual(previewPackDelta());
   quitNonce += 1;
   await render();
-  expect(state.packPrompt).toBeNull();
+  expect(state.packChanges).toBeNull();
 });
 
 it("never offers or answers the previous profile's pack delta on the target", async () => {
@@ -458,15 +456,15 @@ it("never offers or answers the previous profile's pack delta on the target", as
     );
   const answer = vi.spyOn(api, "resolvePackChanges");
   await render();
-  expect(state.packPrompt).not.toBeNull();
+  expect(state.packChanges).not.toBeNull();
   await act(async () => state.switchProfile("second"));
-  expect(state.packPrompt).toBeNull();
-  await act(async () => state.answerPackPrompt([{ pack: "old", choice: "restore" }]));
+  expect(state.packChanges).toBeNull();
+  await act(async () => state.answerPackChanges([{ pack: "old", choice: "restore" }]));
   expect(answer).not.toHaveBeenCalled();
   await act(async () =>
     finishTarget({ library: target, delta: emptyAbsorbDelta(), configCfgAbsorbed: false }),
   );
-  expect(state.packPrompt).toBeNull();
+  expect(state.packChanges).toBeNull();
 });
 
 it("refreshes settings after answering a pack choice without another absorb", async () => {
@@ -477,18 +475,59 @@ it("refreshes settings after answering a pack choice without another absorb", as
     configCfgAbsorbed: false,
     packReview: "review-1",
   });
-  const answer = vi.spyOn(api, "resolvePackChanges").mockResolvedValue(library);
+  const left = { ...emptyAbsorbDelta(), packsRemoved: ["no-explosion-smoke.vpk"] };
+  const answer = vi
+    .spyOn(api, "resolvePackChanges")
+    .mockResolvedValueOnce({ library, delta: left, packReview: "review-2" })
+    .mockResolvedValue({ library, delta: emptyAbsorbDelta() });
   await render();
   const key = state.refreshKey;
-  await act(async () => state.answerPackPrompt([{ pack: "toonhud", choice: "add" }]));
+  await act(async () => state.answerPackChanges([{ pack: "toonhud", choice: "add" }]));
   expect(answer).toHaveBeenCalledWith({
     profileId: library.activeProfileId,
     fingerprint: "review-1",
     decisions: [{ pack: "toonhud", choice: "add" }],
   });
   expect(state.refreshKey).not.toBe(key);
-  expect(state.packPrompt).toBeNull();
+  // The others stay open, with a review of what is there now.
+  expect(state.packChanges).toEqual(left);
+  await act(async () =>
+    state.answerPackChanges([{ pack: "no-explosion-smoke.vpk", choice: "keep" }]),
+  );
+  expect(answer).toHaveBeenLastCalledWith(expect.objectContaining({ fingerprint: "review-2" }));
+  expect(state.packChanges).toBeNull();
   expect(absorb).toHaveBeenCalledTimes(1);
+
+  const reopen = vi
+    .spyOn(api, "reopenPackChange")
+    .mockResolvedValue({ library, delta: left, packReview: "review-3" });
+  let done = false;
+  await act(async () => {
+    done = await state.reopenPackChange("no-explosion-smoke.vpk");
+  });
+  expect(done).toBe(true);
+  expect(reopen).toHaveBeenCalledWith(library.activeProfileId, "no-explosion-smoke.vpk");
+  expect(state.packChanges).toEqual(left);
+});
+
+it("reads the packs again after an answer that failed", async () => {
+  const library = await api.getProfileLibrary();
+  const absorb = vi.spyOn(api, "absorbOwned").mockResolvedValue({
+    library,
+    delta: previewPackDelta(),
+    configCfgAbsorbed: false,
+    packReview: "review-1",
+  });
+  vi.spyOn(api, "resolvePackChanges").mockRejectedValue(new Error("Custom files changed."));
+  await render();
+  let done = true;
+  await act(async () => {
+    done = await state.answerPackChanges([{ pack: "toonhud", choice: "add" }]);
+  });
+  expect(done).toBe(false);
+  expect(setError).toHaveBeenCalledWith("Custom files changed.", "profiles:packs");
+  expect(absorb).toHaveBeenCalledTimes(2);
+  expect(state.packChanges).toEqual(previewPackDelta());
 });
 
 it("retains consumed cfg drift but rejects a snapshot interrupted by a HUD save", async () => {
@@ -513,7 +552,7 @@ it("retains consumed cfg drift but rejects a snapshot interrupted by a HUD save"
   expect(state.refreshKey).toBe(key);
   await act(async () => finish({ library, delta: previewPackDelta(), configCfgAbsorbed: true }));
   expect(absorb).toHaveBeenCalledTimes(2);
-  expect(state.packPrompt).toBeNull();
+  expect(state.packChanges).toBeNull();
   expect(state.bindSyncRequest).toBe(1);
 });
 
@@ -566,7 +605,7 @@ it("rejects a stale result even after the original profile is selected again", a
   await act(async () => finish({ library, delta: previewPackDelta(), configCfgAbsorbed: true }));
   expect(absorb).toHaveBeenCalledTimes(2);
   expect(state.bindSyncRequest).toBeNull();
-  expect(state.packPrompt).toBeNull();
+  expect(state.packChanges).toBeNull();
 });
 
 it("reviews folder repair without writing, retains failed review, and refreshes after repair", async () => {
@@ -583,14 +622,14 @@ it("reviews folder repair without writing, retains failed review, and refreshes 
   expect(review).toHaveBeenCalledWith(id);
   expect(repair).not.toHaveBeenCalled();
   expect(state.folderRepair?.plan).toEqual(plan);
-  await act(async () => state.repairFolders());
+  await act(async () => state.repairFolders(id, plan));
   expect(state.folderRepair?.error).toBe("Source changed");
   expect(setError).toHaveBeenLastCalledWith(null, `profiles:folder-review:${id}`);
   expect(state.folderRepair?.plan).toEqual(plan);
   expect(state.refreshKey).toBe(before);
   if (!state.library) throw new Error("missing fixture library");
   repair.mockResolvedValueOnce(state.library);
-  await act(async () => state.repairFolders());
+  await act(async () => state.repairFolders(id, plan));
   expect(repair).toHaveBeenLastCalledWith(id, plan);
   expect(state.folderRepair).toBeNull();
   expect(state.refreshKey).not.toBe(before);
@@ -600,18 +639,17 @@ it("cancelling a folder review and the game lock never run the repair", async ()
   await render();
   const id = state.library?.profiles[0].id;
   if (!id) throw new Error("missing fixture profile");
-  vi.spyOn(api, "planCustomFolderRepair").mockResolvedValue([
-    { from: "resource", to: "custom-resource" },
-  ]);
+  const plan = [{ from: "resource", to: "custom-resource" }];
+  vi.spyOn(api, "planCustomFolderRepair").mockResolvedValue(plan);
   const repair = vi.spyOn(api, "repairCustomFolders");
   await act(async () => state.reviewFolderRepair(id));
   await act(async () => state.cancelFolderRepair());
-  await act(async () => state.repairFolders());
+  expect(state.folderRepair).toBeNull();
   expect(repair).not.toHaveBeenCalled();
   await act(async () => state.reviewFolderRepair(id));
   running = true;
   await render();
-  await act(async () => state.repairFolders());
+  await act(async () => state.repairFolders(id, plan));
   expect(repair).not.toHaveBeenCalled();
   expect(state.folderRepair).not.toBeNull();
 });

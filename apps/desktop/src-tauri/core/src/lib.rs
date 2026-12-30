@@ -85,8 +85,8 @@ pub mod wizard;
 pub mod zip;
 
 pub use absorb::{
-    absorb_owned, absorb_packs, resolve_pack_changes, write_config_cfg_dual, AbsorbDelta,
-    AbsorbOwnedResult, PackChoice, PackReviewRequest,
+    absorb_owned, absorb_packs, reopen_pack_change, resolve_pack_changes, write_config_cfg_dual,
+    AbsorbDelta, AbsorbOwnedResult, PackChangesLeft, PackChoice, PackReviewRequest,
 };
 pub use apply::{
     get_active_profile_detail, profile_file_bytes_from, read_profile_file, write_managed_cfg,

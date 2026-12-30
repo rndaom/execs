@@ -10,6 +10,7 @@ import type {
   DeadlockProfileDetail,
   DeadlockSceneTouch,
 } from "../../lib/bridge";
+import { settleChecks } from "../../lib/checks";
 import type { DeadlockModsTask } from "../../lib/deadlock-ui";
 import { DeadlockModsPane } from "./DeadlockModsPane";
 
@@ -27,7 +28,6 @@ let test: TestMods;
 const spies = {
   onTaskChange: vi.fn<(task: DeadlockModsTask) => void>(),
   onHero: vi.fn(),
-  onRepairGameinfo: vi.fn(async () => {}),
   onResetGameinfo: vi.fn(async () => {}),
   onOpenGameinfo: vi.fn(),
   onChangeInstall: vi.fn(),
@@ -99,18 +99,15 @@ describe("the Mods page", () => {
     expect(test.on).not.toContain("dl-mod-3");
   });
 
-  it("says which mod wins over which, and turns that around", async () => {
+  it("leads to the mods with the same files, also once they are settled", async () => {
     await open();
-    const clashes = () => find("deadlock-mod-clashes");
-    expect(clashes()?.querySelector("p")?.textContent).toBe("HUD++Wins over");
-    expect(clashes()?.querySelector("li")?.textContent).toContain("Clean Minimap Icons2 files");
-    await test.press("Clean Minimap Icons", clashes() as HTMLElement);
-    expect(clashes()?.textContent).toContain("citadel_hud_minimap.css");
-    await test.press("Let Clean Minimap Icons win over HUD++", test.box);
-    expect(test.order).toEqual(["dl-mod-2", "dl-mod-1", "dl-mod-3"]);
-    expect(clashes()?.querySelector("p")?.textContent).toBe("Clean Minimap IconsWins over");
-    await test.takeBack();
-    expect(test.order).toEqual(["dl-mod-1", "dl-mod-2", "dl-mod-3"]);
+    const line = () => find("deadlock-mod-clashes");
+    expect(line()?.textContent).toBe("1 pair. Choose which wins");
+    const key = `clash:${test.detail.id}:dl-mod-1>dl-mod-2`;
+    await act(async () => settleChecks(key));
+    expect(line()?.textContent).toBe("1 pair. Choose again");
+    await test.press("Choose again", test.box);
+    expect(line()?.textContent).toBe("1 pair. Choose which wins");
   });
 
   it("searches once there are many mods", async () => {
@@ -137,95 +134,8 @@ describe("the Mods page", () => {
     expect(find("deadlock-mods-list")?.textContent).toContain('Nothing found for "nobody".');
   });
 
-  it("offers to turn off mods that an update of the game left behind", async () => {
-    await open((detail) => ({
-      ...detail,
-      mods: detail.mods.map((mod) =>
-        mod.id === "dl-mod-1" && mod.enabled
-          ? {
-              ...mod,
-              layoutIssues: [
-                { layoutPath: "panorama/layout/top_bar.vxml_c", missingIds: ["mod_broker"] },
-              ],
-            }
-          : mod,
-      ),
-    }));
-    expect(find("deadlock-outdated-layouts")?.textContent).toContain("HUD++");
-    await test.press("Turn it off", test.box);
-    expect(test.on).toEqual(["dl-mod-2"]);
-    expect(find("deadlock-outdated-layouts")).toBeNull();
-  });
-
   const gameinfoQuestion = () =>
     document.querySelector<HTMLElement>('[data-testid="deadlock-gameinfo-confirm"]');
-  const R_FARZ = { section: "ConVars", key: "r_farz", yours: "6000", game: null, fits: true };
-
-  it("puts the player's lines back after an update, without a question", async () => {
-    await open(gameinfo({ state: "updated", changes: [R_FARZ] }));
-    expect(find("deadlock-gameinfo-changes")).toBeNull();
-    await test.press("Show 1 line", test.box);
-    expect(find("deadlock-gameinfo-changes")?.textContent).toBe("r_farzConVars6000");
-    await test.press("Repair", test.box);
-    expect(gameinfoQuestion()).toBeNull();
-    expect(spies.onRepairGameinfo).toHaveBeenCalledOnce();
-  });
-
-  it.each([
-    [
-      "an update",
-      { replaced: true, modsOff: true },
-      "Deadlock was updated, so your mods don't load.",
-    ],
-    ["the file without mods", { modsOff: true }, "Your mods don't load."],
-    [
-      "an update that took settings",
-      { replaced: true },
-      "Deadlock was updated, so some of your settings aren't in use.",
-    ],
-    [
-      "an update with lines of the player's own",
-      { state: "updated" as const, replaced: true, modsOff: true, changes: [R_FARZ] },
-      "Deadlock was updated, so your mods don't load and your changes in gameinfo.gi aren't in use.",
-    ],
-  ])("offers one Repair after %s", async (_, change, text) => {
-    await open(gameinfo(change));
-    expect(find("deadlock-gameinfo-notice")?.textContent).toContain(text);
-    await test.press("Repair", test.box);
-    expect(spies.onRepairGameinfo).toHaveBeenCalledOnce();
-  });
-
-  it("waits with Repair while Steam updates Deadlock", async () => {
-    await open(gameinfo({ replaced: true, modsOff: true, updating: true }));
-    const repair = find("deadlock-repair-gameinfo") as HTMLButtonElement;
-    expect(repair.disabled).toBe(true);
-    expect(repair.title).toBe("Steam is updating Deadlock");
-  });
-
-  it("shows the lines first when some may not be the player's own", async () => {
-    await open(gameinfo({ state: "updated", sure: false, changes: [{ ...R_FARZ, game: "8000" }] }));
-    expect(find("deadlock-gameinfo-notice")?.textContent).toContain("Deadlock's older ones");
-    expect(find("deadlock-gameinfo-changes")?.textContent).toContain("6000, Deadlock's own 8000");
-  });
-
-  it("names the lines that don't fit any more, and offers no Repair for them", async () => {
-    await open(gameinfo({ state: "yours", changes: [{ ...R_FARZ, fits: false }] }));
-    expect(find("deadlock-gameinfo-notice")?.textContent).toContain(
-      "1 line of yours doesn't fit Deadlock's new gameinfo.gi.",
-    );
-    expect(find("deadlock-gameinfo-changes")?.textContent).toContain("r_farz");
-    expect(find("deadlock-repair-gameinfo")).toBeNull();
-    await test.press("Open in Files", find("deadlock-gameinfo-notice") as HTMLElement);
-    expect(spies.onOpenGameinfo).toHaveBeenCalledOnce();
-  });
-
-  it("warns about sections that matchmaking checks", async () => {
-    await open(gameinfo({ state: "yours", checked: ["RenderSystem", "Particles"] }));
-    expect(find("deadlock-gameinfo-notice")).toBeNull();
-    expect(find("deadlock-gameinfo-checked")?.textContent).toContain(
-      "RenderSystem, Particles differ from Deadlock's own.",
-    );
-  });
 
   it("asks before Deadlock's own gameinfo.gi takes the place of the player's", async () => {
     await open(gameinfo({ state: "yours" }));

@@ -134,6 +134,7 @@ import {
   PREVIEW_PARTICLE_SOURCES,
   PREVIEW_PROFILE_MODS,
 } from "./mods-ui";
+import { CFG_FILES } from "./pack-checks";
 import {
   PREVIEW_DEADLOCK_MISSING_ROOT,
   PREVIEW_MISSING_ROOT,
@@ -818,7 +819,7 @@ export function createPreviewApi(state: PreviewState): Api {
       crosshair: stockDeadlockCrosshairConfig(),
       gameplay: {
         mouseSensitivity: 1.25,
-        cameraFov: 100,
+        cameraFov: 78,
         damageTextMode: 1,
         telemetryFpsShow: 2,
       },
@@ -1249,6 +1250,21 @@ export function createPreviewApi(state: PreviewState): Api {
         ? previewUnfitHudSchema(3)
         : PREVIEW_HUD_SCHEMA;
   let hudOwnershipPending = state === "hud-ownership";
+  const answeredPacks = new Set<string>();
+  const packChangesLeft = () => {
+    const all: AbsorbDelta = state === "absorb" ? previewPackDelta() : emptyAbsorbDelta();
+    const open = (pack: string) => !answeredPacks.has(pack);
+    return {
+      library: library ?? emptyLibrary(BROWSED.path, true),
+      delta: {
+        ...all,
+        packsAdded: all.packsAdded.filter(open),
+        packsRemoved: all.packsRemoved.filter(open),
+        cfgsMissing: open(CFG_FILES) ? all.cfgsMissing : [],
+      },
+      packReview: "preview-pack-review",
+    };
+  };
   const casualProblems = state === "settings-casual-problems";
   const casualPreview =
     state === "settings-casual" || casualProblems ? previewCasual(casualProblems) : null;
@@ -1257,7 +1273,10 @@ export function createPreviewApi(state: PreviewState): Api {
     casualPreview?.mods ??
     (state === "settings-mods" ? PREVIEW_PROFILE_MODS.map((m) => ({ ...m })) : []);
   const savedMods = new Map<string, ModRecord[]>();
-  let modsPayload: PreloaderStatusPayload = casualPreview?.payload ?? PREVIEW_MODS_STATUS;
+  let modsPayload: PreloaderStatusPayload = casualPreview?.payload ?? {
+    ...PREVIEW_MODS_STATUS,
+    status: { ...PREVIEW_MODS_STATUS.status, untrackedModified: [] },
+  };
   let pendingModImport: {
     token: string;
     id: number;
@@ -2591,7 +2610,7 @@ export function createPreviewApi(state: PreviewState): Api {
         gameplay: {
           ...emptyDeadlockGameplayConfig(),
           mouseSensitivity: 1.45,
-          cameraFov: 96,
+          cameraFov: 84,
         },
         binds: {
           ...emptyDeadlockBindsConfig(),
@@ -3144,23 +3163,21 @@ export function createPreviewApi(state: PreviewState): Api {
           "More than one HUD needs review. Choose which HUD this profile should use.",
           "HudLiveReviewRequired",
         );
-      const delta: AbsorbDelta = state === "absorb" ? previewPackDelta() : emptyAbsorbDelta();
-      return {
-        library: library ?? emptyLibrary(BROWSED.path, true),
-        delta,
-        configCfgAbsorbed: false,
-        repaired: [],
-        packReview: "preview-pack-review",
-      };
+      return { ...packChangesLeft(), configCfgAbsorbed: false, repaired: [] };
     },
     async resolvePackChanges(request) {
       if (
         request.profileId !== library?.activeProfileId ||
         request.fingerprint !== "preview-pack-review"
       ) {
-        throw new BridgeError("Custom files changed. Refresh the review.", "StalePackReview");
+        throw new BridgeError("Custom files changed. Choose again.", "StalePackReview");
       }
-      return library;
+      for (const { pack } of request.decisions) answeredPacks.add(pack);
+      return packChangesLeft();
+    },
+    async reopenPackChange(_profileId, pack) {
+      answeredPacks.delete(pack);
+      return packChangesLeft();
     },
     async absorbPacks() {
       return library ?? emptyLibrary(BROWSED.path, true);

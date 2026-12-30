@@ -34,7 +34,7 @@ function fixture(stage: ProfileLibraryState["importStage"], creator = true, need
     cancelImport: async () => {},
     confirmImport: async () => {},
     selectImportHud: () => {},
-    switchProfile: async () => {},
+    switchProfile: async () => true,
     reviewFolderRepair: async () => {},
   } satisfies ComponentProps<typeof ProfileImportDialog>["profiles"];
 }
@@ -124,7 +124,7 @@ describe("profile import dialog", () => {
     const profiles = {
       ...fixture("done", true, true),
       dismissImport: vi.fn(),
-      switchProfile: vi.fn(async () => {}),
+      switchProfile: vi.fn(async () => true),
       reviewFolderRepair: vi.fn(async () => {}),
     };
     try {

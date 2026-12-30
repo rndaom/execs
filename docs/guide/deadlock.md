@@ -51,7 +51,7 @@ If the panel says that Deadlock has no settings on this Steam account yet, start
 
 ### Camera
 
-- **Field of view**: 70° to 110°; Deadlock's own is 90°.
+- **Field of view**: 75° to 90°, the range Deadlock allows; its own is 90°.
 - **Aspect ratio**: shows more at the sides, and everything looks narrower. Its arrows go through the usual ones; you can type any from 16:9 (1.78) to 2.6.
 - **Toggle zoom**: press once to zoom instead of holding.
 - **Reduce camera shake** and **Reduce flashing effects**.
@@ -149,9 +149,9 @@ Your own sounds become one mod, **execs Custom Sounds**. **Use Deadlock's own fo
 
 ### Order and problems
 
-When two mods have the same files, only one of them can win. **Mods with the same files** shows which: **Wins over** and **Loses to**. **Swap** turns it around, and clicking a name shows the files. A mod you install on this page, on Sounds or on Home wins over the ones you had. The order of all other mods makes no difference.
+When two mods have the same files, only one of them can win. [To check](profiles.md#to-check) lists each pair: click the one that should win, also when it wins already, and execs doesn't ask about that pair again. **Details** shows the files. On this page, **Choose which wins** opens the list, and **Choose again** brings back pairs you settled. A mod you install on this page, on Sounds or on Home wins over the ones you had. The order of all other mods makes no difference.
 
-execs marks mods made for another Deadlock build. The serious case is **Older than Deadlock's last update**: that mod can break the game's menus, so turn it off or update it before you play.
+execs marks mods made for another Deadlock build. A mod that is older than Deadlock's last update can break the game's menus. To check lists it, so you can turn it off before you play.
 
 ### Importing a setup
 
@@ -174,15 +174,15 @@ The Deadlock folder execs uses, with **Change…**, and the build of the game ar
 A Deadlock update, or Steam's file check, puts the game's own `gameinfo.gi` back, and that one doesn't load mods. Your mods are still in the profile. To turn them back on, do one of these:
 
 - Press **Launch Deadlock** in execs. It repairs the file first, then starts the game. If the repair fails, the game isn't started and execs tells you why.
-- Press **Repair** at the top of Home or on the Mods page.
+- Open [To check](profiles.md#to-check) at the top and click **Turn them on again**.
 
 Starting the game from Steam repairs nothing. Any change you save in execs turns the mods on too. If Steam is still updating Deadlock, wait until it's done.
 
-**Repair** also puts back your settings and your own changes in the file. You can list those changes first; if execs can't be sure that all of them are yours, it shows the list by itself. A line that doesn't fit the new file is left out and named, so you can add it by hand in Files. If mods load but one of them breaks the game's menus, see [Order and problems](#order-and-problems).
+Both also put back your settings and your own changes in the file. **Details** lists those changes first. A line that doesn't fit the new file is left out and stays in the list, so you can add it by hand in Files. If mods load but one of them breaks the game's menus, see [Order and problems](#order-and-problems).
 
 #### Matchmaking and Deadlock's own file
 
-If a section that matchmaking checks differs from Deadlock's own, execs warns you, because you may not find matches with it.
+If a section that matchmaking checks differs from Deadlock's own, To check says so, because you may not find matches with it.
 
 If execs has no clean copy of Deadlock's own file, it asks you to verify Deadlock's files in Steam first.
 
@@ -200,7 +200,7 @@ If the edited `gameinfo.gi` has a mistake in it, execs leaves it as it is. Until
 
 Each profile has its own launch options. Click one to turn it on or off, or type them yourself. `-autoconfig`, `-default` and `+quit` are removed when you save, because they reset your settings or close the game.
 
-If Steam has different options, **Use this profile's options** sends the profile's to Steam (close Steam first) and **Use Steam's options** takes Steam's.
+If Steam has different options, To check lists it. On this page, **Use this profile's options** sends the profile's to Steam (close Steam first) and **Use Steam's options** takes Steam's.
 
 If you press **Launch Deadlock** right after a change, execs saves it first and then starts the game. **Review changes** appears instead when something couldn't be saved or Files has unsaved text.
 
