@@ -109,8 +109,6 @@ User-facing changes only. The release workflow publishes the matching
 
 ### Fixed
 
-- Files: blank lines in files with Windows line endings are shown again. Before, they were squeezed to
-  nothing and their line numbers were drawn on top of each other.
 - With several Steam accounts on one computer, execs uses the one you logged into last again. Current
   Steam versions no longer mark it the old way, so launch options and synced settings could go to
   another account.
@@ -136,6 +134,8 @@ User-facing changes only. The release workflow publishes the matching
 - When packs are missing from `tf/custom`, execs no longer picks an answer for you, so a saved copy is
   never deleted unless you choose that.
 - A HUD with a dropdown that lists no choices no longer turns the whole window blank.
+- Files: blank lines in files with Windows line endings are shown again. Before, they were squeezed to
+  nothing and their line numbers were drawn on top of each other.
 - Linux on Hyprland: execs no longer gets stuck on the startup logo, waits for another click to
   show the tab you picked, or shows a second titlebar.
 - Linux: downloads and GameBanana browsing no longer fail with libcurl error 43 when execs has
