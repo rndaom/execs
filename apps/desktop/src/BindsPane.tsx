@@ -50,11 +50,30 @@ import { mapsFromFiles } from "./lib/cfg-state";
 import { copySettingsBlocked } from "./lib/settings-ui";
 import { Page, PageColumns } from "./scene/panel/Page";
 import { PanelFind, PanelGroup, PanelRows } from "./scene/panel/Panel";
+import { useKept } from "./scene/panel/useKept";
 
 const TABS = [
-  { id: "all", label: "All" },
+  { id: "yours", label: "Your binds" },
   ...BIND_GROUPS.map(({ id, title }) => ({ id, label: title })),
   { id: "custom", label: "Custom" },
+];
+/** Your binds always has these, and everything else that has a key. */
+const BASICS: readonly BindActionId[] = [
+  "forward",
+  "back",
+  "moveleft",
+  "moveright",
+  "jump",
+  "duck",
+  "attack",
+  "attack2",
+  "reload",
+  "slot1",
+  "slot2",
+  "slot3",
+  "lastinv",
+  "voice",
+  "medic",
 ];
 /** A longer category runs on into the next column. */
 const LONG_GROUP = 12;
@@ -112,12 +131,12 @@ export function BindsPane({
     source: string;
   } | null>(null);
   const [keyNotice, setKeyNotice] = useState<{ row: string; text: string } | null>(null);
-  const [groupId, setGroupId] = useState("all");
+  const [groupId, setGroupId] = useState("yours");
   const [query, setQuery] = useState("");
   const [customCommand, setCustomCommand] = useState("");
   const customValidation = useMemo(() => validateCustomBind(customCommand), [customCommand]);
   const searching = query.trim().length > 0;
-  const activeGroupId = searching ? "all" : groupId;
+  const activeGroupId = searching ? "yours" : groupId;
   const path = bindsFilePath(layer);
   const {
     value: draft,
@@ -456,15 +475,20 @@ export function BindsPane({
           .includes(query.trim().toLowerCase())),
   );
   const showCustom =
-    (activeGroupId === "all" || activeGroupId === "custom") &&
-    (!searching || customRows.length > 0);
+    activeGroupId === "custom" || (activeGroupId === "yours" && customRows.length > 0);
   const matches = searching
     ? searchBindActions(query, (id) => bindingsFor(id).map((binding) => binding.key))
     : null;
-  const visibleGroups = BIND_GROUPS.filter(
-    (group) => activeGroupId === "all" || group.id === activeGroupId,
-  )
-    .map((group) => ({ ...group, ids: group.ids.filter((id) => !matches || matches.has(id)) }))
+  const single = activeGroupId !== "yours";
+  // A row that loses its key stays until the page is left, to give it another.
+  const bound = useKept(
+    `${profileId} ${active}`,
+    BIND_GROUPS.flatMap(({ ids }) => ids).filter((id) => bindingsFor(id).length > 0),
+  );
+  const shows = (id: BindActionId) =>
+    matches ? matches.has(id) : single || BASICS.includes(id) || bound.has(id);
+  const visibleGroups = BIND_GROUPS.filter((group) => !single || group.id === activeGroupId)
+    .map((group) => ({ ...group, ids: group.ids.filter((id) => shows(id)) }))
     .filter((group) => group.ids.length > 0);
 
   const row = (
@@ -502,7 +526,6 @@ export function BindsPane({
         : null,
     };
   };
-  const single = activeGroupId !== "all";
   const groups = visibleGroups.map((group) => (
     <PanelGroup key={group.id} title={single ? undefined : group.title}>
       <PanelRows>

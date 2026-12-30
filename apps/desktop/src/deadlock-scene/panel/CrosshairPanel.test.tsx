@@ -47,27 +47,17 @@ it("uses a preset with one click and goes back to the game's own", async () => {
 });
 
 it("saves each change with the rest as it shows", async () => {
-  const { slide, click, changes, played } = await open();
+  const { slide, click, changes } = await open();
   await slide("Line length", 10);
-  await click("Spread while shooting");
-  await slide("Hitmarker", 0);
+  await slide("Dot size", 0);
   await click("#3CF2FF", '[aria-label="Color"]');
   expect(changes.at(-1)?.next).toEqual({
     ...stockDeadlockCrosshairConfig(),
     enabled: true,
     pipHeight: 10,
-    pipGapStatic: true,
-    hitMarkerDurationMs: 0,
+    dotSize: 0,
     color: "#3CF2FF",
   });
-  expect(played).toEqual(["fire", "fire"]);
-});
-
-it("hides what lines and a dot that aren't there have no use for", async () => {
-  const { box } = await open({ crosshair: dot.config });
-  expect(box.querySelector('[data-setting="Spread while shooting"]')).toBeNull();
-  expect(box.querySelectorAll('[data-setting="Line outline"]')).toHaveLength(0);
-  expect(box.querySelectorAll('[data-setting="Dot outline"]')).toHaveLength(1);
 });
 
 it("copies its code and takes one that is pasted", async () => {

@@ -157,6 +157,7 @@ it("keeps a bind that is made while mastercomfig is removed", async () => {
   await quality("TF2's own");
   await wait(100);
   await set({ tab: "binds" });
+  await click("Custom");
   await addBind("say gg", "F11");
   await settle();
   expect(await layer()).toBe("vanilla");
@@ -187,10 +188,8 @@ it("saves a module that was set just before mastercomfig is removed", async () =
   await open("settings-comfig", "comfig");
   const saved = vi.spyOn(api, "setComfigModules");
   const leave = vi.spyOn(api, "leaveComfig");
-  await click("Details");
   const modules = [...box.querySelectorAll<HTMLElement>('.panel [role="switch"]')];
   await act(async () => modules[0].click());
-  await click("Quality");
   await wait(100);
   await quality("TF2's own");
   await settle();

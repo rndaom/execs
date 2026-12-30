@@ -4,7 +4,6 @@ import type { DeadlockCrosshairConfig } from "../../lib/bridge";
 import { type CopyFeedback, copyButtonLabel, copyToClipboard } from "../../lib/copy-ui";
 import {
   CROSSHAIR_FILL_SWATCHES,
-  CROSSHAIR_OUTLINE_SWATCHES,
   DEADLOCK_CROSSHAIR_PRESETS,
   encodeDeadlockCrosshairCode,
   DEADLOCK_CROSSHAIR_LIMITS as LIMITS,
@@ -12,15 +11,7 @@ import {
   parseDeadlockCrosshairInput,
   stockDeadlockCrosshairConfig,
 } from "../../lib/deadlock-crosshair-ui";
-import {
-  Panel,
-  PanelCard,
-  PanelCards,
-  PanelGroup,
-  PanelSlide,
-  PanelSwitch,
-} from "../../scene/panel/Panel";
-import type { SceneMoment } from "../moments";
+import { Panel, PanelCard, PanelCards, PanelGroup, PanelSlide } from "../../scene/panel/Panel";
 import { ColorLine } from "./ColorLine";
 import type { DeadlockPanelHost } from "./host";
 import "./bars.css";
@@ -33,54 +24,23 @@ type Slide = {
   }[keyof DeadlockCrosshairConfig];
   label: string;
   limits: { min: number; max: number };
-  unit?: string;
 };
 
-const opacity = { limits: LIMITS.opacityPct, unit: "%" };
-const LINES: readonly Slide[] = [
+const SLIDES: readonly Slide[] = [
   { key: "pipHeight", label: "Line length", limits: LIMITS.pipHeight },
   { key: "pipWidth", label: "Line thickness", limits: LIMITS.pipWidth },
   { key: "pipGap", label: "Line gap", limits: LIMITS.pipGap },
-  { key: "pipOpacityPct", label: "Line opacity", ...opacity },
-];
-const LINE_OUTLINE: readonly Slide[] = [
-  { key: "pipOutlineBorder", label: "Line outline", limits: LIMITS.outlineBorder },
-  { key: "pipOutlineGap", label: "Line outline gap", limits: LIMITS.outlineGap },
-  { key: "pipOutlineOpacityPct", label: "Line outline opacity", ...opacity },
-];
-const DOT: readonly Slide[] = [
   { key: "dotSize", label: "Dot size", limits: LIMITS.dotSize },
-  { key: "dotOpacityPct", label: "Dot opacity", ...opacity },
-];
-const DOT_OUTLINE: readonly Slide[] = [
-  { key: "dotOutlineBorder", label: "Dot outline", limits: LIMITS.outlineBorder },
-  { key: "dotOutlineGap", label: "Dot outline gap", limits: LIMITS.outlineGap },
-  { key: "dotOutlineOpacityPct", label: "Dot outline opacity", ...opacity },
 ];
 
 export function CrosshairPanel({ host }: { host: DeadlockPanelHost }) {
-  const { crosshair, detail, onPlay } = host;
+  const { crosshair, detail } = host;
   const disabled = host.blocked !== null;
   const shown = crosshair.draft.enabled ? crosshair.draft : stockDeadlockCrosshairConfig();
   const preset = matchingCrosshairPresetId(shown);
-  const change = (update: Partial<DeadlockCrosshairConfig>, name: string, play?: SceneMoment) => {
+  const change = (update: Partial<DeadlockCrosshairConfig>, name: string) => {
     crosshair.replace({ ...shown, ...update, enabled: true }, name);
-    if (play) onPlay(play);
   };
-  const slides = (list: readonly Slide[]) =>
-    list.map(({ key, label, limits, unit = "" }) => (
-      <PanelSlide
-        wide
-        key={key}
-        label={label}
-        value={shown[key]}
-        {...limits}
-        shown={`${shown[key]}${unit}`}
-        disabled={disabled}
-        onChange={(next) => change({ [key]: next }, label)}
-      />
-    ));
-  const lines = shown.pipWidth > 0 && shown.pipHeight > 0;
 
   return (
     <Panel
@@ -106,7 +66,7 @@ export function CrosshairPanel({ host }: { host: DeadlockPanelHost }) {
         </p>
       ) : null}
       <PanelGroup>
-        <PanelCards testId="crosshair-presets">
+        <PanelCards small testId="crosshair-presets">
           {DEADLOCK_CROSSHAIR_PRESETS.map(({ id, label, config }) => (
             <PanelCard
               key={id}
@@ -114,7 +74,7 @@ export function CrosshairPanel({ host }: { host: DeadlockPanelHost }) {
               image={null}
               cover={
                 <span className="bar-picture">
-                  <DeadlockCrosshairVisual config={config} width={104} height={65} scale={1.5} />
+                  <DeadlockCrosshairVisual config={config} width={96} height={60} scale={1.1} />
                 </span>
               }
               on={preset === id}
@@ -132,66 +92,19 @@ export function CrosshairPanel({ host }: { host: DeadlockPanelHost }) {
         />
       </PanelGroup>
 
-      <PanelGroup title="Lines">
-        {slides(LINES)}
-        {lines ? (
-          <>
-            {slides(LINE_OUTLINE)}
-            <PanelSwitch
-              label="Spread while shooting"
-              on={!shown.pipGapStatic}
-              disabled={disabled}
-              onChange={(on) => change({ pipGapStatic: !on }, "Spread while shooting", "fire")}
-            />
-            <PanelSwitch
-              label="Same gap for every hero"
-              on={shown.pipGapCollapse}
-              disabled={disabled}
-              onChange={(pipGapCollapse) => change({ pipGapCollapse }, "Same gap for every hero")}
-            />
-          </>
-        ) : null}
-      </PanelGroup>
-
-      <PanelGroup title="Dot">
-        {slides(DOT)}
-        {shown.dotSize > 0 ? slides(DOT_OUTLINE) : null}
-      </PanelGroup>
-
-      <PanelGroup title="Outlines">
-        <ColorLine
-          label="Outline color"
-          color={shown.outlineColor}
-          swatches={CROSSHAIR_OUTLINE_SWATCHES}
-          disabled={disabled}
-          onChange={(outlineColor) => change({ outlineColor }, "Outline color")}
-        />
-      </PanelGroup>
-
-      <PanelGroup
-        title="When shooting"
-        action={
-          <button type="button" className="panel-link" onClick={() => onPlay("fire")}>
-            Shoot
-          </button>
-        }
-      >
-        <PanelSlide
-          wide
-          label="Hitmarker"
-          value={shown.hitMarkerDurationMs}
-          {...LIMITS.hitMarkerDurationMs}
-          step={10}
-          shown={shown.hitMarkerDurationMs === 0 ? "Off" : `${shown.hitMarkerDurationMs} ms`}
-          disabled={disabled}
-          onChange={(hitMarkerDurationMs) => change({ hitMarkerDurationMs }, "Hitmarker", "fire")}
-        />
-        <PanelSwitch
-          label="Heroes' own crosshairs"
-          on={shown.themed}
-          disabled={disabled}
-          onChange={(themed) => change({ themed }, "Heroes' own crosshairs")}
-        />
+      <PanelGroup>
+        {SLIDES.map(({ key, label, limits }) => (
+          <PanelSlide
+            wide
+            key={key}
+            label={label}
+            value={shown[key]}
+            {...limits}
+            shown={String(shown[key])}
+            disabled={disabled}
+            onChange={(next) => change({ [key]: next }, label)}
+          />
+        ))}
       </PanelGroup>
     </Panel>
   );

@@ -523,7 +523,17 @@
 .panel-cards {
   display: grid;
   grid-template-columns: 1fr 1fr;
+  align-items: start;
   gap: 14px 10px;
+}
+
+.panel-cards[data-small] {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.panel-cards[data-small] b {
+  font-size: 12px;
+  letter-spacing: -0.01em;
 }
 
 .panel-cards button {

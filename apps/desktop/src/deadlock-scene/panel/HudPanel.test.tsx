@@ -26,7 +26,7 @@ import { HudPanel } from "./HudPanel";
 
 const NAMES = '[data-setting="Name above health bars"]';
 const NUMBERS = '[data-setting="Health numbers"]';
-const TICKS = '[data-setting="Health bar ticks"]';
+const ENEMY = '[aria-label="Enemy color"]';
 
 let panel: Awaited<ReturnType<typeof mountPanel>> | null = null;
 afterEach(async () => {
@@ -85,56 +85,34 @@ describe("HP bars", () => {
     expect(changes[1]).toMatchObject({ group: "hpBars", next: { enabled: false } });
   });
 
-  it("shows names, numbers and ticks of the game's own bars and changes them there", async () => {
+  it("shows names and numbers of the game's own bars and changes them there", async () => {
     const { box, click, changes } = await open(off);
     expect(pressed(box, NAMES)).toBe("Hero");
     expect(pressed(box, NUMBERS)).toBe("Hidden");
     await click("Player", NAMES);
     await click("On hit", NUMBERS);
-    await click("Off", TICKS);
-    expect(changes.map(({ group }) => group)).toEqual(["gameplay", "gameplay", "performance"]);
+    expect(changes.map(({ group }) => group)).toEqual(["gameplay", "gameplay"]);
     expect(changes[1].next as DeadlockGameplayConfig).toEqual({
       heroNameMode: 0,
       showHealthValue: true,
       showAllyHealthValue: true,
     });
-    expect((changes[2].next as DeadlockPerfConfig).overrides.healthBarTickAmount).toBe(
-      HEALTH_BAR_TICKS_OFF,
-    );
-    expect(pressed(box, TICKS)).toBe("Off");
   });
 
   it("changes the pack instead while it is on, and leaves the game's own settings alone", async () => {
-    const { click, changes } = await open({ hpBars: pack({ shape: "flat" }) });
+    const { click, changes } = await open({
+      hpBars: pack({ shape: "flat", tickAmount: 500, widthPct: 120 }),
+    });
     await click("Hidden", NAMES);
     await click("Always", NUMBERS);
-    await click("500", TICKS);
-    expect(changes.map(({ group }) => group)).toEqual(["hpBars", "hpBars", "hpBars"]);
-    expect(changes[2].next).toMatchObject({
+    expect(changes.map(({ group }) => group)).toEqual(["hpBars", "hpBars"]);
+    expect(changes[1].next).toMatchObject({
       shape: "flat",
       heroNameMode: "hidden",
       hpValueMode: "always",
       tickAmount: 500,
-      tickStyle: "stock",
+      widthPct: 120,
     });
-  });
-
-  it("says that the bars set names, numbers and ticks, while they are on", async () => {
-    const said = (box: HTMLElement) =>
-      ["Names and numbers", "Ticks"].map(
-        (group) => box.querySelector(`[data-setting="${group}"] > header .panel-note`)?.textContent,
-      );
-    const { box, click } = await open(off);
-    expect(said(box)).toEqual([undefined, undefined]);
-    await click("Slanted");
-    expect(said(box)).toEqual(["Set by these bars", "Set by these bars"]);
-    await panel?.close();
-    // Turned off in Mods they decide nothing.
-    const hidden = await open({
-      hpBars: pack({ shape: "flat" }),
-      mods: [await packRecord({ enabled: false })],
-    });
-    expect(said(hidden.box)).toEqual([undefined, undefined]);
   });
 
   it("turns the pack on with everything else as it was", async () => {
@@ -146,14 +124,14 @@ describe("HP bars", () => {
       } as DeadlockPerfConfig,
     });
     expect(detail).toBeTruthy();
-    await click("Slanted");
+    await click("#E85D04", ENEMY);
     expect(changes).toHaveLength(1);
     expect(changes[0]).toMatchObject({
       group: "hpBars",
       next: {
         ...stockHpBarConfig(),
         enabled: true,
-        shape: "slanted",
+        enemyColor: "#E85D04",
         heroNameMode: "hero",
         hpValueMode: "hidden",
         showAllyHpValue: true,
@@ -162,64 +140,34 @@ describe("HP bars", () => {
     });
   });
 
-  it("shows the ticks of a pack that is on although Graphics has them off", async () => {
-    const { box } = await open({
-      hpBars: pack(),
-      performance: {
-        preset: "stock",
-        overrides: { healthBarTickAmount: HEALTH_BAR_TICKS_OFF },
-      } as DeadlockPerfConfig,
-    });
-    expect(pressed(box, TICKS)).toBe("250");
-  });
-
   it("keeps a distance between ticks that came from an imported config", async () => {
-    const { box, click, changes } = await open({
+    const { click, changes } = await open({
       hpBars: stockHpBarConfig(),
       performance: {
         preset: "stock",
-        overrides: { healthBarTickAmount: 333 },
+        overrides: { healthBarTickAmount: 500 },
       } as DeadlockPerfConfig,
     });
-    expect(pressed(box, TICKS)).toBe("333");
-    await click("Flat");
-    expect(changes[0].next).toMatchObject({ tickAmount: 250 });
-  });
-
-  it("brings ticks back that a style had hidden", async () => {
-    const { click, changes } = await open({
-      hpBars: pack({ tickStyle: "hidden", tickAmount: 250 }),
-    });
-    await click("100", TICKS);
-    expect(changes[0].next).toMatchObject({ tickStyle: "stock", tickAmount: 100 });
+    await click("#E85D04", ENEMY);
+    expect(changes[0].next).toMatchObject({ tickAmount: 500 });
   });
 
   it("plays what a setting changes, and a hit on request", async () => {
     const { click, played } = await open({ hpBars: pack() });
     await click("#38B6FF", '[aria-label="Ally color"]');
-    await click("Steady");
+    await click("On hit", NUMBERS);
+    await click("Always", NUMBERS);
+    await click("On hit", NUMBERS);
     await click("Big hit");
-    expect(played).toEqual(["ally", "critical", "burst"]);
+    expect(played).toEqual(["ally", "hit", "burst"]);
   });
 
-  it("changes sizes and colours", async () => {
-    const { slide, click, changes } = await open({ hpBars: pack() });
-    await slide("Bar width", 120);
-    await click("#E85D04", '[aria-label="Enemy color"]');
-    await click("Red-green safe");
-    expect(changes.map(({ name }) => name)).toEqual(["Bar width", "Enemy color", "Red-green safe"]);
-    expect(changes[1].next).toMatchObject({ widthPct: 120, enemyColor: "#E85D04" });
-    expect(changes[2].next).toMatchObject({ widthPct: 120, allyColor: "#38B6FF" });
-  });
-
-  it("offers an outline of one width for the game's own shape", async () => {
-    const { box, click, changes } = await open({ hpBars: pack({ borderPx: 2 }) });
-    const outline = '[data-setting="Bar outline"]';
-    expect(box.querySelectorAll(`${outline} button`)).toHaveLength(2);
-    expect(pressed(box, outline)).toBe("On");
-    await click("Flat");
-    expect(pressed(box, outline)).toBe("2 px");
-    expect(changes).toHaveLength(1);
+  it("changes colours one after another", async () => {
+    const { click, changes } = await open({ hpBars: pack() });
+    await click("#E85D04", ENEMY);
+    await click("#38B6FF", '[aria-label="Ally color"]');
+    expect(changes.map(({ name }) => name)).toEqual(["Enemy color", "Ally color"]);
+    expect(changes[1].next).toMatchObject({ enemyColor: "#E85D04", allyColor: "#38B6FF" });
   });
 
   it.each([{ packOutdated: true }, { clientMismatch: true }])(
@@ -283,7 +231,7 @@ describe("HP bars", () => {
   it("changes nothing while Deadlock runs", async () => {
     const { box, click, changes } = await open({ hpBars: pack() }, null, "Close Deadlock first.");
     await click("Minimal");
-    await click("Beveled");
+    await click("#E85D04", ENEMY);
     expect(changes).toEqual([]);
     const inputs = box.querySelectorAll<HTMLInputElement>(".panel-list input");
     expect([...inputs].every(({ disabled }) => disabled)).toBe(true);

@@ -1,5 +1,5 @@
 import { BIND_GROUPS, bindActionById, searchBindActions } from "./binds-ui";
-import { COMFIG_MODULES } from "./comfig-catalog";
+import { COMFIG_MAIN_MODULES, COMFIG_MODULES } from "./comfig-catalog";
 import { OFFICIAL_ADDONS } from "./first-run-ui";
 import { GAMEPLAY_NAMES, MOUSE_CVARS } from "./gameplay-ui";
 import { searchLaunchPresets } from "./launch-ui";
@@ -127,11 +127,11 @@ const ENTRIES: readonly SettingEntry[] = [
     place: `${placeName("comfig")}, Add-ons`,
     also: "mastercomfig",
   })),
-  ...COMFIG_MODULES.map(({ label }) => ({
+  ...COMFIG_MODULES.filter(({ id }) => COMFIG_MAIN_MODULES.includes(id)).map(({ label }) => ({
     name: label,
     tab: "comfig" as const,
-    part: "details",
-    place: `${placeName("comfig")}, Details`,
+    part: "quality",
+    place: placeName("comfig"),
     also: "mastercomfig",
   })),
 ];

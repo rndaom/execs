@@ -6,13 +6,6 @@
   background: #4a423b;
 }
 
-.bar-palette {
-  display: grid;
-  width: 100%;
-  height: 100%;
-  grid-template-columns: 1fr 1fr;
-}
-
 .color-line {
   display: grid;
   grid-template-columns: 96px 1fr;

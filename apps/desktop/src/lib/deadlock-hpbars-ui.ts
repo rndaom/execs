@@ -1,5 +1,4 @@
 import type {
-  DeadlockCriticalPulse,
   DeadlockDamageTrailSpeed,
   DeadlockGameplayConfig,
   DeadlockHeroNameMode,
@@ -14,36 +13,13 @@ import { effectiveGameplayValue, GAMEPLAY_NAMES } from "./deadlock-gameplay-ui";
 import { HEALTH_BAR_TICKS_OFF, perfValue } from "./deadlock-perf-ui";
 
 export const EXECS_DEADLOCK_HPBARS_MOD_ID = "execs-deadlock-hpbars";
-export const DEADLOCK_HPBAR_MIN_WIDTH_PCT = 80;
-export const DEADLOCK_HPBAR_MAX_WIDTH_PCT = 145;
-export const DEADLOCK_HPBAR_MIN_HEIGHT_PCT = 70;
-export const DEADLOCK_HPBAR_MAX_HEIGHT_PCT = 160;
-export const DEADLOCK_HPBAR_MAX_BORDER_PX = 3;
 
 /** What the HUD panel is searched by. */
 export const HUD_SETTINGS: readonly { part: "bars" | "mods"; name: string; also?: string }[] = [
   { name: GAMEPLAY_NAMES.heroNameMode, also: "hero player nameplate" },
   { name: GAMEPLAY_NAMES.showHealthValue, also: "hp" },
-  { name: GAMEPLAY_NAMES.showAllyHealthValue, also: "hp team" },
-  { name: "Stamina", also: "pips" },
   { name: "Enemy color" },
   { name: "Ally color", also: "team" },
-  { name: "Trooper color", also: "neutral" },
-  { name: "Shield color" },
-  { name: "Damage color" },
-  { name: "Healing color" },
-  { name: "Empty part color", also: "background" },
-  { name: "Bar shape" },
-  { name: "Bar width", also: "size" },
-  { name: "Bar height", also: "size" },
-  { name: "Plain fill", also: "flat texture" },
-  { name: "Bar outline", also: "border" },
-  { name: "Outline color", also: "border" },
-  { name: "Health bar ticks" },
-  { name: "Tick style" },
-  { name: "Shake when hit", also: "wiggle" },
-  { name: "Damage flash fades", also: "trail" },
-  { name: "Low health", also: "critical pulse" },
 ].map((setting) => ({ part: "bars", ...setting }));
 
 export type DeadlockHpBarPresetId =
@@ -245,85 +221,6 @@ export type ColorPalettePreset = {
   >;
 };
 
-export const HPBAR_COLOR_PALETTES: readonly ColorPalettePreset[] = [
-  {
-    id: "deadlock",
-    label: "Deadlock's own",
-    colors: {
-      enemyColor: "#FD4949",
-      allyColor: "#FFEFD7",
-      neutralColor: "#5BEFB5",
-      shieldColor: "#FCB43D",
-      damageDeltaColor: "#FFE55B",
-      healingColor: "#5FFF80",
-      missingBgColor: "#181518",
-    },
-  },
-  {
-    id: "jade-coral",
-    label: "Coral & jade",
-    colors: {
-      enemyColor: "#F24949",
-      allyColor: "#6CD99A",
-      neutralColor: "#5BEFB5",
-      shieldColor: "#F5B841",
-      damageDeltaColor: "#FFF07C",
-      healingColor: "#59F287",
-      missingBgColor: "#171518",
-    },
-  },
-  {
-    id: "deutan",
-    label: "Red-green safe",
-    colors: {
-      enemyColor: "#E85D04",
-      allyColor: "#38B6FF",
-      neutralColor: "#C77DFF",
-      shieldColor: "#FFE14D",
-      damageDeltaColor: "#FFFFFF",
-      healingColor: "#9BF6FF",
-      missingBgColor: "#141318",
-    },
-  },
-  {
-    id: "tritan",
-    label: "Blue-yellow safe",
-    colors: {
-      enemyColor: "#FF3B6B",
-      allyColor: "#3CE0D0",
-      neutralColor: "#F2E9E4",
-      shieldColor: "#FFB703",
-      damageDeltaColor: "#FFFFFF",
-      healingColor: "#7BF1A8",
-      missingBgColor: "#151419",
-    },
-  },
-];
-
-export const HPBAR_SHAPE_OPTIONS: readonly { value: DeadlockHpBarShape; label: string }[] = [
-  { value: "stock", label: "Deadlock's own" },
-  { value: "flat", label: "Flat" },
-  { value: "beveled", label: "Beveled" },
-  { value: "slanted", label: "Slanted" },
-  { value: "rounded", label: "Rounded" },
-];
-
-export const HPBAR_TICK_AMOUNT_OPTIONS: readonly { value: number; label: string }[] = [
-  { value: 0, label: "Off" },
-  { value: 100, label: "100" },
-  { value: 250, label: "250" },
-  { value: 500, label: "500" },
-  { value: 1000, label: "1000" },
-];
-
-export const HPBAR_TICK_STYLE_OPTIONS: readonly { value: DeadlockHpBarTickStyle; label: string }[] =
-  [
-    { value: "stock", label: "Deadlock's own" },
-    { value: "full", label: "Full" },
-    { value: "subtle", label: "Subtle" },
-    { value: "hidden", label: "Hidden" },
-  ];
-
 export const HPBAR_VALUE_MODE_OPTIONS: readonly { value: DeadlockHpValueMode; label: string }[] = [
   { value: "on_damage", label: "On hit" },
   { value: "always", label: "Always" },
@@ -334,24 +231,6 @@ export const HPBAR_NAME_MODE_OPTIONS: readonly { value: DeadlockHeroNameMode; la
   { value: "player", label: "Player" },
   { value: "hero", label: "Hero" },
   { value: "hidden", label: "Hidden" },
-];
-
-export const HPBAR_TRAIL_SPEED_OPTIONS: readonly {
-  value: DeadlockDamageTrailSpeed;
-  label: string;
-}[] = [
-  { value: "stock", label: "Deadlock's own" },
-  { value: "fast", label: "Fast" },
-  { value: "instant", label: "Instant" },
-];
-
-export const HPBAR_CRITICAL_PULSE_OPTIONS: readonly {
-  value: DeadlockCriticalPulse;
-  label: string;
-}[] = [
-  { value: "stock", label: "Pulse" },
-  { value: "steady", label: "Steady" },
-  { value: "off", label: "Off" },
 ];
 
 export function cloneHpBarConfig(config: DeadlockHpBarConfig): DeadlockHpBarConfig {

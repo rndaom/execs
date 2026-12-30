@@ -1,6 +1,6 @@
 # Binds
 
-Click an action, then press a key or mouse button: it replaces the key the action has. Esc cancels. The tabs group the actions, and the search finds them by name or by key. Keys you add are saved to the profile's `execs_binds.cfg` (in `tf/cfg/overrides/` with mastercomfig, otherwise `tf/cfg/`) and run every time TF2 starts.
+Click an action, then press a key or mouse button: it replaces the key the action has. Esc cancels. **Your binds** has the basic actions and everything that has a key. The other tabs have every action of their kind, and the search finds any of them by name or by key. Keys you add are saved to the profile's `execs_binds.cfg` (in `tf/cfg/overrides/` with mastercomfig, otherwise `tf/cfg/`) and run every time TF2 starts.
 
 - **Mouse buttons**: right and middle click record as `mouse2` and `mouse3`; Mouse 4 and 5 record without the side buttons navigating the app.
 - **Keys TF2 names differently**: `;` `'` `,` `.` `/` `\` `-` `=`, Right Shift, Pause and similar keys are saved with TF2's own key names.
