@@ -268,18 +268,9 @@ export function AppSettingsPane({
       <SettingsNote>
         {game === "deadlock"
           ? "Built with the Deadlock modding community, GameBanana, and comfig.app."
-          : "Built with the TF2 community: mastercomfig, hud-db, TF2HUD.Editor, casual-pre-loader by cueki, GameBanana and comfig.app. Previously built viewmodel packs used CompVMInstaller; previously installed Venom Crosshairs and TF2Hitsounds remain credited."}
+          : "Built with the TF2 community: mastercomfig, hud-db, TF2HUD.Editor, casual-pre-loader by cueki, GameBanana and comfig.app."}
       </SettingsNote>
-      {game === "tf2" ? (
-        <SettingsNote>
-          Casual setup's add-ons: Flat Textures by flewvar, with textures by JarateKing. Developer
-          Textures Overhaul by FPS_Engineer, from ayrtonSilna's reupload. Square Series by ghytd.
-        </SettingsNote>
-      ) : null}
-      <SettingsNote>
-        Inter by Rasmus Andersson. Icons by Phosphor. execs is a fan project and is not affiliated
-        with Valve or Steam.
-      </SettingsNote>
+      <SettingsNote>Inter by Rasmus Andersson. Icons by Phosphor.</SettingsNote>
       <SettingsActions>
         <SettingsAction onClick={() => void openLink(APP_NOTICES_URL)}>
           Read full notices
@@ -309,21 +300,21 @@ export function AppSettingsPane({
           {appearance}
           {updates}
           {install}
-          {support}
+          {game === "tf2" ? (
+            <SettingsGroup title="Health">
+              <InstallHealthPanel api={api} />
+            </SettingsGroup>
+          ) : null}
+        </PageColumn>
+        <PageColumn>
+          {appData}
           {credits}
           <p className="panel-note">{trademarks}</p>
         </PageColumn>
-        <PageColumn>{appData}</PageColumn>
-        {game === "tf2" || uninstall ? (
-          <PageColumn>
-            {game === "tf2" ? (
-              <SettingsGroup title="Health">
-                <InstallHealthPanel api={api} />
-              </SettingsGroup>
-            ) : null}
-            {uninstall}
-          </PageColumn>
-        ) : null}
+        <PageColumn>
+          {support}
+          {uninstall}
+        </PageColumn>
       </PageColumns>
     </Page>
   );

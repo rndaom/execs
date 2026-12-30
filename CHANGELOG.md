@@ -92,8 +92,11 @@ User-facing changes only. The release workflow publishes the matching
   Files and Inventory fill it with your files and your backpack.
 - Binds: click anywhere on an action and press a key: it now replaces the old one, and + gives an
   action another key. A key that is already used asks right there whether to use it here or keep it.
-- Sounds: click a sound in the library to use it. Pitch, repeat delay and trimming are always in
-  view.
+- Sounds: click a sound in the library to use it. Pitch is one choice, the same, lower or higher on
+  big hits, and Boost shows only for a sound that can use it. A pitch or repeat delay you set before
+  still works.
+- App settings: Health lists only what is wrong, and App data adds up what belongs together.
+- Launch options and Casual setup no longer show the same options or packs twice.
 - Mods: click a mod to see its author's pictures in execs. Install starts at once when there is only
   one file to choose. For a HUD, it first shows which one it replaces.
 - Custom packs shows your packs in a grid you can search and sort.

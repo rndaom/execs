@@ -241,7 +241,6 @@ describe("Launch workspace", () => {
     expect(element('[data-testid="launch-steam-status"]').textContent).toContain(
       "different options",
     );
-    expect(element('[data-testid="launch-steps"]').textContent).toContain("Steam");
   });
 
   it("reports an unsaved draft and ignores a comparison made for other options", async () => {
@@ -269,21 +268,13 @@ describe("Launch workspace", () => {
     expect(save).not.toHaveBeenCalled();
   });
 
-  it("shows manual Steam steps only when its write did not complete", async () => {
-    await render();
-    expect(box.querySelector('[data-testid="launch-steps"]')).toBeNull();
-    status = "steam_open";
-    await render();
-    expect(element('[data-testid="launch-steps"]').textContent).toContain("Steam");
-    status = null;
+  it("says to paste the options into Steam when execs can't write them", async () => {
     sync = { profileOptions: saved, steamOptions: null, inSync: false, steamRunning: false };
     await render();
-    expect(element('[data-testid="launch-steps"]').textContent).toContain("Steam");
+    expect(element('[data-testid="launch-steam-status"]').textContent).toContain(
+      "paste them into Steam yourself",
+    );
     expect(box.querySelector('[data-testid="launch-steam-retry"]')).toBeNull();
-    sync = null;
-    status = "written";
-    await render();
-    expect(box.querySelector('[data-testid="launch-steps"]')).toBeNull();
   });
 
   it("adds width and height together and prevents duplicate guided options", async () => {

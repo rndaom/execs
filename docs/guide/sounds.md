@@ -12,10 +12,10 @@ Turn each on with **Play on hits** and **Play on kills**. Each plays one of TF2'
 
 Custom hit and kill sounds play on Valve Casual: TF2 exempts these two file names from sv_pure.
 
-- **Boost** (+6 or +12 dB) makes your own file or a comfig.app sound louder, since TF2 caps hit sound volume at 100%. Built-in effects can't be boosted, and sounds from retired catalogs keep the boost they were saved with.
+- **Boost** (+6 or +12 dB) makes your own file or a comfig.app sound louder, since TF2 caps hit sound volume at 100%. It shows only for sounds that can be boosted.
 - **Trim** shows the waveform of your own, comfig.app or GameBanana clip. Drag its start and end, or let **Auto-trim silence** cut the quiet parts.
-- **Pitch** at 10 and 150 damage, for each sound: 100 is normal and lower is deeper. The buttons below play it for a small hit, a normal shot, a crit and a rapid burst.
-- **Repeat delay** (hit sound): 0 plays a sound for every hit; miniguns get loud.
+- **Pitch on big hits**: **Same**, **Lower** or **Higher** the more damage you do. **Hear it** plays a small hit, a normal shot, a crit and a rapid burst. A pitch your profile set another way shows as **Custom** and stays until you pick one of the three.
+- **Repeat delay** (hit sound) shows only if your profile has one. **Every hit** plays a sound for each hit.
 - **Preview volume** only affects previews in execs. TF2 plays each sound at its slot's volume.
 
 In the library, **Choosing for** says which of the two you are picking. Click a sound to use it, its play button to hear it, or its star to keep it under **Favorites**. Favorites are saved in execs itself, not in a profile.

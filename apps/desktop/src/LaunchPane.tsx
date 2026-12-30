@@ -358,21 +358,25 @@ export function LaunchPane({
                       <PanelItem
                         key={`${group.start}:${group.text}`}
                         name={label ?? group.text}
-                        note={label ? group.text : null}
                         end={
-                          <button
-                            type="button"
-                            className="btn btn-quiet p-2"
-                            aria-label={`Remove ${label ?? group.text}`}
-                            title="Remove"
-                            disabled={locked}
-                            onClick={() => {
-                              focusAfterRemove.current = index;
-                              onChange(removeLaunchOption(value, group));
-                            }}
-                          >
-                            <Trash size={16} />
-                          </button>
+                          <span className="flex shrink-0 items-center gap-2">
+                            {label ? (
+                              <small className="text-[12.5px] text-ink-muted">{group.text}</small>
+                            ) : null}
+                            <button
+                              type="button"
+                              className="btn btn-quiet p-2"
+                              aria-label={`Remove ${label ?? group.text}`}
+                              title="Remove"
+                              disabled={locked}
+                              onClick={() => {
+                                focusAfterRemove.current = index;
+                                onChange(removeLaunchOption(value, group));
+                              }}
+                            >
+                              <Trash size={16} />
+                            </button>
+                          </span>
                         }
                       />
                     );
@@ -573,40 +577,16 @@ export function LaunchPane({
             </p>
             {steamDiffers ? (
               <PanelRows testId="launch-steam-compare">
-                <PanelItem
-                  name="This profile"
-                  note={saved || "No launch options"}
-                  end={checking ? null : writeSteam}
-                />
-                <PanelItem
-                  name="Steam now"
-                  note={steamSync?.steamOptions || "No launch options"}
-                  end={adoptSteam}
-                />
+                <PanelItem name="Steam now" note={steamSync?.steamOptions || "No launch options"} />
               </PanelRows>
             ) : null}
-            {(steamDiffers && !checking) ||
-            (!writeSteam && (steamDiffers || !adoptSteam)) ? null : (
+            {writeSteam || adoptSteam ? (
               <div className="panel-actions mt-2">
                 {writeSteam}
-                {steamDiffers ? null : adoptSteam}
+                {adoptSteam}
               </div>
-            )}
+            ) : null}
           </PanelGroup>
-          {steamState === "steam-open" ||
-          steamState === "write-failed" ||
-          steamState === "no-account" ? (
-            <PanelGroup title="Apply through Steam">
-              <ol
-                className="panel-note mt-0 list-decimal space-y-1 pl-4"
-                data-testid="launch-steps"
-              >
-                <li>Open {game.title} in your Steam Library.</li>
-                <li>Open Properties, then General → Launch Options.</li>
-                <li>Paste the launch string.</li>
-              </ol>
-            </PanelGroup>
-          ) : null}
         </PageColumn>
       </PageColumns>
     </Page>

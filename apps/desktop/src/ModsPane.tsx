@@ -26,6 +26,7 @@ import type {
 } from "./lib/bridge";
 import { fileCheckFindings, packAuditNotes, packsCasualState } from "./lib/mod-audit-ui";
 import {
+  ADDON_AUTHORS,
   ADDON_BENEFITS,
   canPreferParticleProvider,
   DIRECT_BURNING_OVERLAY_ID,
@@ -256,23 +257,6 @@ export function ModsPane({
   const hasRepair = untracked.length > 0 || payload?.repairInProgress || repair === "waiting";
   const selectionLocked =
     !payload || busy || payload.repairInProgress === true || payload.recoveryRequired === true;
-  const selected = [
-    ...addons.map((id) => ({
-      id: `addon-${id}`,
-      name: catalog?.addons.find((addon) => addon.id === id)?.name ?? id,
-      kind: "Add-on",
-    })),
-    ...particleMods.map((name) => ({
-      id: `particle-${name}`,
-      name: name.replace(/_/g, " "),
-      kind: "Particles",
-    })),
-    ...profileParticleMods.map((id) => ({
-      id: `profile-${id}`,
-      name: particleSources.find((source) => source.modId === id)?.name ?? id,
-      kind: "Particles",
-    })),
-  ];
   const skipped = report?.skipped ?? status?.skipped ?? [];
   const needsSteamLaunch = payload?.profilePreload && !payload.preloadLaunchInSteam;
   useEffect(() => {
@@ -383,7 +367,7 @@ export function ModsPane({
     status?.gameinfoBypassed === true;
 
   const sharesFiles = fileCheckFindings(payload?.contentAudit) > 0;
-  const fileCheck = <ModContentAudit payload={payload} mods={mods} />;
+  const fileCheck = <ModContentAudit payload={payload} />;
 
   return (
     <Page
@@ -653,9 +637,6 @@ export function ModsPane({
             </span>
           </Alert>
         ) : null}
-        <p className="panel-note mt-4!">
-          Casual setup changes TF2's own particle files and gameinfo.txt. execs keeps the originals.
-        </p>
         <PageColumns>
           <PageColumn>
             <PanelGroup title="On Casual servers">
@@ -674,20 +655,11 @@ export function ModsPane({
                 onChange={onToggleBypass}
               />
             </PanelGroup>
-            <PanelGroup
-              title={!payload ? "Not read yet" : dirty ? "After you apply" : "In TF2 now"}
-            >
-              {selected.length > 0 ? (
-                <PanelRows>
-                  {selected.map(({ id, name, kind }) => (
-                    <PanelItem key={id} name={name} note={kind} />
-                  ))}
-                </PanelRows>
-              ) : (
-                <p className="panel-note">
-                  {payload ? "No add-ons or particles." : "Reading this profile's choices…"}
-                </p>
-              )}
+            <PanelGroup title="TF2's own files">
+              <p className="panel-note">
+                Casual setup changes TF2's particle files and gameinfo.txt. execs keeps the
+                originals.
+              </p>
               {status && status.patchedFiles.length > 0 ? (
                 <p className="panel-note tnum" title={status.patchedFiles.join("\n")}>
                   {status.patchedFiles.length} of TF2's particle files{" "}
@@ -867,7 +839,6 @@ export function ModsPane({
                 </PanelRows>
               </PanelGroup>
             ) : null}
-            <ModContentAudit payload={payload} mods={mods} casual />
             <p className="panel-note">
               Based on{" "}
               <button type="button" className="panel-link" onClick={onOpenRepo}>
@@ -970,6 +941,9 @@ function AddonRow({
         <>
           {legacy ? LEGACY_NOTE : (ADDON_BENEFITS[addon.id] ?? addon.description)}
           {legacy ? null : ` ${formatModBytes(addon.bytes)}`}
+          {ADDON_AUTHORS[addon.id] ? (
+            <span className="block">By {ADDON_AUTHORS[addon.id]}</span>
+          ) : null}
           {addon.hasSound ? (
             <span className="block">Its sounds may not play on Casual.</span>
           ) : null}

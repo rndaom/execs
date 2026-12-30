@@ -4,13 +4,14 @@ import { WaveformTrimEditor } from "../components/ui/WaveformTrimEditor";
 import { type SoundPlayer, soundKey } from "../hooks/useSoundPlayer";
 import type { Api } from "../lib/api";
 import type { HitsoundKind, Tf2HitsoundWaveform } from "../lib/bridge";
-import { PITCH_MAX, PITCH_MIN } from "../lib/gameplay-ui";
 import {
   BOOST_STEPS,
   choiceIdentity,
   choiceLabel,
   choiceSourceLabel,
+  PITCH_STYLES,
   pickForChoice,
+  pitchStyleOf,
   type SlotDraft,
 } from "../lib/hitsound-ui";
 import { PanelGroup, PanelPick, PanelSlide, PanelSwitch } from "../scene/panel/Panel";
@@ -48,6 +49,7 @@ export function SoundSlot({
   canPlay: boolean;
   /** Seconds between hit sounds; kills have none. */
   repeatDelay?: number;
+  /** Absent when the slider has nothing to take back. */
   onRepeatDelay?: (seconds: number) => void;
   onPlay: () => void;
   onChange: (update: Partial<SlotDraft>) => void;
@@ -57,6 +59,7 @@ export function SoundSlot({
   const pick = pickForChoice(kind, slot.choice);
   const stock = slot.choice.kind === "stock";
   const retired = slot.choice.kind === "installed" && slot.choice.entry.source === "community";
+  const pitch = pitchStyleOf(slot);
   const canTrim = !stock && !retired;
   const waveform = useWaveform(api, kind, slot, canTrim, recordIdentity);
   return (
@@ -99,57 +102,44 @@ export function SoundSlot({
           shown={`${slot.volume}%`}
           onChange={(volume) => onChange({ volume })}
         />
+        {canTrim ? (
+          <PanelPick
+            label="Boost"
+            title
+            options={BOOST_STEPS.map((db) => ({ id: db, label: db === 0 ? "Off" : `+${db} dB` }))}
+            value={slot.boost}
+            onPick={(boost) => onChange({ boost })}
+          />
+        ) : null}
         <PanelPick
-          label={
-            stock
-              ? "Boost · not for TF2's own"
-              : retired
-                ? "Boost · can't change for this sound"
-                : "Boost"
-          }
+          label="Pitch on big hits"
           title
-          options={BOOST_STEPS.map((db) => ({ id: db, label: db === 0 ? "Off" : `+${db} dB` }))}
-          value={stock ? 0 : slot.boost}
-          disabled={stock || retired}
-          onPick={(boost) => onChange({ boost })}
+          options={[
+            ...PITCH_STYLES,
+            ...(pitch === "custom" ? [{ id: "custom" as const, label: "Custom" }] : []),
+          ]}
+          value={pitch}
+          onPick={(id) => {
+            const style = PITCH_STYLES.find((candidate) => candidate.id === id);
+            if (style) onChange({ pitchMin: style.pitchMin, pitchMax: style.pitchMax });
+          }}
         />
-        <fieldset className="panel-titled" aria-label="Pitch">
-          <span>Pitch</span>
-          <PanelSlide
-            label="At 10 damage"
-            wide
-            value={slot.pitchMin}
-            min={PITCH_MIN}
-            max={PITCH_MAX}
-            shown={pitchLabel(slot.pitchMin)}
-            onChange={(pitchMin) => onChange({ pitchMin })}
-          />
-          <PanelSlide
-            label="At 150 damage"
-            wide
-            value={slot.pitchMax}
-            min={PITCH_MIN}
-            max={PITCH_MAX}
-            shown={pitchLabel(slot.pitchMax)}
-            onChange={(pitchMax) => onChange({ pitchMax })}
-          />
-          <Tf2PitchTester
-            api={api}
-            kind={kind}
-            pick={pick}
-            pitchMin={slot.pitchMin}
-            pitchMax={slot.pitchMax}
-            volumePercent={slot.volume}
-            previewLevel={previewLevel}
-            boostDb={stock ? 0 : slot.boost}
-            trimStartMs={slot.trimStartMs ?? 0}
-            trimEndMs={slot.trimEndMs}
-            applyTrimSlice={slot.choice.kind !== "installed"}
-            repeatDelaySeconds={repeatDelay}
-            disabled={!canPlay}
-            player={player}
-          />
-        </fieldset>
+        <Tf2PitchTester
+          api={api}
+          kind={kind}
+          pick={pick}
+          pitchMin={slot.pitchMin}
+          pitchMax={slot.pitchMax}
+          volumePercent={slot.volume}
+          previewLevel={previewLevel}
+          boostDb={stock ? 0 : slot.boost}
+          trimStartMs={slot.trimStartMs ?? 0}
+          trimEndMs={slot.trimEndMs}
+          applyTrimSlice={slot.choice.kind !== "installed"}
+          repeatDelaySeconds={repeatDelay}
+          disabled={!canPlay}
+          player={player}
+        />
         {repeatDelay !== undefined && onRepeatDelay ? (
           <PanelSlide
             label="Repeat delay"
@@ -174,10 +164,6 @@ export function SoundSlot({
       </PanelGroup>
     </section>
   );
-}
-
-function pitchLabel(pitch: number): string {
-  return pitch === 100 ? "Normal" : `${pitch}%`;
 }
 
 function useWaveform(

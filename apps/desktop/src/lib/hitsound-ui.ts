@@ -46,6 +46,22 @@ export type SoundChoice =
 export const BOOST_STEPS = [0, 6, 12] as const;
 export type BoostDb = (typeof BOOST_STEPS)[number];
 
+/** How the pitch follows the damage: at 10 damage and at 150. */
+export const PITCH_STYLES = [
+  { id: "same", label: "Same", pitchMin: 100, pitchMax: 100 },
+  { id: "lower", label: "Lower", pitchMin: 130, pitchMax: 70 },
+  { id: "higher", label: "Higher", pitchMin: 70, pitchMax: 130 },
+] as const;
+export type PitchStyleId = (typeof PITCH_STYLES)[number]["id"] | "custom";
+
+export function pitchStyleOf(slot: Pick<SlotDraft, "pitchMin" | "pitchMax">): PitchStyleId {
+  return (
+    PITCH_STYLES.find(
+      ({ pitchMin, pitchMax }) => pitchMin === slot.pitchMin && pitchMax === slot.pitchMax,
+    )?.id ?? "custom"
+  );
+}
+
 export function boostOf(entry: HitsoundEntry | null | undefined): BoostDb {
   const value = entry?.boost ?? 0;
   return BOOST_STEPS.includes(value as BoostDb) ? (value as BoostDb) : 0;

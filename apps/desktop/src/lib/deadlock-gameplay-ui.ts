@@ -209,7 +209,26 @@ export const CAMERA_SETTINGS: readonly string[] = [
 export const PAGE_KEYS: readonly DeadlockGameplayKey[] = DEADLOCK_GAMEPLAY_KEYS.filter(
   (key) => !([...CAMERA_KEYS, ...HP_BAR_KEYS] as readonly DeadlockGameplayKey[]).includes(key),
 );
-export const GAMEPLAY_SETTINGS: readonly string[] = PAGE_KEYS.map((key) => GAMEPLAY_NAMES[key]);
+/** What the page always has; the others show once the profile changed them. */
+export const PAGE_MAIN_KEYS = [
+  "mouseSensitivity",
+  "mouseZoomSensitivityRatio",
+  "invertY",
+  "crouchIsToggle",
+  "autoMantleForward",
+  "autoFire",
+  "cancelWithAbilityKey",
+  "quickbuyAutoBuy",
+  "autoQueueBuild",
+  "damageTextMode",
+  "telemetryFpsShow",
+  "telemetryPingShow",
+  "muteUnfocused",
+  "consoleEnabled",
+] as const satisfies readonly DeadlockGameplayKey[];
+export const GAMEPLAY_SETTINGS: readonly string[] = PAGE_MAIN_KEYS.map(
+  (key) => GAMEPLAY_NAMES[key],
+);
 
 /** Other words the settings are searched by, such as their console commands. */
 export const GAMEPLAY_WORDS: Readonly<Record<string, string>> = {

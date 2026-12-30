@@ -44,7 +44,7 @@ Valve's Casual servers use sv_pure, which normally blocks custom materials and p
 - **Material bypass**: edits one line in `gameinfo.txt` so preloaded materials stay active. The original is backed up first.
 - **Add-ons and particles**: the add-ons (Flat Textures, Developer Textures, No Burning Overlay, No Sentry Shield Overlay, each with a before/after **Preview**) and particle files from your installed mods. Changes wait in a bar at the bottom of the page: **Apply changes** downloads the add-ons' verified author files, packs them into one pack of their own and patches the particle files, and **Discard changes** goes back. Applying turns Preload on.
 
-**Your packs on Casual** says what each custom pack in the profile can do on Casual servers.
+**Custom packs** says beside each pack when something keeps it from working on Casual servers.
 
 Each particle file comes whole from one mod; overlapping files aren't merged. When two sources supply the same file, execs shows which one wins and lets you choose. Particles from your own mods always win over library particles.
 

@@ -350,14 +350,14 @@ describe("sound acknowledgements through the real host", () => {
     if (!field) throw new Error(`Missing ${label}`);
     return field;
   };
-  const boost = (label: string) => {
-    const choice = [
+  const choice = (label: string) => {
+    const found = [
       ...document.querySelectorAll<HTMLButtonElement>(
         '[data-testid="sounds-hit"] .panel-pick button',
       ),
     ].find((entry) => entry.textContent === label);
-    if (!choice) throw new Error(`Missing ${label}`);
-    return choice;
+    if (!found) throw new Error(`Missing ${label}`);
+    return found;
   };
   it.each(["volume", "pitch", "boost", "source"])(
     "saves a newer %s edit after an older boost lands",
@@ -370,12 +370,12 @@ describe("sound acknowledgements through the real host", () => {
       });
       if (field === "source") vi.stubGlobal("__TAURI_INTERNALS__", {});
       await render({ tab: "sounds" });
-      await click(boost("+6 dB"));
+      await click(choice("+6 dB"));
       await elapsed();
       expect(api.applyHitsoundsWithSettings).toHaveBeenCalledTimes(1);
       if (field === "volume") await input(slide("Volume"), "40");
-      if (field === "pitch") await input(slide("At 10 damage"), "80");
-      if (field === "boost") await click(boost("+12 dB"));
+      if (field === "pitch") await click(choice("Lower"));
+      if (field === "boost") await click(choice("+12 dB"));
       if (field === "source") {
         await act(async () =>
           [...document.querySelectorAll<HTMLElement>(".panel-tabs button")]
@@ -387,8 +387,8 @@ describe("sound acknowledgements through the real host", () => {
       }
       await act(async () => pending.resolve(null));
       if (field === "volume") expect(slide("Volume").value).toBe("40");
-      if (field === "pitch") expect(slide("At 10 damage").value).toBe("80");
-      if (field === "boost") expect(boost("+12 dB").getAttribute("aria-pressed")).toBe("true");
+      if (field === "pitch") expect(choice("Lower").getAttribute("aria-pressed")).toBe("true");
+      if (field === "boost") expect(choice("+12 dB").getAttribute("aria-pressed")).toBe("true");
       if (field === "source")
         expect(element('[data-testid="sounds-hit-name"]').textContent).toBe("Next sound.wav");
       await elapsed();
@@ -399,7 +399,7 @@ describe("sound acknowledgements through the real host", () => {
         field === "volume" || field === "pitch" ? 1 : 2,
       );
       if (field === "volume") expect(cfg).toContain("tf_dingaling_volume 0.4\n");
-      if (field === "pitch") expect(cfg).toContain("tf_dingaling_pitchmindmg 80\n");
+      if (field === "pitch") expect(cfg).toContain("tf_dingaling_pitchmindmg 130\n");
       if (field === "boost") expect(api.applyHitsoundsWithSettings.mock.calls[1][3].boost).toBe(12);
       if (field === "source")
         expect(api.applyHitsoundsWithSettings.mock.calls[1][3].pick).toEqual({
@@ -414,7 +414,7 @@ describe("sound acknowledgements through the real host", () => {
   it("keeps a failed boost retryable and discards its draft on a profile switch", async () => {
     api.applyHitsoundsWithSettings.mockRejectedValueOnce(new Error("pack refused"));
     await render({ tab: "sounds" });
-    await click(boost("+6 dB"));
+    await click(choice("+6 dB"));
     await elapsed();
     expect(props.onPendingChange).toHaveBeenLastCalledWith(true);
     await render({ running: true });

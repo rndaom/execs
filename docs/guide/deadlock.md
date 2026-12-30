@@ -112,7 +112,7 @@ If a switch fails partway, execs puts your previous setup back. If Deadlock was 
 
 ## Gameplay
 
-Mouse, movement, weapons and abilities, alternate cast, shop, what is shown on screen, and the FPS, ping and network readouts. Streamer mode, muting in the background and the developer console are here too. The arrow beside a setting takes it back, and **All back to Deadlock's own** does that for the whole page. Field of view and zoom are in **Camera**, names and health numbers in **HUD**.
+The settings most players change: mouse, movement, auto-fire, the shop, damage numbers, FPS and ping, muting in the background and the developer console. If your profile changed another one, such as the speedometer or the alternate cast times, it shows here too. The arrow beside a setting takes it back, and **All back to Deadlock's own** does that for the whole page. Field of view and zoom are in **Camera**, names and health numbers in **HUD**.
 
 ## Sounds
 

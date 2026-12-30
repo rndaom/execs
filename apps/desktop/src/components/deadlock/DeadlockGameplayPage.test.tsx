@@ -46,31 +46,42 @@ it("shows what the game is set to until the profile has a value", async () => {
   expect(home.has("All back to Deadlock's own")).toBe(false);
 });
 
+it("adds a setting only once the profile changed it, and keeps it after going back", async () => {
+  await open({ speedometerEnabled: true });
+  expect(home.has("Speedometer")).toBe(true);
+  expect(home.has("Quickbuy")).toBe(false);
+  expect(home.box.textContent).not.toContain("Alternate cast");
+  await home.press("All back to Deadlock's own");
+  await home.settle();
+  expect(home.detail.gameplay).toEqual({});
+  expect(home.has("Speedometer")).toBe(true);
+});
+
 it("saves only what was changed, and each change can be undone", async () => {
   await open();
   await home.type("Mouse sensitivity", "1.85");
-  await home.press("Speedometer");
+  await home.press("Toggle crouch");
   await home.settle();
-  expect(home.detail.gameplay).toEqual({ mouseSensitivity: 1.85, speedometerEnabled: true });
-  expect(home.undo.label).toBe("Speedometer");
+  expect(home.detail.gameplay).toEqual({ mouseSensitivity: 1.85, crouchIsToggle: true });
+  expect(home.undo.label).toBe("Toggle crouch");
   await home.takeBack();
   expect(home.detail.gameplay).toStrictEqual({ mouseSensitivity: 1.85 });
 });
 
 it("keeps a change that waits when the profile is read again", async () => {
   await open();
-  await home.press("Speedometer");
+  await home.press("Toggle crouch");
   await home.reread({ gameplay: { autoFire: true } });
-  expect(home.button("Speedometer").getAttribute("aria-checked")).toBe("true");
+  expect(home.button("Toggle crouch").getAttribute("aria-checked")).toBe("true");
   await home.settle();
-  expect(home.detail.gameplay).toEqual({ autoFire: true, speedometerEnabled: true });
+  expect(home.detail.gameplay).toEqual({ autoFire: true, crouchIsToggle: true });
 });
 
 it("changes nothing while Deadlock runs", async () => {
   await open({ autoFire: true });
   await home.block("Close Deadlock first");
   expect(home.field("Mouse sensitivity").disabled).toBe(true);
-  expect(home.button("Speedometer").disabled).toBe(true);
+  expect(home.button("Toggle crouch").disabled).toBe(true);
   expect(home.button("All back to Deadlock's own").disabled).toBe(true);
 });
 

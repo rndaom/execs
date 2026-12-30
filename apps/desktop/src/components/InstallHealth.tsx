@@ -6,19 +6,17 @@ import { PanelItem, PanelRows } from "../scene/panel/Panel";
 import { foldAtSlashes } from "./AppSettingsParts";
 import { Loading } from "./ui/Spinner";
 
-const STATUS_COLOR: Record<HealthStatus, string> = {
-  ok: "text-ok",
+const STATUS_COLOR: Record<Exclude<HealthStatus, "ok">, string> = {
   attention: "text-warn",
   unknown: "text-ink-faint",
 };
 
-const STATUS_LABEL: Record<HealthStatus, string> = {
-  ok: "OK",
+const STATUS_LABEL: Record<Exclude<HealthStatus, "ok">, string> = {
   attention: "Needs attention",
   unknown: "Unknown",
 };
 
-/** Read-only: every retry here only reads again. */
+/** What is wrong with the setup. Read-only: every retry here only reads again. */
 export function InstallHealthPanel({ api }: { api: Pick<Api, "getInstallHealth"> }) {
   const [health, setHealth] = useState<InstallHealth | null>(null);
   const [loading, setLoading] = useState(true);
@@ -47,11 +45,18 @@ export function InstallHealthPanel({ api }: { api: Pick<Api, "getInstallHealth">
     };
   }, [load]);
 
+  const found = health
+    ? healthItems(health).flatMap(({ status, ...item }) =>
+        status === "ok" ? [] : [{ ...item, status }],
+      )
+    : [];
   return (
     <div data-testid="install-health" aria-busy={loading}>
-      {health ? (
+      {health && found.length === 0 ? (
+        <p className="panel-note">No problems found.</p>
+      ) : health ? (
         <PanelRows>
-          {healthItems(health).map((item) => (
+          {found.map((item) => (
             <PanelItem
               key={item.id}
               testId={`health-${item.id}`}
@@ -86,7 +91,7 @@ export function InstallHealthPanel({ api }: { api: Pick<Api, "getInstallHealth">
         disabled={loading}
         onClick={() => void load()}
       >
-        {loading && health ? <Loading>Checking…</Loading> : "Refresh"}
+        {loading && health ? <Loading>Checking…</Loading> : "Check again"}
       </button>
     </div>
   );

@@ -48,15 +48,32 @@ export type StorageReport = {
 
 export type ClearReport = { freedBytes: number; failed: string[] };
 
-export const STORAGE_GROUP_COPY: Record<StorageGroupId, { label: string; detail: string }> = {
-  profiles: { label: "Profiles", detail: "" },
-  restorePoints: { label: "Restore points", detail: "Saving a new one removes your oldest." },
-  downloads: { label: "Downloads", detail: "Downloaded again when needed." },
-  retired: { label: "Retired downloads", detail: "Safe to clear." },
-  logs: { label: "Logs", detail: "For bug reports." },
-  protected: { label: "Recovery and sources", detail: "Needed to undo changes." },
-  other: { label: "Settings and other files", detail: "" },
-};
+const STORAGE_ROWS: readonly {
+  id: string;
+  label: string;
+  detail: string;
+  groups: readonly StorageGroupId[];
+}[] = [
+  { id: "profiles", label: "Profiles", detail: "", groups: ["profiles"] },
+  {
+    id: "restorePoints",
+    label: "Restore points",
+    detail: "Saving a new one removes your oldest.",
+    groups: ["restorePoints"],
+  },
+  {
+    id: "downloads",
+    label: "Downloads",
+    detail: "Downloaded again when needed.",
+    groups: ["downloads", "retired"],
+  },
+  {
+    id: "other",
+    label: "Everything else",
+    detail: "Needed to undo changes, and logs.",
+    groups: ["protected", "logs", "other"],
+  },
+];
 
 export function formatStorageBytes(bytes: number): string {
   if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
@@ -65,11 +82,16 @@ export function formatStorageBytes(bytes: number): string {
   return `${bytes} B`;
 }
 
-/** Groups worth a row: always the profiles, otherwise only what takes space. */
-export function visibleStorageGroups(report: StorageReport): StorageGroup[] {
-  return report.groups.filter(
-    (group) => group.id === "profiles" || group.bytes > 0 || group.unreadable > 0,
-  );
+/** The rows of App data: always the profiles, otherwise only what takes space. */
+export function storageRows(report: StorageReport) {
+  return STORAGE_ROWS.map(({ groups, ...row }) => {
+    const members = report.groups.filter(({ id }) => groups.includes(id));
+    return {
+      ...row,
+      bytes: members.reduce((sum, { bytes }) => sum + bytes, 0),
+      unreadable: members.reduce((sum, { unreadable }) => sum + unreadable, 0),
+    };
+  }).filter(({ id, bytes, unreadable }) => id === "profiles" || bytes > 0 || unreadable > 0);
 }
 
 export function clearResultCopy(result: ClearReport): string {

@@ -263,6 +263,14 @@ export const ADDON_BENEFITS: Readonly<Record<string, string>> = {
   [DIRECT_SENTRY_OVERLAY_ID]: "See through the shield of a wrangled sentry.",
 };
 
+/** Credited where the add-ons are chosen; the full notices have the details. */
+export const ADDON_AUTHORS: Readonly<Record<string, string>> = {
+  [DIRECT_FLAT_TEXTURES_ID]: "flewvar, with textures by JarateKing",
+  [DIRECT_DEVELOPER_TEXTURES_ID]: "FPS_Engineer, from ayrtonSilna's reupload",
+  [DIRECT_BURNING_OVERLAY_ID]: "ghytd, from Square Series",
+  [DIRECT_SENTRY_OVERLAY_ID]: "ghytd, from Square Series",
+};
+
 function needsCuekiLibrary(selection: ModSelection): boolean {
   return (
     selection.particleMods.length > 0 ||

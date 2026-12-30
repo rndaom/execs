@@ -13,16 +13,13 @@ execs checks for updates on startup (you can turn that off) and installs one onl
 - **Profiles**: your saved profiles and their files.
 - **Restore points**: kept until you delete them or newer ones replace them.
 - **Downloads**: HUD catalog, HUDs you tried (up to 500 MB), HUD option schemas, what Home has prepared to draw both games, small pictures of your custom packs, Inventory art, comfig.app sounds and Casual setup files. **Clear downloads** removes them; they download again when needed.
-- **Retired downloads**: left over from features execs no longer has. Safe to clear (**Clear downloads** removes these too).
-- **Logs**: crash logs and recent activity, for bug reports.
-- **Recovery and sources**: recovery data, original game files execs needs to undo changes, sounds you added and the HUDs execs kept. **Clear downloads** never removes these; under **Kept HUDs** you can save a HUD's files to a folder or delete it.
-- **Settings and other files**: app preferences and other files in the data folder.
+- **Everything else**: recovery data, original game files execs needs to undo changes, sounds you added, the HUDs execs kept, logs and app preferences. **Clear downloads** never removes these; under **Kept HUDs** you can save a HUD's files to a folder or delete it.
 
 **Tidy up again** removes leftovers from older versions of execs. Packs, your own files and hand edits are never touched.
 
 ## Health
 
-Checks your TF2 folder, the active cfg loader, interrupted changes, every profile's saved files, Steam Cloud's copy of `config.cfg` and what works offline. It changes nothing.
+Checks your TF2 folder, the active cfg loader, interrupted changes, every profile's saved files, Steam Cloud's copy of `config.cfg` and says **No problems found** or lists what is wrong. It changes nothing.
 
 execs keeps Steam's local copy of `config.cfg` up to date; Steam uploads it when it syncs, which execs can't confirm.
 

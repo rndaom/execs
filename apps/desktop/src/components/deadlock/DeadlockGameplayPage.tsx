@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useState } from "react";
 import type { DeadlockPageHost } from "../../deadlock-scene/panel/host";
 import type { DeadlockGameplayConfig } from "../../lib/bridge";
 import {
@@ -9,10 +9,12 @@ import {
   DEADLOCK_SENSITIVITY_MIN,
   DEADLOCK_SENSITIVITY_RATIO_MAX,
   DEADLOCK_SENSITIVITY_RATIO_MIN,
+  type DeadlockGameplayKey,
   effectiveGameplayValue,
   formatGameplayFloat,
   GAMEPLAY_NAMES,
   PAGE_KEYS,
+  PAGE_MAIN_KEYS,
   parseBoundedFloat,
   TELEMETRY_SHOW_OPTIONS,
 } from "../../lib/deadlock-gameplay-ui";
@@ -25,6 +27,7 @@ import {
   PanelSlide,
   PanelSwitch,
 } from "../../scene/panel/Panel";
+import { useKept } from "../../scene/panel/useKept";
 
 type KeysOf<Value> = {
   [Key in keyof DeadlockGameplayConfig]-?: NonNullable<DeadlockGameplayConfig[Key]> extends Value
@@ -48,6 +51,7 @@ export function DeadlockGameplayPage({
   const status = detail.gameplayStatus;
   const disabled = blocked !== null;
   const own = PAGE_KEYS.filter((key) => draft[key] !== undefined);
+  const kept = useKept(detail.id, own);
   const missing =
     !status.userConvarsFound &&
     !status.remoteUserConvarsFound &&
@@ -114,6 +118,20 @@ export function DeadlockGameplayPage({
       />
     </PanelSetting>
   );
+  const ratio = (key: NumberKey) =>
+    exact(key, DEADLOCK_SENSITIVITY_RATIO_MIN, DEADLOCK_SENSITIVITY_RATIO_MAX);
+  const group = (title: string, rows: Partial<Record<DeadlockGameplayKey, ReactNode>>) => {
+    const shown = (Object.keys(rows) as DeadlockGameplayKey[]).filter(
+      (key) => kept.has(key) || (PAGE_MAIN_KEYS as readonly string[]).includes(key),
+    );
+    return shown.length > 0 ? (
+      <PanelGroup title={title}>
+        {shown.map((key) => (
+          <Fragment key={key}>{rows[key]}</Fragment>
+        ))}
+      </PanelGroup>
+    ) : null;
+  };
   return (
     <Page
       title="Gameplay"
@@ -143,61 +161,58 @@ export function DeadlockGameplayPage({
       ) : null}
       <PageColumns>
         <PageColumn>
-          <PanelGroup title="Mouse">
-            {exact("mouseSensitivity", DEADLOCK_SENSITIVITY_MIN, DEADLOCK_SENSITIVITY_MAX)}
-            {exact(
-              "mouseSensitivityYScale",
-              DEADLOCK_SENSITIVITY_RATIO_MIN,
-              DEADLOCK_SENSITIVITY_RATIO_MAX,
-            )}
-            {exact(
-              "mouseZoomSensitivityRatio",
-              DEADLOCK_SENSITIVITY_RATIO_MIN,
-              DEADLOCK_SENSITIVITY_RATIO_MAX,
-            )}
-            {toggle("invertY")}
-          </PanelGroup>
-          <PanelGroup title="Movement">
-            {toggle("crouchIsToggle")}
-            {toggle("autoMantleForward")}
-            {toggle("autoMantleBackward")}
-            {toggle("autoMantleInAir")}
-          </PanelGroup>
+          {group("Mouse", {
+            mouseSensitivity: exact(
+              "mouseSensitivity",
+              DEADLOCK_SENSITIVITY_MIN,
+              DEADLOCK_SENSITIVITY_MAX,
+            ),
+            mouseSensitivityYScale: ratio("mouseSensitivityYScale"),
+            mouseZoomSensitivityRatio: ratio("mouseZoomSensitivityRatio"),
+            invertY: toggle("invertY"),
+          })}
+          {group("Movement", {
+            crouchIsToggle: toggle("crouchIsToggle"),
+            autoMantleForward: toggle("autoMantleForward"),
+            autoMantleBackward: toggle("autoMantleBackward"),
+            autoMantleInAir: toggle("autoMantleInAir"),
+          })}
         </PageColumn>
         <PageColumn>
-          <PanelGroup title="Weapons and abilities">
-            {toggle("autoFire")}
-            {toggle("cancelWithAbilityKey", "Press it again to stop a channeled ability.")}
-          </PanelGroup>
-          <PanelGroup title="Alternate cast">
-            {time("altCastHoldMs")}
-            {time("altCastDoubleTapMs")}
-          </PanelGroup>
-          <PanelGroup title="Shop">
-            {toggle("quickbuyEnabled")}
-            {toggle("quickbuyAutoBuy")}
-            {toggle("autoQueueBuild")}
-            {toggle("shopFocusSearch")}
-          </PanelGroup>
-          <PanelGroup title="Game">
-            {toggle("muteUnfocused")}
-            {toggle("streamingMode")}
-            {toggle("consoleEnabled")}
-          </PanelGroup>
+          {group("Weapons and abilities", {
+            autoFire: toggle("autoFire"),
+            cancelWithAbilityKey: toggle(
+              "cancelWithAbilityKey",
+              "Press it again to stop a channeled ability.",
+            ),
+          })}
+          {group("Alternate cast", {
+            altCastHoldMs: time("altCastHoldMs"),
+            altCastDoubleTapMs: time("altCastDoubleTapMs"),
+          })}
+          {group("Shop", {
+            quickbuyEnabled: toggle("quickbuyEnabled"),
+            quickbuyAutoBuy: toggle("quickbuyAutoBuy"),
+            autoQueueBuild: toggle("autoQueueBuild"),
+            shopFocusSearch: toggle("shopFocusSearch"),
+          })}
+          {group("Game", {
+            muteUnfocused: toggle("muteUnfocused"),
+            streamingMode: toggle("streamingMode"),
+            consoleEnabled: toggle("consoleEnabled"),
+          })}
         </PageColumn>
         <PageColumn>
-          <PanelGroup title="On screen">
-            {pick("damageTextMode", DAMAGE_TEXT_MODE_OPTIONS)}
-            {toggle("showUnitDistance")}
-            {toggle("speedometerEnabled")}
-            {toggle("clampHudUltrawide")}
-          </PanelGroup>
-          <PanelGroup title="Performance and network">
-            {pick("telemetryFpsShow", TELEMETRY_SHOW_OPTIONS)}
-            {pick("telemetryPingShow", TELEMETRY_SHOW_OPTIONS)}
-            {pick("telemetryNetShow", TELEMETRY_SHOW_OPTIONS)}
-            {toggle("telemetryNetDetailed")}
-          </PanelGroup>
+          {group("On screen", {
+            damageTextMode: pick("damageTextMode", DAMAGE_TEXT_MODE_OPTIONS),
+            telemetryFpsShow: pick("telemetryFpsShow", TELEMETRY_SHOW_OPTIONS),
+            telemetryPingShow: pick("telemetryPingShow", TELEMETRY_SHOW_OPTIONS),
+            telemetryNetShow: pick("telemetryNetShow", TELEMETRY_SHOW_OPTIONS),
+            telemetryNetDetailed: toggle("telemetryNetDetailed"),
+            showUnitDistance: toggle("showUnitDistance"),
+            speedometerEnabled: toggle("speedometerEnabled"),
+            clampHudUltrawide: toggle("clampHudUltrawide"),
+          })}
         </PageColumn>
       </PageColumns>
     </Page>

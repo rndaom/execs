@@ -71,7 +71,8 @@ it("retries a failed stock read and offers comfig.app but not the retired TF2Hit
     expect(box.querySelector('[data-testid^="sounds-row-community:"]')).toBeNull();
     expect(box.textContent).not.toContain("TF2Hitsounds");
     expect(box.textContent).toContain("Game archive unavailable");
-    expect(box.textContent).toContain("Boost · not for TF2's own");
+    expect(box.textContent).not.toContain("Boost");
+    expect(box.textContent).not.toContain("Repeat delay");
     const retry = () =>
       [...box.querySelectorAll("button")].find((button) =>
         button.textContent?.includes("Try again"),
@@ -184,12 +185,7 @@ it("keeps a retired TF2Hitsounds sound playable without offering its catalog", a
       box.querySelector<HTMLButtonElement>('[data-testid="sounds-hit-play"]')?.click(),
     );
     expect(hitsoundBytes).toHaveBeenLastCalledWith({ kind: "installed", slot: "hit" });
-    const boost = [
-      ...box.querySelectorAll<HTMLButtonElement>('[data-testid="sounds-hit"] .panel-pick button'),
-    ];
-    expect(boost.map((button) => button.textContent)).toEqual(["Off", "+6 dB", "+12 dB"]);
-    expect(boost.every((button) => button.disabled)).toBe(true);
-    expect(box.textContent).toContain("Boost · can't change for this sound");
+    expect(box.textContent).not.toContain("Boost");
   } finally {
     await act(async () => root.unmount());
     box.remove();

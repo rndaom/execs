@@ -4,9 +4,8 @@ import {
   type ClearReport,
   clearResultCopy,
   formatStorageBytes,
-  STORAGE_GROUP_COPY,
   type StorageReport,
-  visibleStorageGroups,
+  storageRows,
 } from "../lib/app-settings-ui";
 import { invokeErrorMessage, type TidyReport } from "../lib/bridge";
 import { tidySummary } from "../lib/tidy-up-ui";
@@ -108,18 +107,18 @@ export function StorageUsage({
       {report ? (
         <>
           <SettingsList>
-            {visibleStorageGroups(report).map((group) => {
+            {storageRows(report).map((row) => {
               const unread =
-                group.unreadable > 0
-                  ? `${group.unreadable} ${group.unreadable === 1 ? "item" : "items"} could not be read.`
+                row.unreadable > 0
+                  ? `${row.unreadable} ${row.unreadable === 1 ? "item" : "items"} could not be read.`
                   : null;
               return (
                 <SettingsListItem
-                  key={group.id}
-                  testId={`storage-${group.id}`}
-                  name={STORAGE_GROUP_COPY[group.id].label}
-                  note={[STORAGE_GROUP_COPY[group.id].detail, unread].filter(Boolean).join(" ")}
-                  value={`${unread ? "At least " : ""}${formatStorageBytes(group.bytes)}`}
+                  key={row.id}
+                  testId={`storage-${row.id}`}
+                  name={row.label}
+                  note={[row.detail, unread].filter(Boolean).join(" ")}
+                  value={`${unread ? "At least " : ""}${formatStorageBytes(row.bytes)}`}
                 />
               );
             })}

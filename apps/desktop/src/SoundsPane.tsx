@@ -50,6 +50,7 @@ import {
 } from "./lib/sound-library";
 import { Page, PageColumn, PageColumns } from "./scene/panel/Page";
 import { PanelFind, PanelGroup, PanelSlide } from "./scene/panel/Panel";
+import { useKept } from "./scene/panel/useKept";
 import { SoundFiles } from "./sounds/SoundFiles";
 import { type LibrarySlot, SoundLibrary } from "./sounds/SoundLibrary";
 import { PreviewLevel } from "./sounds/SoundPlay";
@@ -330,6 +331,7 @@ export function SoundsPane({
       ?.scrollIntoView?.({ block: "start", behavior: "smooth" });
   }, [incoming, onIncomingHandled]);
 
+  const delayShown = useKept(profileId ?? "", draft.repeatDelay > 0 ? ["delay"] : []).has("delay");
   const preview = (
     <PreviewLevel level={previewLevel} player={player} onChange={changePreviewLevel} />
   );
@@ -386,8 +388,10 @@ export function SoundsPane({
                 recordIdentity={JSON.stringify([profileId, record?.[kind] ?? null])}
                 canPlay={canPlay}
                 repeatDelay={kind === "hit" ? draft.repeatDelay : undefined}
-                onRepeatDelay={(repeatDelay) =>
-                  setDraft((current) => ({ ...current, repeatDelay }))
+                onRepeatDelay={
+                  delayShown
+                    ? (repeatDelay) => setDraft((current) => ({ ...current, repeatDelay }))
+                    : undefined
                 }
                 onPlay={() => toggle(kind, draft[kind].choice)}
                 onChange={(update) => patchSlot(kind, update)}
