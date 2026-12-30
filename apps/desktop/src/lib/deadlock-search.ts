@@ -76,7 +76,10 @@ const ENTRIES: readonly SettingEntry<DeadlockTab>[] = [
   ...on("sounds", [["Sound mods"]], "mods"),
   ...on("files", [["gameinfo.gi", "convars search paths"]]),
   ...on("launch", plain(DEADLOCK_LAUNCH_PRESETS.map(({ label }) => label))),
-  ...WRITTEN_IN_PLACE.filter(({ tab }) => tab === "app").flatMap(({ names }) =>
+  // Health checks TF2's folder.
+  ...WRITTEN_IN_PLACE.filter(
+    ({ tab, names }) => tab === "app" && !names.some(([name]) => name === "Health"),
+  ).flatMap(({ names }) =>
     names.map(
       ([name, also = ""]): SettingEntry<DeadlockTab> => ({
         name,

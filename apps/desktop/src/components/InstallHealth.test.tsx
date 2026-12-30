@@ -28,12 +28,15 @@ it("lists only what is wrong", async () => {
     .mockResolvedValueOnce(WELL)
     .mockResolvedValueOnce({ ...WELL, rootMismatch: true });
   await act(async () => root.render(<InstallHealthPanel api={{ getInstallHealth }} />));
-  expect(box.textContent).toContain("No problems found.");
+  expect(box.textContent).toContain("No problems found");
+  expect(box.querySelector<HTMLElement>(".app-details")?.hidden).toBe(true);
   expect(box.querySelectorAll('[data-testid^="health-"].panel-item')).toHaveLength(0);
   await act(async () =>
     box.querySelector<HTMLButtonElement>('[data-testid="health-refresh"]')?.click(),
   );
-  expect(box.textContent).not.toContain("No problems found.");
+  expect(box.textContent).not.toContain("No problems found");
+  expect(box.querySelector(".app-open")?.textContent).toContain("1 problem");
+  expect(box.querySelector<HTMLElement>(".app-details")?.hidden).toBe(false);
   expect(box.querySelector('[data-testid="health-install"]')?.textContent).toContain(
     "Needs attention",
   );

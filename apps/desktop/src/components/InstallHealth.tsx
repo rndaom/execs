@@ -3,7 +3,7 @@ import type { Api } from "../lib/api";
 import { invokeErrorMessage } from "../lib/bridge";
 import { type HealthStatus, healthItems, type InstallHealth } from "../lib/health-ui";
 import { PanelItem, PanelRows } from "../scene/panel/Panel";
-import { foldAtSlashes } from "./AppSettingsParts";
+import { foldAtSlashes, SettingsRow } from "./AppSettingsParts";
 import { Loading } from "./ui/Spinner";
 
 const STATUS_COLOR: Record<Exclude<HealthStatus, "ok">, string> = {
@@ -50,49 +50,59 @@ export function InstallHealthPanel({ api }: { api: Pick<Api, "getInstallHealth">
         status === "ok" ? [] : [{ ...item, status }],
       )
     : [];
+  const value = error
+    ? "Could not be read"
+    : !health
+      ? "Checking…"
+      : found.length === 0
+        ? "No problems found"
+        : found.length === 1
+          ? "1 problem"
+          : `${found.length} problems`;
   return (
-    <div data-testid="install-health" aria-busy={loading}>
-      {health && found.length === 0 ? (
-        <p className="panel-note">No problems found.</p>
-      ) : health ? (
-        <PanelRows>
-          {found.map((item) => (
-            <PanelItem
-              key={item.id}
-              testId={`health-${item.id}`}
-              name={item.title}
-              note={item.lines.map((line) => (
-                <span key={line} className="block">
-                  {foldAtSlashes(line)}
-                </span>
-              ))}
-              end={
-                <span className={`text-[13px] ${STATUS_COLOR[item.status]}`}>
-                  {STATUS_LABEL[item.status]}
-                </span>
-              }
-            />
-          ))}
-        </PanelRows>
-      ) : loading ? (
-        <p className="panel-note">
-          <Loading>Checking…</Loading>
-        </p>
-      ) : null}
-      {error ? (
-        <p role="alert" className="panel-note text-error">
-          {error}
-        </p>
-      ) : null}
-      <button
-        type="button"
-        className="panel-link mt-2"
-        data-testid="health-refresh"
-        disabled={loading}
-        onClick={() => void load()}
-      >
-        {loading && health ? <Loading>Checking…</Loading> : "Check again"}
-      </button>
-    </div>
+    <SettingsRow
+      name="Health"
+      value={value}
+      warn={error !== null || found.some(({ status }) => status === "attention")}
+      startOpen={error !== null || found.some(({ status }) => status === "attention")}
+    >
+      <div data-testid="install-health" aria-busy={loading}>
+        {found.length > 0 ? (
+          <PanelRows>
+            {found.map((item) => (
+              <PanelItem
+                key={item.id}
+                testId={`health-${item.id}`}
+                name={item.title}
+                note={item.lines.map((line) => (
+                  <span key={line} className="block">
+                    {foldAtSlashes(line)}
+                  </span>
+                ))}
+                end={
+                  <span className={`text-[13px] ${STATUS_COLOR[item.status]}`}>
+                    {STATUS_LABEL[item.status]}
+                  </span>
+                }
+              />
+            ))}
+          </PanelRows>
+        ) : null}
+        {error ? (
+          <p role="alert" className="panel-note text-error">
+            {error}
+          </p>
+        ) : null}
+        <button
+          type="button"
+          className="panel-link mt-2"
+          data-testid="health-refresh"
+          disabled={loading}
+          onClick={() => void load()}
+        >
+          {loading ? <Loading>Checking…</Loading> : "Check again"}
+        </button>
+      </div>
+    </SettingsRow>
   );
 }

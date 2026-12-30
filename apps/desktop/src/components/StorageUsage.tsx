@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import type { Api } from "../lib/api";
 import {
   type ClearReport,
@@ -15,6 +15,7 @@ import {
   SettingsList,
   SettingsListItem,
   SettingsNote,
+  SettingsRow,
 } from "./AppSettingsParts";
 import { type HudBackupApi, HudBackupStorage } from "./HudBackupStorage";
 import { Modal } from "./ui/Modal";
@@ -27,6 +28,7 @@ export function StorageUsage({
   backupsEnabled = false,
   tidyBlockedReason = null,
   onTidyUp = (run) => void run(),
+  children,
 }: {
   api: Pick<Api, "getStorageUsage" | "clearDownloadCaches"> &
     Partial<HudBackupApi> &
@@ -37,6 +39,8 @@ export function StorageUsage({
   tidyBlockedReason?: string | null;
   /** Runs the tidy-up once unsaved edits are resolved. */
   onTidyUp?: (run: () => Promise<void>) => void;
+  /** Where the data is, above its sizes. */
+  children?: ReactNode;
 }) {
   const [report, setReport] = useState<StorageReport | null>(null);
   const [loading, setLoading] = useState(true);
@@ -102,12 +106,15 @@ export function StorageUsage({
   }
 
   const clearable = report?.clearableBytes ?? 0;
-  return (
-    <div className="mt-4" data-testid="storage-usage" aria-busy={loading || clearing}>
+  const rows = report ? storageRows(report) : [];
+  const total = report ? formatStorageBytes(report.totalBytes) : null;
+  const details = (
+    <div data-testid="storage-usage" aria-busy={loading || clearing}>
+      {children}
       {report ? (
         <>
           <SettingsList>
-            {storageRows(report).map((row) => {
+            {rows.map((row) => {
               const unread =
                 row.unreadable > 0
                   ? `${row.unreadable} ${row.unreadable === 1 ? "item" : "items"} could not be read.`
@@ -116,7 +123,12 @@ export function StorageUsage({
                 <SettingsListItem
                   key={row.id}
                   testId={`storage-${row.id}`}
-                  name={row.label}
+                  name={
+                    <>
+                      <i className="app-share" data-share={row.id} aria-hidden="true" />
+                      {row.label}
+                    </>
+                  }
                   note={[row.detail, unread].filter(Boolean).join(" ")}
                   value={`${unread ? "At least " : ""}${formatStorageBytes(row.bytes)}`}
                 />
@@ -212,5 +224,23 @@ export function StorageUsage({
         </div>
       </Modal>
     </div>
+  );
+  return (
+    <SettingsRow
+      name="Storage"
+      value={
+        total ? (report?.partial ? `At least ${total}` : total) : loading ? "Measuring…" : "Unknown"
+      }
+      startOpen={error !== null}
+      picture={
+        <div className="app-bar" aria-hidden="true">
+          {rows.map(({ id, bytes }) => (
+            <i key={id} className="app-share" data-share={id} style={{ flexGrow: bytes }} />
+          ))}
+        </div>
+      }
+    >
+      {details}
+    </SettingsRow>
   );
 }

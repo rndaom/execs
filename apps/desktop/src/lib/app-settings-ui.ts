@@ -22,11 +22,13 @@ export const APP_SUPPORT_URL = "https://github.com/rndaom/execs/issues/new/choos
 export const APP_RELEASES_URL = "https://github.com/rndaom/execs/releases";
 export const APP_NOTICES_URL = "https://github.com/rndaom/execs/blob/main/THIRD_PARTY.md";
 
-/** No light-theme/system-theme option: the dark theme is the shared appearance. */
-export const MOTION_OPTIONS = [
-  { id: "system", label: "Follow system" },
-  { id: "reduce", label: "Reduce" },
-] satisfies { id: MotionPreference; label: string }[];
+/** Which Steam library a game folder is in, short enough for one line. */
+export function installPlace(root: string): string {
+  const library = root.split(/[\\/]steamapps[\\/]/i)[0];
+  const parts = library.split(/[\\/]/).filter(Boolean);
+  const last = parts.at(-1) ?? root;
+  return /^[a-z]:$/i.test(parts[0] ?? "") && parts.length > 1 ? `${parts[0]} ${last}` : last;
+}
 
 export type StorageGroupId =
   "profiles" | "restorePoints" | "downloads" | "retired" | "logs" | "protected" | "other";
@@ -82,7 +84,7 @@ export function formatStorageBytes(bytes: number): string {
   return `${bytes} B`;
 }
 
-/** The rows of App data: always the profiles, otherwise only what takes space. */
+/** The rows of Storage: always the profiles, otherwise only what takes space. */
 export function storageRows(report: StorageReport) {
   return STORAGE_ROWS.map(({ groups, ...row }) => {
     const members = report.groups.filter(({ id }) => groups.includes(id));

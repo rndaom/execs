@@ -1,14 +1,20 @@
 # App settings
 
-## Appearance
+Most lines open when you click them and show more.
 
-**Follow system** respects your device's reduced-motion setting. **Reduce** turns off execs' transitions even if your device allows them.
+## Version and updates
 
-## Updates
+**Check for updates** looks for a new version right away. With **Check for updates on startup** on, execs also looks each time it starts. It installs an update only when you click. Updates come from execs' GitHub releases.
 
-execs checks for updates on startup (you can turn that off) and installs one only when you click. Updates come from execs' GitHub releases.
+**Reduce motion** turns off execs' transitions. With it off, execs follows your system's own setting.
 
-## App data
+## TF2 folder
+
+Which Steam library TF2 is in. Open it to see the whole path, copy it or choose another folder.
+
+## Storage
+
+How much space execs uses:
 
 - **Profiles**: your saved profiles and their files.
 - **Restore points**: kept until you delete them or newer ones replace them.
@@ -19,13 +25,13 @@ execs checks for updates on startup (you can turn that off) and installs one onl
 
 ## Health
 
-Checks your TF2 folder, the active cfg loader, interrupted changes, every profile's saved files, Steam Cloud's copy of `config.cfg` and says **No problems found** or lists what is wrong. It changes nothing.
+Checks your TF2 folder, the active cfg loader, interrupted changes, every profile's saved files and Steam Cloud's copy of `config.cfg`. It says **No problems found**, or opens by itself and lists what is wrong. It changes nothing.
 
 execs keeps Steam's local copy of `config.cfg` up to date; Steam uploads it when it syncs, which execs can't confirm.
 
-## Support
+## Report a bug
 
-**Copy diagnostics** copies a short report for a bug report. It includes your TF2 folder's path and active profile name, and never your file contents or passwords.
+**Copy diagnostics** copies a short report to add to a bug report. It includes your TF2 folder's path and active profile name, and never your file contents or passwords.
 
 ## Credits
 

@@ -20,7 +20,7 @@ describe("searchSettings", () => {
     });
     expect(searchSettings("intro video")[0]).toMatchObject({ tab: "launch" });
     expect(searchSettings("jump")[0]).toMatchObject({ tab: "binds", place: "Binds, Movement" });
-    expect(searchSettings("motion")[0]).toMatchObject({ tab: "app" });
+    expect(searchSettings("reduce motion")[0]).toMatchObject({ tab: "app" });
   });
 
   it("knows other words and console commands", () => {

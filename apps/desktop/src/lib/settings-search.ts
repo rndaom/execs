@@ -85,12 +85,24 @@ export const WRITTEN_IN_PLACE: readonly {
     tab: "app",
     file: "AppSettingsPane.tsx",
     names: [
-      ["Motion", "animations reduce"],
-      ["Updates", "version"],
-      ["App data", "storage folder"],
-      ["Health"],
-      ["Uninstall"],
+      ["Version", "update release notes"],
+      ["Check for updates on startup", "automatic"],
+      ["Reduce motion", "animations"],
+      ["Welcome tour"],
+      ["Report a bug", "support diagnostics"],
+      ["Credits", "notices"],
+      ["Uninstall", "remove delete execs"],
     ],
+  },
+  {
+    tab: "app",
+    file: "components/StorageUsage.tsx",
+    names: [["Storage", "app data folder downloads kept huds"]],
+  },
+  {
+    tab: "app",
+    file: "components/InstallHealth.tsx",
+    names: [["Health", "problems check"]],
   },
 ];
 

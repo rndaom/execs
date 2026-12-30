@@ -22,7 +22,7 @@ On pages of their own:
 - [Files](files.md): editing cfgs directly
 - [Launch options](launch.md)
 - [Inventory](inventory.md): your Steam backpack
-- [App settings](app-settings.md): updates, app data, health and uninstalling
+- [App settings](app-settings.md): updates, storage, health and uninstalling
 
 For the other game:
 

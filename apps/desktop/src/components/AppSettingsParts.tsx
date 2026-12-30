@@ -1,9 +1,82 @@
-import type { ComponentProps, ReactNode } from "react";
-import { PanelGroup, PanelItem, PanelPick, PanelRows } from "../scene/panel/Panel";
+import { CaretRight } from "@phosphor-icons/react";
+import { type ComponentProps, type ReactNode, useId, useState } from "react";
+import { PanelItem, PanelRows } from "../scene/panel/Panel";
 import { Switch } from "./ui/Switch";
+import "../app-settings.css";
 
-export function SettingsGroup({ title, children }: { title: string; children: ReactNode }) {
-  return <PanelGroup title={title}>{children}</PanelGroup>;
+/** Rows that belong together. */
+export function SettingsCard({ children }: { children: ReactNode }) {
+  return <div className="app-card">{children}</div>;
+}
+
+/** One line of a card. With details, a click opens them below it. */
+export function SettingsRow({
+  name,
+  value,
+  warn = false,
+  picture,
+  startOpen = false,
+  testId,
+  onPick,
+  children,
+}: {
+  name: string;
+  value?: ReactNode;
+  warn?: boolean;
+  /** Always in sight below the line. */
+  picture?: ReactNode;
+  /** The details are open until the player closes them. */
+  startOpen?: boolean;
+  testId?: string;
+  /** What a click does instead of opening details. */
+  onPick?: () => void;
+  children?: ReactNode;
+}) {
+  const [chosen, setChosen] = useState<boolean | null>(null);
+  const details = useId();
+  const open = chosen ?? startOpen;
+  return (
+    <div className="app-row">
+      <button
+        type="button"
+        className="app-open"
+        data-setting={name}
+        data-testid={testId}
+        aria-expanded={onPick ? undefined : open}
+        aria-controls={onPick ? undefined : details}
+        onClick={onPick ?? (() => setChosen(!open))}
+      >
+        <b>{name}</b>
+        <span className={warn ? "text-warn" : undefined}>{value}</span>
+        <CaretRight size={14} weight="bold" aria-hidden="true" />
+      </button>
+      {picture}
+      {onPick ? null : (
+        <div id={details} className="app-details" hidden={!open}>
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A line with its own control at the end. */
+export function SettingsLine({
+  name,
+  value,
+  children,
+}: {
+  name: string;
+  value?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <div className="app-row app-line" data-setting={name}>
+      <b>{name}</b>
+      <span>{value}</span>
+      {children}
+    </div>
+  );
 }
 
 export function SettingsActions({
@@ -14,7 +87,7 @@ export function SettingsActions({
   first?: boolean;
   children: ReactNode;
 }) {
-  return <div className={`panel-actions flex-wrap gap-y-1 ${first ? "" : "mt-2"}`}>{children}</div>;
+  return <div className={`panel-actions flex-wrap gap-y-1 ${first ? "" : "mt-3"}`}>{children}</div>;
 }
 
 export function SettingsAction(button: Omit<ComponentProps<"button">, "type" | "className">) {
@@ -52,31 +125,6 @@ export function SettingsSwitch({ label, ...control }: ComponentProps<typeof Swit
   );
 }
 
-export function SettingsChoice<Id extends string>({
-  label,
-  options,
-  value,
-  disabled,
-  onChange,
-}: {
-  label: string;
-  options: { id: Id; label: string }[];
-  value: Id;
-  disabled: boolean;
-  onChange: (id: Id) => void;
-}) {
-  return (
-    <PanelPick
-      title
-      label={label}
-      options={options}
-      value={value}
-      disabled={disabled}
-      onPick={onChange}
-    />
-  );
-}
-
 export function SettingsList({ children }: { children: ReactNode }) {
   return <PanelRows>{children}</PanelRows>;
 }
@@ -87,7 +135,7 @@ export function SettingsListItem({
   value,
   testId,
 }: {
-  name: string;
+  name: ReactNode;
   note: ReactNode;
   value: ReactNode;
   testId: string;

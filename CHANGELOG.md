@@ -95,7 +95,8 @@ User-facing changes only. The release workflow publishes the matching
 - Sounds: click a sound in the library to use it. Pitch is one choice, the same, lower or higher on
   big hits, and Boost shows only for a sound that can use it. A pitch or repeat delay you set before
   still works.
-- App settings: Health lists only what is wrong, and App data adds up what belongs together.
+- App settings is one short column. Details open when you click a line, a bar shows what takes up
+  space, and Health opens by itself only when something is wrong.
 - Launch options: click an option to turn it on or off. The ones in use are lit, pointing at one says
   what it does, and Steam's options show only when they differ from yours.
 - Casual setup no longer shows the same packs twice.
