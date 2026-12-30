@@ -133,8 +133,11 @@ These are the settings most players change. If your profile changed another one,
 
 ## Sounds
 
-- **Game sounds**: click a body hit, headshot, kill, death, heavy melee, parry or soul orb sound, then a clip from comfig.app below to use it there. **+** takes a WAV, MP3 or OGG up to 8 MB, or drop one on a sound. The line in between plays your sound and sets its volume and pitch; drag the ends of the bars to trim it. **Default** is Deadlock's own sound.
-- **Sound mods**: GameBanana's Deadlock sounds, for abilities, voice lines and music. Listen first, then install.
+- **Game sounds**: click one of the ten sounds, then a sound below to use it there. First come the ones GameBanana's authors made for it, most downloaded first, then clips from comfig.app. The play button lets you hear one before you use it; GameBanana can take a few seconds to send it. **+** takes a WAV, MP3 or OGG up to 8 MB, or drop one on a sound. **Default** is Deadlock's own sound.
+  - **Last hit** is the hit that kills anything, troopers too. **Enemy death**, **Teammate death** and **Your death** are for heroes.
+  - The line in between plays your sound and sets its volume and pitch. Drag the ends of the bars to trim it. The name under the sound is its author; click it to open their page.
+  - Some sounds have several clips. Deadlock picks one at random each time, and the line shows the first.
+- **Sound mods**: GameBanana's Deadlock sounds, for abilities, voice lines, music and packs that change many sounds at once. Listen first, then install.
 
 Your own sounds become one mod, **execs Custom Sounds**. **Use Deadlock's own for all** in the **⋯** menu takes it out again.
 

@@ -2,12 +2,12 @@ import type {
   DeadlockHitsoundAssetInfo,
   DeadlockHitsoundConfig,
   DeadlockHitsoundSlot,
+  DeadlockHitsoundSlotKind,
   DeadlockHitsoundSource,
   DeadlockHitsoundWaveform,
+  DeadlockSoundMod,
 } from "./bridge";
-
-export type DeadlockHitsoundSlotKind =
-  "body" | "headshot" | "kill" | "death" | "heavyMelee" | "parry" | "soulOrb";
+import type { SoundLibraryEntry } from "./sound-library";
 
 type DeadlockHitsoundSlotMeta = {
   kind: DeadlockHitsoundSlotKind;
@@ -27,19 +27,13 @@ export const DEADLOCK_HITSOUND_SLOTS: readonly DeadlockHitsoundSlotMeta[] = [
   {
     kind: "headshot",
     label: "Headshot",
-    description: "Critical headshots",
+    description: "Headshots you land or take",
     defaultComfigKind: "hit",
   },
   {
-    kind: "kill",
-    label: "Kill",
-    description: "Lethal hits on enemies",
-    defaultComfigKind: "kill",
-  },
-  {
-    kind: "death",
-    label: "Death",
-    description: "When you die",
+    kind: "lastHit",
+    label: "Last hit",
+    description: "The hit that kills a trooper or a hero",
     defaultComfigKind: "kill",
   },
   {
@@ -55,9 +49,33 @@ export const DEADLOCK_HITSOUND_SLOTS: readonly DeadlockHitsoundSlotMeta[] = [
     defaultComfigKind: "all",
   },
   {
+    kind: "kill",
+    label: "Enemy death",
+    description: "An enemy hero dies",
+    defaultComfigKind: "kill",
+  },
+  {
+    kind: "teammateDeath",
+    label: "Teammate death",
+    description: "A hero of your team dies",
+    defaultComfigKind: "kill",
+  },
+  {
+    kind: "death",
+    label: "Your death",
+    description: "The music when you die",
+    defaultComfigKind: "kill",
+  },
+  {
     kind: "soulOrb",
     label: "Soul orb",
     description: "Securing or popping orbs",
+    defaultComfigKind: "hit",
+  },
+  {
+    kind: "soulDeny",
+    label: "Deny",
+    description: "Denying an orb, or having one denied",
     defaultComfigKind: "hit",
   },
 ];
@@ -77,25 +95,22 @@ export function emptyHitsoundSlot(): DeadlockHitsoundSlot {
   };
 }
 
+function hitsoundConfig(
+  slot: (kind: DeadlockHitsoundSlotKind) => DeadlockHitsoundSlot,
+): DeadlockHitsoundConfig {
+  return Object.fromEntries(
+    DEADLOCK_HITSOUND_SLOTS.map(({ kind }) => [kind, slot(kind)]),
+  ) as DeadlockHitsoundConfig;
+}
+
 export function emptyHitsoundConfig(): DeadlockHitsoundConfig {
-  return {
-    body: emptyHitsoundSlot(),
-    headshot: emptyHitsoundSlot(),
-    kill: emptyHitsoundSlot(),
-    death: emptyHitsoundSlot(),
-    heavyMelee: emptyHitsoundSlot(),
-    parry: emptyHitsoundSlot(),
-    soulOrb: emptyHitsoundSlot(),
-  };
+  return hitsoundConfig(emptyHitsoundSlot);
 }
 
 export function cloneHitsoundSlot(slot: DeadlockHitsoundSlot | undefined): DeadlockHitsoundSlot {
   if (!slot) return emptyHitsoundSlot();
   return {
-    source:
-      slot.source.kind === "custom"
-        ? { kind: "custom", sha256: slot.source.sha256, name: slot.source.name }
-        : { kind: "stock" },
+    source: slot.source.kind === "custom" ? { ...slot.source } : { kind: "stock" },
     trimStartMs: slot.trimStartMs,
     ...(slot.trimEndMs !== undefined && slot.trimEndMs !== null
       ? { trimEndMs: slot.trimEndMs }
@@ -108,15 +123,32 @@ export function cloneHitsoundSlot(slot: DeadlockHitsoundSlot | undefined): Deadl
 export function cloneHitsoundConfig(
   config: Partial<DeadlockHitsoundConfig> | undefined,
 ): DeadlockHitsoundConfig {
-  return {
-    body: cloneHitsoundSlot(config?.body),
-    headshot: cloneHitsoundSlot(config?.headshot),
-    kill: cloneHitsoundSlot(config?.kill),
-    death: cloneHitsoundSlot(config?.death),
-    heavyMelee: cloneHitsoundSlot(config?.heavyMelee),
-    parry: cloneHitsoundSlot(config?.parry),
-    soulOrb: cloneHitsoundSlot(config?.soulOrb),
-  };
+  return hitsoundConfig((kind) => cloneHitsoundSlot(config?.[kind]));
+}
+
+/** GameBanana's sounds made for one of the game's sounds, most downloaded first. */
+export function soundModEntries(
+  mods: readonly DeadlockSoundMod[],
+  sound: DeadlockHitsoundSlotKind,
+): SoundLibraryEntry[] {
+  return mods
+    .filter(({ sounds }) => sounds.includes(sound))
+    .map((mod, order) => ({
+      id: soundModId(mod),
+      label: mod.variant ? `${mod.name} (${mod.variant})` : mod.name,
+      title: mod.name,
+      source: "gamebanana",
+      by: mod.variant ? `${mod.variant} by ${mod.author}` : mod.author,
+      sourceLabel: `${mod.author} on GameBanana`,
+      order,
+      choiceFor: () => ({ kind: "stock", effect: 0 }),
+      pickFor: () => ({ kind: "gamebanana", file: mod.file, pack: mod.pack, sound }),
+    }));
+}
+
+/** Kept with a chosen sound, so the page knows it again. */
+export function soundModId({ file, pack }: DeadlockSoundMod): string {
+  return `gamebanana:${file}:${pack}`;
 }
 
 export function hitsoundSourceKey(source: DeadlockHitsoundSource): string {
@@ -137,19 +169,31 @@ export function hitsoundSourceLabel(source: DeadlockHitsoundSource): string {
   }
 }
 
-/** A clip that was just added, without the silence around it. */
+/**
+ * A clip that was just added, without the silence around it. Several clips that
+ * take turns stay whole: the silence of one says nothing about the others.
+ */
 export function importedHitsoundSlot(
   before: DeadlockHitsoundSlot,
-  { sha256, name, waveform }: DeadlockHitsoundAssetInfo,
+  { sha256, name, more = [], waveform }: DeadlockHitsoundAssetInfo,
+  from?: string,
 ): DeadlockHitsoundSlot {
   const own = before.source.kind === "custom";
-  const { trimStartMs, trimEndMs } = clampTrimRange(
-    waveform.suggestedTrimStartMs,
-    waveform.suggestedTrimEndMs,
-    waveform.durationMs,
-  );
+  const { trimStartMs, trimEndMs } = more.length
+    ? { trimStartMs: 0, trimEndMs: undefined }
+    : clampTrimRange(
+        waveform.suggestedTrimStartMs,
+        waveform.suggestedTrimEndMs,
+        waveform.durationMs,
+      );
   return {
-    source: { kind: "custom", sha256, name },
+    source: {
+      kind: "custom",
+      sha256,
+      name,
+      ...(more.length ? { more } : {}),
+      ...(from ? { from } : {}),
+    },
     trimStartMs,
     ...(trimEndMs === undefined ? {} : { trimEndMs }),
     gainDb: own ? before.gainDb : 0,

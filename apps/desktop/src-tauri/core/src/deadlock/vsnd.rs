@@ -26,11 +26,14 @@ use serde::{Deserialize, Serialize};
 use crate::audio_decode::decode_to_wav;
 use crate::hitsound::{decode_wav_to_pcm16, encode_pcm16, inspect_wav, HITSOUND_MAX_BYTES};
 use crate::profile::ProfileError;
-use crate::vpk::write_vpk_v2;
+use crate::vpk::{read_vpk_dir_bytes_filtered, write_vpk_v2};
+
+use super::kv3::{decode_kv3, Kv3Node, Source2Resource};
 
 pub const DEADLOCK_SAMPLE_RATE: u32 = 44_100;
 pub const MIN_TRIM_DURATION_MS: u32 = 10;
-pub const MAX_HITSOUND_OUTPUT_MS: u32 = 5_000;
+/// Long enough for the music that plays when you die.
+pub const MAX_HITSOUND_OUTPUT_MS: u32 = 15_000;
 pub const MIN_GAIN_DB: i8 = -18;
 pub const MAX_GAIN_DB: i8 = 12;
 pub const MIN_PITCH_PCT: u16 = 50;
@@ -74,20 +77,21 @@ pub const HEADSHOT_HIT_PATHS: &[&str] = &[
     "sounds/hit_indicators/damage_send_crit_06.vsnd_c",
 ];
 
-pub const KILL_HIT_PATHS: &[&str] = &[
+/// The killing blow on anything, troopers too.
+pub const LAST_HIT_PATHS: &[&str] = &[
     "sounds/hit_indicators/damage_send_lethal_01.vsnd_c",
     "sounds/hit_indicators/damage_send_lethal_02.vsnd_c",
     "sounds/hit_indicators/damage_send_lethal_03.vsnd_c",
     "sounds/hit_indicators/damage_send_lethal_04.vsnd_c",
     "sounds/hit_indicators/damage_send_lethal_05.vsnd_c",
     "sounds/hit_indicators/damage_send_lethal_06.vsnd_c",
-    "sounds/ui/ui_player_death_opponent.vsnd_c",
 ];
 
-pub const DEATH_PATHS: &[&str] = &[
-    "sounds/music/music_stinger_player_death.vsnd_c",
-    "sounds/ui/ui_player_death_team.vsnd_c",
-];
+pub const KILL_PATHS: &[&str] = &["sounds/ui/ui_player_death_opponent.vsnd_c"];
+
+pub const DEATH_PATHS: &[&str] = &["sounds/music/music_stinger_player_death.vsnd_c"];
+
+pub const TEAMMATE_DEATH_PATHS: &[&str] = &["sounds/ui/ui_player_death_team.vsnd_c"];
 
 pub const HEAVY_MELEE_PATHS: &[&str] = &[
     "sounds/hit_indicators/melee_impact_heavy_01.vsnd_c",
@@ -120,16 +124,36 @@ pub const SOUL_ORB_PATHS: &[&str] = &[
     "sounds/gameplay/orbs/xp_orbs_acquire_07.vsnd_c",
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub const SOUL_DENY_PATHS: &[&str] = &[
+    "sounds/gameplay/orbs/xp_orbs_deny_01.vsnd_c",
+    "sounds/gameplay/orbs/xp_orbs_deny_02.vsnd_c",
+    "sounds/gameplay/orbs/xp_orbs_deny_03.vsnd_c",
+    "sounds/gameplay/orbs/xp_orbs_deny_04.vsnd_c",
+    "sounds/gameplay/orbs/xp_orbs_deny_05.vsnd_c",
+    "sounds/gameplay/orbs/xp_orbs_deny_06.vsnd_c",
+    "sounds/gameplay/orbs/xp_orbs_local_player_deny_01.vsnd_c",
+    "sounds/gameplay/orbs/xp_orbs_local_player_deny_02.vsnd_c",
+    "sounds/gameplay/orbs/xp_orbs_local_player_deny_03.vsnd_c",
+    "sounds/gameplay/orbs/xp_orbs_local_player_deny_04.vsnd_c",
+    "sounds/gameplay/orbs/xp_orbs_local_player_deny_05.vsnd_c",
+    "sounds/gameplay/orbs/xp_orbs_local_player_deny_06.vsnd_c",
+    "sounds/gameplay/orbs/xp_orbs_local_player_deny_07.vsnd_c",
+    "sounds/gameplay/orbs/xp_orbs_local_player_deny_08.vsnd_c",
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DeadlockHitsoundSlotKind {
     Body,
     Headshot,
+    LastHit,
     Kill,
     Death,
+    TeammateDeath,
     HeavyMelee,
     Parry,
     SoulOrb,
+    SoulDeny,
 }
 
 impl DeadlockHitsoundSlotKind {
@@ -137,11 +161,14 @@ impl DeadlockHitsoundSlotKind {
         match self {
             Self::Body => BODY_HIT_PATHS,
             Self::Headshot => HEADSHOT_HIT_PATHS,
-            Self::Kill => KILL_HIT_PATHS,
+            Self::LastHit => LAST_HIT_PATHS,
+            Self::Kill => KILL_PATHS,
             Self::Death => DEATH_PATHS,
+            Self::TeammateDeath => TEAMMATE_DEATH_PATHS,
             Self::HeavyMelee => HEAVY_MELEE_PATHS,
             Self::Parry => PARRY_PATHS,
             Self::SoulOrb => SOUL_ORB_PATHS,
+            Self::SoulDeny => SOUL_DENY_PATHS,
         }
     }
 }
@@ -186,10 +213,14 @@ pub fn decode_audio_to_mono_44100(bytes: &[u8], file_name: &str) -> Result<Vec<f
     if mono.is_empty() {
         return Err(ProfileError::Io("That audio clip has no samples.".into()));
     }
-    let resampled = if info.sample_rate == DEADLOCK_SAMPLE_RATE {
+    normalized_clip(mono, info.sample_rate)
+}
+
+fn normalized_clip(mono: Vec<f32>, sample_rate: u32) -> Result<Vec<f32>, ProfileError> {
+    let resampled = if sample_rate == DEADLOCK_SAMPLE_RATE {
         mono
     } else {
-        resample_linear(&mono, info.sample_rate as f64 / DEADLOCK_SAMPLE_RATE as f64)
+        resample_linear(&mono, sample_rate as f64 / DEADLOCK_SAMPLE_RATE as f64)
     };
     let min_samples =
         ((u64::from(MIN_TRIM_DURATION_MS) * u64::from(DEADLOCK_SAMPLE_RATE)) / 1000) as usize;
@@ -199,6 +230,78 @@ pub fn decode_audio_to_mono_44100(bytes: &[u8], file_name: &str) -> Result<Vec<f
         )));
     }
     Ok(resampled)
+}
+
+/// The audio of a compiled sound: MP3 or raw PCM after the resource itself.
+/// The header's own size and length fields are often wrong, so only the audio
+/// counts.
+pub fn decode_vsnd_to_mono_44100(bytes: &[u8]) -> Result<Vec<f32>, ProfileError> {
+    let unreadable = || ProfileError::Io("That sound has a format execs can't read.".into());
+    let resource = Source2Resource::parse(bytes)?;
+    let audio = resource.streaming_tail.as_slice();
+    if looks_like_mp3(audio) {
+        return decode_audio_to_mono_44100(audio, "clip.mp3");
+    }
+    let (rate, channels) = pcm16_layout(&resource).ok_or_else(unreadable)?;
+    if !(8_000..=192_000).contains(&rate) || !(1..=2).contains(&channels) {
+        return Err(unreadable());
+    }
+    let mono: Vec<f32> = audio
+        .chunks_exact(channels * 2)
+        .map(|frame| {
+            let sum: f32 = frame
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|pair| f32::from(i16::from_le_bytes(*pair)))
+                .sum();
+            sum / (channels as f32 * 32768.0)
+        })
+        .collect();
+    normalized_clip(mono, rate)
+}
+
+/// Sample rate and channels of a compiled sound with 16-bit PCM.
+fn pcm16_layout(resource: &Source2Resource) -> Option<(u32, usize)> {
+    let Some(control) = resource.block(b"CTRL") else {
+        // Before version 5: rate, format (0 is 16-bit PCM) and channels.
+        let data = resource.block(b"DATA")?;
+        let head: [u8; 4] = data.get(..4)?.try_into().ok()?;
+        return (resource.resource_version == 4 && head[2] == 0).then(|| {
+            (
+                u32::from(u16::from_le_bytes([head[0], head[1]])),
+                head[3].into(),
+            )
+        });
+    };
+    let control = decode_kv3(control).ok()?;
+    let sound = control.root.get("m_vSound")?;
+    let number = |key: &str| sound.get(key).and_then(Kv3Node::as_f64);
+    (sound.get("m_nFormat")?.as_str()? == "PCM16")
+        .then_some((number("m_nRate")? as u32, number("m_nChannels")? as usize))
+}
+
+/// The sounds of one kind in a mod, in the order of the game's own files and
+/// each only once.
+pub fn mod_clips(vpk: &[u8], kind: DeadlockHitsoundSlotKind) -> Result<Vec<Vec<u8>>, ProfileError> {
+    let paths = kind.target_paths();
+    let archive = read_vpk_dir_bytes_filtered(vpk, &|path| {
+        paths.iter().any(|wanted| wanted.eq_ignore_ascii_case(path))
+    })
+    .map_err(|err| ProfileError::Io(err.message()))?;
+    let mut clips: Vec<Vec<u8>> = Vec::new();
+    for wanted in paths {
+        let found = archive
+            .files
+            .iter()
+            .find(|(path, _)| path.eq_ignore_ascii_case(wanted));
+        if let Some((_, bytes)) = found {
+            if !clips.contains(bytes) {
+                clips.push(bytes.clone());
+            }
+        }
+    }
+    Ok(clips)
 }
 
 /// Decode a canonical 44.1 kHz mono 16-bit PCM WAV stored in the Deadlock blob
@@ -827,7 +930,10 @@ pub fn parse_vsnd_v5_summary(bytes: &[u8]) -> Result<VsndV5Summary, ProfileError
 
 /// Pack all active custom sound slots into a single Deadlock addon `.vpk` (v2).
 /// Returns `None` when no slots are customized.
-pub fn build_hitsound_vpk(slots: &[(DeadlockHitsoundSlotKind, Vec<i16>)]) -> Option<Vec<u8>> {
+///
+/// The game plays one of a sound's files at random, so a slot with several clips
+/// spreads them over its files.
+pub fn build_hitsound_vpk(slots: &[(DeadlockHitsoundSlotKind, Vec<Vec<i16>>)]) -> Option<Vec<u8>> {
     if slots.is_empty() {
         return None;
     }
@@ -846,10 +952,13 @@ pub fn build_hitsound_vpk(slots: &[(DeadlockHitsoundSlotKind, Vec<i16>)]) -> Opt
         .to_vec(),
     );
 
-    for (kind, pcm) in slots {
-        let encoded = encode_vsnd_v5_pcm16(pcm, DEADLOCK_SAMPLE_RATE);
-        for &path in kind.target_paths() {
-            files.insert(path.to_string(), encoded.clone());
+    for (kind, clips) in slots {
+        let encoded: Vec<Vec<u8>> = clips
+            .iter()
+            .map(|pcm| encode_vsnd_v5_pcm16(pcm, DEADLOCK_SAMPLE_RATE))
+            .collect();
+        for (&path, clip) in kind.target_paths().iter().zip(encoded.iter().cycle()) {
+            files.insert(path.to_string(), clip.clone());
         }
     }
 
@@ -904,9 +1013,9 @@ mod tests {
         assert!(build_hitsound_vpk(&[]).is_none());
 
         let vpk_bytes = build_hitsound_vpk(&[
-            (DeadlockHitsoundSlotKind::Body, body_pcm),
-            (DeadlockHitsoundSlotKind::HeavyMelee, melee_pcm),
-            (DeadlockHitsoundSlotKind::Parry, parry_pcm),
+            (DeadlockHitsoundSlotKind::Body, vec![body_pcm]),
+            (DeadlockHitsoundSlotKind::HeavyMelee, vec![melee_pcm]),
+            (DeadlockHitsoundSlotKind::Parry, vec![parry_pcm]),
         ])
         .unwrap();
         let archive = read_vpk_dir_bytes(&vpk_bytes).unwrap();
@@ -923,6 +1032,58 @@ mod tests {
         for &p in DEATH_PATHS {
             assert!(!archive.files.contains_key(p), "unexpected {p}");
         }
+    }
+
+    #[test]
+    fn a_mod_with_several_clips_keeps_them_all_and_fills_every_file() {
+        let clip = |freq| {
+            let samples = test_sine_wave(freq, 60);
+            process_hitsound_samples(&samples, 0, None, 0, 100).unwrap()
+        };
+        let (low, high) = (clip(400.0), clip(1600.0));
+        let vpk = build_hitsound_vpk(&[(
+            DeadlockHitsoundSlotKind::Headshot,
+            vec![low.clone(), high.clone()],
+        )])
+        .unwrap();
+        let archive = read_vpk_dir_bytes(&vpk).unwrap();
+        let file = |n: usize| &archive.files[HEADSHOT_HIT_PATHS[n]];
+        assert_ne!(file(0), file(1));
+        assert_eq!((file(0), file(1)), (file(4), file(5)));
+
+        let clips = mod_clips(&vpk, DeadlockHitsoundSlotKind::Headshot).unwrap();
+        assert_eq!(clips.len(), 2);
+        assert!(mod_clips(&vpk, DeadlockHitsoundSlotKind::Body)
+            .unwrap()
+            .is_empty());
+        let read = decode_vsnd_to_mono_44100(&clips[1]).unwrap();
+        assert_eq!(read.len(), high.len());
+        assert!((read[200] - f32::from(high[200]) / 32768.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn reads_the_mp3_after_a_compiled_sound_and_refuses_other_audio() {
+        let mp3 = include_bytes!("../../fixtures/audio/tone-880hz-48k-stereo.mp3");
+        let pcm = [0i16; 600];
+        let mut sound = Source2Resource::parse(&encode_vsnd_v5_pcm16(&pcm, 44_100)).unwrap();
+        sound.streaming_tail = mp3.to_vec();
+        let read = decode_vsnd_to_mono_44100(&sound.serialize()).unwrap();
+        assert!(read.len() > 4_410);
+
+        sound.streaming_tail = vec![0; 1200];
+        sound.set_block(b"CTRL", Vec::new());
+        assert!(decode_vsnd_to_mono_44100(&sound.serialize()).is_err());
+        assert!(decode_vsnd_to_mono_44100(b"not a sound").is_err());
+
+        sound.resource_version = 4;
+        sound.blocks.retain(|block| &block.kind != b"CTRL");
+        let mut head = [&48_000u16.to_le_bytes()[..], &[0, 1], &[0; 12]].concat();
+        sound.set_block(b"DATA", head.clone());
+        let older = decode_vsnd_to_mono_44100(&sound.serialize()).unwrap();
+        assert_eq!(older.len(), 551);
+        head[2] = 1;
+        sound.set_block(b"DATA", head);
+        assert!(decode_vsnd_to_mono_44100(&sound.serialize()).is_err());
     }
 
     #[test]

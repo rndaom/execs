@@ -7,6 +7,8 @@ import { AutosaveActivity } from "./useAutosave";
 /** Immutable source auditions only. Installed slots are read afresh each time. */
 const urls = new Map<string, string>();
 const MAX_URLS = 32;
+/** A read shorter than this shows no wait. */
+const WAIT_MS = 250;
 
 function keyOf(pick: HitsoundPick): string {
   return JSON.stringify(pick);
@@ -52,6 +54,8 @@ export type SoundPlayer = {
   stop: () => void;
   /** The pick currently sounding, for the button state. */
   playing: string | null;
+  /** That pick is still being fetched. */
+  loading: boolean;
   /** The last playback failure, for an inline note. */
   error: string | null;
 };
@@ -68,7 +72,14 @@ export function useSoundPlayer(
   const previewLevel = useRef(1);
   const pickLevel = useRef(1);
   const [playing, setPlaying] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const waiting = useRef<number | undefined>(undefined);
+  const wait = useCallback((on: boolean) => {
+    window.clearTimeout(waiting.current);
+    if (on) waiting.current = window.setTimeout(() => setLoading(true), WAIT_MS);
+    else setLoading(false);
+  }, []);
 
   useEffect(() => {
     const audio = new Audio();
@@ -81,6 +92,7 @@ export function useSoundPlayer(
     audioRef.current = audio;
     return () => {
       requestRef.current += 1;
+      window.clearTimeout(waiting.current);
       stopTestSounds();
       audio.pause();
       if (installedUrl.current) {
@@ -100,8 +112,9 @@ export function useSoundPlayer(
       URL.revokeObjectURL(installedUrl.current);
       installedUrl.current = null;
     }
+    wait(false);
     setPlaying(null);
-  }, []);
+  }, [wait]);
 
   // A committed profile/content change invalidates playback before another
   // interaction. The request generation also rejects reads still in flight.
@@ -131,8 +144,10 @@ export function useSoundPlayer(
       const readUrl = async () => {
         const cached = pick.kind === "installed" ? undefined : urls.get(key);
         if (cached) return cached;
+        wait(true);
         const bytes = await api.hitsoundBytes(pick);
         if (request !== requestRef.current) return null;
+        wait(false);
         const url = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
         if (pick.kind === "installed") {
           installedUrl.current = url;
@@ -166,11 +181,12 @@ export function useSoundPlayer(
           if (request !== requestRef.current) {
             return;
           }
+          wait(false);
           setPlaying(null);
           setError(err instanceof Error ? err.message : "Could not play that sound.");
         });
     },
-    [api, stop],
+    [api, stop, wait],
   );
 
   const playTest = useCallback(
@@ -197,7 +213,7 @@ export function useSoundPlayer(
     if (audio) audio.volume = pickLevel.current * previewLevel.current;
   }, []);
 
-  return { play, playTest, stop, setPreviewVolume, playing, error };
+  return { play, playTest, stop, setPreviewVolume, playing, loading, error };
 }
 
 export function soundKey(pick: HitsoundPick): string {

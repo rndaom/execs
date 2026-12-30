@@ -16,6 +16,8 @@ import {
 /** Files added by hand, or every sound from one GameBanana upload. */
 export type AddedSounds = { files: PickedHitsound[]; from?: string };
 
+const NO_MODS: SoundLibraryEntry[] = [];
+
 /** Tiles to start with, and how many more come when the end is near. */
 const STEP = 60;
 
@@ -28,6 +30,7 @@ export function useSoundLibrary(
     stock = true,
     extra = null,
     extraId = null,
+    mods = NO_MODS,
   }: {
     /** Off for a game that has none of TF2's own sounds. */
     stock?: boolean;
@@ -35,6 +38,8 @@ export function useSoundLibrary(
     extra?: SoundLibraryEntry | null;
     /** What it is called on comfig.app, whose list then shows it instead. */
     extraId?: string | null;
+    /** GameBanana's sounds for the slot being chosen. */
+    mods?: SoundLibraryEntry[];
   } = {},
 ) {
   const [stockStems, setStockStems] = useState<string[] | null>(null);
@@ -89,9 +94,10 @@ export function useSoundLibrary(
       ...(extra && !listed ? [extra] : []),
       ...picked.files.map((file) => ownEntry(file, picked.from)),
       ...(stock ? stockEntries() : []),
+      ...mods,
       ...comfig,
     ];
-  }, [extra, extraId, picked, stock, comfigIndex, comfigError]);
+  }, [extra, extraId, picked, stock, mods, comfigIndex, comfigError]);
   const rows = useMemo(
     () => filterSoundLibrary(all, query, { filter, favorites, target }),
     [all, query, filter, favorites, target],

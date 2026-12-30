@@ -1,15 +1,18 @@
 import { SpeakerHigh } from "@phosphor-icons/react";
-import { type DragEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type DragEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { ConfigDraft } from "../../deadlock-scene/panel/host";
+import { useOpenLink } from "../../hooks/useOpenLink";
 import { type SoundPlayer, useSoundPlayer } from "../../hooks/useSoundPlayer";
 import type { Api } from "../../lib/api";
 import {
   type DeadlockHitsoundAssetInfo,
   type DeadlockHitsoundConfig,
   type DeadlockHitsoundSlot,
+  type DeadlockHitsoundSlotKind,
   type DeadlockHitsoundSource,
   type DeadlockHitsoundWaveform,
   type DeadlockProfileDetail,
+  type DeadlockSoundMod,
   type GameBananaSection,
   type HitsoundPick,
   invokeErrorMessage,
@@ -21,12 +24,13 @@ import {
   DEADLOCK_HITSOUND_MIN_GAIN_DB,
   DEADLOCK_HITSOUND_MIN_PITCH_PCT,
   DEADLOCK_HITSOUND_SLOTS,
-  type DeadlockHitsoundSlotKind,
   emptyHitsoundConfig,
   emptyHitsoundSlot,
   formatDb,
   hitsoundSourceLabel,
   importedHitsoundSlot,
+  soundModEntries,
+  soundModId,
 } from "../../lib/deadlock-sounds-ui";
 import { deadlockInstalledFileIds, deadlockModAsBrowseRecord } from "../../lib/deadlock-ui";
 import type { ModInstallResult } from "../../lib/mods-ui";
@@ -59,12 +63,25 @@ const DEFAULT: SoundLibraryEntry = {
   choiceFor: () => ({ kind: "stock", effect: 0 }),
   pickFor: () => ({ kind: "stock", stem: "" }),
 };
-const LIBRARY = { stock: false, extra: DEFAULT };
 const slotOf = (kind: DeadlockHitsoundSlotKind) =>
   DEADLOCK_HITSOUND_SLOTS.find((slot) => slot.kind === kind) ?? DEADLOCK_HITSOUND_SLOTS[0];
 const NO_FILES: AddedSounds = { files: [] };
 
-const comfigHash = (pick: HitsoundPick) => (pick.kind === "comfig" ? pick.hash : null);
+/** The clip of a library sound, to play and to use. */
+function clipOf(api: Api, pick: HitsoundPick, name: string) {
+  if (pick.kind === "gamebanana") {
+    const { file, pack, sound } = pick;
+    return {
+      bytes: () => api.previewDeadlockSoundMod(file, pack, sound),
+      take: () => api.importDeadlockSoundMod(file, pack, sound, name),
+    };
+  }
+  const hash = pick.kind === "comfig" ? pick.hash : "";
+  return {
+    bytes: () => api.previewComfigSound(hash),
+    take: () => api.importDeadlockComfigSound(hash, name),
+  };
+}
 
 /** The sounds the game plays, the clips to choose for them, and sound mods. */
 export function DeadlockSoundsPane({
@@ -109,14 +126,29 @@ export function DeadlockSoundsPane({
     kind: DeadlockHitsoundSlotKind;
     text: string;
   } | null>(null);
-  /** Which clip of the library a file came from, for as long as the page is open. */
-  const [clips, setClips] = useState<Readonly<Record<string, string>>>({});
+  const openLink = useOpenLink(api.openExternal);
+  const [mods, setMods] = useState<DeadlockSoundMod[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    // The list is part of the app; without it the rest of the library still works.
+    api.deadlockSoundMods().then(
+      (list) => !cancelled && setMods(list),
+      () => {},
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [api]);
   const suits = slotOf(target).defaultComfigKind;
-  const library = useSoundLibrary(api, NO_FILES, suits === "all" ? "hit" : suits, LIBRARY);
+  const library = useSoundLibrary(api, NO_FILES, suits === "all" ? "hit" : suits, {
+    stock: false,
+    extra: DEFAULT,
+    mods: useMemo(() => soundModEntries(mods, target), [mods, target]),
+  });
   const player = useSoundPlayer(
     useMemo(
       () => ({
-        hitsoundBytes: (pick) => api.previewComfigSound(comfigHash(pick) ?? ""),
+        hitsoundBytes: (pick) => clipOf(api, pick, "").bytes(),
       }),
       [api],
     ),
@@ -151,7 +183,7 @@ export function DeadlockSoundsPane({
     kind: DeadlockHitsoundSlotKind,
     name: string,
     read: () => Promise<DeadlockHitsoundAssetInfo | null>,
-    clip?: string,
+    from?: string,
   ) {
     if (adding) return;
     const mine = ++adds.current;
@@ -161,8 +193,7 @@ export function DeadlockSoundsPane({
     try {
       const asset = await read();
       if (adds.current !== mine || !asset) return;
-      if (clip) setClips((current) => ({ ...current, [asset.sha256]: clip }));
-      set(kind, importedHitsoundSlot(latest.current.draft[kind], asset));
+      set(kind, importedHitsoundSlot(latest.current.draft[kind], asset, from));
     } catch (error) {
       if (adds.current === mine)
         setProblem({ kind, text: invokeErrorMessage(error) || "Could not read that file." });
@@ -197,20 +228,19 @@ export function DeadlockSoundsPane({
       : draft[kind].source.kind === "custom"
         ? hitsoundSourceLabel(draft[kind].source)
         : "Default";
-  /** A clip added on an earlier visit is known by its name, if only one has it. */
+  /** A comfig.app clip saved without where it is from is known by its name, if only one has it. */
   const isClip = ({ source }: DeadlockHitsoundSlot, entry: SoundLibraryEntry) => {
     if (entry === DEFAULT || source.kind !== "custom")
       return entry === DEFAULT && source.kind !== "custom";
-    const known = clips[source.sha256];
-    return known
-      ? known === comfigHash(entry.pickFor("hit"))
-      : entry.label === source.name && library.single(entry);
+    return source.from
+      ? source.from === entry.id
+      : entry.source === "comfig" && entry.label === source.name && library.single(entry);
   };
   const slots = DEADLOCK_HITSOUND_SLOTS.map(
     ({ kind, label, defaultComfigKind }): LibrarySlot<DeadlockHitsoundSlotKind> => ({
       id: kind,
       tag: label,
-      title: `Choose a ${label.toLowerCase()} sound`,
+      title: `${label} sounds`,
       noun: label.toLowerCase(),
       has: (entry) => isClip(draft[kind], entry),
       suits: defaultComfigKind === "all" ? undefined : defaultComfigKind,
@@ -237,6 +267,8 @@ export function DeadlockSoundsPane({
     },
   });
   const slot = draft[target];
+  const from = slot.source.kind === "custom" ? slot.source.from : undefined;
+  const author = from ? mods.find((mod) => soundModId(mod) === from) : undefined;
 
   return (
     <Page
@@ -325,6 +357,18 @@ export function DeadlockSoundsPane({
             kind={target}
             slot={slot}
             sound={soundOf(target)}
+            by={
+              author ? (
+                <button
+                  type="button"
+                  className="sound-by"
+                  title="Open on GameBanana"
+                  onClick={() => void openLink(`https://gamebanana.com/sounds/${author.id}`)}
+                >
+                  {author.author}
+                </button>
+              ) : null
+            }
             player={player}
             level={level}
             onChange={(next) => set(target, next)}
@@ -366,14 +410,8 @@ export function DeadlockSoundsPane({
                 set(target, emptyHitsoundSlot());
                 return;
               }
-              const hash = comfigHash(entry.pickFor("hit"));
-              if (hash)
-                void add(
-                  target,
-                  entry.label,
-                  () => api.importDeadlockComfigSound(hash, entry.label),
-                  hash,
-                );
+              const { take } = clipOf(api, entry.pickFor("hit"), entry.label);
+              void add(target, entry.label, take, entry.id);
             }}
           />
         </div>
@@ -403,6 +441,7 @@ function SoundEditor({
   kind,
   slot,
   sound,
+  by,
   player,
   level,
   onChange,
@@ -411,6 +450,8 @@ function SoundEditor({
   kind: DeadlockHitsoundSlotKind;
   slot: DeadlockHitsoundSlot;
   sound: string;
+  /** Its author, for a sound from GameBanana. */
+  by: ReactNode;
   player: SoundPlayer;
   /** How loud previews are, 0 to 1. */
   level: number;
@@ -460,7 +501,10 @@ function SoundEditor({
               );
           }}
         />
-        <b title={sound}>{sound}</b>
+        <div>
+          <b title={sound}>{sound}</b>
+          {by}
+        </div>
       </div>
       {failed ? (
         <p role="alert" className="panel-note text-warn">

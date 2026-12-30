@@ -6,6 +6,7 @@
  * dynamic import in `api.ts`, so none of these fixtures ship in a production
  * bundle. Nothing here may import `@tauri-apps/*`.
  */
+import soundMods from "../../src-tauri/data/deadlock-sounds.json";
 import type { Api } from "./api";
 import { ensureAutoexecExecLine, MANAGED_EXEC_COMMENT } from "./binds-ui";
 import {
@@ -41,6 +42,7 @@ import {
   type DeadlockSetupImportResult,
   type DeadlockSetupImportReview,
   type DeadlockSetupImportSelection,
+  type DeadlockSoundMod,
   type DetectedDeadlockManager,
   type FilesSource,
   type GameBananaDownloadVariant,
@@ -2313,6 +2315,15 @@ export function createPreviewApi(state: PreviewState): Api {
         waveform: buildPreviewHitsoundWaveform(`comfig:${hash}`),
       };
     },
+    async deadlockSoundMods() {
+      return soundMods as DeadlockSoundMod[];
+    },
+    async previewDeadlockSoundMod(file: number) {
+      return api.previewComfigSound(String(file).padStart(64, "0"));
+    },
+    async importDeadlockSoundMod(file: number, _pack, _sound, name) {
+      return api.importDeadlockComfigSound(String(file).padStart(64, "0"), name);
+    },
     async inspectDeadlockHitsoundSource(source: DeadlockHitsoundSource) {
       if (source.kind === "stock") return null;
       return buildPreviewHitsoundWaveform(hitsoundSourceKey(source));
@@ -3751,32 +3762,32 @@ export function createPreviewApi(state: PreviewState): Api {
       };
     },
     async comfigHitsoundIndex() {
-      // Preview data: invented names and ids in comfig.app's shape.
+      // Real names from comfig.app's list, with ids made up for the preview.
       const names = [
-        "Soft click",
-        "Glass tap",
-        "Bubble pop",
-        "Arcade coin",
-        "Wood block",
-        "Snare hit",
-        "Retro blip",
-        "Chime",
-        "Clap",
-        "Whistle",
-        "Laser zap",
-        "Metal clang",
-        "Piano note",
-        "Bass drop",
-        "Cowbell",
-        "Squeak",
-        "Rim shot",
-        "Cash register",
-        "Victory horn",
-        "Air horn",
-        "Crowd cheer",
-        "Level up",
-        "Final bell",
-        "Record scratch",
+        "Ploop HItsound",
+        "Punch Medium SSBB Hitsound",
+        "Steel Drum",
+        "MGS alert",
+        "3D Pinball Space Cadet Bumper",
+        "flesh (SotN)",
+        "Mario paint Click",
+        "bass-stab",
+        "Minecraft XP Gain",
+        "Bald Head Slap (Hitsound)",
+        "Spelunky Sound Effect - Large Money Chime",
+        "Among us Hitsound",
+        "Perfect",
+        "Corehound Attack Hitsound",
+        "Balloon Fight Stage Clear",
+        "Doom Imp 2",
+        "hiss",
+        "Fortnite Killsound",
+        "Deus Ex scream",
+        "OUCH",
+        "Another One! Killsound",
+        "old hl2 friend join sound",
+        "Coins 1",
+        'Dota 2 - "Rampage"',
       ];
       return names.map((name, order) => ({
         name,

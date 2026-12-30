@@ -12,13 +12,14 @@ use execs_core::{
     DeadlockArchiveVpkEntry, DeadlockBindsConfig, DeadlockCfgFile, DeadlockConfigImportReview,
     DeadlockCrosshairConfig, DeadlockDownloadScratch, DeadlockExternalManagerKind,
     DeadlockGameplayConfig, DeadlockHitsoundAssetInfo, DeadlockHitsoundConfig,
-    DeadlockHitsoundSlot, DeadlockHitsoundSource, DeadlockHitsoundWaveform, DeadlockHpBarConfig,
-    DeadlockImportCfgEntry, DeadlockImportModStatus, DeadlockKeptEdits, DeadlockLaunchSyncStatus,
-    DeadlockLibrary, DeadlockModSource, DeadlockPerfConfig, DeadlockPerfOverrides,
-    DeadlockProfileDetail, DeadlockSetLaunchResult, DeadlockSetupImportCommit,
-    DeadlockSetupImportResult, DeadlockSetupImportReview, DeadlockSetupImportSelection,
-    DeadlockSetupImportTarget, DeadlockStagedSetupImport, DeadlockStagedVpk,
-    DeadlockVideoCleanupResult, DetectedDeadlockManager, ProfileError, StagedImportModPayload,
+    DeadlockHitsoundSlot, DeadlockHitsoundSlotKind, DeadlockHitsoundSource,
+    DeadlockHitsoundWaveform, DeadlockHpBarConfig, DeadlockImportCfgEntry, DeadlockImportModStatus,
+    DeadlockKeptEdits, DeadlockLaunchSyncStatus, DeadlockLibrary, DeadlockModSource,
+    DeadlockPerfConfig, DeadlockPerfOverrides, DeadlockProfileDetail, DeadlockSetLaunchResult,
+    DeadlockSetupImportCommit, DeadlockSetupImportResult, DeadlockSetupImportReview,
+    DeadlockSetupImportSelection, DeadlockSetupImportTarget, DeadlockStagedSetupImport,
+    DeadlockStagedVpk, DeadlockVideoCleanupResult, DetectedDeadlockManager, ProfileError,
+    StagedImportModPayload,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
@@ -1385,6 +1386,41 @@ pub async fn import_deadlock_comfig_sound(
     .await
 }
 
+/// GameBanana's sound mods and which of the page's sounds each one has.
+#[tauri::command]
+pub fn deadlock_sound_mods() -> &'static [crate::sound_mods::SoundMod] {
+    crate::sound_mods::all()
+}
+
+/// One sound of a listed mod, to hear before using it.
+#[tauri::command]
+pub async fn preview_deadlock_sound_mod(
+    file: u64,
+    pack: String,
+    sound: DeadlockHitsoundSlotKind,
+) -> Result<tauri::ipc::Response, CommandError> {
+    let bytes = blocking(move || {
+        let clips = crate::sound_mods::clips(file, &pack, sound)?;
+        Ok(execs_core::deadlock_mod_clip_wav(&clips[0]).map_err(crate::sound_mods::plain)?)
+    })
+    .await?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[tauri::command]
+pub async fn import_deadlock_sound_mod(
+    gate: tauri::State<'_, WriteGate>,
+    file: u64,
+    pack: String,
+    sound: DeadlockHitsoundSlotKind,
+    name: String,
+) -> Result<DeadlockHitsoundAssetInfo, CommandError> {
+    let clips = blocking(move || Ok(crate::sound_mods::clips(file, &pack, sound)?)).await?;
+    let _guard = gate.lock_for_deadlock_write().await?;
+    blocking(move || execs_core::import_deadlock_mod_clips(&name, &clips).map_err(map_deadlock_err))
+        .await
+}
+
 #[tauri::command]
 pub async fn set_deadlock_hitsounds_config(
     gate: tauri::State<'_, WriteGate>,
@@ -2054,6 +2090,7 @@ mod tests {
             ("pick_deadlock_hitsound_dialog", SOUND_LIBRARY),
             ("import_deadlock_hitsound_bytes", SOUND_LIBRARY),
             ("import_deadlock_comfig_sound", SOUND_LIBRARY),
+            ("import_deadlock_sound_mod", SOUND_LIBRARY),
             ("finish_deadlock_change", FINISHES),
             ("cancel_deadlock_staged_mod", TEMPORARY),
             ("cancel_deadlock_download", STOPS),
@@ -2065,6 +2102,8 @@ mod tests {
             ("inspect_deadlock_hitsound_source", ONLY_READS),
             ("render_deadlock_hitsound_preview", ONLY_READS),
             ("preview_comfig_sound", ONLY_READS),
+            ("deadlock_sound_mods", ONLY_READS),
+            ("preview_deadlock_sound_mod", ONLY_READS),
             ("detect_deadlock_external_managers", ONLY_READS),
             ("inspect_deadlock_manager_import", ONLY_READS),
             ("inspect_deadlock_share_code", ONLY_READS),

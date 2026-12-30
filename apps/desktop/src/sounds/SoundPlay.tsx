@@ -1,6 +1,7 @@
 import { Play, SpeakerHigh, SpeakerX, Stop } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 import { ContextMenuItem } from "../components/ui/ContextMenu";
+import { Spinner } from "../components/ui/Spinner";
 import type { SoundPlayer } from "../hooks/useSoundPlayer";
 import {
   readSoundPreviewLevel,
@@ -14,6 +15,7 @@ export function PlayButton({
   verb = "Play",
   clipName,
   playing,
+  loading = false,
   big = false,
   testId,
   onClick,
@@ -21,6 +23,8 @@ export function PlayButton({
   verb?: string;
   clipName: string;
   playing: boolean;
+  /** It is on its way and can still be stopped. */
+  loading?: boolean;
   /** The one to press on its card. */
   big?: boolean;
   testId?: string;
@@ -34,11 +38,18 @@ export function PlayButton({
       data-big={big || undefined}
       aria-label={`${playing ? "Stop" : verb} ${clipName}`}
       aria-pressed={playing}
+      aria-busy={(playing && loading) || undefined}
       title={playing ? "Stop" : "Play"}
       onClick={onClick}
       className="sound-play"
     >
-      {playing ? <Stop size={size} weight="fill" /> : <Play size={size} weight="fill" />}
+      {playing && loading ? (
+        <Spinner size={size + 2} />
+      ) : playing ? (
+        <Stop size={size} weight="fill" />
+      ) : (
+        <Play size={size} weight="fill" />
+      )}
     </button>
   );
 }

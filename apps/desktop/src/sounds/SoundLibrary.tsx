@@ -17,7 +17,7 @@ import type { SoundLibraryState } from "./useSoundLibrary";
 /** One sound of the game that the library can choose for. */
 export type LibrarySlot<Id extends string> = {
   id: Id;
-  /** "Hit", on the tile it uses. */
+  /** "Hit", on the tile it uses while another one is being chosen for. */
   tag: string;
   /** "Choose a hit sound" */
   title: string;
@@ -124,20 +124,25 @@ export function SoundLibrary<Id extends string>({
             const name = library.names.get(entry.id) ?? entry.label;
             const chosen = slot.has(entry);
             // The game's own sound is in many places at once; there it says nothing.
-            const used = entry.id === "default" ? [] : slots.filter((other) => other.has(entry));
+            const used =
+              entry.id === "default"
+                ? []
+                : slots.filter((other) => other.id !== slot.id && other.has(entry));
             const starred = favorites.has(entry.id);
             const playable = canPlay(entry);
             return (
               <li
                 key={entry.id}
                 data-testid={`sounds-row-${entry.id}`}
-                data-used={chosen || used.length > 0 || undefined}
+                data-chosen={chosen || undefined}
+                data-used={used.length > 0 || undefined}
               >
                 {playable ? (
                   <PlayButton
                     verb="Preview"
                     clipName={name}
                     playing={player.playing === soundKey(entry.pickFor(slot.suits ?? "hit"))}
+                    loading={player.loading}
                     onClick={() => onPlay(entry)}
                   />
                 ) : null}
@@ -154,7 +159,10 @@ export function SoundLibrary<Id extends string>({
                     if (!chosen) onUse(entry);
                   }}
                 >
-                  <span>{entry.label}</span>
+                  <span>
+                    {entry.title ?? entry.label}
+                    {entry.by ? <i>{entry.by}</i> : null}
+                  </span>
                   {used.length > 2 ? (
                     <small>{used.length} sounds</small>
                   ) : (
