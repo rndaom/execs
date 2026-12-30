@@ -11,19 +11,18 @@ import {
 import { AppSettingsPane } from "./AppSettingsPane";
 import { AppFooter } from "./components/AppFooter";
 import { BootSplash } from "./components/BootSplash";
+import { CheckAsk } from "./components/checks/Checks";
 import { DeadlockWorkspace } from "./components/DeadlockWorkspace";
 import { FindTf2 } from "./components/FindTf2";
 import { GameContext } from "./components/GameContext";
 import { GameSwitcher } from "./components/GameSwitcher";
 import { GameSwitchOverlay } from "./components/GameSwitchOverlay";
-import { HudOwnershipDialog } from "./components/HudOwnershipDialog";
 import { ReadyPanel } from "./components/ReadyPanel/ReadyPanel";
 import { ReleaseNotes } from "./components/ReleaseNotes";
 import { SetupFrame, SetupLinks } from "./components/SetupFrame";
 import { SwitchProgressList } from "./components/SwitchProgressList";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { ClassIconProvider } from "./components/ui/ClassIcon";
-import { Modal } from "./components/ui/Modal";
 import { Loading } from "./components/ui/Spinner";
 import { ToastProvider } from "./components/ui/Toast";
 import { WelcomeTour } from "./components/WelcomeTour";
@@ -43,6 +42,7 @@ import { useProfileLibrary } from "./hooks/useProfileLibrary";
 import { useReleaseNotes } from "./hooks/useReleaseNotes";
 import { useStartupTidy } from "./hooks/useStartupTidy";
 import { useSwitchProgress } from "./hooks/useSwitchProgress";
+import { useTf2Checks } from "./hooks/useTf2Checks";
 import { useTf2Install } from "./hooks/useTf2Install";
 import { useWriteLock } from "./hooks/useWriteLock";
 import type { Api } from "./lib/api";
@@ -54,12 +54,14 @@ import {
   CONFIRM_MAX_MS,
 } from "./lib/boot-ui";
 import { invokeErrorMessage, type LaunchSyncStatus, openExternal } from "./lib/bridge";
+import { ChecksContext, createChecksStore } from "./lib/checks";
 import { motionHold, revealPane, revealScreen } from "./lib/entrance";
 import { createFilesDraftStore } from "./lib/files-drafts";
 import { firstRunSurface, showStartFromChoice } from "./lib/first-run-ui";
 import type { GameId } from "./lib/game";
 import { guideUrl } from "./lib/guide";
-import { launchSyncAction, launchSyncWarning } from "./lib/launch-ui";
+import { launchCheck } from "./lib/launch-checks";
+import { launchSyncAction } from "./lib/launch-ui";
 import { previewSwitchStep } from "./lib/library-ui";
 import {
   type PreviewState,
@@ -140,9 +142,8 @@ export function App({
     settingsDraftStore.getSnapshot,
   );
   const [preloaderRecovery, setPreloaderRecovery] = useState(false);
-  const [hudReviewId, setHudReviewId] = useState<string | null>(null);
-  const [hudReviewBusy, setHudReviewBusy] = useState(false);
-  const [hudReviewRevision, setHudReviewRevision] = useState(0);
+  const [checksStore] = useState(createChecksStore);
+  const [checksRevision, setChecksRevision] = useState(0);
   const [tidyRevision, setTidyRevision] = useState(0);
   const [launching, setLaunching] = useState(false);
   /** Launch TF2 was pressed and waits for a save. */
@@ -257,7 +258,6 @@ export function App({
       launching ||
       (activeGame === "deadlock" && deadlockLaunchPending) ||
       lifecycle.installingUpdate ||
-      hudReviewBusy ||
       appSettings.saving ||
       progress.state.active ||
       update.progress !== null,
@@ -268,7 +268,6 @@ export function App({
   );
   const anyBusy =
     busy ||
-    hudReviewBusy ||
     settingsBusy ||
     launchPending ||
     lifecycleBusy ||
@@ -293,6 +292,7 @@ export function App({
 
         const commitSwitch = () => {
           setAppSettingsOpen(false);
+          checksStore.close();
           dismissError();
           setActiveGame(next);
           void api.setActiveGame(next).catch((err) => {
@@ -322,7 +322,7 @@ export function App({
       };
       filesExit.request(run);
     },
-    [api, dismissError, filesExit, setError],
+    [api, checksStore, dismissError, filesExit, setError],
   );
 
   const gameSwitcher = (
@@ -343,7 +343,7 @@ export function App({
       setHandoffSince(null);
       setDraftName("");
       setAppSettingsOpen(false);
-      setHudReviewId(null);
+      tf2Checks.forgetHud();
       profiles.reset();
       firstRun.reset();
       progress.cancel();
@@ -363,6 +363,9 @@ export function App({
         : null,
   });
 
+  // The profile reads and the questions about them need each other.
+  const askHudRef = useRef<(id: string, asked: boolean) => void>(() => {});
+  const askHud = useCallback((id: string, asked: boolean) => askHudRef.current(id, asked), []);
   const profiles = useProfileLibrary(api, {
     confirmed: install.confirmed,
     running: lock.running,
@@ -371,7 +374,7 @@ export function App({
     progress,
     setError,
     setBusy,
-    onHudReviewRequired: setHudReviewId,
+    onHudReviewRequired: askHud,
   });
   const recoveryTargetId = profiles.library?.pendingSwitchProfileId ?? null;
   // The execs dot marks panes whose changes have not reached the profile yet:
@@ -421,7 +424,7 @@ export function App({
                 ? "Waiting for the maintenance state before launching TF2."
                 : launchWaits || (settingsWriting && !savingItself)
                   ? "Saving…"
-                  : busy || hudReviewBusy || (settingsBusy && !settingsWriting)
+                  : busy || (settingsBusy && !settingsWriting)
                     ? "Wait for the current operation to finish."
                     : draftsPending
                       ? `${failedPanes || pendingPanes}: ${failedPanes ? "save failed" : "unsaved changes"}. Review changes before launching TF2.`
@@ -660,6 +663,45 @@ export function App({
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
   }, [refreshLaunchSync, lock.running, launchPending]);
+
+  /** Saves what still waits first; null when the player stays. */
+  function guard<T>(work: () => Promise<T>): Promise<T | null> {
+    return new Promise((resolve) =>
+      filesExit.request(
+        async () => {
+          try {
+            resolve(await work());
+          } catch (err) {
+            resolve(null);
+            throw err;
+          }
+        },
+        false,
+        () => resolve(null),
+      ),
+    );
+  }
+
+  const tf2Checks = useTf2Checks({
+    api,
+    store: checksStore,
+    active: activeGame === "tf2" && installReady && surface === "ready" && !creating,
+    profiles,
+    launchSync,
+    guard,
+    setError,
+    setBusy,
+    onHudUsed: async () => {
+      setChecksRevision((revision) => revision + 1);
+      profiles.setLibrary(await api.getProfileLibrary());
+    },
+    onLaunchSaved: async () => {
+      setChecksRevision((revision) => revision + 1);
+      await refreshLaunchSync();
+    },
+  });
+
+  askHudRef.current = tf2Checks.askHud;
 
   function startLaunch(syncSteam: boolean, reviewToken?: string, adoptSteam = false) {
     setLaunching(true);
@@ -1024,12 +1066,9 @@ export function App({
       <ReadyPanel
         profiles={{
           ...profiles,
-          switchProfile: async (id) => {
-            filesExit.request(() => profiles.switchProfile(id));
-          },
-          repairFolders: async () => {
-            filesExit.request(() => profiles.repairFolders());
-          },
+          switchProfile: async (id) => (await guard(() => profiles.switchProfile(id))) === true,
+          repairFolders: async (id, plan) =>
+            (await guard(() => profiles.repairFolders(id, plan))) === true,
           importProfile: async () => {
             filesExit.request(() => profiles.importProfile());
           },
@@ -1057,7 +1096,8 @@ export function App({
               : undefined
         }
         gameSwitcher={gameSwitcher}
-        launchWarning={launchSyncWarning(launchSync)}
+        switchHud={tf2Checks.switchHud}
+        onForgetHud={tf2Checks.forgetHud}
         onLaunch={() => {
           launchOnceSaved(() => {
             setLaunching(true);
@@ -1161,13 +1201,9 @@ export function App({
                   onHomeView={showHome}
                   running={lock.running}
                   externalBusy={
-                    busy ||
-                    hudReviewBusy ||
-                    progress.state.active ||
-                    recoveryTargetId !== null ||
-                    lifecycleBusy
+                    busy || progress.state.active || recoveryTargetId !== null || lifecycleBusy
                   }
-                  refreshKey={`${profiles.refreshKey}:${hudReviewRevision}:${tidyRevision}`}
+                  refreshKey={`${profiles.refreshKey}:${checksRevision}:${tidyRevision}`}
                   bindSyncRequest={profiles.bindSyncRequest}
                   bindSyncChanges={profiles.bindSyncChanges}
                   onBindSyncHandled={profiles.onBindSyncHandled}
@@ -1175,7 +1211,7 @@ export function App({
                   onSettledChange={setSettingsSettled}
                   onWriteBusyChange={setSettingsWriting}
                   onRecoveryChange={setPreloaderRecovery}
-                  onHudReviewRequired={setHudReviewId}
+                  onHudReviewRequired={tf2Checks.askHud}
                   onError={setError}
                   launchSync={launchSync}
                   onLaunchOptionsSaved={() => void refreshLaunchSync()}
@@ -1204,197 +1240,113 @@ export function App({
           running: activeGame === "deadlock" ? deadlockLock.running : lock.running,
         }}
       >
-        <ToastProvider>
-          {activeGame === "tf2" ? (
-            <>
-              <WelcomeTour
-                open={welcome !== null && settingsOpen && !progress.state.active}
-                profileName={
-                  profiles.library?.profiles.find(
-                    (profile) => profile.id === profiles.library?.activeProfileId,
-                  )?.name ?? null
-                }
-                origin={welcome ?? "saved"}
-                offerComfig={welcomeOffersComfig}
-                onClose={() => setWelcome(null)}
-                onTryComfig={tryComfig}
-              />
-              <HudOwnershipDialog
-                api={api}
-                profile={
-                  hudReviewId
-                    ? {
-                        id: hudReviewId,
-                        name:
-                          profiles.library?.profiles.find((profile) => profile.id === hudReviewId)
-                            ?.name ?? "this profile",
-                      }
-                    : null
-                }
-                running={lock.running}
-                busy={
-                  busy ||
-                  settingsBusy ||
-                  progress.state.active ||
-                  lifecycleBusy ||
-                  update.progress !== null
-                }
-                onClose={() => setHudReviewId(null)}
-                onBusyChange={setHudReviewBusy}
-                onApplied={async () => {
-                  profiles.setLibrary(await api.getProfileLibrary());
-                  setHudReviewRevision((revision) => revision + 1);
-                  setHudReviewId(null);
-                }}
-              />
-              <Modal
-                open={launchSyncPrompt !== null}
-                title="Choose launch options"
-                testId="launch-sync-review"
-                className="fixed top-1/2 left-1/2 z-50 max-h-[calc(100dvh-2rem)] w-[min(540px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto sm:p-6"
-                onClose={() => setLaunchSyncPrompt(null)}
-              >
-                <p className="t-body mt-2 text-ink-muted">
-                  Steam has different launch options than this profile.
-                  {launchSyncPrompt?.steamRunning
-                    ? " Using the profile's restarts Steam; downloads and chat pause."
-                    : ""}
-                </p>
-                <dl className="t-meta mt-4 grid gap-2">
-                  <div>
-                    <dt>This profile</dt>
-                    <dd className="mt-0.5 break-all text-ink">
-                      {launchSyncPrompt?.profileOptions || "No launch options"}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Steam now</dt>
-                    <dd className="mt-0.5 break-all text-ink">
-                      {launchSyncPrompt?.steamOptions || "No launch options"}
-                    </dd>
-                  </div>
-                </dl>
-                <div className="mt-6 flex flex-wrap justify-end gap-2">
-                  <button
-                    type="button"
-                    className="btn btn-ghost"
-                    onClick={() => setLaunchSyncPrompt(null)}
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="launch-sync-skip"
-                    className="btn btn-ghost"
-                    onClick={() => {
-                      setLaunchSyncPrompt(null);
-                      startLaunch(false);
-                    }}
-                  >
-                    Keep Steam options and launch
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="launch-sync-adopt"
-                    className="btn btn-ghost"
-                    onClick={() => {
+        <ChecksContext.Provider value={checksStore}>
+          <ToastProvider>
+            {activeGame === "tf2" ? (
+              <>
+                <WelcomeTour
+                  open={welcome !== null && settingsOpen && !progress.state.active}
+                  profileName={
+                    profiles.library?.profiles.find(
+                      (profile) => profile.id === profiles.library?.activeProfileId,
+                    )?.name ?? null
+                  }
+                  origin={welcome ?? "saved"}
+                  offerComfig={welcomeOffersComfig}
+                  onClose={() => setWelcome(null)}
+                  onTryComfig={tryComfig}
+                />
+                <CheckAsk
+                  testId="launch-sync-review"
+                  check={launchCheck(
+                    launchSyncPrompt,
+                    profiles.library?.profiles.find(({ id }) => id === activeProfileId)?.name ??
+                      "This profile",
+                    async (whose) => {
                       const token = launchSyncPrompt?.reviewToken ?? undefined;
-                      setLaunchSyncPrompt(null);
-                      startLaunch(false, token, true);
-                    }}
-                  >
-                    Save Steam options to profile and launch
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="launch-sync-restart"
-                    className="btn btn-primary"
-                    onClick={() => {
-                      const token = launchSyncPrompt?.reviewToken ?? undefined;
-                      setLaunchSyncPrompt(null);
-                      startLaunch(true, token);
-                    }}
-                  >
-                    {launchSyncPrompt?.steamRunning
-                      ? "Restart Steam and launch"
-                      : "Use profile options and launch"}
-                  </button>
-                </div>
-              </Modal>
-            </>
-          ) : null}
-          <ReleaseNotes
-            api={api}
-            release={releaseNotes.release}
-            onClose={releaseNotes.dismiss}
-            onError={(message) => setError(message, "release:open")}
-          />
-          {filesExit.modal}
-          {filesExit.error ? <p role="alert">{filesExit.error}</p> : null}
-          {splash === "gone" ? null : (
-            <BootSplash
-              game={activeGame}
-              status={boot.status}
-              leaving={splash === "leaving"}
-              onDone={() => setSplash("gone")}
+                      startLaunch(whose === "profile", token, whose === "steam");
+                      return { said: "" };
+                    },
+                    { game: "TF2", asked: true },
+                  )}
+                  onDone={() => setLaunchSyncPrompt(null)}
+                  onClose={() => setLaunchSyncPrompt(null)}
+                />
+              </>
+            ) : null}
+            <ReleaseNotes
+              api={api}
+              release={releaseNotes.release}
+              onClose={releaseNotes.dismiss}
+              onError={(message) => setError(message, "release:open")}
             />
-          )}
-          {gameTransition ? (
-            <GameSwitchOverlay game={gameTransition.to} phase={gameTransition.phase} />
-          ) : null}
-          <div
-            ref={shell}
-            inert={splash === "shown"}
-            className="flex h-dvh min-h-0 flex-col overflow-hidden bg-bg text-ink"
-          >
-            {activeGame === "deadlock" ? (
-              <WriteLockBanner
-                game="deadlock"
-                running={deadlockLock.running}
-                degraded={deadlockLock.degraded}
-                maintenance={
-                  lifecycle.installingUpdate
-                    ? "execs is installing an update — changes remain locked."
-                    : lifecycle.launchingDeadlock
-                      ? "Steam is still starting Deadlock — changes remain locked."
-                      : null
-                }
-              />
-            ) : (
-              <WriteLockBanner
-                game="tf2"
-                running={lock.running}
-                degraded={lock.degraded ?? lifecycle.degraded ?? progress.degraded}
-                maintenance={maintenanceCopy}
+            {filesExit.modal}
+            {filesExit.error ? <p role="alert">{filesExit.error}</p> : null}
+            {splash === "gone" ? null : (
+              <BootSplash
+                game={activeGame}
+                status={boot.status}
+                leaving={splash === "leaving"}
+                onDone={() => setSplash("gone")}
               />
             )}
-            <UpdateBanner
-              update={{
-                ...update,
-                install: async () => {
-                  filesExit.request(update.install);
-                },
-              }}
-              blocked={
-                busy ||
-                deadlockWorkspaceBusy ||
-                settingsBusy ||
-                progress.state.active ||
-                launchPending ||
-                deadlockLaunchPending ||
-                (activeGame === "deadlock" ? deadlockLock.running : lock.running) ||
-                lifecycleBusy ||
-                recoveryTargetId !== null
-              }
-            />
+            {gameTransition ? (
+              <GameSwitchOverlay game={gameTransition.to} phase={gameTransition.phase} />
+            ) : null}
+            <div
+              ref={shell}
+              inert={splash === "shown"}
+              className="flex h-dvh min-h-0 flex-col overflow-hidden bg-bg text-ink"
+            >
+              {activeGame === "deadlock" ? (
+                <WriteLockBanner
+                  game="deadlock"
+                  running={deadlockLock.running}
+                  degraded={deadlockLock.degraded}
+                  maintenance={
+                    lifecycle.installingUpdate
+                      ? "execs is installing an update — changes remain locked."
+                      : lifecycle.launchingDeadlock
+                        ? "Steam is still starting Deadlock — changes remain locked."
+                        : null
+                  }
+                />
+              ) : (
+                <WriteLockBanner
+                  game="tf2"
+                  running={lock.running}
+                  degraded={lock.degraded ?? lifecycle.degraded ?? progress.degraded}
+                  maintenance={maintenanceCopy}
+                />
+              )}
+              <UpdateBanner
+                update={{
+                  ...update,
+                  install: async () => {
+                    filesExit.request(update.install);
+                  },
+                }}
+                blocked={
+                  busy ||
+                  deadlockWorkspaceBusy ||
+                  settingsBusy ||
+                  progress.state.active ||
+                  launchPending ||
+                  deadlockLaunchPending ||
+                  (activeGame === "deadlock" ? deadlockLock.running : lock.running) ||
+                  lifecycleBusy ||
+                  recoveryTargetId !== null
+                }
+              />
 
-            <main className="relative flex min-h-0 w-full flex-1 flex-col items-stretch overflow-hidden">
-              <SetupLinks.Provider value={appSettingsOpen ? null : appFooter()}>
-                {activeGame === "deadlock" ? renderDeadlock() : renderTf2()}
-              </SetupLinks.Provider>
-            </main>
-          </div>
-        </ToastProvider>
+              <main className="relative flex min-h-0 w-full flex-1 flex-col items-stretch overflow-hidden">
+                <SetupLinks.Provider value={appSettingsOpen ? null : appFooter()}>
+                  {activeGame === "deadlock" ? renderDeadlock() : renderTf2()}
+                </SetupLinks.Provider>
+              </main>
+            </div>
+          </ToastProvider>
+        </ChecksContext.Provider>
       </AppStatusProvider>
     </GameContext.Provider>
   );

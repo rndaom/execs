@@ -363,38 +363,6 @@ export function ModsPane({
         setTask(next as ModsTask);
       }}
     >
-      {reset && task !== "casual" ? (
-        <PageLine
-          problem
-          actions={
-            <button type="button" className="panel-link" onClick={() => setTask("casual")}>
-              Open Casual setup
-            </button>
-          }
-        >
-          A TF2 update turned off part of Show mods in Casual.
-        </PageLine>
-      ) : null}
-      {task !== "casual" && hasRepair ? (
-        <PageLine
-          problem
-          actions={
-            <button
-              type="button"
-              data-testid="mods-repair-notice"
-              className="panel-link"
-              onClick={() => setTask("casual")}
-            >
-              Review
-            </button>
-          }
-        >
-          {payload?.repairInProgress
-            ? "Steam is checking TF2's files."
-            : `${untracked.length} Casual ${untracked.length === 1 ? "file needs" : "files need"} a repair.`}
-        </PageLine>
-      ) : null}
-
       {hudImportRequired ? (
         <Alert tone="warn" testId="mods-hud-import-required" className="mt-4">
           <span className="block font-medium">This pack needs HUD review</span>
@@ -424,7 +392,7 @@ export function ModsPane({
         </p>
       ) : null}
 
-      {payload?.recoveryRequired ? (
+      {task === "casual" && payload?.recoveryRequired ? (
         <PageLine
           problem
           testId="mods-recovery-required"
@@ -443,20 +411,6 @@ export function ModsPane({
         </PageLine>
       ) : null}
 
-      {/* On Casual setup itself, the bar with Apply says this. */}
-      {status?.stale && task !== "casual" ? (
-        <PageLine
-          problem
-          testId="mods-stale"
-          actions={
-            <button type="button" className="panel-link" onClick={() => setTask("casual")}>
-              Open Casual setup
-            </button>
-          }
-        >
-          TF2 updated and removed your Casual setup. Apply again to put it back.
-        </PageLine>
-      ) : null}
       {task === "casual" && hasRepair ? (
         <PageLine
           problem

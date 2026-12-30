@@ -526,11 +526,6 @@ export function launchSyncAction(sync: LaunchSync | null): LaunchSyncAction {
   return "ask";
 }
 
-/** Header flag for a profile whose launch options are not in Steam yet. */
-export function launchSyncWarning(sync: LaunchSync | null): string | null {
-  return launchSyncAction(sync) === "launch" ? null : "Steam has different launch options";
-}
-
 /**
  * Where the Launch pane's options stand. "in-steam" comes only from the backend:
  * its read of Steam's saved copy, or a confirmed write. Copying to the

@@ -5,7 +5,6 @@ import type {
   DeadlockGameInfoMode,
   DeadlockKeptEdits,
   DeadlockKeptMods,
-  DeadlockLaunchSyncStatus,
   DeadlockLibrary,
   DeadlockModSource,
   DeadlockModView,
@@ -72,13 +71,6 @@ export const DEADLOCK_PANELS = (["hud", "crosshair", "camera", "graphics"] as co
 /** The panel that opens for a tab, or null for Home itself and pages of their own. */
 export function deadlockPanel(tab: DeadlockTab): DeadlockPanel | null {
   return DEADLOCK_PANELS.find(({ id }) => id === tab)?.id ?? null;
-}
-
-export function deadlockLaunchSyncWarning(sync: DeadlockLaunchSyncStatus | null): string | null {
-  if (sync && sync.steamOptions !== null && !sync.inSync) {
-    return "Steam has different launch options";
-  }
-  return null;
 }
 
 export type DeadlockLaunchPreset = {

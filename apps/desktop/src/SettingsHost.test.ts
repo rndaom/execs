@@ -115,6 +115,9 @@ beforeEach(() => {
       const d = await api.getActiveProfileDetail();
       return { profileId: d.id, root: "fixture", layer: d.layer };
     }),
+    getPreloaderStatus: vi.fn(async () => ({
+      status: { gameinfoFound: true, untrackedModified: [], patchedFiles: [], addons: [] },
+    })),
     getActiveProfileDetail: vi.fn(async () => ({
       id: "A",
       layer: "vanilla",

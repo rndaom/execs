@@ -10,12 +10,12 @@ Steam keeps its own copy of TF2's launch options and only reads it while closed.
 
 When they differ, Steam's options show below yours and you can choose:
 
-- **Use this profile's options** writes this profile's options to Steam. Steam has to be closed; with Steam open, close it and press **Refresh**, or use **Launch TF2**, which offers **Restart Steam and launch**: execs closes Steam, writes the options, then starts Steam and TF2.
+- **Use this profile's options** writes this profile's options to Steam. Steam has to be closed; with Steam open, close it and press **Refresh**, or use **Launch TF2** and pick the profile's options there: execs closes Steam, writes them, then starts Steam and TF2.
 - **Use Steam's options** keeps Steam's options and saves them to this profile instead.
 - To paste them yourself, copy the launch string, then open **Properties → General → Launch Options** for TF2 in your Steam Library.
 - Copying the options to the clipboard never marks Steam as updated.
 
-The header warns when the active profile's options differ from Steam's copy.
+While they differ, [To check](profiles.md#to-check) lists it with the same two choices, and **Launch TF2** asks which ones to use.
 
 ## Options TF2 remembers
 

@@ -533,7 +533,7 @@ where
     load_library_from(profiles_dir, Some(tf2_root))
 }
 
-/// One explicit answer for one pack from a complete reviewed snapshot.
+/// One explicit answer for one pack from a reviewed snapshot.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PackDecision {
@@ -558,11 +558,43 @@ pub struct PackReviewRequest {
     pub decisions: Vec<PackDecision>,
 }
 
+/// The profile after an answer, and the questions that are still open.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PackChangesLeft {
+    pub library: ProfileLibrary,
+    pub delta: AbsorbDelta,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pack_review: Option<String>,
+}
+
+fn pack_changes_left(
+    profiles_dir: &Path,
+    tf2_root: &Path,
+    profile_id: &str,
+    options: &AbsorbOptions<'_>,
+) -> Result<PackChangesLeft, ProfileError> {
+    let found = classify(profiles_dir, tf2_root, profile_id, options)?.delta;
+    // Edits to owned files belong to the next absorb.
+    let delta = AbsorbDelta {
+        packs_added: found.packs_added,
+        packs_removed: found.packs_removed,
+        cfgs_missing: found.cfgs_missing,
+        ..AbsorbDelta::empty()
+    };
+    let pack_review = delta
+        .has_pack_changes()
+        .then(|| pack_review_fingerprint(profiles_dir, tf2_root, profile_id, options))
+        .transpose()?;
+    Ok(PackChangesLeft {
+        library: load_library_from(profiles_dir, Some(tf2_root))?,
+        delta,
+        pack_review,
+    })
+}
+
 fn stale_pack_review() -> ProfileError {
-    ProfileError::Io(
-        "Custom files or the profile changed. Refresh the custom files review and choose again."
-            .into(),
-    )
+    ProfileError::Io("Custom files or the profile changed. Choose again.".into())
 }
 
 /// Never uses the absorb metadata cache: all custom bytes and the raw manifest
@@ -604,7 +636,7 @@ fn pack_review_fingerprint(
 pub fn resolve_pack_changes(
     tf2_root: &Path,
     request: PackReviewRequest,
-) -> Result<ProfileLibrary, ProfileError> {
+) -> Result<PackChangesLeft, ProfileError> {
     let cloud = find_cloud_config();
     resolve_pack_changes_to(
         &profiles_dir(),
@@ -618,13 +650,14 @@ pub fn resolve_pack_changes(
     )
 }
 
+/// Applies the given answers together. Packs without one stay open.
 pub fn resolve_pack_changes_to<I, S>(
     profiles_dir: &Path,
     tf2_root: &Path,
     request: &PackReviewRequest,
     running_names: I,
     options: AbsorbOptions<'_>,
-) -> Result<ProfileLibrary, ProfileError>
+) -> Result<PackChangesLeft, ProfileError>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
@@ -658,7 +691,7 @@ where
         )
         .chain((!classified.delta.cfgs_missing.is_empty()).then_some((CFG_FILES, false)))
         .collect();
-    if expected.is_empty() || request.decisions.len() != expected.len() {
+    if request.decisions.is_empty() {
         return Err(stale_pack_review());
     }
     let manifest = load_manifest(profiles_dir, &request.profile_id)?;
@@ -717,7 +750,54 @@ where
             precommit: &check,
         }),
     )?;
-    load_library_from(profiles_dir, Some(tf2_root))
+    pack_changes_left(profiles_dir, tf2_root, &request.profile_id, &options)
+}
+
+/// Takes back a Keep answer, so the pack is asked about again. Only the
+/// profile's own record changes, never a pack.
+pub fn reopen_pack_change(
+    tf2_root: &Path,
+    profile_id: &str,
+    pack: &str,
+) -> Result<PackChangesLeft, ProfileError> {
+    let cloud = find_cloud_config();
+    reopen_pack_change_to(
+        &profiles_dir(),
+        tf2_root,
+        profile_id,
+        pack,
+        live_process_names(),
+        AbsorbOptions {
+            cloud_config: cloud.as_deref(),
+            steam_roots: None,
+        },
+    )
+}
+
+pub fn reopen_pack_change_to<I, S>(
+    profiles_dir: &Path,
+    tf2_root: &Path,
+    profile_id: &str,
+    pack: &str,
+    running_names: I,
+    options: AbsorbOptions<'_>,
+) -> Result<PackChangesLeft, ProfileError>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let running = collect_running(running_names);
+    refuse_if_running_among(&running)?;
+    if active_profile_id(profiles_dir, tf2_root)?.as_deref() != Some(profile_id) {
+        return Err(stale_pack_review());
+    }
+    let mut manifest = load_manifest(profiles_dir, profile_id)?;
+    let before = manifest.ignored_packs.len();
+    manifest.ignored_packs.retain(|kept| kept != pack);
+    if manifest.ignored_packs.len() != before {
+        crate::profile::save_manifest(profiles_dir, tf2_root, &manifest, &running)?;
+    }
+    pack_changes_left(profiles_dir, tf2_root, profile_id, &options)
 }
 
 /// Profile selections own their particle sources. An accepted external
@@ -2987,14 +3067,72 @@ bind \"h\" \"voicemenu 0 0\"
     }
 
     #[test]
-    fn reviewed_packs_reject_incomplete_duplicate_invalid_and_running_choices() {
+    fn packs_are_answered_one_at_a_time_and_keep_can_be_taken_back() {
+        let (dir, profiles, root, request) = mixed_review_fixture();
+        let answer = |fingerprint: String, at: usize| {
+            let one = PackReviewRequest {
+                profile_id: request.profile_id.clone(),
+                fingerprint,
+                decisions: vec![request.decisions[at].clone()],
+            };
+            resolve_pack_changes_to(&profiles, &root, &one, unlocked(), opts(None)).unwrap()
+        };
+        let left = answer(request.fingerprint.clone(), 3);
+        assert_eq!(
+            fs::read(root.join("tf/custom/restore.vpk")).unwrap(),
+            b"restore.vpk"
+        );
+        assert_eq!(left.delta.packs_added, ["add.vpk", "leave.vpk"]);
+        assert_eq!(left.delta.packs_removed, ["remove.vpk", "saved.vpk"]);
+
+        let left = answer(left.pack_review.unwrap(), 4);
+        assert_eq!(left.delta.packs_removed, ["remove.vpk"]);
+        let left = reopen_pack_change_to(
+            &profiles,
+            &root,
+            &request.profile_id,
+            "saved.vpk",
+            unlocked(),
+            opts(None),
+        )
+        .unwrap();
+        assert_eq!(left.delta.packs_removed, ["remove.vpk", "saved.vpk"]);
+        assert!(!root.join("tf/custom/saved.vpk").exists());
+
+        let mut left = left;
+        for at in [0, 1, 2, 4] {
+            left = answer(left.pack_review.unwrap(), at);
+        }
+        assert!(left.pack_review.is_none());
+        assert!(!left.delta.has_pack_changes());
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn a_kept_pack_is_not_asked_about_again_while_tf2_runs_or_in_another_profile() {
+        let (dir, profiles, root, request) = mixed_review_fixture();
+        resolve_pack_changes_to(&profiles, &root, &request, unlocked(), opts(None)).unwrap();
+        let before = load_manifest(&profiles, &request.profile_id).unwrap();
+        for (id, running) in [
+            (request.profile_id.as_str(), vec![tf2_name()]),
+            ("another-profile", unlocked().to_vec()),
+        ] {
+            assert!(
+                reopen_pack_change_to(&profiles, &root, id, "saved.vpk", running, opts(None))
+                    .is_err()
+            );
+        }
+        assert_eq!(load_manifest(&profiles, &before.id).unwrap(), before);
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn reviewed_packs_reject_empty_duplicate_invalid_and_running_choices() {
         for change in 0..4 {
             let (dir, profiles, root, mut request) = mixed_review_fixture();
             let before = load_manifest(&profiles, &request.profile_id).unwrap();
             match change {
-                0 => {
-                    request.decisions.pop();
-                }
+                0 => request.decisions.clear(),
                 1 => {
                     request.decisions[1] = request.decisions[0].clone();
                 }

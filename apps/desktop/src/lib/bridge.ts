@@ -625,8 +625,21 @@ export type PackReviewRequest = {
   decisions: PackDecision[];
 };
 
-export async function resolvePackChanges(request: PackReviewRequest): Promise<ProfileLibrary> {
-  return call<ProfileLibrary>("resolve_pack_changes", { request });
+/** The profile after an answer, and the questions that are still open. */
+export type PackChangesLeft = {
+  library: ProfileLibrary;
+  delta: AbsorbDelta;
+  packReview?: string;
+};
+
+/** Applies the given answers; the packs without one stay open. */
+export async function resolvePackChanges(request: PackReviewRequest): Promise<PackChangesLeft> {
+  return call<PackChangesLeft>("resolve_pack_changes", { request });
+}
+
+/** Takes back a "keep", so the pack is asked about again. */
+export async function reopenPackChange(profileId: string, pack: string): Promise<PackChangesLeft> {
+  return call<PackChangesLeft>("reopen_pack_change", { profileId, pack });
 }
 
 export type SwitchStep = "closed" | "pack" | "remove" | "write" | "cloud" | "done";

@@ -92,7 +92,9 @@ function makeApi() {
     getActiveProfileDetail: vi.fn(async () => detail()),
     getFilesContext: vi.fn(async () => ({ profileId, root: "fixture", layer: "vanilla" })),
     getComfigState: vi.fn(async () => null),
-    getPreloaderStatus: vi.fn(async () => ({})),
+    getPreloaderStatus: vi.fn(async () => ({
+      status: { gameinfoFound: true, untrackedModified: [], patchedFiles: [], addons: [] },
+    })),
     getStockCrosshairSprites: vi.fn(async () => null),
     getGameResolution: vi.fn(async () => null),
     getHudState: vi.fn(async () => ({

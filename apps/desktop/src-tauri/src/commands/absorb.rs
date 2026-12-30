@@ -1,6 +1,6 @@
 //! Absorbing drift back into the active profile after TF2 quits.
 
-use execs_core::{AbsorbOwnedResult, PackChoice, ProfileLibrary};
+use execs_core::{AbsorbOwnedResult, PackChangesLeft, PackChoice, ProfileLibrary};
 
 use super::shared::with_root;
 use crate::error::CommandError;
@@ -54,13 +54,25 @@ pub async fn absorb_packs(
 pub async fn resolve_pack_changes(
     gate: tauri::State<'_, WriteGate>,
     request: execs_core::PackReviewRequest,
-) -> Result<ProfileLibrary, CommandError> {
+) -> Result<PackChangesLeft, CommandError> {
     let _guard = gate.lock_for_write().await?;
     let result = with_root(move |root| {
-        let library = execs_core::resolve_pack_changes(&root, request)?;
+        let left = execs_core::resolve_pack_changes(&root, request)?;
         super::shared::recover_pending_profile_mutations(&root)?;
-        Ok(library)
+        Ok(left)
     })
     .await;
     super::shared::logged("Applied custom pack decisions", result)
+}
+
+#[tauri::command]
+pub async fn reopen_pack_change(
+    gate: tauri::State<'_, WriteGate>,
+    profile_id: String,
+    pack: String,
+) -> Result<PackChangesLeft, CommandError> {
+    let _guard = gate.lock_for_write().await?;
+    let result =
+        with_root(move |root| Ok(execs_core::reopen_pack_change(&root, &profile_id, &pack)?)).await;
+    super::shared::logged("Took back a custom pack decision", result)
 }

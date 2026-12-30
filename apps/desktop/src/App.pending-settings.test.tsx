@@ -445,6 +445,9 @@ it("joins an actual in-flight autosave on native close and waits for its queue r
   expect(native.destroy).toHaveBeenCalledOnce();
 });
 
+const answer = (choice: string) =>
+  act(async () => element(`[data-testid="launch-sync-review"] [data-choice="${choice}"]`).click());
+
 it("asks before restarting Steam to write a profile's missing launch options", async () => {
   vi.mocked(api.getLaunchSyncStatus).mockResolvedValue({
     profileOptions: "-novid +exec overrides/execs_preload",
@@ -454,15 +457,17 @@ it("asks before restarting Steam to write a profile's missing launch options", a
     reviewToken: "review",
   });
   await act(async () => window.dispatchEvent(new Event("focus")));
-  expect(element('[data-testid="launch-sync-warning"]').textContent).toContain(
-    "Steam has different launch options",
-  );
+  await clickId("to-check");
+  expect([...box.querySelectorAll("[data-check] h2")].map((e) => e.textContent)).toEqual([
+    "Which launch options?",
+  ]);
   await click("Launch TF2");
   expect(api.launchTf2).not.toHaveBeenCalled();
   expect(element('[data-testid="launch-sync-review"]').textContent).toContain(
     "+exec overrides/execs_preload",
   );
-  await click("Restart Steam and launch");
+  expect(element('[data-choice="profile"]').textContent).toContain("Restarts Steam");
+  await answer("profile");
   expect(api.launchTf2).toHaveBeenCalledExactlyOnceWith(true, "review", false);
 });
 
@@ -477,11 +482,11 @@ it("reviews missing launch options when Steam is closed", async () => {
   await click("Launch TF2");
   expect(box.querySelector('[data-testid="launch-sync-review"]')).not.toBeNull();
   expect(api.launchTf2).not.toHaveBeenCalled();
-  await click("Use profile options and launch");
+  await answer("profile");
   expect(api.launchTf2).toHaveBeenCalledExactlyOnceWith(true, "closed-review", false);
 });
 
-it("can keep or adopt Steam options without replacing them", async () => {
+it("can adopt Steam options without replacing them", async () => {
   vi.mocked(api.getLaunchSyncStatus).mockResolvedValue({
     profileOptions: "-novid",
     steamOptions: "-console",
@@ -490,7 +495,10 @@ it("can keep or adopt Steam options without replacing them", async () => {
     reviewToken: "adopt-review",
   });
   await click("Launch TF2");
-  await click("Save Steam options to profile and launch");
+  await answer("steam");
+  // The choice stays lit for a moment.
+  await act(async () => vi.advanceTimersByTimeAsync(400));
+  expect(box.querySelector('[data-testid="launch-sync-review"]')).toBeNull();
   expect(api.launchTf2).toHaveBeenCalledExactlyOnceWith(false, "adopt-review", true);
 });
 
