@@ -234,9 +234,9 @@ fn a_profile_keeps_its_own_options_and_another_is_left_alone() {
         ..Default::default()
     };
     let second = fx.create("Second");
-    fx.gameplay(&fov(100));
-    fx.set(USER, "citadel_camera_hero_fov", "105");
-    fx.set(USER_CLOUD, "citadel_camera_hero_fov", "105");
+    fx.gameplay(&fov(78));
+    fx.set(USER, "citadel_camera_hero_fov", "83");
+    fx.set(USER_CLOUD, "citadel_camera_hero_fov", "83");
     let library = fx.switch(&second);
     assert_eq!(library.kept_edits, None);
     assert_eq!(
@@ -244,12 +244,12 @@ fn a_profile_keeps_its_own_options_and_another_is_left_alone() {
         DeadlockGameplayConfig::default()
     );
     // Second has nothing to say about it, so the choice in the game stays.
-    fx.expect(USER, "citadel_camera_hero_fov", "105");
+    fx.expect(USER, "citadel_camera_hero_fov", "83");
     fx.set(USER, "citadel_camera_hero_fov", "80");
     fx.switch(&fx.main);
-    assert_eq!(fx.detail(&fx.main).gameplay, fov(105));
+    assert_eq!(fx.detail(&fx.main).gameplay, fov(83));
     for file in [USER, USER_CLOUD] {
-        fx.expect(file, "citadel_camera_hero_fov", "105");
+        fx.expect(file, "citadel_camera_hero_fov", "83");
     }
 }
 
@@ -257,14 +257,14 @@ fn a_profile_keeps_its_own_options_and_another_is_left_alone() {
 fn an_old_cloud_copy_is_no_choice() {
     let fx = Fixture::new();
     let config = DeadlockGameplayConfig {
-        camera_fov: Some(100),
+        camera_fov: Some(78),
         ..Default::default()
     };
     fx.gameplay(&config);
     fx.set(USER_CLOUD, "citadel_camera_hero_fov", "90");
     assert_eq!(fx.detail(&fx.main).gameplay, config);
     fx.switch(&fx.main);
-    fx.expect(USER_CLOUD, "citadel_camera_hero_fov", "100");
+    fx.expect(USER_CLOUD, "citadel_camera_hero_fov", "78");
 }
 
 #[test]
