@@ -149,6 +149,8 @@ User-facing changes only. The release workflow publishes the matching
 - Profiles: Save current as… keeps the names and switches of your mods, and what execs knows about
   your HUD, crosshairs, viewmodels, hit and kill sounds and mastercomfig version. Before, the new
   profile had only their files, so mods couldn't be turned off or removed and a HUD lost its options.
+- Profiles: the welcome tour opens only after your first profile is saved, not after every
+  Save current as….
 - HUD: closing execs in the middle of an install no longer leaves an empty HUD folder in
   `tf/custom`, and closing it in the middle of an update no longer stops execs from saving anything
   afterwards.
