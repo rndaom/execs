@@ -421,8 +421,6 @@ describe("ModsPane Casual tiles", () => {
       });
     expect(picture()?.getAttribute("src")).toBe("wide.jpg");
     await fail();
-    expect(picture()?.getAttribute("src")).toBe("small.jpg");
-    await fail();
     expect(picture()).toBeNull();
 
     const icon = (id: string) => button(`mods-profile-particle-${id}`).querySelector("svg");

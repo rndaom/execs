@@ -1,91 +1,65 @@
-/* Numbers to read across the room, choices as words, and pills for the rest. */
-.play-top {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 32px 72px;
-  margin: 30px 0 40px;
-}
-
-.play-numbers {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 24px 56px;
-}
-
-.play-number > span:first-child {
-  display: block;
-  color: var(--color-ink-faint);
-  font-size: 15px;
-}
-
-.play-number > span:last-child {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  color: var(--color-ink-faint);
-}
-
-.play-number input {
-  box-sizing: content-box;
-  height: 76px;
-  border-bottom: 2px solid var(--color-edge);
-  background: none;
-  color: var(--color-ink);
-  font-size: 64px;
-  font-weight: 600;
-  letter-spacing: -0.03em;
-  transition: border-color var(--motion) ease;
-}
-
-.play-number input:not(:disabled):hover {
-  border-color: var(--color-edge-strong);
-}
-
-.play-number input:focus {
-  outline: none;
-  border-color: var(--color-brand);
-}
-
-.play-number input[aria-invalid] {
-  border-color: var(--color-warn);
-}
-
-.play-number input:disabled {
-  opacity: 0.5;
-}
-
-.play-words {
-  flex: 1 1 440px;
+/* Numbers and choices share one list: a name, then what it is set to. */
+.play-lines {
   max-width: 620px;
+  margin: 18px 0 36px;
 }
 
-.play-words .panel-titled {
+.play-lines > :is(.panel-choice, .panel-titled) {
   display: flex;
   align-items: center;
-  gap: 20px;
+  gap: 0;
+  width: auto;
+  height: auto;
   min-height: 48px;
+  margin: 0;
   padding: 0;
+  border-radius: 0;
+  background: none;
   color: var(--color-ink-faint);
   font-size: 15.5px;
 }
 
-.play-words .panel-titled + .panel-titled {
+.play-lines > * + * {
   border-top: 1px solid var(--color-edge);
 }
 
-.play-words .panel-titled > span {
+.play-lines > :is(.panel-choice, .panel-titled) > span:first-child {
   flex: none;
-  width: 140px;
+  width: 200px;
 }
 
-.play-words .panel-pick {
+/* The arrows stand on both sides of the number, which starts where the words do. */
+.play-lines .panel-choice-step {
+  position: static;
+  margin: 0;
+}
+
+.play-lines .panel-choice-step[data-way="-1"] {
+  margin-left: -28px;
+}
+
+.play-lines .panel-choice:is(:hover, :focus-within)
+  :is(.panel-choice-value, .panel-choice-step[data-way]) {
+  transform: none;
+}
+
+.play-lines .panel-choice-value {
+  padding: 0;
+  font-weight: 600;
+}
+
+.play-lines .panel-choice-value input {
+  text-align: left;
+}
+
+.play-lines .panel-pick {
   display: flex;
   flex-wrap: wrap;
   gap: 0 24px;
   margin: 0;
 }
 
-.play-words .panel-pick button {
+.play-lines .panel-pick button {
   min-height: 0;
   padding: 8px 0;
   border: 0;
@@ -93,10 +67,10 @@
   font-size: 15.5px;
 }
 
-.play-words .panel-pick button:is([aria-pressed="true"], :not(:disabled):hover) {
+.play-lines .panel-pick button:is([aria-pressed="true"], :not(:disabled):hover) {
   color: var(--color-ink);
 }
 
-.play-words .panel-pick button[aria-pressed="true"] {
+.play-lines .panel-pick button[aria-pressed="true"] {
   font-weight: 600;
 }

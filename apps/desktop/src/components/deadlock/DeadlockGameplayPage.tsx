@@ -1,5 +1,5 @@
 import { ArrowCounterClockwise } from "@phosphor-icons/react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { DeadlockPageHost } from "../../deadlock-scene/panel/host";
 import type { DeadlockGameplayConfig } from "../../lib/bridge";
 import {
@@ -11,14 +11,13 @@ import {
   DEADLOCK_SENSITIVITY_RATIO_MAX,
   DEADLOCK_SENSITIVITY_RATIO_MIN,
   effectiveGameplayValue,
-  formatGameplayFloat,
   GAMEPLAY_HINTS,
   GAMEPLAY_NAMES,
   PAGE_KEYS,
   PAGE_MAIN_KEYS,
-  parseBoundedFloat,
   TELEMETRY_SHOW_OPTIONS,
 } from "../../lib/deadlock-gameplay-ui";
+import { PanelStep } from "../../scene/panel/Choices";
 import { Page } from "../../scene/panel/Page";
 import { PageMenu } from "../../scene/panel/PageMenu";
 import { PanelHint, PanelPick, PanelPill, PanelPills } from "../../scene/panel/Panel";
@@ -43,7 +42,7 @@ const MILLISECONDS = {
   min: DEADLOCK_ALT_CAST_MS_MIN,
   max: DEADLOCK_ALT_CAST_MS_MAX,
   step: 10,
-  unit: "ms",
+  unit: " ms",
 };
 const NUMBERS: readonly {
   key: NumberKey;
@@ -164,32 +163,28 @@ export function DeadlockGameplayPage({
           Start Deadlock once, so that it makes its settings files.
         </p>
       ) : null}
-      <div className="play-top">
-        <div className="play-numbers">
-          {NUMBERS.filter(shown).map(({ key, ...range }) => (
-            <BigNumber
-              key={`${detail.id}:${key}`}
-              label={GAMEPLAY_NAMES[key]}
-              value={effectiveGameplayValue(draft, status.live, key)}
-              {...range}
-              disabled={disabled}
-              onChange={(value) => patch({ [key]: value })}
-            />
-          ))}
-        </div>
-        <div className="play-words">
-          {WORDS.filter(shown).map(({ key, options }) => (
-            <PanelPick
-              key={key}
-              title
-              label={GAMEPLAY_NAMES[key]}
-              options={options.map(({ value, label }) => ({ id: value, label }))}
-              value={effectiveGameplayValue(draft, status.live, key)}
-              disabled={disabled}
-              onPick={(value) => patch({ [key]: value })}
-            />
-          ))}
-        </div>
+      <div className="play-lines">
+        {NUMBERS.filter(shown).map(({ key, ...range }) => (
+          <PanelStep
+            key={`${detail.id}:${key}`}
+            label={GAMEPLAY_NAMES[key]}
+            value={effectiveGameplayValue(draft, status.live, key)}
+            {...range}
+            disabled={disabled}
+            onChange={(value) => patch({ [key]: value })}
+          />
+        ))}
+        {WORDS.filter(shown).map(({ key, options }) => (
+          <PanelPick
+            key={key}
+            title
+            label={GAMEPLAY_NAMES[key]}
+            options={options.map(({ value, label }) => ({ id: value, label }))}
+            value={effectiveGameplayValue(draft, status.live, key)}
+            disabled={disabled}
+            onPick={(value) => patch({ [key]: value })}
+          />
+        ))}
       </div>
       <PanelPills label="On or off">
         {PILLS.filter((key) => shown({ key })).map((key) => {
@@ -208,69 +203,5 @@ export function DeadlockGameplayPage({
       </PanelPills>
       <PanelHint>{tried ? GAMEPLAY_HINTS[tried] : null}</PanelHint>
     </Page>
-  );
-}
-
-/** The typed text stays while it is edited; what was kept shows once the field is left. */
-function BigNumber({
-  label,
-  value,
-  min,
-  max,
-  step,
-  unit,
-  disabled,
-  onChange,
-}: {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  /** What the up and down keys add. */
-  step: number;
-  unit?: string;
-  disabled: boolean;
-  onChange: (value: number) => void;
-}) {
-  const [typed, setTyped] = useState<string | null>(null);
-  useEffect(() => {
-    if (disabled) setTyped(null);
-  }, [disabled]);
-  const text = typed ?? formatGameplayFloat(value);
-  return (
-    <label className="play-number" data-setting={label}>
-      <span>{label}</span>
-      <span>
-        <input
-          type="text"
-          inputMode="decimal"
-          autoComplete="off"
-          spellCheck={false}
-          className="tnum"
-          style={{ width: `${Math.max(3, text.length)}ch` }}
-          value={text}
-          disabled={disabled}
-          aria-invalid={
-            typed !== null && parseBoundedFloat(typed, min, max) === null ? true : undefined
-          }
-          onChange={(event) => {
-            const next = event.target.value;
-            setTyped(next);
-            const number = parseBoundedFloat(next, min, max);
-            if (number !== null && !next.trim().endsWith(".")) onChange(number);
-          }}
-          onKeyDown={(event) => {
-            const way = event.key === "ArrowUp" ? 1 : event.key === "ArrowDown" ? -1 : 0;
-            if (way === 0) return;
-            event.preventDefault();
-            const next = parseBoundedFloat(String(value + way * step), min, max);
-            setTyped(null);
-            if (next !== null && next !== value) onChange(next);
-          }}
-          onBlur={() => setTyped(null)}
-        />
-        {unit ? <small>{unit}</small> : null}
-      </span>
-    </label>
   );
 }

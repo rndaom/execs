@@ -84,16 +84,6 @@
   object-fit: cover;
 }
 
-/* The small copy of a picture stays as sharp as it is. */
-.casual-picture img[data-small] {
-  margin: auto;
-  width: auto;
-  height: 76%;
-  max-height: 144px;
-  aspect-ratio: 1;
-  border-radius: var(--radius-lg);
-}
-
 .casual-check {
   position: absolute;
   top: 10px;

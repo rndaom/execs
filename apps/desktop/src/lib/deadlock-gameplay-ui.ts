@@ -134,20 +134,6 @@ export function effectiveGameplayValue<K extends DeadlockGameplayKey>(
   return DEADLOCK_GAMEPLAY_DEFAULTS[key];
 }
 
-export function parseBoundedFloat(raw: string, min: number, max: number): number | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  const parsed = Number(trimmed);
-  if (!Number.isFinite(parsed)) return null;
-  const clamped = Math.min(max, Math.max(min, parsed));
-  return Math.round(clamped * 10000) / 10000;
-}
-
-export function formatGameplayFloat(value: number): string {
-  const rounded = Math.round(value * 10000) / 10000;
-  return String(rounded);
-}
-
 /** What each setting is called in its panel or page, in search and by Undo. */
 export const GAMEPLAY_NAMES: Record<DeadlockGameplayKey, string> = {
   mouseSensitivity: "Sensitivity",

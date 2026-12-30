@@ -180,17 +180,13 @@ export function usePackPictures(): (mod: ModRecord) => string | undefined {
   return useCallback((mod: ModRecord) => pictureOf(mod), [seen]);
 }
 
-/** Every picture there is for a tile, the best first. `wide` is one that can fill it. */
-export function useTilePictures(): (mod: ModRecord) => { url: string; wide: boolean }[] {
+/** The pictures that are large enough for a tile, the best first. */
+export function useTilePictures(): (mod: ModRecord) => string[] {
   const seen = useSyncExternalStore(watch, () => count);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new count means new pictures.
   return useCallback(
     (mod: ModRecord) =>
-      [
-        { url: stored.get(wideKeyOf(mod)), wide: true },
-        { url: listedOf(mod), wide: true },
-        { url: drawn.get(mod.id) ?? stored.get(keyOf(mod)), wide: false },
-      ].filter((picture): picture is { url: string; wide: boolean } => !!picture.url),
+      [stored.get(wideKeyOf(mod)), listedOf(mod)].filter((url): url is string => !!url),
     [seen],
   );
 }

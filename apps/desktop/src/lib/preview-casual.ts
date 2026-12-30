@@ -1,6 +1,6 @@
 import type { ModRecord, ParticleSource, PreloaderStatusPayload } from "./bridge";
 import { PREVIEW_MODS_STATUS } from "./mods-ui";
-import { COMFIG_PRESET_PREVIEWS } from "./tf2-previews";
+import { COMFIG_MODULE_PREVIEWS } from "./tf2-previews";
 
 const mod = (id: string, name: string, listing?: number): ModRecord => ({
   id,
@@ -50,7 +50,11 @@ export function previewCasual(problems: boolean): {
         ? "Can't load on Casual: blood_trail_new.pcf isn't among TF2's own particle files."
         : undefined,
   }));
-  const pictures = COMFIG_PRESET_PREVIEWS;
+  // A different place for each, as authors' pictures are.
+  const place = (id: string) => {
+    const { media } = COMFIG_MODULE_PREVIEWS[id];
+    return media.kind === "image" ? media.afterSrc : "";
+  };
   return {
     mods,
     sources,
@@ -69,10 +73,9 @@ export function previewCasual(problems: boolean): {
       },
     },
     pictures: [
-      [`${HEALING.id}|${HEALING.installedAt}|wide`, pictures.ultra.src],
-      [`${TRAILS.id}|${TRAILS.installedAt}|wide`, pictures.medium.src],
-      // Kept before there were larger copies.
-      [`${SMOKE.id}|${SMOKE.installedAt}`, pictures.low.src],
+      [`${HEALING.id}|${HEALING.installedAt}|wide`, place("texture_quality")],
+      [`${TRAILS.id}|${TRAILS.installedAt}|wide`, place("3dsky")],
+      [`${SMOKE.id}|${SMOKE.installedAt}|wide`, place("anti_aliasing")],
     ],
   };
 }

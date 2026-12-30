@@ -290,7 +290,7 @@ export function CasualSetup({
               const on = selection.profileParticleMods.includes(source.modId);
               const record = records.find((mod) => mod.id === source.modId);
               const picture = record
-                ? picturesOf(record).find(({ url }) => !failed.has(url))
+                ? picturesOf(record).find((url) => !failed.has(url))
                 : undefined;
               const { kind, label } = particleSubject(source.pcfFiles);
               const Subject = kind ? ICONS[kind] : Sparkle;
@@ -307,10 +307,9 @@ export function CasualSetup({
                   picture={
                     picture ? (
                       <img
-                        src={picture.url}
+                        src={picture}
                         alt=""
-                        data-small={!picture.wide || undefined}
-                        onError={() => setFailed((current) => new Set(current).add(picture.url))}
+                        onError={() => setFailed((current) => new Set(current).add(picture))}
                       />
                     ) : (
                       <Subject weight="light" />

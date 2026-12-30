@@ -98,15 +98,7 @@ describe("pictures for tiles", () => {
     useKeptPackPictures(api, records);
     useKeptWidePictures(api, records);
     const picturesOf = useTilePictures();
-    return (
-      <p>
-        {records.map((mod) =>
-          picturesOf(mod)
-            .map(({ url, wide }) => `${wide ? "wide" : "small"} ${url}`)
-            .join(", "),
-        )}
-      </p>
-    );
+    return <p>{records.map((mod) => picturesOf(mod).join(", "))}</p>;
   }
   const tiles = (...records: ModRecord[]) =>
     act(async () => root.render(<Tiles records={records} />));
@@ -150,14 +142,14 @@ describe("pictures for tiles", () => {
     root = createRoot(box);
     loads = [];
     await tiles(record("a"));
-    expect(box.textContent).toBe("wide copy:480x270, small copy:120x120");
+    expect(box.textContent).toBe("copy:480x270");
     expect(loads).toEqual([]);
   });
 
-  it("still shows a small copy from before there were larger ones", async () => {
+  it("doesn't stretch a small copy from before there were larger ones", async () => {
     disk.set("a|2026-10-01T00:00:00Z", "older");
     await tiles(record("a"));
-    expect(box.textContent).toBe("small older");
+    expect(box.textContent).toBe("");
     expect(api.savePackPicture).not.toHaveBeenCalled();
   });
 
@@ -165,7 +157,7 @@ describe("pictures for tiles", () => {
     disk.set("a|2026-10-01T00:00:00Z|wide", "from a list");
     await tiles(record("a"));
     await act(async () => keepOpenedPicture({ section: "mod", id: 7 }, "full"));
-    expect(box.textContent).toBe("wide copy:480x270");
+    expect(box.textContent).toBe("copy:480x270");
     await tiles(record("a"));
     expect(loads).toEqual(["full"]);
   });

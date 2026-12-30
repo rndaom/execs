@@ -217,7 +217,7 @@ export function PanelStep({
   const digits = step < 1 ? 2 : 0;
   const bounded = (next: number) => Math.min(max, Math.max(min, Number(next.toFixed(digits))));
   // What came from a file can lie between two steps, or outside of them all.
-  const own = String(Number(value.toFixed(2)));
+  const own = String(Number(value.toFixed(4)));
   const after = (way: Way) =>
     stops
       ? way === 1
