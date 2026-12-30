@@ -105,12 +105,22 @@ If a switch fails partway, execs puts your previous setup back. If Deadlock was 
 
 ## Binds
 
-- **Your binds**: the basic actions and everything you changed. The other tabs have every action, and the search finds any of them.
-- **Keys**: click a key to record a new one: keyboard, mouse button, scroll wheel or a combination such as `Alt + 1`. `Esc` cancels. Most actions can have a second key. If the key is already used, execs asks whether to use it for both.
-- **Casting**: pick **Default**, **Quick**, **Instant** or **Confirm** for each ability and for active items, and how alternate cast works. execs warns you when **Quick** clashes with **Press & hold**, since both act on releasing the key.
-- **Custom**: put any console command on a key, such as `disconnect`.
+The keyboard and mouse show what each key does in a match. What a key does while you hold `Alt`, `Shift` or `Ctrl` is in its corner. Click a key to change it.
 
-**Reset all** gives every bind back to Deadlock. Binds are saved in `user_keys_0_slot0.vcfg` and in Steam Cloud's copy of your settings. If the page says so, launch Deadlock once first so Steam creates those files.
+- **An action**: pick it from the list, or type a part of its name. It takes the place of what the key did. An action can have two keys; with both in use, execs asks which one gives way.
+- **A console command**: type it in the same field and choose it, for example `disconnect`. A key runs one command.
+- **A key that does several things**: they are listed at the top of its menu, also what it does in the shop or while you spectate. Choose the one to change, or **+** to add another.
+- **Move to another key**: press the new key, also with `Alt`, `Shift` or `Ctrl` held, or click it. If the key is already used, execs asks whether to use it for both.
+- **Nothing**: the key stops doing it.
+- **Back to Deadlock's own**: for an action you changed.
+
+**Find an action** lights the keys of an action or a command as you type. If it has no key yet, press or click the one you want; `Esc` cancels.
+
+**Quick cast**, below the keys, is **Default**, **Quick**, **Instant** or **Confirm** for each ability and for active items. Next to it is how alternate cast works. execs warns you when **Quick** clashes with **Press & hold**, since both act on releasing the key.
+
+Point at a key to see whether its binds come from execs or from Deadlock. Commands you bound in Deadlock's console can only be changed there. `Esc`, `\` and the right `Shift`, `Ctrl` and `Alt` can't be changed here.
+
+**Reset all**, in the ⋯ menu, gives every bind back to Deadlock. Binds are saved in `user_keys_0_slot0.vcfg` and in Steam Cloud's copy of your settings. If the page says so, launch Deadlock once first so Steam creates those files.
 
 ## Gameplay
 

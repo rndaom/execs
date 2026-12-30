@@ -16,6 +16,8 @@ it("finds settings on every page, also by the words players use", () => {
   expect(found("invert up")).toEqual(["gameplay: Invert look"]);
   expect(found("sound library")).toEqual(["sounds: Sound library"]);
   expect(found("reload")).toContain("binds: Reload");
+  expect(found("quick cast")).toContain("binds: Ability 1 quick cast");
+  expect(found("custom commands")).toContain("binds: Custom commands");
   expect(found("gameinfo.gi")[0]).toBe("files: gameinfo.gi");
   expect(found("convars")).toContain("files: gameinfo.gi");
 });

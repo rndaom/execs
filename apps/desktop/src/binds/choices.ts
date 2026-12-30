@@ -13,16 +13,60 @@ import { bindName } from "./keys";
 /** Something a key can do. */
 export type Choice = {
   id: string;
-  actionId: BindActionId | "custom";
   label: string;
-  command: string;
-  /** The keys that do it now. */
+  /** The keys that do it now, as they are drawn. */
   keys: readonly string[];
+  /** How those are called. */
+  names: readonly string[];
   /** Typed just now, not something a key does already. */
   typed?: boolean;
 };
 
-export type ChoiceGroup = { title: string | null; choices: Choice[] };
+export type ChoiceGroup<C extends Choice = Choice> = { title: string | null; choices: C[] };
+
+/** What a check of the typed text as a command says. */
+export type TypedCommand = ReturnType<typeof validateCustomBind>;
+
+/** What a search offers, and what there is to say about the typed text as a command. */
+export type Found<C extends Choice = Choice> = {
+  groups: ChoiceGroup<C>[];
+  typed: TypedCommand;
+};
+
+export type BindChoice = Choice & { actionId: BindActionId | "custom"; command: string };
+
+/**
+ * The closest names first. A search that is a command itself offers that as
+ * well: `own` is null when it is one of those found.
+ */
+export function rankChoices<C extends Choice>(
+  term: string,
+  found: readonly C[],
+  {
+    typed,
+    own,
+    isCommand,
+    byKey = false,
+  }: { typed: TypedCommand; own: C | null; isCommand: (choice: C) => boolean; byKey?: boolean },
+): ChoiceGroup<C>[] {
+  const search = term.trim().toLowerCase();
+  const words = search.split(/\s+/);
+  const rank = ({ label, keys, names }: C) => {
+    const name = label.toLowerCase();
+    if (byKey && (keys.includes(search) || names.some((key) => key.toLowerCase() === search)))
+      return 0;
+    if (name.startsWith(search)) return 1;
+    return words.every((word) => name.includes(word)) ? 2 : 3;
+  };
+  const choices = [...found].sort((a, b) => rank(a) - rank(b));
+  const known = !typed.findings.some(({ ruleId }) => ruleId === "unknown-command");
+  if (own && !typed.problem && (known || choices.length === 0)) {
+    // Longer commands that start the same way come after it, actions before.
+    if (choices.every(isCommand)) choices.unshift(own);
+    else choices.push(own);
+  }
+  return choices.length > 0 ? [{ title: null, choices }] : [];
+}
 
 /** The keys of every command, by the command as it is compared. */
 export function keysByCommand(binds: Readonly<Record<string, string>>): Map<string, string[]> {
@@ -41,13 +85,16 @@ export function keysByCommand(binds: Readonly<Record<string, string>>): Map<stri
 export function findChoices(
   term: string,
   binds: Readonly<Record<string, string>>,
-  typed: ReturnType<typeof validateCustomBind>,
+  typed: TypedCommand,
   { byKey = false }: { byKey?: boolean } = {},
-): ChoiceGroup[] {
+): ChoiceGroup<BindChoice>[] {
   const search = term.trim().toLowerCase();
   const keys = keysByCommand(binds);
-  const keysOf = (command: string) => keys.get(normalizeBindCommand(command)) ?? [];
-  const choice = (id: BindActionId): Choice[] => {
+  const keysOf = (command: string, not?: string) => {
+    const its = (keys.get(normalizeBindCommand(command)) ?? []).filter((key) => key !== not);
+    return { keys: its, names: its.map(bindKeyLabel) };
+  };
+  const choice = (id: BindActionId): BindChoice[] => {
     const action = bindActionById(id);
     return action
       ? [
@@ -56,12 +103,12 @@ export function findChoices(
             actionId: id,
             label: action.label,
             command: action.command,
-            keys: keysOf(action.command),
+            ...keysOf(action.command),
           },
         ]
       : [];
   };
-  const commands: Choice[] = [];
+  const commands: BindChoice[] = [];
   const used = new Set<string>();
   for (const [key, command] of Object.entries(binds)) {
     const name = normalizeBindCommand(command);
@@ -72,7 +119,7 @@ export function findChoices(
       actionId: "custom",
       label: bindName(command),
       command,
-      keys: keysOf(command).filter((other) => other !== "escape"),
+      ...keysOf(command, "escape"),
     });
   }
   if (!search) {
@@ -83,48 +130,31 @@ export function findChoices(
   }
 
   const words = search.split(/\s+/);
-  const rank = ({ label, keys }: Choice) => {
-    const name = label.toLowerCase();
-    if (byKey && keys.some((key) => bindKeyLabel(key).toLowerCase() === search || key === search))
-      return 0;
-    if (name.startsWith(search)) return 1;
-    return words.every((word) => name.includes(word)) ? 2 : 3;
-  };
   const found = [
     ...[
       ...searchBindActions(term, (id) => (byKey ? choice(id).flatMap(({ keys }) => keys) : [])),
     ].flatMap(choice),
-    ...commands.filter(({ label, command, keys }) => {
-      const text = [
-        label,
-        command,
-        ...(byKey ? keys.flatMap((key) => [key, bindKeyLabel(key)]) : []),
-      ]
-        .join(" ")
-        .toLowerCase();
+    ...commands.filter(({ label, command, keys, names }) => {
+      const text = [label, command, ...(byKey ? [...keys, ...names] : [])].join(" ").toLowerCase();
       return words.every((word) => text.includes(word));
     }),
-  ].sort((a, b) => rank(a) - rank(b));
-  const known = !typed.findings.some(({ ruleId }) => ruleId === "unknown-command");
+  ];
   const command = term.trim();
   const same = normalizeBindCommand(command);
-  if (
-    !typed.problem &&
-    (known || found.length === 0) &&
-    !found.some((entry) => normalizeBindCommand(entry.command) === same)
-  ) {
-    const own: Choice = {
-      id: "typed",
-      actionId: bindActionForCommand(command)?.id ?? "custom",
-      label: command,
-      command,
-      keys: [],
-      typed: true,
-    };
-    // Longer commands that start the same way come after it, actions before.
-    const actions = found.filter(({ actionId }) => actionId !== "custom").length;
-    if (actions === 0) found.unshift(own);
-    else found.push(own);
-  }
-  return found.length > 0 ? [{ title: null, choices: found }] : [];
+  return rankChoices(term, found, {
+    typed,
+    own: found.some((entry) => normalizeBindCommand(entry.command) === same)
+      ? null
+      : {
+          id: "typed",
+          actionId: bindActionForCommand(command)?.id ?? "custom",
+          label: command,
+          command,
+          keys: [],
+          names: [],
+          typed: true,
+        },
+    isCommand: ({ actionId }) => actionId === "custom",
+    byKey,
+  });
 }

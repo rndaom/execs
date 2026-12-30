@@ -1,19 +1,10 @@
 import { type CfgFile, parseCommands } from "@execs/cfglint";
-import {
-  useCallback,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
-import { ActionFinder, WaitingForKey } from "./binds/ActionFinder";
-import { Board, isFixedKey } from "./binds/Board";
-import { type Choice, findChoices } from "./binds/choices";
+import { useCallback, useContext, useMemo } from "react";
+import { BoardPage } from "./binds/BoardPage";
+import { type BindChoice, findChoices } from "./binds/choices";
 import { KeyMenu, KeyTaken } from "./binds/KeyMenu";
-import { bindName, drawnKey, keysOffTheDrawing } from "./binds/keys";
-import { useKeyRecorder } from "./binds/useKeyRecorder";
+import { bindName, bindWord, isMainBind } from "./binds/keys";
+import { useBoard } from "./binds/useBoard";
 import { CopySettingsMenu, type CopySettingsSource } from "./components/CopySettings";
 import { useAppStatus } from "./hooks/useAppStatus";
 import { AutosaveActivity } from "./hooks/useAutosave";
@@ -41,28 +32,28 @@ import {
   recorderOutcomeForKey,
   removeOwnedCustomBind,
   removeOwnedManagedBind,
-  UNBINDABLE_KEY_NOTICE_MS,
+  TF2_KEY_NAMES,
   validateCustomBind,
 } from "./lib/binds-ui";
 import { mapsFromFiles } from "./lib/cfg-state";
 import { copySettingsBlocked } from "./lib/settings-ui";
-import { useFoundSetting } from "./scene/panel/found";
-import { Page } from "./scene/panel/Page";
-import { useKept } from "./scene/panel/useKept";
-import "./binds/keyboard.css";
 
 /** What a key is picked for. */
-type Target = {
+type BindTarget = {
+  name: string;
   actionId: BindActionId | "custom";
   command: string;
   /** The key it takes the place of; without one it is a key more. */
-  replaces: string | null;
+  from: string | null;
 };
-/** The search and the strip that waits for a key; anything else is a key. */
-const FINDER = "finder";
-const WAITING = "waiting";
-const CLOSED = { open: false, term: "" };
-const NO_KEYS: readonly string[] = [];
+
+const LAST = [
+  { id: "move", label: "Move to another key" },
+  { id: "nothing", label: "Nothing" },
+];
+/** Esc always opens TF2's menu, so nothing here may take it. */
+const isFixedKey = (key: string) => key === "escape";
+const sameCommand = (a: string, b: string) => normalizeBindCommand(a) === normalizeBindCommand(b);
 
 export type BindsPaneProps = {
   /** The profile this draft belongs to; a switch must never reuse it. */
@@ -97,18 +88,6 @@ export function BindsPane({
 }: BindsPaneProps) {
   const active = useContext(AutosaveActivity);
   const { running, busy } = useAppStatus();
-  const [recording, setRecording] = useState<Target | null>(null);
-  const [recorderNotice, setRecorderNotice] = useState<string | null>(null);
-  /** A key picked for something that already does something else. */
-  const [taken, setTaken] = useState<{ target: Target; key: string } | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  /** The key whose menu is open. */
-  const [selected, setSelected] = useState<string | null>(null);
-  const [cursor, setCursor] = useState("w");
-  const [find, setFind] = useState(CLOSED);
-  const [hovered, setHovered] = useState<Choice | null>(null);
-  /** The keys of the action that was found last. */
-  const [shown, setShown] = useState(NO_KEYS);
   const path = bindsFilePath(layer);
   const {
     value: draft,
@@ -134,11 +113,6 @@ export function BindsPane({
   // The draft changes immediately, even while its previous save is in flight.
   // SettingsHost still blocks profile operations and incomplete loads.
   const canRecord = active && !(blocked ?? busy);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: another profile or layer, or leaving the page, ends what was begun.
-  useEffect(() => {
-    settle();
-    setNotice(null);
-  }, [profileId, path, active]);
   // What TF2 would bind at startup if the managed file held `text`.
   const previewFor = useCallback(
     (text: string) => {
@@ -207,33 +181,28 @@ export function BindsPane({
     return source.file === path ? `Added in execs (${line})` : `Set in ${line}`;
   };
 
-  const keys = useRef<HTMLDivElement | null>(null);
-  const finder = useRef<HTMLInputElement | null>(null);
-  const waiting = useRef<HTMLDivElement | null>(null);
-  /** Where the keyboard goes once what has it is gone. */
-  const focusNext = useRef<string | null>(null);
-  useLayoutEffect(() => {
-    const next = focusNext.current;
-    if (next === null) return;
-    focusNext.current = null;
-    const goal =
-      next === FINDER
-        ? finder.current
-        : next === WAITING
-          ? waiting.current
-          : drawnKey(keys.current, next);
-    goal?.focus({ preventScroll: true });
+  const place = `${profileId} ${path} ${active}`;
+  const board = useBoard<BindTarget>({
+    place,
+    canRecord,
+    outcomeOf: recorderOutcomeForKey,
+    onTake(target, key) {
+      if (target.actionId === "custom") {
+        const { problem } = validateCustomBind(target.command, key);
+        if (problem) {
+          board.focus(null);
+          board.say(problem);
+          return;
+        }
+      }
+      if (binds[key] && !sameCommand(binds[key], target.command)) board.ask({ target, key });
+      else assign(target, key);
+    },
   });
-
-  /** Ends whatever waits for the player. */
-  function settle() {
-    setRecording(null);
-    setRecorderNotice(null);
-    setTaken(null);
-    setSelected(null);
-    setFind(CLOSED);
-    setShown(NO_KEYS);
-  }
+  const targetOf = (
+    { actionId, command }: Pick<BindChoice, "actionId" | "command">,
+    from: string | null = null,
+  ): BindTarget => ({ name: bindName(command), actionId, command, from });
 
   /**
    * `text` with `key` off the action, or null when a later cfg binds it again.
@@ -252,7 +221,7 @@ export function BindsPane({
   }
   function boundLater(text: string, key: string) {
     const origin = previewFor(text).sources[key];
-    setNotice(
+    board.say(
       `${bindKeyLabel(key)} is bound again later by ${
         origin ? `${origin.file}, line ${origin.line}` : "another startup CFG"
       }. Change it in Files.`,
@@ -260,26 +229,22 @@ export function BindsPane({
   }
 
   /** Gives the key to the target and frees the one it takes the place of, as one change. */
-  function assign({ actionId, command, replaces }: Target, key: string) {
+  function assign({ actionId, command, from }: BindTarget, key: string) {
     const custom = actionId === "custom";
     const set = custom
       ? applyCustomBind(draft, key, command)
       : applyRecordedBind(draft, actionId, key);
-    focusNext.current = key;
+    board.focus(key);
     const after = previewFor(set);
     const origin = after.sources[key];
-    if (
-      origin &&
-      origin.file !== path &&
-      normalizeBindCommand(after.binds[key]) !== normalizeBindCommand(command)
-    ) {
+    if (origin && origin.file !== path && !sameCommand(after.binds[key], command)) {
       boundLater(set, key);
       return;
     }
     let next = set;
-    if (replaces && replaces !== key) {
-      const freed = freeKey(set, actionId, replaces, !custom);
-      if (freed === null) boundLater(clearManagedKey(set, replaces), replaces);
+    if (from && from !== key) {
+      const freed = freeKey(set, actionId, from, !custom);
+      if (freed === null) boundLater(clearManagedKey(set, from), from);
       else next = freed;
     }
     if (next !== draft) change(next, actionId);
@@ -288,258 +253,142 @@ export function BindsPane({
   /** Leaves a key without anything to do. */
   function removeKey(key: string) {
     const actionId = bindActionForCommand(binds[key])?.id ?? "custom";
-    focusNext.current = key;
+    board.focus(key);
     const next = freeKey(draft, actionId, key, false);
     if (next === null) boundLater(clearManagedKey(draft, key), key);
     else change(next, actionId);
   }
 
-  /** Waits for a key for the target. */
-  function record(target: Target) {
-    settle();
-    setNotice(null);
-    if (!canRecord) return;
-    focusNext.current = WAITING;
-    setRecording(target);
-  }
-  function stopRecording() {
-    const target = recording ?? taken?.target;
-    settle();
-    if (target) focusNext.current = target.replaces ?? FINDER;
-  }
-
-  /** The key that was pressed or clicked while one was waited for. */
-  function take(target: Target, key: string) {
-    settle();
-    if (target.actionId === "custom") {
-      const { problem } = validateCustomBind(target.command, key);
-      if (problem) {
-        focusNext.current = FINDER;
-        setNotice(problem);
-        return;
-      }
-    }
-    const current = binds[key];
-    if (current && normalizeBindCommand(current) !== normalizeBindCommand(target.command))
-      setTaken({ target, key });
-    else assign(target, key);
-  }
-
-  useKeyRecorder({
-    on: recording !== null && canRecord,
-    chords: false,
-    leftClick: false,
-    onKey(key) {
-      if (!recording) return true;
-      const outcome = recorderOutcomeForKey(key);
-      if (outcome.kind === "unbindable") {
-        // Keep listening: it must not wait on without a word because the key
-        // is outside TF2's table.
-        setRecorderNotice(outcome.message);
-        return false;
-      }
-      if (outcome.kind === "cancel") stopRecording();
-      else take(recording, outcome.key);
-      return true;
+  const finderChoices = useCallback(
+    (term: string) => {
+      const typed = validateCustomBind(term);
+      return { groups: findChoices(term, binds, typed, { byKey: true }), typed };
     },
-    onStop: settle,
-    onFail() {
-      stopRecording();
-      setNotice("Mouse capture could not start. Try again.");
-    },
-  });
-
-  useEffect(() => {
-    if (!canRecord) {
-      setRecording(null);
-      setTaken(null);
-    }
-  }, [canRecord]);
-
-  // The notice is transient: it explains one rejected key, then gets out of the
-  // way so the strip reads true again.
-  useEffect(() => {
-    if (recorderNotice === null) {
-      return;
-    }
-    const timer = window.setTimeout(() => setRecorderNotice(null), UNBINDABLE_KEY_NOTICE_MS);
-    return () => window.clearTimeout(timer);
-  }, [recorderNotice]);
-
-  // An action chosen in All settings: its key gets the keyboard, or the search
-  // for it when it has none.
-  const found = useFoundSetting("Binds");
-  const foundCommand = BIND_ACTIONS.find(({ label }) => label === found?.name)?.command;
-  const foundKeys = foundCommand
-    ? Object.keys(binds).filter((key) => normalizeBindCommand(binds[key]) === foundCommand)
-    : NO_KEYS;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: only another action is shown again.
-  useEffect(() => {
-    if (!found || !foundCommand) return;
-    settle();
-    if (foundKeys.length > 0) setShown(foundKeys);
-    else setFind({ open: true, term: found.name });
-  }, [found]);
-
-  const typed = useMemo(() => validateCustomBind(find.term), [find.term]);
-  const groups = useMemo(
-    () => (find.open ? findChoices(find.term, binds, typed, { byKey: true }) : []),
-    [find, binds, typed],
+    [binds],
   );
-  const searching = find.open && find.term.trim().length > 0;
-  const target = recording ?? taken?.target ?? null;
-  const lit = recording
-    ? recording.replaces
-      ? [recording.replaces]
-      : NO_KEYS
-    : find.open
-      ? (hovered?.keys ?? NO_KEYS)
-      : shown;
-  // A key without a place on the drawing stays until the page is left, to give
-  // it something else to do.
-  const others = useKept(
-    `${profileId} ${active}`,
-    keysOffTheDrawing(Object.keys(binds)).map(({ key }) => key),
+  const { selected } = board;
+  const keyChoices = useCallback(
+    (term: string) => {
+      const typed = validateCustomBind(term, selected ?? undefined);
+      const groups = findChoices(term, binds, typed);
+      // execs writes a command only to a key that TF2 has a name for.
+      return {
+        typed,
+        groups:
+          selected === null || TF2_KEY_NAMES.has(selected)
+            ? groups
+            : groups
+                .map((group) => ({
+                  ...group,
+                  choices: group.choices.filter(({ actionId }) => actionId !== "custom"),
+                }))
+                .filter(({ choices }) => choices.length > 0),
+      };
+    },
+    [binds, selected],
   );
 
-  function onKey(key: string) {
-    if (recording) {
-      take(recording, key);
-      return;
-    }
-    const again = selected === key;
-    settle();
-    setNotice(null);
-    if (!again) setSelected(key);
+  function menu(key: string) {
+    const command = binds[key];
+    const action = command === undefined ? undefined : bindActionForCommand(command);
+    const own = command !== undefined && !action && !validateCustomBind(command, key).problem;
+    return (
+      <KeyMenu
+        key={key}
+        keyName={key}
+        name={command === undefined ? "Not bound" : bindName(command)}
+        source={originOf(key)}
+        command={own ? command : undefined}
+        current={
+          command === undefined ? null : (action?.id ?? `command:${normalizeBindCommand(command)}`)
+        }
+        choices={keyChoices}
+        last={command === undefined ? undefined : LAST}
+        disabled={!canRecord}
+        onPick={(choice) => {
+          board.settle();
+          if (command !== undefined && sameCommand(command, choice.command)) board.focus(key);
+          else assign(targetOf(choice), key);
+        }}
+        onLast={(id) => {
+          if (id === "move") {
+            board.record(targetOf({ actionId: action?.id ?? "custom", command }, key));
+            return;
+          }
+          board.settle();
+          removeKey(key);
+        }}
+        onClose={board.close}
+      />
+    );
+  }
+
+  function question() {
+    if (!board.taken) return null;
+    const { target, key } = board.taken;
+    return (
+      <KeyTaken
+        keyName={key}
+        name={bindName(binds[key])}
+        source={originOf(key)}
+        answers={[
+          {
+            label: `Use for ${target.name}`,
+            onPick: () => {
+              board.settle();
+              assign(target, key);
+            },
+          },
+          { label: "Keep", onPick: () => board.record(target) },
+        ]}
+        onClose={(back) => (back ? board.stopRecording() : board.record(target))}
+      />
+    );
   }
 
   return (
-    <Page
-      title="Binds"
+    <BoardPage
+      board={board}
       testId="settings-binds"
-      actions={
-        <>
-          {target ? (
-            <WaitingForKey
-              box={waiting}
-              name={bindName(target.command)}
-              hint={recording ? (recorderNotice ?? "Press or click a key") : null}
-              onStop={stopRecording}
-            />
-          ) : (
-            <ActionFinder
-              input={finder}
-              term={find.term}
-              open={find.open}
-              groups={groups}
-              typed={typed}
-              disabled={!canRecord}
-              onTerm={(term) => setFind({ open: true, term })}
-              onOpen={() => {
-                if (find.open) return;
-                settle();
-                setFind({ open: true, term: "" });
-              }}
-              onClose={() => setFind(CLOSED)}
-              onActive={setHovered}
-              onPick={({ actionId, command, keys: its }) => {
-                if (its.length === 0) {
-                  record({ actionId, command, replaces: null });
-                  return;
-                }
-                settle();
-                setShown(its);
-                focusNext.current = its[0];
-              }}
-            />
-          )}
-          {copySettings ? (
-            <CopySettingsMenu
-              scope="binds"
-              source={copySettings}
-              blockedReason={copySettingsBlocked(running, busy, unsaved)}
-            />
-          ) : null}
-        </>
-      }
-    >
-      <div ref={keys} className="binds" data-waiting={recording !== null}>
-        <Board
-          binds={binds}
-          titles={(key) =>
-            isFixedKey(key)
-              ? "Esc always opens TF2's menu"
-              : binds[key] && `${bindName(binds[key])}\n${originOf(key)}`
-          }
-          others={keysOffTheDrawing(others)}
-          cursor={foundKeys[0] ?? cursor}
-          selected={selected ?? taken?.key ?? null}
-          lit={new Set(lit)}
-          among={
-            searching
-              ? new Set(groups.flatMap(({ choices }) => choices.flatMap((c) => c.keys)))
-              : null
-          }
-          disabled={!canRecord}
-          onCursor={(key) => {
-            setCursor(key);
-            if (!shown.includes(key)) setShown(NO_KEYS);
-          }}
-          onKey={onKey}
-        />
-        {selected ? (
-          <KeyMenu
-            key={selected}
-            keyName={selected}
-            command={binds[selected]}
-            source={originOf(selected)}
-            binds={binds}
-            disabled={!canRecord}
-            onPick={({ actionId, command }) => {
-              const key = selected;
-              settle();
-              const now = binds[key];
-              if (now !== undefined && normalizeBindCommand(now) === normalizeBindCommand(command))
-                focusNext.current = key;
-              else assign({ actionId, command, replaces: null }, key);
-            }}
-            onMove={() =>
-              record({
-                actionId: bindActionForCommand(binds[selected])?.id ?? "custom",
-                command: binds[selected],
-                replaces: selected,
-              })
+      place={place}
+      bound={Object.keys(binds)}
+      faces={(key) =>
+        binds[key] === undefined
+          ? undefined
+          : {
+              name: bindName(binds[key]),
+              words: [bindWord(binds[key])],
+              main: isMainBind(binds[key]),
             }
-            onRemove={() => {
-              settle();
-              removeKey(selected);
-            }}
-            onClose={(back) => {
-              setSelected(null);
-              if (back) focusNext.current = selected;
-            }}
+      }
+      titles={(key) =>
+        isFixedKey(key)
+          ? "Esc always opens TF2's menu"
+          : binds[key] && `${bindName(binds[key])}\n${originOf(key)}`
+      }
+      fixed={isFixedKey}
+      choices={finderChoices}
+      whereIs={(name) => {
+        const command = BIND_ACTIONS.find(({ label }) => label === name)?.command;
+        return command === undefined
+          ? null
+          : {
+              keys: Object.keys(binds).filter((key) => sameCommand(binds[key], command)),
+              term: name,
+            };
+      }}
+      more={
+        copySettings ? (
+          <CopySettingsMenu
+            scope="binds"
+            source={copySettings}
+            blockedReason={copySettingsBlocked(running, busy, unsaved)}
           />
-        ) : null}
-        {taken ? (
-          <KeyTaken
-            keyName={taken.key}
-            command={binds[taken.key]}
-            source={originOf(taken.key)}
-            wanted={bindName(taken.target.command)}
-            onUse={() => {
-              settle();
-              assign(taken.target, taken.key);
-            }}
-            onKeep={() => record(taken.target)}
-            onClose={(back) => (back ? stopRecording() : record(taken.target))}
-          />
-        ) : null}
-      </div>
-      {notice ? (
-        <p role="status" data-testid="bind-notice" className="panel-note text-warn">
-          {notice}
-        </p>
-      ) : null}
-    </Page>
+        ) : null
+      }
+      menu={menu}
+      question={question}
+      onRecord={(choice) => board.record(targetOf(choice))}
+    />
   );
 }
