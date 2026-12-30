@@ -234,6 +234,16 @@ pub async fn gamebanana_download_variants(
     .await
 }
 
+/// The address of the author's picture of an installed mod, for its tile.
+#[tauri::command]
+pub async fn gamebanana_mod_picture(
+    id: u64,
+    section: Option<String>,
+) -> Result<Option<String>, CommandError> {
+    let section = GameBananaSection::parse(section.as_deref())?;
+    blocking(move || Ok(gamebanana::submission_picture(section, id)?)).await
+}
+
 /// Download a GameBanana sound preview clip (`files.gamebanana.com/preview/sounds/...`)
 /// so sound cards play directly inside the app without opening a browser tab.
 #[tauri::command]

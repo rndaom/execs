@@ -45,6 +45,8 @@ export const PREVIEW_STATES = [
   "settings-viewmodels",
   "settings-sounds",
   "settings-mods",
+  "settings-casual",
+  "settings-casual-problems",
   "settings-files",
   "settings-launch",
   "settings-locked",
@@ -127,6 +129,8 @@ const READY: PreviewState[] = [
   "settings-viewmodels",
   "settings-sounds",
   "settings-mods",
+  "settings-casual",
+  "settings-casual-problems",
   "settings-files",
   "settings-launch",
   "settings-locked",
@@ -415,6 +419,8 @@ export function previewSettingsTab(state: PreviewState): SettingsTab | null {
     case "settings-sounds":
       return "sounds";
     case "settings-mods":
+    case "settings-casual":
+    case "settings-casual-problems":
       return "mods";
     case "settings-files":
       return "files";

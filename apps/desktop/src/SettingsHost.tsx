@@ -38,6 +38,7 @@ import {
   type SteamWriteStatus,
   type StockCrosshairSprite,
 } from "./lib/bridge";
+import { showModsInCasual } from "./lib/casual-ui";
 import { withoutLines } from "./lib/cfg-lines";
 import { cfgProvenance } from "./lib/cfg-provenance";
 import { CFG_INCOMPLETE_MESSAGE, mapsFromFiles, usesCfgState } from "./lib/cfg-state";
@@ -1657,14 +1658,26 @@ export function SettingsHost({
               { success: "Mods applied", failure: "Could not apply", pending: "Applying mods…" },
             );
           }}
-          onToggleBypass={(enabled) => {
+          onShowInCasual={(show) => {
             void write(async () => {
-              setModsPayload(await api.setGameinfoBypass(enabled));
+              if (!modsPayload) return;
+              try {
+                await showModsInCasual(api, modsPayload, show, setModsPayload);
+              } catch (err) {
+                // One of the two can have changed; the page shows what is true.
+                await refreshModsStatus().catch(() => {});
+                throw err;
+              }
             });
           }}
-          onTogglePreload={(enabled) => {
+          onRetryPreload={() => {
             void write(async () => {
-              setModsPayload(await api.setProfilePreload(enabled));
+              setModsPayload(await api.setProfilePreload(true));
+            });
+          }}
+          onPutGameinfoBack={() => {
+            void write(async () => {
+              setModsPayload(await api.setGameinfoBypass(false));
             });
           }}
           onRevert={() => {

@@ -1,3 +1,5 @@
+import { ADDON_NAMES } from "./mods-ui";
+
 export type SetChange = { added: string[]; removed: string[]; changed: string[] };
 export type TextChange = { from: string | null; to: string | null };
 export type ValueChange = { name: string; from: string | null; to: string | null };
@@ -87,7 +89,7 @@ export function compareSections(comparison: ProfileComparison): CompareSection[]
         ? "Steam's local Cloud copy of config.cfg is updated too. Steam uploads it when it syncs."
         : undefined,
     });
-  const casual = setRows(comparison.casual, (name) => name);
+  const casual = setRows(comparison.casual, (name) => ADDON_NAMES[name] ?? name);
   if (casual.length > 0) sections.push({ id: "casual", title: "Casual setup", rows: casual });
   return sections;
 }

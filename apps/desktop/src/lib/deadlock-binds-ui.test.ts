@@ -16,6 +16,10 @@ import {
 } from "./deadlock-binds-ui";
 
 describe("deadlock-binds-ui", () => {
+  it("has nothing to say about a chat line of the player's own", () => {
+    expect(validateDeadlockConsoleCommand("say_team hi")).toEqual({ problem: null, findings: [] });
+  });
+
   it("resolves effective binds in override -> live -> default order", () => {
     const ability1 = DEADLOCK_BIND_ACTIONS.find((a) => a.id === "Ability1");
     if (!ability1) throw new Error("missing Ability1 action definition");

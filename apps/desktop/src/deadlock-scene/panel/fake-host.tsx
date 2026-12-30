@@ -123,6 +123,27 @@ export async function mountPanel(
       await act(async () => button(name, within).click());
       await settle();
     },
+    /** Opens the choices of a setting and takes one. */
+    pick: async (setting: string, choice: string) => {
+      const row = `[data-setting="${setting}"]`;
+      const line = box.querySelector<HTMLButtonElement>(`${row} .panel-choice-line`);
+      if (!line) throw new Error(`no setting "${setting}"`);
+      await act(async () => line.click());
+      const options = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')];
+      const option = options.find(({ textContent }) => textContent === choice);
+      if (!option) throw new Error(`no "${choice}" for "${setting}"`);
+      await act(async () => option.click());
+      await settle();
+    },
+    /** Opens the colors of a setting, unless they are open, and takes one. */
+    color: async (setting: string, name: string) => {
+      const row = `[data-setting="${setting}"]`;
+      const line = box.querySelector<HTMLButtonElement>(`${row} .panel-choice-line`);
+      if (!line) throw new Error(`no color "${setting}"`);
+      if (line.getAttribute("aria-expanded") !== "true") await act(async () => line.click());
+      await act(async () => button(name, `[aria-label="${setting} choices"]`).click());
+      await settle();
+    },
     slide: async (label: string, value: number) => {
       const input = box.querySelector<HTMLInputElement>(`[data-setting="${label}"] input`);
       if (!input) throw new Error(`no slider "${label}"`);

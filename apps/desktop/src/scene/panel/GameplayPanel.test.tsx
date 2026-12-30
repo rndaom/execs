@@ -6,6 +6,7 @@ import { cfgLines } from "../../lib/cfg-lines";
 import { seedGameplay } from "../../lib/gameplay-ui";
 import { TestUndo } from "../undo-test-helpers";
 import { useCfgDraft } from "../useCfgDraft";
+import { field, line, shown, type } from "./choices-test-helpers";
 import { GameplayPanel, gameplayChange } from "./GameplayPanel";
 import type { PanelHost } from "./host";
 
@@ -71,37 +72,6 @@ function Gameplay({
 const render = (given: Given = {}) =>
   act(async () => root.render(<Gameplay effective={{ sensitivity: "2.3456" }} {...given} />));
 
-function toggle(name: string) {
-  const match = [...box.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find(
-    (entry) => entry.textContent === name,
-  );
-  if (!match) throw new Error(`Missing ${name}`);
-  return match;
-}
-
-function field(name: string) {
-  const label = [...box.querySelectorAll("label")].find((entry) =>
-    entry.querySelector("span")?.textContent?.startsWith(name),
-  );
-  const input = label?.querySelector("input");
-  if (!input) throw new Error(`Missing ${name}`);
-  return input;
-}
-
-function button(name: string) {
-  const match = [...box.querySelectorAll("button")].find((entry) => entry.textContent === name);
-  if (!match) throw new Error(`Missing ${name}`);
-  return match;
-}
-
-async function type(name: string, value: string) {
-  await act(async () => {
-    const input = field(name);
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value);
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-}
-
 describe("Gameplay mouse controls", () => {
   it("shows the profile's exact values and autosaves a typed decimal unrounded", async () => {
     const save = vi.fn(async (_text: string) => undefined);
@@ -149,11 +119,9 @@ describe("Gameplay mouse controls", () => {
 });
 
 describe("World FOV menu range", () => {
-  it("shows 75 for a lower authored FOV and preserves it until that slider changes", async () => {
+  it("shows 75 for a lower authored FOV and preserves it until that is changed", async () => {
     const save = vi.fn(async (_text: string) => undefined);
     await render({ managedText: "fov_desired 60.125\n", onSave: save });
-    expect(field("World FOV").min).toBe("75");
-    expect(field("World FOV").max).toBe("90");
     expect(field("World FOV").value).toBe("75");
     expect(box.textContent).toContain("Your cfg sets 60.125°, so TF2 uses 75°.");
     await act(async () => vi.advanceTimersByTimeAsync(701));
@@ -165,12 +133,14 @@ describe("World FOV menu range", () => {
     await act(async () => vi.advanceTimersByTimeAsync(701));
     expect(save.mock.calls.at(-1)?.[0]).toContain("fov_desired 80\n");
   });
-  it("chooses a usual FOV with one click and marks it", async () => {
+  it("stays between TF2's own limits", async () => {
     const save = vi.fn(async (_text: string) => undefined);
     await render({ managedText: "fov_desired 90\n", onSave: save });
-    expect(button("90° Wide").getAttribute("aria-pressed")).toBe("true");
-    await act(async () => button("85°").click());
-    expect(button("85°").getAttribute("aria-pressed")).toBe("true");
+    await type("World FOV", "110");
+    expect(field("World FOV").getAttribute("aria-invalid")).toBe("true");
+    await act(async () => vi.advanceTimersByTimeAsync(701));
+    expect(save).not.toHaveBeenCalled();
+    await type("World FOV", "85");
     await act(async () => vi.advanceTimersByTimeAsync(701));
     expect(save.mock.calls.at(-1)?.[0]).toContain("fov_desired 85\n");
   });
@@ -197,7 +167,7 @@ describe("Undo for a Gameplay change", () => {
       text = next;
     });
     await show({ managedText: text, onSave });
-    await act(async () => button("75° Default").click());
+    await type("World FOV", "75");
     await wait();
     await show({ managedText: text, onSave });
     expect(steps.label).toBe("World FOV");
@@ -214,13 +184,13 @@ describe("Undo for a Gameplay change", () => {
       throw new Error("disk full");
     });
     await show({ managedText: "fov_desired 90\n", onSave });
-    await act(async () => button("75° Default").click());
+    await type("World FOV", "75");
     await wait();
     expect(onSave).toHaveBeenCalledOnce();
-    expect(button("75° Default").getAttribute("aria-pressed")).toBe("true");
+    expect(shown("World FOV")).toBe("75");
     await act(async () => void steps.press());
     await wait();
-    expect(button("90° Wide").getAttribute("aria-pressed")).toBe("true");
+    expect(shown("World FOV")).toBe("90");
     expect(onSave).toHaveBeenCalledOnce();
     expect(steps.label).toBeNull();
   });
@@ -235,11 +205,11 @@ describe("Gameplay weapon controls", () => {
     };
     status.running = true;
     await render(props);
-    expect(toggle("Auto reload").disabled).toBe(false);
-    expect(toggle("Fast weapon switch").getAttribute("aria-checked")).toBe("true");
+    expect(line("Auto reload").disabled).toBe(false);
+    expect(shown("Fast weapon switch")).toBe("On");
     expect(box.textContent).toContain("Your cfg uses mode 2");
-    await act(async () => toggle("Auto reload").click());
-    expect(toggle("Auto reload").getAttribute("aria-checked")).toBe("true");
+    await act(async () => line("Auto reload").click());
+    expect(shown("Auto reload")).toBe("On");
     await act(async () => vi.runAllTimersAsync());
     expect(save).not.toHaveBeenCalled();
 
@@ -255,9 +225,9 @@ describe("Gameplay weapon controls", () => {
   it("uses standard fast switching only when the player explicitly enables it", async () => {
     const save = vi.fn(async (_text: string) => undefined);
     await render({ effective: { hud_fastswitch: "2" }, onSave: save });
-    await act(async () => toggle("Fast weapon switch").click());
-    expect(toggle("Fast weapon switch").getAttribute("aria-checked")).toBe("false");
-    await act(async () => toggle("Fast weapon switch").click());
+    await act(async () => line("Fast weapon switch").click());
+    expect(shown("Fast weapon switch")).toBe("Off");
+    await act(async () => line("Fast weapon switch").click());
     await act(async () => vi.advanceTimersByTimeAsync(700));
     expect(save).toHaveBeenCalledTimes(1);
     expect(save.mock.calls[0][0]).toContain("hud_fastswitch 1\n");
@@ -269,13 +239,13 @@ describe("Gameplay weapon controls", () => {
       effective: { tf_medigun_autoheal: "1", hud_combattext: "0", hud_combattext_healing: "0" },
       onSave: save,
     });
-    expect(toggle("Medigun auto-heal").getAttribute("aria-checked")).toBe("true");
-    expect(toggle("Damage numbers").getAttribute("aria-checked")).toBe("false");
-    expect(toggle("Healing numbers").getAttribute("aria-checked")).toBe("false");
-    expect(box.textContent).toContain("Needs damage numbers.");
+    expect(shown("Medigun auto-heal")).toBe("On");
+    expect(shown("Damage numbers")).toBe("Off");
+    expect(shown("Healing numbers")).toBe("Off");
+    expect(line("Combine damage numbers").disabled).toBe(true);
 
-    await act(async () => toggle("Damage numbers").click());
-    expect(box.textContent).not.toContain("Needs damage numbers.");
+    await act(async () => line("Damage numbers").click());
+    expect(line("Combine damage numbers").disabled).toBe(false);
     await act(async () => vi.runAllTimersAsync());
     expect(save).toHaveBeenCalledTimes(1);
     const text = save.mock.calls[0][0];
@@ -289,8 +259,8 @@ describe("Gameplay weapon controls", () => {
 describe("Numbers over the scene", () => {
   const point = (name: string, type: string) =>
     act(async () => {
-      toggle(name)
-        .closest(".panel-switch")
+      line(name)
+        .closest(".panel-choice")
         ?.dispatchEvent(new MouseEvent(type, { bubbles: true }));
     });
   const last = () => onNumbers.mock.calls.at(-1)?.[0];
@@ -308,20 +278,24 @@ describe("Numbers over the scene", () => {
 
   it("shows what is left once a switch is used", async () => {
     await render({ managedText: "hud_combattext 1\nhud_combattext_batching 1\n" });
-    await act(async () => toggle("Combine damage numbers").click());
+    await act(async () => line("Combine damage numbers").click());
     expect(last()).toBe("hits");
-    await act(async () => toggle("Damage numbers").click());
+    await act(async () => line("Damage numbers").click());
     expect(last()).toBeNull();
-    await act(async () => toggle("Damage numbers").click());
+    await act(async () => line("Damage numbers").click());
     expect(last()).toBe("hits");
   });
 });
 
-it("copies saved settings from the title's line and waits for an unsaved change", async () => {
+it("copies saved settings from the menu beside the title and waits for an unsaved change", async () => {
   await render();
-  const link = button("Copy to profiles…");
-  expect(link.closest(".panel-top")?.querySelector("h1")?.textContent).toBe("Gameplay");
-  expect(link.disabled).toBe(false);
+  const menu = box.querySelector<HTMLButtonElement>('.panel-top [aria-haspopup="menu"]');
+  const copy = async () => {
+    await act(async () => menu?.click());
+    return document.querySelector<HTMLButtonElement>('[data-testid="copy-settings-gameplay"]');
+  };
+  expect((await copy())?.disabled).toBe(false);
+  await act(async () => menu?.click());
   await type("Sensitivity", "2.5");
-  expect(button("Copy to profiles…").disabled).toBe(true);
+  expect((await copy())?.disabled).toBe(true);
 });

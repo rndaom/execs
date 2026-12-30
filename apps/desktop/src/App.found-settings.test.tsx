@@ -74,6 +74,8 @@ function reached() {
     names,
   };
 }
+/** A part that opens as a page of its own has its name as the title. */
+const PAGES: Record<string, string> = { addons: "Add-ons" };
 const find = (name: string) => {
   const match = EVERY.find((entry) => entry.name === name);
   if (!match) throw new Error(`Missing ${name}`);
@@ -89,8 +91,8 @@ describe("a setting found in All settings", () => {
       await choose(match);
       const { at, part, names = [] } = reached();
       const right =
-        at === placeName(match.tab) &&
-        (match.part === null || match.part === part) &&
+        (at === PAGES[match.part ?? ""] ||
+          (at === placeName(match.tab) && (match.part === null || match.part === part))) &&
         // A tab can have more to say about itself, such as "(draft)".
         names.some((name) => name === match.name || name?.startsWith(`${match.name} (`));
       if (!right) wrong.push(`${match.place}, ${match.name}: ${at}, ${part}, ${names}`);
@@ -100,7 +102,7 @@ describe("a setting found in All settings", () => {
 
   it("opens its panel when this profile has no such setting", async () => {
     await open("settings-comfig-vanilla");
-    for (const name of ["No footsteps", "Shadows", "Transparent"]) {
+    for (const name of ["No footsteps", "Shadows"]) {
       const match = find(name);
       await choose(match);
       expect(reached().at).toBe(placeName(match.tab));
@@ -114,18 +116,18 @@ describe("a setting found in All settings", () => {
 
   it("gives the keyboard to the row itself while nothing in it can be used", async () => {
     await open("settings-locked");
-    await choose(find("Preload on launch"));
-    expect(focused().dataset.setting).toBe("Preload on launch");
+    await choose(find("Show mods in Casual"));
+    expect(focused().dataset.setting).toBe("Show mods in Casual");
   });
 
   it("is over once the player goes on", async () => {
     await open("settings-comfig");
     await choose(find("No footsteps"));
-    expect(reached().part).toBe("addons");
+    expect(reached().at).toBe("Add-ons");
     const graphics = () => box.querySelector<HTMLElement>('.frame-row [data-panel="graphics"]');
     await act(async () => graphics()?.click());
     await act(async () => graphics()?.click());
-    expect(reached()).toMatchObject({ at: "Graphics", part: "quality", names: [] });
+    expect(reached()).toMatchObject({ at: "Graphics", names: [] });
   });
 
   it("is not changed by the Enter that chose it, however long it is held", async () => {

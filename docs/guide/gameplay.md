@@ -4,7 +4,7 @@
 
 ## Field of view
 
-**World FOV** goes from 75 to 90, TF2's own range, and your view follows the slider. If a cfg sets a value outside it (for example 60), TF2 uses the nearest allowed value; execs keeps your cfg's value until you move the slider.
+**World FOV** goes from 75 to 90, TF2's own range, and your view follows it. If a cfg sets a value outside it (for example 60), TF2 uses the nearest allowed value; execs keeps your cfg's value until you change it here.
 
 The distance of your weapon is in [Weapon](viewmodels.md).
 
@@ -15,11 +15,11 @@ The distance of your weapon is in [Weapon](viewmodels.md).
 ## Weapons and combat feedback
 
 - **Auto reload**: reload clip weapons when you stop firing.
-- **Fast weapon switch**: select a weapon without a confirming click. If a cfg uses another selection mode, execs keeps it until you change the switch.
+- **Fast weapon switch**: select a weapon without a confirming click. If a cfg uses another selection mode, execs keeps it until you change this.
 - **Medigun auto-heal**: click once to heal instead of holding fire.
 - **Damage numbers**, **Combine damage numbers** (hits close together show as one number; needs damage numbers on) and **Healing numbers**. Point at one to see it play in your view.
 
-**Copy to profiles…** gives other profiles the same Gameplay settings.
+**Copy to profiles…** in the ⋯ menu gives other profiles the same Gameplay settings.
 
 ## Changes made in TF2
 

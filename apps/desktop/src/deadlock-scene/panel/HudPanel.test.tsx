@@ -24,9 +24,8 @@ import { HudPanel } from "./HudPanel";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const NAMES = '[data-setting="Name above health bars"]';
-const NUMBERS = '[data-setting="Health numbers"]';
-const ENEMY = '[aria-label="Enemy color"]';
+const NAMES = "Name above health bars";
+const NUMBERS = "Health numbers";
 
 let panel: Awaited<ReturnType<typeof mountPanel>> | null = null;
 afterEach(async () => {
@@ -57,8 +56,14 @@ const off = {
   hpBars: stockHpBarConfig(),
   gameplay: { heroNameMode: 1, showHealthValue: false, showAllyHealthValue: true },
 };
+/** The line that leads to the mods. */
+const openMods = (box: HTMLElement) =>
+  act(async () => {
+    box.querySelector<HTMLElement>('[data-setting="HUD mods"]')?.click();
+    await new Promise((done) => setTimeout(done, 10));
+  });
 const pressed = (box: HTMLElement, setting: string) =>
-  box.querySelector(`${setting} [aria-pressed="true"]`)?.textContent;
+  box.querySelector(`[data-setting="${setting}"] .panel-choice-value`)?.textContent;
 async function packRecord(
   update: Partial<DeadlockProfileDetail["mods"][number]> = {},
 ): Promise<DeadlockProfileDetail["mods"][number]> {
@@ -73,9 +78,9 @@ async function packRecord(
 describe("HP bars", () => {
   it("uses a preset with one click, as one change", async () => {
     const { click, changes, box } = await open({ hpBars: stockHpBarConfig() });
-    expect(box.querySelector('[data-testid="hp-bar-presets"] [data-on]')?.textContent).toContain(
-      "Deadlock's own",
-    );
+    expect(
+      box.querySelector('[data-testid="hp-bar-presets"] [aria-pressed="true"]')?.textContent,
+    ).toContain("Deadlock's own");
     await click("Minimal");
     const minimal = DEADLOCK_HPBAR_PRESETS.find(({ id }) => id === "minimal")?.config;
     expect(changes).toEqual([{ group: "hpBars", name: "Minimal", next: minimal }]);
@@ -86,11 +91,11 @@ describe("HP bars", () => {
   });
 
   it("shows names and numbers of the game's own bars and changes them there", async () => {
-    const { box, click, changes } = await open(off);
+    const { box, pick, changes } = await open(off);
     expect(pressed(box, NAMES)).toBe("Hero");
     expect(pressed(box, NUMBERS)).toBe("Hidden");
-    await click("Player", NAMES);
-    await click("On hit", NUMBERS);
+    await pick(NAMES, "Player");
+    await pick(NUMBERS, "On hit");
     expect(changes.map(({ group }) => group)).toEqual(["gameplay", "gameplay"]);
     expect(changes[1].next as DeadlockGameplayConfig).toEqual({
       heroNameMode: 0,
@@ -100,11 +105,11 @@ describe("HP bars", () => {
   });
 
   it("changes the pack instead while it is on, and leaves the game's own settings alone", async () => {
-    const { click, changes } = await open({
+    const { pick, changes } = await open({
       hpBars: pack({ shape: "flat", tickAmount: 500, widthPct: 120 }),
     });
-    await click("Hidden", NAMES);
-    await click("Always", NUMBERS);
+    await pick(NAMES, "Hidden");
+    await pick(NUMBERS, "Always");
     expect(changes.map(({ group }) => group)).toEqual(["hpBars", "hpBars"]);
     expect(changes[1].next).toMatchObject({
       shape: "flat",
@@ -116,7 +121,7 @@ describe("HP bars", () => {
   });
 
   it("turns the pack on with everything else as it was", async () => {
-    const { click, changes, detail } = await open({
+    const { color, changes, detail } = await open({
       ...off,
       performance: {
         preset: "stock",
@@ -124,7 +129,7 @@ describe("HP bars", () => {
       } as DeadlockPerfConfig,
     });
     expect(detail).toBeTruthy();
-    await click("#E85D04", ENEMY);
+    await color("Enemy color", "#E85D04");
     expect(changes).toHaveLength(1);
     expect(changes[0]).toMatchObject({
       group: "hpBars",
@@ -141,31 +146,58 @@ describe("HP bars", () => {
   });
 
   it("keeps a distance between ticks that came from an imported config", async () => {
-    const { click, changes } = await open({
+    const { color, changes } = await open({
       hpBars: stockHpBarConfig(),
       performance: {
         preset: "stock",
         overrides: { healthBarTickAmount: 500 },
       } as DeadlockPerfConfig,
     });
-    await click("#E85D04", ENEMY);
+    await color("Enemy color", "#E85D04");
     expect(changes[0].next).toMatchObject({ tickAmount: 500 });
   });
 
-  it("plays what a setting changes, and a hit on request", async () => {
-    const { click, played } = await open({ hpBars: pack() });
-    await click("#38B6FF", '[aria-label="Ally color"]');
-    await click("On hit", NUMBERS);
-    await click("Always", NUMBERS);
-    await click("On hit", NUMBERS);
-    await click("Big hit");
-    expect(played).toEqual(["ally", "hit", "burst"]);
+  it("plays what a setting changes", async () => {
+    const { color, pick, played } = await open({ hpBars: pack() });
+    await color("Ally color", "#38B6FF");
+    await pick(NUMBERS, "Always");
+    await pick(NUMBERS, "On hit");
+    expect(played).toEqual(["ally", "hit"]);
+  });
+
+  it("plays everything a bar does, until it is stopped", async () => {
+    const { button, played } = await open({ hpBars: pack() });
+    vi.useFakeTimers();
+    const press = (name: string) => act(async () => button(name).click());
+    const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    try {
+      await press("Play the bars");
+      expect(played).toEqual(["hit"]);
+      await pass(1300);
+      await press("Stop");
+      await pass(5000);
+      expect(played).toEqual(["hit", "burst"]);
+      await press("Play the bars");
+      for (let count = 0; count < 8; count += 1) await pass(1300);
+      expect(played.slice(2)).toEqual([
+        "hit",
+        "burst",
+        "shield",
+        "heal",
+        "critical",
+        "ally",
+        "neutral",
+      ]);
+      expect(button("Play the bars")).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("changes colours one after another", async () => {
-    const { click, changes } = await open({ hpBars: pack() });
-    await click("#E85D04", ENEMY);
-    await click("#38B6FF", '[aria-label="Ally color"]');
+    const { color, changes } = await open({ hpBars: pack() });
+    await color("Enemy color", "#E85D04");
+    await color("Ally color", "#38B6FF");
     expect(changes.map(({ name }) => name)).toEqual(["Enemy color", "Ally color"]);
     expect(changes[1].next).toMatchObject({ enemyColor: "#E85D04", allyColor: "#38B6FF" });
   });
@@ -231,10 +263,10 @@ describe("HP bars", () => {
   it("changes nothing while Deadlock runs", async () => {
     const { box, click, changes } = await open({ hpBars: pack() }, null, "Close Deadlock first.");
     await click("Minimal");
-    await click("#E85D04", ENEMY);
     expect(changes).toEqual([]);
-    const inputs = box.querySelectorAll<HTMLInputElement>(".panel-list input");
-    expect([...inputs].every(({ disabled }) => disabled)).toBe(true);
+    const lines = box.querySelectorAll<HTMLButtonElement>("button.panel-choice-line");
+    expect(lines).toHaveLength(4);
+    expect([...lines].every(({ disabled }) => disabled)).toBe(true);
   });
 
   it("has every setting the search knows", async () => {
@@ -261,7 +293,7 @@ describe("HP bars", () => {
 });
 
 describe("HUD mods", () => {
-  it("lists installed HUD mods, then GameBanana's, once the tab is open", async () => {
+  it("lists installed HUD mods, then GameBanana's, once they are open", async () => {
     const mod = await packRecord({ id: "clean-hud", name: "Clean HUD" });
     const skin = { ...mod, id: "skin", name: "A skin" };
     const own = await packRecord();
@@ -301,7 +333,8 @@ describe("HUD mods", () => {
       scene,
     );
     expect(search).not.toHaveBeenCalled();
-    await click("HUD mods");
+    expect(pressed(box, "HUD mods")).toBe("1");
+    await openMods(box);
     const rows = box.querySelectorAll('[data-testid="hud-mods"] li');
     expect([...rows].map((row) => row.getAttribute("data-setting"))).toEqual(["Clean HUD"]);
     expect(search.mock.calls[0]?.[2]).toBe(31713);
@@ -332,7 +365,7 @@ describe("HUD mods", () => {
         packRecord({ id: file, name: `Icon pack — ${file}`, author: "Someone" }),
       ),
     );
-    const { box, click } = await open({ mods: files, conflicts: [] }, {
+    const { box } = await open({ mods: files, conflicts: [] }, {
       available: true,
       heroes: [],
       places: [],
@@ -344,7 +377,7 @@ describe("HUD mods", () => {
         shares: [],
       })),
     } as DeadlockSceneState);
-    await click("HUD mods");
+    await openMods(box);
     const rows = [...box.querySelectorAll('[data-testid="hud-mods"] li')];
     expect(rows.map((row) => row.getAttribute("data-setting"))).toEqual(["Icon pack", "Icon pack"]);
     expect(rows.map((row) => /(Big|Small) icons/.exec(row.textContent ?? "")?.[0])).toEqual([
@@ -355,7 +388,7 @@ describe("HUD mods", () => {
 
   it("shows a mod's pictures and installs it", async () => {
     const { box, click, spies, settle } = await open({ mods: [], conflicts: [] });
-    await click("HUD mods");
+    await openMods(box);
     await click("HUD++");
     expect(box.querySelector('[data-testid="scene-mod-pictures"]')).not.toBeNull();
     await click("Install");
@@ -408,7 +441,7 @@ it("ends where it began after two quick clicks on a mod", async () => {
     await new Promise((done) => setTimeout(done, 60));
     return write(change, profile);
   });
-  await test.press("HUD mods");
+  await openMods(test.box);
   await act(async () => test.button(name, test.box).click());
   await test.settle(10);
   await act(async () => test.button(name, test.box).click());

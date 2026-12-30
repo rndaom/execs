@@ -14,7 +14,6 @@ it("shows the file check on the page, keeps an incomplete scan visible and never
     await act(async () =>
       root.render(
         <ModContentAudit
-          mods={[]}
           payload={{
             ...PREVIEW_MODS_STATUS,
             contentAudit: {
@@ -36,7 +35,7 @@ it("shows the file check on the page, keeps an incomplete scan visible and never
     expect(box.textContent).toContain("2 more results are not shown");
     expect(box.textContent).not.toContain("TF2 uses a.");
 
-    await act(async () => root.render(<ModContentAudit mods={[]} payload={PREVIEW_MODS_STATUS} />));
+    await act(async () => root.render(<ModContentAudit payload={PREVIEW_MODS_STATUS} />));
     expect(box.querySelector("h2")).toBeNull();
     expect(box.textContent).toBe("No two packs share a file.");
   } finally {

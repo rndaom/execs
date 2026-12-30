@@ -297,6 +297,8 @@ struct PreviewImage {
     base_url: String,
     #[serde(rename = "_sFile", default)]
     file: String,
+    #[serde(rename = "_sFile530", default)]
+    file530: Option<String>,
     #[serde(rename = "_sFile220", default)]
     file220: Option<String>,
     #[serde(rename = "_sFile100", default)]
@@ -766,6 +768,12 @@ fn thumb_url(preview: &PreviewMedia) -> Option<String> {
     image_url(image, file)
 }
 
+/// The author's first picture, large enough for a tile.
+fn tile_url(preview: &PreviewMedia) -> Option<String> {
+    let image = preview.images.first()?;
+    image_url(image, image.file530.as_deref().unwrap_or(&image.file))
+}
+
 fn image_urls(preview: &PreviewMedia) -> Vec<String> {
     let images = preview.images.iter();
     images
@@ -955,6 +963,29 @@ fn is_gui_category(category: &CategoryRow) -> bool {
 fn is_hud_category(category: &CategoryRow) -> bool {
     category.name.eq_ignore_ascii_case("HUDs")
         || category_id_from_url(&category.profile_url, GameBananaSection::Mod) == Some(1649)
+}
+
+#[derive(Debug, Deserialize)]
+struct PicturePage {
+    #[serde(rename = "_idRow", default)]
+    id: u64,
+    #[serde(rename = "_aPreviewMedia", default)]
+    preview: Option<PreviewMedia>,
+}
+
+/// The author's own picture of an installed mod; none when the page has none.
+pub fn submission_picture(section: GameBananaSection, id: u64) -> Result<Option<String>, String> {
+    let url = format!(
+        "{API}/{}/{id}?_csvProperties=_idRow,_aPreviewMedia",
+        section.model()
+    );
+    let page: PicturePage =
+        net::get_json_for(&net::api_client()?, &url, RemoteSource::GameBananaApi)
+            .map_err(|err| format!("Could not read that GameBanana mod ({err})"))?;
+    if page.id != id {
+        return Err("GameBanana returned a different mod than the one requested.".into());
+    }
+    Ok(page.preview.as_ref().and_then(tile_url))
 }
 
 /// Name and page URL, so an install can record what the user actually chose
@@ -2402,6 +2433,7 @@ mod tests {
             images: vec![PreviewImage {
                 base_url: "https://evil.test/images".into(),
                 file: "x.jpg".into(),
+                file530: None,
                 file220: None,
                 file100: None,
             }],
@@ -2445,6 +2477,41 @@ mod tests {
             thumb_url(&preview).as_deref(),
             Some("https://images.gamebanana.com/img/ss/mods/220-90_a.jpg")
         );
+    }
+
+    #[test]
+    fn a_tile_gets_the_first_picture_or_none() {
+        let tile = |page: serde_json::Value| {
+            let page: PicturePage = serde_json::from_value(page).unwrap();
+            page.preview.as_ref().and_then(tile_url)
+        };
+        let base = "https://images.gamebanana.com/img/ss/mods";
+        assert_eq!(
+            tile(
+                serde_json::json!({ "_idRow": 7, "_aPreviewMedia": { "_aImages": [
+                { "_sBaseUrl": base, "_sFile": "a.jpg", "_sFile530": "530-90_a.jpg" },
+                { "_sBaseUrl": base, "_sFile": "b.jpg" },
+            ] } })
+            ),
+            Some(format!("{base}/530-90_a.jpg"))
+        );
+        assert_eq!(
+            tile(
+                serde_json::json!({ "_idRow": 7, "_aPreviewMedia": { "_aImages": [
+                { "_sBaseUrl": base, "_sFile": "small.jpg" },
+            ] } })
+            ),
+            Some(format!("{base}/small.jpg"))
+        );
+        for none in [
+            serde_json::json!({ "_idRow": 7 }),
+            serde_json::json!({ "_idRow": 7, "_aPreviewMedia": {} }),
+            serde_json::json!({ "_idRow": 7, "_aPreviewMedia": { "_aImages": [
+                { "_sBaseUrl": "https://example.com", "_sFile": "a.jpg" },
+            ] } }),
+        ] {
+            assert_eq!(tile(none), None);
+        }
     }
 
     #[test]

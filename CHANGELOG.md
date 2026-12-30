@@ -50,15 +50,17 @@ User-facing changes only. The release workflow publishes the matching
   lets you swap them. Mods that can break the menus of the current Deadlock are marked.
 - Deadlock import: bring in setups from Deadlock Mod Manager and Grimoire, setups someone shared and
   `mp1:` share codes. The other mod manager's files are never changed.
-- Deadlock Binds, Gameplay and Sounds: keys, quick cast and your own console commands; mouse,
-  movement, shop and on-screen settings; and the hit, headshot, kill, death, heavy melee, parry and
-  soul orb sounds, from your own files or comfig.app.
+- Deadlock Binds: a keyboard and mouse that show what every key does, by itself and with Alt, Shift
+  or Ctrl held. Click a key to give it an action or a console command. Quick cast and alternate cast
+  are below it.
+- Deadlock Gameplay and Sounds: mouse, movement, shop and on-screen settings; and the hit, headshot,
+  kill, death, heavy melee, parry and soul orb sounds, from your own files or comfig.app.
 - Deadlock Files: write your own cfgs and edit `gameinfo.gi`, both checked for problems.
 - Deadlock updates: when an update stops your mods from loading, Launch Deadlock in execs or Repair
   turns them on again and puts your own changes that still fit into the new `gameinfo.gi`.
 - Deadlock Launch options are kept per profile and in step with Steam.
 - Sounds: trim the start and end of a hit or kill sound, cut silence with one click, and hear how
-  it sounds for a small hit, a normal shot, a crit or a rapid burst.
+  it sounds for a small hit, a normal shot and a crit.
 - Graphics and Casual setup have before and after pictures from TF2 for presets, visual modules and
   add-ons.
 - Mods: sounds on GameBanana can be played from their card.
@@ -79,21 +81,36 @@ User-facing changes only. The release workflow publishes the matching
 - Crosshair and weapon choices save on their own, like everything else. There is no Apply changes bar
   to remember any more; only Casual setup still has one, because it changes TF2's own files.
 - HUD: a HUD's own crosshairs are shown as pictures in its options, drawn in the HUD's font, instead
-  of a list of letters.
+  of a list of letters. Click the one in use to see the others.
+- Gameplay, Weapon, Crosshair and HUD options have no sliders and boxes any more. Each setting is one
+  line with its value: point at it for arrows, click it to see every choice, or type a number.
 - Crosshair has three tabs: Pick, Draw and Per weapon. Pointing at a crosshair shows it in your view,
   at the size it has in your game.
 - Comfig is now called Graphics, and Viewmodels is called Weapon. Bullet tracers
   moved from Gameplay to Weapon.
-- Graphics fits in one list: the presets and the settings most players change. The preset decides the
-  rest, and any other mastercomfig module your profile changed still shows, so you can take it back.
-- Binds opens on Your binds: the basic actions and everything that has a key. The other tabs and the
-  search still have every action.
+- Graphics is four pictures, one for each preset, and one line for each setting most players change.
+  Point at a line to step through its choices, or click it to see them all. A switch beside the
+  title turns mastercomfig on or off. The preset decides the rest, and any other mastercomfig module
+  your profile changed still shows, so you can take it back.
+- Binds is a keyboard and mouse that show what every key does. Click a key to give it an action or a
+  command, move it to another key, or clear it. Find an action shows which keys an action is on, and
+  lets you press one for an action that has none. Keys that aren't drawn, such as the numpad, show
+  when they are bound.
 - Binds, Sounds, Mods, Launch options and App settings use the whole window in one common layout, and
   Files and Inventory fill it with your files and your backpack.
-- Binds: click anywhere on an action and press a key: it now replaces the old one, and + gives an
-  action another key. A key that is already used asks right there whether to use it here or keep it.
-- Sounds: click a sound in the library to use it. Pitch, repeat delay and trimming are always in
-  view.
+- Sounds is one page: a card each for the hit and the kill sound, with its waveform, and the library
+  below. Click a card, then a sound to use it. Pitch is one choice, the same, lower or higher on big
+  hits, and Boost shows only for a sound that can use it. A pitch or repeat delay you set before
+  stays. The Game volume and Music volume sliders are gone: set them in TF2's options. Levels a
+  profile already has are kept.
+- App settings is one short column. Details open when you click a line, a bar shows what takes up
+  space, and Health opens by itself only when something is wrong.
+- Launch options: click an option to turn it on or off. The ones in use are lit, pointing at one says
+  what it does, and Steam's options show only when they differ from yours.
+- Casual setup is a grid of pictures: click one to turn it on or off, and point at an add-on to see
+  normal TF2 beside it. Your own particle mods show their author's picture from GameBanana, and those
+  without one are a plain list. One switch, Show mods in Casual, does what Preload on launch and
+  Material bypass did together, and the page says when only half of it is on.
 - Mods: click a mod to see its author's pictures in execs. Install starts at once when there is only
   one file to choose. For a HUD, it first shows which one it replaces.
 - Custom packs shows your packs in a grid you can search and sort.
@@ -210,7 +227,6 @@ User-facing changes only. The release workflow publishes the matching
 - Setup: a TF2 folder picked with Browse stays selected when the install scan finishes.
 - App settings: cancelling the unsaved changes prompt during an uninstall frees the Uninstall
   buttons.
-- Binds: clicking a recording row again stops it, and a key's remove icon no longer binds Mouse 1.
 - The tidy-up summary after an update no longer goes missing when execs is busy at that moment.
 - HUD: number options are kept within their limits as you type and are never saved empty.
 - Mods: the GameBanana link on an installed sound pack opens the sound's page instead of an

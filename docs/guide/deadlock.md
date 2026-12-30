@@ -31,7 +31,7 @@ The picture is close to Deadlock, not a copy of it. The camera stands about wher
 
 ### HUD
 
-**HP bars** changes the bars above heroes and troopers. Pick a preset, then choose the name above the bars, health numbers and the enemy and ally colors. Shape, size, ticks and the other colors come with the preset. The buttons at the bottom play a hit, a big hit, a shield, a heal, low health, an ally's bar and a trooper's.
+This changes the bars above heroes and troopers. Pick one, then choose the name above it, health numbers and the enemy and ally colors. Point at a line and use its arrows, or click it to see the choices. Shape, size, ticks and the other colors come with the bar you picked. The play button beside the title shows a hit, a big hit, a shield, a heal, low health, an ally's bar and a trooper's, one after another.
 
 - Your changes save by themselves as a mod called **execs HP Bars** in the profile. **Deadlock's own** removes it. If you only change names or numbers, execs uses Deadlock's own settings where it can and makes no mod.
 - While that mod is on, it decides four settings: the name above the bars, health numbers, the health numbers of allies, and the ticks. The values you had before come back when it goes off.
@@ -39,37 +39,39 @@ The picture is close to Deadlock, not a copy of it. The camera stands about wher
 
 **Colorblind safe** has colors that are easier to tell apart. **jcStani style** is inspired by [jcStani's HP bar builder](https://deadlockconfig.com/docs/hpbars/): small flat bars and no ticks.
 
-**HUD mods** lists the ones you have; click one to turn it on or off. Below are GameBanana's, which you can narrow by **Kind**. If one is partly covered by another, change that under **Order in Mods**.
+**HUD mods**, the last line, lists the ones you have; click one to turn it on or off. Below are GameBanana's, by kind. If one is partly covered by another, change that under **Order in Mods**.
 
 ### Crosshair
 
-Pick a preset, then change the lines, the dot and the color. Outlines, opacity, spread and the hitmarker come with the preset.
+Pick one, then change the lines, the dot and the color. Hold an arrow to go faster, or type a number. Outlines, opacity, spread and the hitmarker come with the preset.
 
-**Copy code** and **Paste code** share a crosshair, with everything it sets. You can also paste the crosshair lines from someone's `citadel_hero_settings.lst`.
+**Copy code** and **Paste code** in the ⋯ menu share a crosshair, with everything it sets. You can also paste the crosshair lines from someone's `citadel_hero_settings.lst`.
 
 If the panel says that Deadlock has no settings on this Steam account yet, start the game once, then switch to the profile again.
 
 ### Camera
 
 - **Field of view**: 70° to 110°; Deadlock's own is 90°.
-- **Aspect ratio**: shows more at the sides, and everything looks narrower.
-- **Reduce camera shake** and **Reduce flashing effects**.
+- **Aspect ratio**: shows more at the sides, and everything looks narrower. Its arrows go through the usual ones; you can type any from 16:9 (1.78) to 2.6.
 - **Toggle zoom**: press once to zoom instead of holding.
+- **Reduce camera shake** and **Reduce flashing effects**.
 
 ### Graphics
 
-**Quality** has three presets and the frame rate settings. **Deadlock's own** is what you set in the game. **Competitive** gives a clear picture and more frames, and changes only your settings files. **Competitive+** also edits `gameinfo.gi`, using only settings that matchmaking allows, and capes stop moving.
+Start with one of three presets. **Deadlock's own** is what you set in the game. **Competitive** gives a clear picture and more frames, and changes only your settings files. **Competitive+** also edits `gameinfo.gi`, using only settings that matchmaking allows, and capes stop moving.
 
-**Details** has every other setting, with a search. A setting you changed gets an arrow that takes it back to the preset, and **Back to** takes them all back. Point at **Shadows**, **Render scale**, **Texture detail**, **Anti-aliasing**, **Ambient occlusion**, **Bloom** or **Cloth simulation** to see the game with it one way and the other.
+Below are the frame rate settings. The arrows of **Frame rate cap** go through the usual caps; you can type any from 60 to 1000.
+
+**Details** has every other setting. A setting you changed gets a round arrow on its left that takes it back to the preset, and the one beside the title takes all of them back. Point at **Shadows**, **Render scale**, **Texture detail**, **Anti-aliasing**, **Ambient occlusion**, **Bloom** or **Cloth simulation** to see the game with it one way and the other.
 
 **Add-ons**:
 
-- **Performance mods** are made from your own Deadlock files and listed with your other mods. After a Deadlock update the panel offers **Repair**.
-  - **Particle pruning** removes glow, smoke, sparks and haze but keeps the shapes and warnings of abilities. **Fewer tracers** also thins out bullet tracers.
+- Four mods are made from your own Deadlock files and listed with your other mods. After a Deadlock update the panel offers **Repair**.
   - **Low detail map** shrinks the textures of walls and buildings, which saves video memory.
   - **Brighter lighting** removes the vignette and lamp glow and brightens shadows.
   - **Sound update cap** updates sound 60 times a second instead of every frame.
-- **Import…** reads the settings from someone else's `gameinfo.gi`, `video.txt`, `.cfg` or `.zip`. You see what it changes before you import it, can leave out mods, and see what Deadlock doesn't allow.
+  - **Particle pruning** removes glow, smoke, sparks and haze but keeps the shapes and warnings of abilities. **Fewer tracers** also thins out bullet tracers.
+- **Someone's settings** reads the settings from someone else's `gameinfo.gi`, `video.txt`, `.cfg` or `.zip`. You see what it changes before you import it, can leave out mods, and see what Deadlock doesn't allow.
 - **Clean up** appears when `video.txt` has lines that Deadlock ignores, and removes them.
 
 ## Profiles
@@ -105,24 +107,36 @@ If a switch fails partway, execs puts your previous setup back. If Deadlock was 
 
 ## Binds
 
-- **Your binds**: the basic actions and everything you changed. The other tabs have every action, and the search finds any of them.
-- **Keys**: click a key to record a new one: keyboard, mouse button, scroll wheel or a combination such as `Alt + 1`. `Esc` cancels. Most actions can have a second key. If the key is already used, execs asks whether to use it for both.
-- **Casting**: pick **Default**, **Quick**, **Instant** or **Confirm** for each ability and for active items, and how alternate cast works. execs warns you when **Quick** clashes with **Press & hold**, since both act on releasing the key.
-- **Custom**: put any console command on a key, such as `disconnect`.
+The keyboard and mouse show what each key does in a match. What a key does while you hold `Alt`, `Shift` or `Ctrl` is in its corner. Click a key to change it.
 
-**Reset all** gives every bind back to Deadlock. Binds are saved in `user_keys_0_slot0.vcfg` and in Steam Cloud's copy of your settings. If the page says so, launch Deadlock once first so Steam creates those files.
+- **An action**: pick it from the list, or type a part of its name. It takes the place of what the key did. An action can have two keys; with both in use, execs asks which one gives way.
+- **A console command**: type it in the same field and choose it, for example `disconnect`. A key runs one command.
+- **A key that does several things**: they are listed at the top of its menu, also what it does in the shop or while you spectate. Choose the one to change, or **+** to add another.
+- **Move to another key**: press the new key, also with `Alt`, `Shift` or `Ctrl` held, or click it. If the key is already used, execs asks whether to use it for both.
+- **Add another key**: the same, and the first key keeps it too. It isn't offered for an action that has two.
+- **Nothing**: the key stops doing it.
+- **Back to Deadlock's own**: for an action you changed.
+
+**Find an action** lights the keys of an action or a command as you type. If it has no key yet, press or click the one you want; `Esc` cancels.
+
+**Quick cast**, below the keys, is **Default**, **Quick**, **Instant** or **Confirm** for each ability and for active items. Next to it is how alternate cast works. execs warns you when **Quick** clashes with **Press & hold**, since both act on releasing the key.
+
+Point at a key to see whether its binds come from execs or from Deadlock. Commands you bound in Deadlock's console can only be changed there. `Esc`, `\` and the right `Shift`, `Ctrl` and `Alt` can't be changed here.
+
+**Reset all**, in the ⋯ menu, gives every bind back to Deadlock. Binds are saved in `user_keys_0_slot0.vcfg` and in Steam Cloud's copy of your settings. If the page says so, launch Deadlock once first so Steam creates those files.
 
 ## Gameplay
 
-Mouse, movement, weapons and abilities, alternate cast, shop, what is shown on screen, and the FPS, ping and network readouts. Streamer mode, muting in the background and the developer console are here too. The arrow beside a setting takes it back, and **All back to Deadlock's own** does that for the whole page. Field of view and zoom are in **Camera**, names and health numbers in **HUD**.
+Type a sensitivity, or point at it and use its arrows. Click a word for damage numbers, FPS and ping, and click a pill to turn something on or off. Point at a pill to see what it does.
+
+These are the settings most players change. If your profile changed another one, such as the speedometer or the alternate cast times, it shows here too. The arrow at the top right takes one setting, or all of them, back to Deadlock's own. Field of view and zoom are in **Camera**, names and health numbers in **HUD**.
 
 ## Sounds
 
-- **Game sounds**: replace the body hit, headshot, kill, death, heavy melee, parry and soul orb sounds. **Import…** takes a WAV, MP3 or OGG up to 8 MB, or drop one on a sound. Trim the ends, set volume and pitch, and hear it once or as **Rapid burst ×5**.
-- **Sound library**: clips from comfig.app for the same sounds.
+- **Game sounds**: click a body hit, headshot, kill, death, heavy melee, parry or soul orb sound, then a clip from comfig.app below to use it there. **+** takes a WAV, MP3 or OGG up to 8 MB, or drop one on a sound. The line in between plays your sound and sets its volume and pitch; drag the ends of the bars to trim it. **Default** is Deadlock's own sound.
 - **Sound mods**: GameBanana's Deadlock sounds, for abilities, voice lines and music. Listen first, then install.
 
-Your own sounds become one mod, **execs Custom Sounds**. **Remove all** takes it out again.
+Your own sounds become one mod, **execs Custom Sounds**. **Use Deadlock's own for all** in the **⋯** menu takes it out again.
 
 ## Mods
 
@@ -181,7 +195,7 @@ If the edited `gameinfo.gi` has a mistake in it, execs leaves it as it is. Until
 
 ## Launch options
 
-Each profile has its own launch options. Add common ones with **Add option** or type them yourself. `-autoconfig`, `-default` and `+quit` are removed when you save, because they reset your settings or close the game.
+Each profile has its own launch options. Click one to turn it on or off, or type them yourself. `-autoconfig`, `-default` and `+quit` are removed when you save, because they reset your settings or close the game.
 
 If Steam has different options, **Use this profile's options** sends the profile's to Steam (close Steam first) and **Use Steam's options** takes Steam's.
 

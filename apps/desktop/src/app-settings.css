@@ -1,0 +1,135 @@
+/* Cards of one-line rows in the middle; a row's details open below it. */
+.app-settings {
+  max-width: 640px;
+  margin: 24px auto 0;
+}
+
+.app-card {
+  margin-bottom: 16px;
+  border-radius: var(--radius-2xl);
+  background: var(--color-panel-raised);
+}
+
+.app-row {
+  margin: 0 18px;
+}
+
+.app-row + .app-row {
+  border-top: 1px solid var(--color-edge);
+}
+
+.app-line,
+.app-open {
+  display: flex;
+  align-items: center;
+  gap: 4px 14px;
+  width: 100%;
+  min-height: 48px;
+  font-size: 15.5px;
+  text-align: left;
+}
+
+.app-line {
+  flex-wrap: wrap;
+  width: auto;
+}
+
+.app-row b {
+  font-weight: 500;
+}
+
+:is(.app-line, .app-open) > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-ink-muted);
+  font-size: 14.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-open > span {
+  text-align: right;
+}
+
+.app-open > span.text-warn {
+  color: var(--color-warn);
+}
+
+.app-line > p {
+  flex-basis: 100%;
+  color: var(--color-ink-muted);
+  font-size: 14px;
+}
+
+.app-line > p:empty {
+  position: absolute;
+}
+
+.app-line > p:not(:empty) {
+  padding-bottom: 14px;
+}
+
+.app-open svg {
+  flex: none;
+  color: var(--color-ink-faint);
+  transition: transform var(--motion) ease;
+}
+
+.app-open:hover svg {
+  color: var(--color-ink);
+}
+
+.app-open[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+
+.app-details {
+  padding: 2px 0 18px;
+  color: var(--color-ink-muted);
+  font-size: 14px;
+}
+
+/* ---- what the storage is made of ---- */
+
+.app-bar {
+  display: flex;
+  gap: 2px;
+  height: 8px;
+  margin: -4px 0 16px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--color-edge);
+}
+
+.app-bar .app-share {
+  flex-basis: 0;
+}
+
+.app-share {
+  background: #57514b;
+}
+
+.app-share[data-share="profiles"] {
+  background: var(--color-ink-muted);
+}
+
+.app-share[data-share="restorePoints"] {
+  background: #9a928a;
+}
+
+.app-share[data-share="downloads"] {
+  background: #76706a;
+}
+
+.app-details .app-share {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 9px;
+  border-radius: 50%;
+}
+
+.app-details .panel-item:has(.app-share) small {
+  margin-left: 18px;
+}

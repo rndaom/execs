@@ -101,7 +101,7 @@ it("waits for close protection before editing preferences while copy and checks 
   vi.stubGlobal("navigator", { clipboard: { writeText: copy } });
   const { update, setReady } = await renderSettings({ api, ready: false });
   const startup = container.querySelector<HTMLButtonElement>('[data-testid="app-startup-updates"]');
-  const motion = button("Reduce");
+  const motion = container.querySelector<HTMLButtonElement>('[data-testid="app-reduce-motion"]');
   expect(startup?.disabled).toBe(true);
   expect(motion?.disabled).toBe(true);
   await act(async () => {
@@ -113,7 +113,7 @@ it("waits for close protection before editing preferences while copy and checks 
   expect(update.check).toHaveBeenCalledOnce();
   await act(async () => button("Copy data location").click());
   expect(copy).toHaveBeenCalledOnce();
-  expect(button("Report a bug").disabled).toBe(false);
+  expect(button("Open GitHub Issues").disabled).toBe(false);
   await setReady(true);
   expect(startup?.disabled).toBe(false);
   expect(motion?.disabled).toBe(false);
@@ -139,6 +139,30 @@ it("offers global preferences and manual update checks before a profile exists",
   expect(container.textContent).toContain("App settings saved");
 });
 
+it("keeps details closed until their row is clicked, except where something is missing", async () => {
+  const { api } = await renderSettings({
+    confirmedRoot: "D:\\SteamLibrary\\steamapps\\common\\TF2",
+  });
+  const row = (name: string) => {
+    const found = container.querySelector<HTMLButtonElement>(`.app-open[data-setting="${name}"]`);
+    if (!found) throw Error(`Missing row: ${name}`);
+    return found;
+  };
+  const details = (name: string) =>
+    document.getElementById(row(name).getAttribute("aria-controls") ?? "");
+  expect(row("TF2 folder").textContent).toBe("TF2 folderD: SteamLibrary");
+  for (const name of ["TF2 folder", "Storage", "Report a bug", "Credits"])
+    expect(details(name)?.hidden, name).toBe(true);
+  await act(async () => row("Credits").click());
+  expect(details("Credits")?.hidden).toBe(false);
+  expect(row("Credits").getAttribute("aria-expanded")).toBe("true");
+  await act(async () => row("Credits").click());
+  expect(details("Credits")?.hidden).toBe(true);
+
+  await renderSettings({ api, confirmedRoot: null });
+  expect(details("TF2 folder")?.hidden).toBe(false);
+});
+
 it("keeps global preferences usable when changing installs is blocked", async () => {
   const { api, changeInstall } = await renderSettings({
     confirmedRoot: "D:\\Games\\Team Fortress 2",
@@ -146,7 +170,7 @@ it("keeps global preferences usable when changing installs is blocked", async ()
   });
   expect(button("Change TF2 folder").disabled).toBe(true);
   expect(container.textContent).toContain("Finish the profile switch first.");
-  const motion = button("Reduce");
+  const motion = container.querySelector<HTMLButtonElement>('[data-testid="app-reduce-motion"]');
   expect(motion?.disabled).toBe(false);
   await act(async () => motion?.click());
   expect((await api.getAppSettings()).preferences.motion).toBe("reduce");

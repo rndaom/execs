@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AUTOSAVE_DELAY_MS } from "../../hooks/useAutosave";
 import type { DeadlockLaunchSyncStatus, DeadlockProfileDetail } from "../../lib/bridge";
+import { DEADLOCK_LAUNCH_PRESETS } from "../../lib/deadlock-ui";
 import { createPreviewApi } from "../../lib/preview-bridge";
 import { DeadlockLaunchPane } from "./DeadlockLaunchPane";
 
@@ -138,13 +139,11 @@ describe("DeadlockLaunchPane", () => {
 
   it("offers Deadlock's options and warns only about what Deadlock's saves remove", async () => {
     await mount();
-    await act(async () => at("launch-add-open")?.click());
-    const offered = [...(at("launch-catalog")?.querySelectorAll(".panel-row b") ?? [])].map(
-      (name) => name.textContent,
+    const offered = [...box.querySelectorAll<HTMLElement>(".panel-pill")].map(
+      (pill) => pill.dataset.setting,
     );
-    expect(offered).toContain("High CPU priority");
-    expect(offered).not.toContain("Skip intro video");
-    expect(offered).not.toContain("Mute menu music");
+    expect(offered).toEqual(DEADLOCK_LAUNCH_PRESETS.map(({ label }) => label));
+    expect(at("launch-more")).toBeNull();
     await type("-novid -dxlevel 95");
     expect(at("launch-forbidden")).toBeNull();
     await type("-novid -autoconfig");

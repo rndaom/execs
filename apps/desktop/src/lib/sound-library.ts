@@ -1,11 +1,18 @@
 import type {
   ComfigHitsound,
   GameBananaSounds,
+  HitsoundEntry,
   HitsoundKind,
   HitsoundPick,
   PickedHitsound,
 } from "./bridge";
-import { type SoundChoice, STOCK_HITSOUND_EFFECTS } from "./hitsound-ui";
+import {
+  choiceLabel,
+  choiceSourceLabel,
+  pickForChoice,
+  type SoundChoice,
+  STOCK_HITSOUND_EFFECTS,
+} from "./hitsound-ui";
 
 /** Where a library sound comes from. */
 export type SoundSourceId = "own" | "stock" | "comfig";
@@ -27,7 +34,7 @@ export type SoundLibraryEntry = {
   /** What the picker installs / auditions for a given slot. */
   choiceFor: (kind: HitsoundKind) => SoundChoice;
   pickFor: (kind: HitsoundKind) => HitsoundPick;
-  /** Secondary text under the name. */
+  /** More about it, for its tooltip. */
   meta?: string;
   /** The slot an uploader made it for; either slot still accepts it. */
   madeFor?: HitsoundKind;
@@ -35,26 +42,12 @@ export type SoundLibraryEntry = {
   order?: number;
 };
 
-/**
- * Suggested: yours, then TF2's own effects, then comfig.app uploads made for
- * the slot you are choosing, then the rest, each in its source's own order.
- */
-export type SoundSort = "suggested" | "name-asc" | "name-desc";
-
-export const SOUND_SORTS: { id: SoundSort; label: string }[] = [
-  { id: "suggested", label: "Suggested" },
-  { id: "name-asc", label: "A to Z" },
-  { id: "name-desc", label: "Z to A" },
-];
-
-/** `hit` and `kill` are the clips made for one of them. */
-export type SoundFilter = "all" | "favorites" | "stock" | "comfig" | HitsoundKind;
+export type SoundFilter = "all" | "favorites" | "own";
 
 export const SOUND_FILTERS: { id: SoundFilter; label: string }[] = [
   { id: "all", label: "All" },
   { id: "favorites", label: "Favorites" },
-  { id: "stock", label: "TF2's own" },
-  { id: "comfig", label: "comfig.app" },
+  { id: "own", label: "Yours" },
 ];
 
 const FAVORITES_KEY = "execs.sounds.favorites";
@@ -110,46 +103,6 @@ export function writeSoundFavorites(favorites: ReadonlySet<string>) {
   }
 }
 
-export const SOUND_LIBRARY_PAGE_SIZE = 48;
-
-export function pageSoundLibrary(entries: SoundLibraryEntry[], requestedPage: number) {
-  const pageCount = Math.ceil(entries.length / SOUND_LIBRARY_PAGE_SIZE);
-  const page = Math.min(Math.max(0, requestedPage), Math.max(0, pageCount - 1));
-  const start = page * SOUND_LIBRARY_PAGE_SIZE;
-  return {
-    page,
-    pageCount,
-    first: entries.length ? start + 1 : 0,
-    last: Math.min(start + SOUND_LIBRARY_PAGE_SIZE, entries.length),
-    entries: entries.slice(start, start + SOUND_LIBRARY_PAGE_SIZE),
-  };
-}
-
-export function soundPageLinks(
-  page: number,
-  pageCount: number,
-): (number | "gap-start" | "gap-end")[] {
-  if (pageCount <= 7) return Array.from({ length: pageCount }, (_, index) => index + 1);
-  const keep = new Set([1, pageCount, page, page + 1, page + 2]);
-  const ordered = [...keep]
-    .filter((value) => value >= 1 && value <= pageCount)
-    .sort((a, b) => a - b);
-  const links: (number | "gap-start" | "gap-end")[] = [];
-  ordered.forEach((value, index) => {
-    if (index > 0 && value - ordered[index - 1] > 1) {
-      links.push(value === pageCount ? "gap-end" : "gap-start");
-    }
-    links.push(value);
-  });
-  return links;
-}
-
-export function parseSoundPageJump(value: string, pageCount: number): number | null {
-  if (!/^[1-9]\d*$/.test(value)) return null;
-  const page = Number(value);
-  return Number.isSafeInteger(page) && page <= pageCount ? page - 1 : null;
-}
-
 const SOURCE_ORDER: SoundSourceId[] = ["own", "stock", "comfig"];
 
 export function stockEntries(): SoundLibraryEntry[] {
@@ -157,7 +110,6 @@ export function stockEntries(): SoundLibraryEntry[] {
     id: `stock:${effect.index}`,
     label: effect.label,
     source: "stock",
-    meta: effect.index === 0 ? "The plain ding" : undefined,
     order: effect.index,
     choiceFor: () => ({ kind: "stock", effect: effect.index }),
     pickFor: (kind) => ({ kind: "stock", stem: kind === "hit" ? effect.hit : effect.kill }),
@@ -217,6 +169,19 @@ export function gameBananaAddedNote(added: GameBananaSounds): string {
   return parts.join(" ");
 }
 
+/** The file a profile has for a slot, also while another sound plays there. */
+export function savedEntry(entry: HitsoundEntry): SoundLibraryEntry {
+  const choice: SoundChoice = { kind: "installed", entry };
+  return {
+    id: "saved",
+    label: choiceLabel(choice),
+    source: "own",
+    sourceLabel: choiceSourceLabel(choice),
+    choiceFor: () => choice,
+    pickFor: (kind) => pickForChoice(kind, choice),
+  };
+}
+
 export function comfigEntries(index: ComfigHitsound[]): SoundLibraryEntry[] {
   return index.map((entry) => ({
     id: `comfig:${entry.hash}`,
@@ -248,55 +213,38 @@ export function soundAccessibleNames(entries: SoundLibraryEntry[]): Map<string, 
   return names;
 }
 
-/** Search, filter by source or favorites, then sort. Stable within ties. */
+/**
+ * Search and filter. Yours come first, then the game's own, then comfig.app
+ * uploads made for the slot being chosen, then the rest, each in its source's
+ * own order.
+ */
 export function filterSoundLibrary(
   entries: SoundLibraryEntry[],
   query: string,
-  sort: SoundSort,
   options: {
     filter?: SoundFilter;
     favorites?: ReadonlySet<string>;
-    /** The slot being chosen, for Suggested. */
+    /** The slot being chosen. */
     target?: HitsoundKind;
   } = {},
 ): SoundLibraryEntry[] {
   const { filter = "all", favorites = new Set<string>(), target = "hit" } = options;
   const needle = query.trim().toLowerCase();
-  const kept = entries.filter((entry) => {
-    if (filter === "favorites" && !favorites.has(entry.id)) return false;
-    if ((filter === "hit" || filter === "kill") && entry.madeFor !== filter) return false;
-    // Your own file stays at hand under every source filter.
-    if (
-      (filter === "stock" || filter === "comfig") &&
-      entry.source !== filter &&
-      entry.source !== "own"
-    )
-      return false;
-    if (!needle) return true;
-    return (
-      entry.label.toLowerCase().includes(needle) ||
-      soundSourceLabel(entry).toLowerCase().includes(needle)
-    );
-  });
-  const byName = (a: SoundLibraryEntry, b: SoundLibraryEntry) =>
-    a.label.localeCompare(b.label, undefined, { sensitivity: "base", numeric: true });
   const rank = (entry: SoundLibraryEntry) =>
     SOURCE_ORDER.indexOf(entry.source) * 2 + (entry.madeFor && entry.madeFor !== target ? 1 : 0);
-  const sorted = [...kept];
-  switch (sort) {
-    case "name-asc":
-      sorted.sort(byName);
-      break;
-    case "name-desc":
-      sorted.sort((a, b) => byName(b, a));
-      break;
-    default:
-      sorted.sort(
-        (a, b) =>
-          rank(a) - rank(b) ||
-          (a.order ?? Number.MAX_SAFE_INTEGER) - (b.order ?? Number.MAX_SAFE_INTEGER) ||
-          byName(a, b),
-      );
-  }
-  return sorted;
+  return entries
+    .filter(
+      (entry) =>
+        (filter !== "favorites" || favorites.has(entry.id)) &&
+        (filter !== "own" || entry.source === "own") &&
+        (!needle ||
+          entry.label.toLowerCase().includes(needle) ||
+          soundSourceLabel(entry).toLowerCase().includes(needle)),
+    )
+    .sort(
+      (a, b) =>
+        rank(a) - rank(b) ||
+        (a.order ?? Number.MAX_SAFE_INTEGER) - (b.order ?? Number.MAX_SAFE_INTEGER) ||
+        a.label.localeCompare(b.label, undefined, { sensitivity: "base", numeric: true }),
+    );
 }

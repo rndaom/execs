@@ -58,7 +58,7 @@ it("holds the startup screen over an inert app until the first pane has loaded",
   expect(box.querySelector('[data-testid="boot-splash"]')).toBeNull();
   expect(box.querySelector("[inert]")).toBeNull();
   expect(box.querySelector('[data-testid="settings-pane-binds"]')?.textContent).toContain(
-    "Movement",
+    "Forward",
   );
 });
 

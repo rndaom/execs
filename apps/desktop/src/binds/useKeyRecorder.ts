@@ -19,7 +19,8 @@ const MODIFIERS: Readonly<Record<string, KeyModifier>> = {
 
 type Held = Pick<KeyboardEvent, "altKey" | "shiftKey" | "ctrlKey">;
 
-function modifierHeld(event: Held, key: string | null): KeyModifier | undefined {
+/** The key held together with this one, which can't be one of those itself. */
+export function modifierHeld(event: Held, key: string | null): KeyModifier | undefined {
   if (key === null || key in MODIFIERS) return undefined;
   if (event.altKey) return "ALT";
   if (event.shiftKey) return "SHIFT";
@@ -27,13 +28,15 @@ function modifierHeld(event: Held, key: string | null): KeyModifier | undefined 
 }
 
 /**
- * Listens for the next key, mouse button or wheel turn while `on`. Clicks on
- * `data-bind-navigation` and on the page's tabs and search end it instead.
+ * Listens for the next key, mouse button or wheel turn while `on`. The left
+ * button only clicks: Mouse 1 is one of the keys on the page.
  */
 export function useKeyRecorder(options: {
   on: boolean;
   /** Whether a modifier held with the key belongs to it; alone it then counts once let go. */
   chords: boolean;
+  /** Whether this belongs to the page that waits. A click or the keyboard elsewhere ends it. */
+  within: (target: EventTarget | null) => boolean;
   /** The Source name of the key, or null for one the game has no name for. True ends it. */
   onKey: (key: string | null, modifier?: KeyModifier) => boolean;
   onStop: () => void;
@@ -88,17 +91,12 @@ export function useKeyRecorder(options: {
       finish(alone, event);
       alone = null;
     }
+    function leave(event: Event) {
+      if (!latest.current.within(event.target)) latest.current.onStop();
+    }
     function onMouseDown(event: MouseEvent) {
-      if (!armed) return;
-      const navigation =
-        event.button === 0 && event.target instanceof Element
-          ? event.target.closest("[data-bind-navigation], .page-bar")
-          : null;
-      if (navigation) {
-        // The recording row's own click stops it; stopping here would start it again.
-        if (navigation.getAttribute("aria-pressed") !== "true") latest.current.onStop();
-        return;
-      }
+      if (event.button === 0) leave(event);
+      if (!armed || event.button === 0) return;
       take(event);
       guard.current?.capture(event.button);
       finish(sourceKeyFromMouseButton(event.button), event);
@@ -126,6 +124,7 @@ export function useKeyRecorder(options: {
     window.addEventListener("mouseup", onMouseUp, true);
     window.addEventListener("wheel", onWheel, { capture: true, passive: false });
     window.addEventListener("contextmenu", take, true);
+    window.addEventListener("focusin", leave);
     window.addEventListener("blur", onBlur);
     return () => {
       cancelled = true;
@@ -137,6 +136,7 @@ export function useKeyRecorder(options: {
       window.removeEventListener("mouseup", onMouseUp, true);
       window.removeEventListener("wheel", onWheel, true);
       window.removeEventListener("contextmenu", take, true);
+      window.removeEventListener("focusin", leave);
       window.removeEventListener("blur", onBlur);
     };
   }, [on]);

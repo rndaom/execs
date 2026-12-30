@@ -1,6 +1,11 @@
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { ArrowCounterClockwise } from "@phosphor-icons/react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { BeforeAfterPreview } from "../../components/ui/BeforeAfterPreview";
-import type { DeadlockConfigImportReview, DeadlockPerfOverrides } from "../../lib/bridge";
+import type {
+  DeadlockConfigImportReview,
+  DeadlockPerfOverrides,
+  DeadlockPerfPreset,
+} from "../../lib/bridge";
 import {
   DEADLOCK_PERF_PRESETS,
   DEADLOCK_PREVIEW_SPECS,
@@ -19,37 +24,30 @@ import {
   withPerfPreset,
   withPerfValue,
 } from "../../lib/deadlock-perf-ui";
+import { PanelChoice, PanelLead, PanelOnOff, PanelStep } from "../../scene/panel/Choices";
 import { useFoundSetting } from "../../scene/panel/found";
 import {
   Panel,
-  PanelFind,
   PanelGroup,
-  PanelNumber,
-  PanelPick,
+  PanelHint,
+  PanelPill,
+  PanelPills,
   PanelRow,
   PanelRows,
   PanelSetting,
-  PanelSlide,
-  PanelSwitch,
 } from "../../scene/panel/Panel";
 import { ConfigImport } from "./ConfigImport";
 import type { DeadlockPanelHost } from "./host";
-import "./graphics.css";
 
-type Tab = "quality" | "details" | "addons";
-
-const TABS: { id: Tab; label: string }[] = [
-  { id: "quality", label: "Quality" },
-  { id: "details", label: "Details" },
-  { id: "addons", label: "Add-ons" },
-];
+type Part = "quality" | "details" | "addons";
 /** Going past a setting on the way to another should not flash its picture. */
 const POINT_DELAY = 150;
 
 export function GraphicsPanel({ host }: { host: DeadlockPanelHost }) {
   const { api, detail, blocked, onAside, write } = host;
   const { draft, replace } = host.performance;
-  const [tab, setTab] = useState<Tab>("quality");
+  const [part, setPart] = useState<Part>("quality");
+  const [pointed, setPointed] = useState<DeadlockPerfPreset | null>(null);
   const [shown, setShown] = useState<string | null>(null);
   const [opened, setOpened] = useState<{
     review: DeadlockConfigImportReview;
@@ -58,7 +56,9 @@ export function GraphicsPanel({ host }: { host: DeadlockPanelHost }) {
   } | null>(null);
   const found = useFoundSetting("Graphics");
   useEffect(() => {
-    if (found) setOpened(null);
+    if (!found) return;
+    setOpened(null);
+    setPart((found.part as Part | null) ?? "quality");
   }, [found]);
   const profileId = detail.id;
   const own = opened?.profileId === profileId;
@@ -68,7 +68,7 @@ export function GraphicsPanel({ host }: { host: DeadlockPanelHost }) {
 
   /* ---- pictures beside the panel ---- */
 
-  const picture = tab === "details" && !own && shown ? DEADLOCK_PREVIEW_SPECS[shown] : undefined;
+  const picture = part !== "addons" && !own && shown ? DEADLOCK_PREVIEW_SPECS[shown] : undefined;
   useEffect(() => onAside(picture ? <Pictures {...picture} /> : null), [onAside, picture]);
   useEffect(() => () => onAside(null), [onAside]);
   const timer = useRef(0);
@@ -99,71 +99,108 @@ export function GraphicsPanel({ host }: { host: DeadlockPanelHost }) {
   if (opened && own) return <ConfigImport host={host} {...opened} onClose={close} />;
 
   const { live, note } = detail.performanceStatus;
-  const changed = perfChanged(draft).length;
-  const preset = DEADLOCK_PERF_PRESETS.find(({ id }) => id === draft.preset)?.label;
-  const reset = (
-    <button
-      type="button"
-      className="panel-link"
-      disabled={blocked !== null}
-      title={blocked ?? undefined}
-      onClick={() => replace(withPerfPreset(draft, draft.preset), "graphics changes")}
-    >
-      Back to {preset}
-    </button>
-  );
+  const changed = perfChanged(draft);
+  const preset = DEADLOCK_PERF_PRESETS.find(({ id }) => id === draft.preset);
   const setting = (spec: PerfSettingSpec) => (
     <PerfSetting
       key={spec.key}
       host={host}
       spec={spec}
       live={live}
-      preset={preset ?? ""}
+      preset={preset?.label ?? ""}
       onPoint={(here) => point(spec.key, here)}
     />
   );
+  const back = { back: "Back to Graphics", onBack: () => setPart("quality"), page: "Graphics" };
+  if (part === "addons")
+    return (
+      <Panel key="addons" title="Add-ons" {...back}>
+        <AddOns host={host} onImport={() => void choose()} />
+      </Panel>
+    );
+  const upscaling = perfValue(draft, live, "upscaling");
+  const groups = PERF_GROUPS.map(({ title, settings }) => ({
+    title,
+    settings: settings.filter(
+      (spec) => spec.upscaling === undefined || spec.upscaling === upscaling,
+    ),
+  }));
+  // Also those the upscaling hides now, or nothing could take them back.
+  const inDetails = PERF_GROUPS.flatMap(({ settings }) => settings).filter(({ key }) =>
+    changed.includes(key),
+  ).length;
+  const reset = `Back to ${preset?.label}`;
+  if (part === "details")
+    return (
+      <Panel
+        key="details"
+        title="Details"
+        {...back}
+        action={
+          inDetails > 0 ? (
+            <button
+              type="button"
+              className="page-icon"
+              aria-label={reset}
+              title={blocked ?? reset}
+              disabled={blocked !== null}
+              onClick={() => {
+                // The frame rate settings are on the first page, each with its own way back.
+                const all = PERF_GROUPS.flatMap(({ settings }) => settings);
+                replace(
+                  all.reduce((config, { key }) => withPerfValue(config, key, null), draft),
+                  "graphics changes",
+                );
+              }}
+            >
+              <ArrowCounterClockwise size={20} aria-hidden="true" />
+            </button>
+          ) : null
+        }
+      >
+        {groups.map(({ title, settings }) => (
+          <PanelGroup key={title}>{settings.map(setting)}</PanelGroup>
+        ))}
+      </Panel>
+    );
+  const mods = resolveDeadlockPerfMods(draft);
+  const addons =
+    PERF_MODS.filter(({ key }) => mods[key]).length + (mods.particlePruning === "off" ? 0 : 1);
   return (
-    <Panel
-      title="Graphics"
-      back="Close"
-      onBack={host.onBack}
-      tabs={TABS}
-      tab={tab}
-      onTab={(id) => setTab(id as Tab)}
-    >
+    <Panel key="quality" title="Graphics" back="Close" onBack={host.onBack}>
       {note ? (
         <p className="panel-note text-warn" role="status">
           Start Deadlock once, so that it makes its settings files.
         </p>
       ) : null}
-      {tab === "quality" ? (
-        <>
-          <PanelRows testId="graphics-presets">
-            {DEADLOCK_PERF_PRESETS.map(({ id, label, description }) => (
-              <PanelRow
-                key={id}
-                name={label}
-                note={description}
-                on={id === draft.preset}
-                blocked={blocked}
-                onPick={() => {
-                  if (id !== draft.preset) replace(withPerfPreset(draft, id), "graphics preset");
-                }}
-              />
-            ))}
-          </PanelRows>
-          {changed > 0 ? (
-            <p className="panel-note" data-testid="graphics-changed">
-              {changed} changed. {reset}
-            </p>
-          ) : null}
-          <PanelGroup title={FRAME_RATE.title}>{FRAME_RATE.settings.map(setting)}</PanelGroup>
-        </>
-      ) : tab === "details" ? (
-        <Details host={host} setting={setting} reset={reset} />
-      ) : (
-        <AddOns host={host} onImport={() => void choose()} />
-      )}
+      <PanelGroup>
+        <PanelPills label="Presets">
+          {DEADLOCK_PERF_PRESETS.map(({ id, label }) => (
+            <PanelPill
+              key={id}
+              name={label}
+              on={id === draft.preset}
+              disabled={blocked !== null}
+              onToggle={() => {
+                if (id !== draft.preset) replace(withPerfPreset(draft, id), "graphics preset");
+              }}
+              onTry={(here) => setPointed(here ? id : null)}
+            />
+          ))}
+        </PanelPills>
+        <PanelHint>
+          {DEADLOCK_PERF_PRESETS.find(({ id }) => id === (pointed ?? draft.preset))?.description}
+        </PanelHint>
+      </PanelGroup>
+      <PanelGroup>
+        {FRAME_RATE.settings.map(setting)}
+        <PanelLead
+          label="Details"
+          value={inDetails > 0 ? `${inDetails} changed` : null}
+          onOpen={() => setPart("details")}
+        />
+        <PanelLead label="Add-ons" value={addons || "None"} onOpen={() => setPart("addons")} />
+      </PanelGroup>
     </Panel>
   );
 }
@@ -174,64 +211,6 @@ function Pictures({ beforeLabel, afterLabel, media }: DeadlockPreviewSpec) {
     <figure className="scene-shots" data-testid="graphics-pictures">
       <BeforeAfterPreview beforeLabel={beforeLabel} afterLabel={afterLabel} media={media} />
     </figure>
-  );
-}
-
-function Details({
-  host,
-  setting,
-  reset,
-}: {
-  host: DeadlockPanelHost;
-  setting: (spec: PerfSettingSpec) => ReactNode;
-  reset: ReactNode;
-}) {
-  const { draft } = host.performance;
-  const { live } = host.detail.performanceStatus;
-  const [term, setTerm] = useState("");
-  const [onlyChanged, setOnlyChanged] = useState(false);
-  const found = useFoundSetting("Graphics");
-  useEffect(() => {
-    if (!found) return;
-    setTerm("");
-    setOnlyChanged(false);
-  }, [found]);
-  const changed = perfChanged(draft);
-  const upscaling = perfValue(draft, live, "upscaling");
-  const wanted = term.trim().toLowerCase();
-  const here = PERF_GROUPS.flatMap(({ settings }) => settings.map(({ key }) => key));
-  const count = here.filter((key) => changed.includes(key)).length;
-  const filtered = onlyChanged && count > 0;
-  const groups = PERF_GROUPS.map((group) => ({
-    ...group,
-    settings: group.settings.filter(
-      (spec) =>
-        (spec.upscaling === undefined || spec.upscaling === upscaling) &&
-        (!wanted || spec.label.toLowerCase().includes(wanted)) &&
-        (!filtered || changed.includes(spec.key)),
-    ),
-  })).filter(({ settings }) => settings.length > 0);
-  return (
-    <div className="graphics-details">
-      <PanelFind term={term} onTerm={setTerm} />
-      {count > 0 ? (
-        <p className="panel-note" data-testid="graphics-changed">
-          {count} changed.{" "}
-          <button type="button" className="panel-link" onClick={() => setOnlyChanged(!filtered)}>
-            {filtered ? "Show all" : "Show only these"}
-          </button>{" "}
-          {reset}
-        </p>
-      ) : null}
-      {groups.map(({ title, settings }) => (
-        <PanelGroup key={title} title={title}>
-          {settings.map(setting)}
-        </PanelGroup>
-      ))}
-      {groups.length === 0 ? (
-        <p className="panel-note">Nothing found for "{term.trim()}".</p>
-      ) : null}
-    </div>
   );
 }
 
@@ -265,95 +244,38 @@ function PerfSetting({
   const set = (next: number | boolean | null) =>
     patch({ overrides: withPerfValue(draft, key, next).overrides });
   const decided = perfGiven(draft.preset, key) !== null;
-  const back = decided ? preset : "Deadlock's own";
-  let field: ReactNode;
-  if (control.kind === "switch")
-    field = (
-      <PanelSwitch
-        label={label}
-        note={note}
-        on={value === true}
-        disabled={disabled}
-        onChange={set}
-      />
-    );
-  else {
-    const number = Number(value);
-    if (control.kind === "pick")
-      field = (
-        <PanelPick
-          title
-          wrap="words"
-          label={label}
-          options={withOwn(control.options, number)}
-          value={number}
-          disabled={disabled}
-          onPick={set}
-        />
-      );
-    else if (control.kind === "levels") {
-      const at = control.options.findIndex(({ id }) => id === number);
-      field = (
-        <PanelSlide
-          wide
-          label={label}
-          min={0}
-          max={control.options.length - 1}
-          value={Math.max(at, 0)}
-          shown={control.options[at]?.label ?? String(number)}
-          disabled={disabled}
-          onChange={(next) => set(control.options[next].id)}
-        />
-      );
-    } else if (control.kind === "range") {
-      const { min, max, step, unit } = control;
-      field = (
-        <PanelSlide
-          wide
-          label={label}
-          min={min}
-          max={max}
-          step={step}
-          value={number}
-          shown={`${step < 1 ? number.toFixed(2) : Math.round(number)}${unit}`}
-          disabled={disabled}
-          onChange={set}
-        />
-      );
-    } else
-      field = (
-        <>
-          <PanelNumber
-            label={label}
-            value={number === 0 ? "" : String(number)}
-            min={60}
-            max={1000}
-            disabled={disabled}
-            onChange={(next) => set(Math.round(Number(next)))}
-          />
-          <PanelPick
-            label="Usual caps"
-            wrap="words"
-            options={control.picks}
-            value={number}
-            disabled={disabled}
-            onPick={set}
-          />
-        </>
-      );
-  }
+  const line = { label, title: host.blocked ?? note, disabled };
+  const number = Number(value);
   return (
     <PanelSetting
       changed={perfChanged(draft).includes(key)}
-      back={`Back to ${back}`}
+      back={`Back to ${decided ? preset : "Deadlock's own"}`}
       blocked={host.blocked}
       onBack={() => set(null)}
       onPoint={onPoint}
     >
-      {field}
-      {note && control.kind !== "switch" ? (
-        <p className="panel-note graphics-note">{note}</p>
-      ) : null}
+      {control.kind === "switch" ? (
+        <PanelOnOff {...line} on={value === true} onChange={set} />
+      ) : control.kind === "pick" || control.kind === "levels" ? (
+        <PanelChoice
+          {...line}
+          options={withOwn(control.options, number)}
+          value={number}
+          onPick={set}
+        />
+      ) : control.kind === "range" ? (
+        <PanelStep {...line} {...control} value={number} onChange={set} />
+      ) : (
+        <PanelStep
+          {...line}
+          value={number}
+          min={60}
+          max={1000}
+          stops={control.picks.map(({ id }) => id)}
+          shown={control.picks.find(({ id }) => id === number)?.label}
+          onChange={set}
+        />
+      )}
     </PanelSetting>
   );
 }
@@ -371,39 +293,41 @@ function AddOns({ host, onImport }: { host: DeadlockPanelHost; onImport: () => v
   );
   const older = stale.some(({ clientMismatch }) => clientMismatch);
   const convars = Object.entries(draft.extraConvars ?? {});
+  const [pointed, setPointed] = useState<string | null>(null);
   const dead = detail.performanceStatus.deadVideoKeys;
   return (
     <>
-      <PanelGroup
-        title="Performance mods"
-        action={
-          <button type="button" className="panel-link" onClick={() => host.onNavigate("mods")}>
-            Installed mods
-          </button>
-        }
-      >
-        <PanelPick
-          title
-          wrap="words"
+      <PanelGroup>
+        <PanelPills label="Performance mods">
+          {PERF_MODS.map(({ key, label }) => (
+            <PanelPill
+              key={key}
+              name={label}
+              on={mods[key]}
+              disabled={disabled}
+              onToggle={() => set({ [key]: !mods[key] })}
+              onTry={(here) => setPointed(here ? key : null)}
+            />
+          ))}
+        </PanelPills>
+        <PanelHint>{PERF_MODS.find(({ key }) => key === pointed)?.note}</PanelHint>
+        <PanelChoice
           label={PARTICLES_NAME}
+          title={
+            blocked ?? "No glow, smoke, sparks or haze. The shapes and warnings of abilities stay."
+          }
           options={PARTICLE_OPTIONS}
           value={mods.particlePruning}
           disabled={disabled}
           onPick={(particlePruning) => set({ particlePruning })}
         />
-        <p className="panel-note graphics-note">
-          No glow, smoke, sparks or haze. The shapes and warnings of abilities stay.
-        </p>
-        {PERF_MODS.map(({ key, label, note }) => (
-          <PanelSwitch
-            key={key}
-            label={label}
-            note={note}
-            on={mods[key]}
-            disabled={disabled}
-            onChange={(on) => set({ [key]: on })}
-          />
-        ))}
+        <PanelLead
+          label={IMPORT_NAME}
+          value="Import…"
+          title={blocked ?? "A gameinfo.gi, video.txt, .cfg or .zip pack."}
+          disabled={disabled}
+          onOpen={onImport}
+        />
         {stale.length > 0 ? (
           <p className="panel-note text-warn" role="status" data-testid="graphics-stale">
             {older
@@ -431,22 +355,6 @@ function AddOns({ host, onImport }: { host: DeadlockPanelHost; onImport: () => v
             </button>
           </p>
         ) : null}
-      </PanelGroup>
-      <PanelGroup
-        title={IMPORT_NAME}
-        action={
-          <button
-            type="button"
-            className="panel-link"
-            disabled={disabled}
-            title={blocked ?? undefined}
-            onClick={onImport}
-          >
-            Import…
-          </button>
-        }
-      >
-        <p className="panel-note">A gameinfo.gi, video.txt, .cfg or .zip pack.</p>
       </PanelGroup>
       {convars.length > 0 ? (
         <PanelGroup

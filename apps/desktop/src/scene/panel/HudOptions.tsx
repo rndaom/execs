@@ -8,16 +8,9 @@ import {
   isHudCheckboxOn,
   parseHudRgba,
 } from "../../lib/hud-ui";
+import { PanelChoice, PanelColor, PanelOnOff, PanelStep } from "./Choices";
 import { HudCharacters } from "./HudCharacters";
-import {
-  PanelColor,
-  PanelGroup,
-  PanelNumber,
-  PanelPick,
-  PanelRow,
-  PanelRows,
-  PanelSwitch,
-} from "./Panel";
+import { PanelGroup, PanelRow, PanelRows } from "./Panel";
 
 /** The profile's HUD by its author's own options, grouped the way they grouped them. */
 export function HudOptions({
@@ -108,7 +101,7 @@ function HudOption({
   switch (control.controlType) {
     case "checkbox":
       return (
-        <PanelSwitch
+        <PanelOnOff
           label={label}
           on={isHudCheckboxOn(value)}
           onChange={(next) => onChange(next ? "true" : "false")}
@@ -116,10 +109,8 @@ function HudOption({
       );
     case "combo":
       return (
-        <PanelPick
+        <PanelChoice
           label={label}
-          title
-          wrap="words"
           options={(control.choices ?? []).map((choice) => ({
             id: choice.value,
             label: choice.label,
@@ -134,12 +125,12 @@ function HudOption({
       );
     case "number":
       return (
-        <PanelNumber
+        <PanelStep
           label={label}
-          value={value}
-          min={control.minimum ? Number(control.minimum) : undefined}
-          max={control.maximum ? Number(control.maximum) : undefined}
-          onChange={onChange}
+          value={Number(value) || 0}
+          min={control.minimum ? Number(control.minimum) : Number.NEGATIVE_INFINITY}
+          max={control.maximum ? Number(control.maximum) : Number.POSITIVE_INFINITY}
+          onChange={(next) => onChange(String(next))}
         />
       );
     default: {

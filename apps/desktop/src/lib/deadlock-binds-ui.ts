@@ -677,7 +677,8 @@ export function validateDeadlockConsoleCommand(command: string): {
   const blocker = findings.find((f) => f.tier === "block");
   return {
     problem: blocker ? blocker.message : null,
-    findings,
+    // The player typed it, so a chat line is meant.
+    findings: findings.filter(({ ruleId }) => ruleId !== "chat-bind"),
   };
 }
 

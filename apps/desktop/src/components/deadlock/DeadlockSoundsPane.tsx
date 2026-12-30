@@ -1,6 +1,6 @@
+import { SpeakerHigh } from "@phosphor-icons/react";
 import { type DragEvent, useEffect, useMemo, useRef, useState } from "react";
 import type { ConfigDraft } from "../../deadlock-scene/panel/host";
-import { useOpenLink } from "../../hooks/useOpenLink";
 import { type SoundPlayer, useSoundPlayer } from "../../hooks/useSoundPlayer";
 import type { Api } from "../../lib/api";
 import {
@@ -22,7 +22,6 @@ import {
   DEADLOCK_HITSOUND_MIN_PITCH_PCT,
   DEADLOCK_HITSOUND_SLOTS,
   type DeadlockHitsoundSlotKind,
-  type DeadlockHitsoundSlotMeta,
   emptyHitsoundConfig,
   emptyHitsoundSlot,
   formatDb,
@@ -31,46 +30,38 @@ import {
 } from "../../lib/deadlock-sounds-ui";
 import { deadlockInstalledFileIds, deadlockModAsBrowseRecord } from "../../lib/deadlock-ui";
 import type { ModInstallResult } from "../../lib/mods-ui";
-import {
-  readSoundPreviewLevel,
-  SOUND_FILTERS,
-  type SoundLibraryEntry,
-  type SoundPreviewLevel,
-  writeSoundPreviewLevel,
-} from "../../lib/sound-library";
+import { SOUND_FILTERS, type SoundLibraryEntry } from "../../lib/sound-library";
 import { playClip } from "../../lib/tf2-sound-tester";
-import { Page, PageColumn, PageColumns } from "../../scene/panel/Page";
-import { PanelFind, PanelGroup, PanelLinks, PanelSlide } from "../../scene/panel/Panel";
+import { Page, PageLine } from "../../scene/panel/Page";
+import { PageMenu } from "../../scene/panel/PageMenu";
 import { type LibrarySlot, SoundLibrary } from "../../sounds/SoundLibrary";
-import { PlayButton, PreviewLevel } from "../../sounds/SoundPlay";
+import { PlayButton, PreviewVolume, usePreviewLevel } from "../../sounds/SoundPlay";
+import { SoundWave, silenceTrim } from "../../sounds/SoundWave";
 import { type AddedSounds, useSoundLibrary } from "../../sounds/useSoundLibrary";
 import { GameBananaBrowser } from "../GameBananaBrowser";
-import { WaveformTrimEditor } from "../ui/WaveformTrimEditor";
+import { ContextMenuItem } from "../ui/ContextMenu";
 
 const PACK_ID = "execs-deadlock-hitsounds";
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
 const AUDIO_FILE = /\.(wav|mp3|ogg|oga)$/i;
-const RAPID_TIMES = 5;
-const RAPID_SPACING_MS = 90;
 
 const TABS = [
   { id: "sounds", label: "Game sounds" },
-  { id: "library", label: "Sound library" },
   { id: "mods", label: "Sound mods" },
 ];
-const FILTERS: typeof SOUND_FILTERS = [
-  ...SOUND_FILTERS.filter(({ id }) => id === "all" || id === "favorites"),
-  { id: "hit", label: "Hits" },
-  { id: "kill", label: "Kills" },
-];
+const FILTERS = SOUND_FILTERS.filter(({ id }) => id !== "own");
+/** Takes a sound back to the one Deadlock plays by itself. */
+const DEFAULT: SoundLibraryEntry = {
+  id: "default",
+  label: "Default",
+  source: "stock",
+  sourceLabel: "Deadlock's own",
+  choiceFor: () => ({ kind: "stock", effect: 0 }),
+  pickFor: () => ({ kind: "stock", stem: "" }),
+};
+const LIBRARY = { stock: false, extra: DEFAULT };
 const slotOf = (kind: DeadlockHitsoundSlotKind) =>
   DEADLOCK_HITSOUND_SLOTS.find((slot) => slot.kind === kind) ?? DEADLOCK_HITSOUND_SLOTS[0];
-/** Fixed columns, so that a sound with more settings never moves the others. */
-const COLUMNS: readonly (readonly DeadlockHitsoundSlotKind[])[] = [
-  ["body", "headshot", "kill"],
-  ["death", "heavyMelee"],
-  ["parry", "soulOrb"],
-];
 const NO_FILES: AddedSounds = { files: [] };
 
 const comfigHash = (pick: HitsoundPick) => (pick.kind === "comfig" ? pick.hash : null);
@@ -107,10 +98,10 @@ export function DeadlockSoundsPane({
   ) => Promise<ModInstallResult>;
   onOpenInstalledMods?: () => void;
 }) {
-  const openLink = useOpenLink();
   const [view, setView] = useState("sounds");
   // The library chooses for one sound at a time.
   const [target, setTarget] = useState<DeadlockHitsoundSlotKind>("body");
+  const [over, setOver] = useState<DeadlockHitsoundSlotKind | null>(null);
   const [adding, setAdding] = useState<{ kind: DeadlockHitsoundSlotKind; name: string } | null>(
     null,
   );
@@ -121,7 +112,7 @@ export function DeadlockSoundsPane({
   /** Which clip of the library a file came from, for as long as the page is open. */
   const [clips, setClips] = useState<Readonly<Record<string, string>>>({});
   const suits = slotOf(target).defaultComfigKind;
-  const library = useSoundLibrary(api, NO_FILES, suits === "all" ? "hit" : suits, false);
+  const library = useSoundLibrary(api, NO_FILES, suits === "all" ? "hit" : suits, LIBRARY);
   const player = useSoundPlayer(
     useMemo(
       () => ({
@@ -131,30 +122,11 @@ export function DeadlockSoundsPane({
     ),
     detail.id,
   );
-  const { stop, setPreviewVolume } = player;
+  const { stop } = player;
+  const { preview, level, setPreview } = usePreviewLevel(player);
   // Leaving the page must not leave a sound playing in the background.
   // biome-ignore lint/correctness/useExhaustiveDependencies: another tab is about other sounds.
   useEffect(() => stop, [stop, active, view]);
-  const [previewLevel, setPreviewLevel] = useState(readSoundPreviewLevel);
-  useEffect(() => {
-    setPreviewVolume(previewLevel.muted ? 0 : previewLevel.volume);
-  }, [setPreviewVolume, previewLevel]);
-  function changePreviewLevel(next: Partial<SoundPreviewLevel>) {
-    setPreviewLevel((current) => {
-      const level = { ...current, ...next };
-      writeSoundPreviewLevel(level);
-      return level;
-    });
-  }
-
-  // Browse on a sound opens the library and lands in its search box.
-  const search = useRef<HTMLDivElement>(null);
-  const focusSearch = useRef(false);
-  useEffect(() => {
-    if (view !== "library" || !focusSearch.current) return;
-    focusSearch.current = false;
-    search.current?.querySelector("input")?.focus();
-  }, [view]);
 
   const latest = useRef({ profile: detail.id, draft });
   latest.current = { profile: detail.id, draft };
@@ -220,10 +192,15 @@ export function DeadlockSoundsPane({
   }
 
   const soundOf = (kind: DeadlockHitsoundSlotKind) =>
-    adding?.kind === kind ? `Adding ${adding.name}…` : hitsoundSourceLabel(draft[kind].source);
+    adding?.kind === kind
+      ? `Adding ${adding.name}…`
+      : draft[kind].source.kind === "custom"
+        ? hitsoundSourceLabel(draft[kind].source)
+        : "Default";
   /** A clip added on an earlier visit is known by its name, if only one has it. */
   const isClip = ({ source }: DeadlockHitsoundSlot, entry: SoundLibraryEntry) => {
-    if (source.kind !== "custom") return false;
+    if (entry === DEFAULT || source.kind !== "custom")
+      return entry === DEFAULT && source.kind !== "custom";
     const known = clips[source.sha256];
     return known
       ? known === comfigHash(entry.pickFor("hit"))
@@ -232,10 +209,9 @@ export function DeadlockSoundsPane({
   const slots = DEADLOCK_HITSOUND_SLOTS.map(
     ({ kind, label, defaultComfigKind }): LibrarySlot<DeadlockHitsoundSlotKind> => ({
       id: kind,
-      title: label,
-      name: `${label.toLowerCase()} sound`,
+      tag: label,
+      title: `Choose a ${label.toLowerCase()} sound`,
       noun: label.toLowerCase(),
-      sound: soundOf(kind),
       has: (entry) => isClip(draft[kind], entry),
       suits: defaultComfigKind === "all" ? undefined : defaultComfigKind,
     }),
@@ -245,154 +221,162 @@ export function DeadlockSoundsPane({
   const count = customHitsoundCount(draft);
   const installed = useMemo(() => detail.mods.map(deadlockModAsBrowseRecord), [detail.mods]);
   const installedFileIds = useMemo(() => deadlockInstalledFileIds(detail.mods), [detail.mods]);
-  const level = previewLevel.muted ? 0 : previewLevel.volume / 100;
-  const preview = (
-    <PreviewLevel level={previewLevel} player={player} onChange={changePreviewLevel} />
-  );
+  const dropOn = (kind: DeadlockHitsoundSlotKind) => ({
+    "data-over": over === kind || undefined,
+    onDragOver: (event: DragEvent) => {
+      event.preventDefault();
+      setOver(kind);
+    },
+    onDragLeave: (event: DragEvent) => {
+      if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(null);
+    },
+    onDrop: (event: DragEvent) => {
+      setOver(null);
+      setTarget(kind);
+      drop(kind, event);
+    },
+  });
+  const slot = draft[target];
 
   return (
     <Page
       title="Sounds"
       testId="deadlock-sounds-pane"
-      actions={
-        view === "library" ? (
-          <button
-            type="button"
-            data-testid="deadlock-sounds-pick-file"
-            className="panel-link"
-            disabled={busy || adding !== null}
-            title="WAV, MP3 or OGG, up to 8 MB. You can also drop one on a sound."
-            onClick={() => void add(target, "a file", () => api.pickDeadlockHitsoundDialog())}
-          >
-            Import…
-          </button>
-        ) : null
-      }
+      inline
       tabs={TABS}
       tab={view}
       onTab={setView}
-      find={
-        view === "library" ? (
-          <div ref={search} style={{ display: "contents" }}>
-            <PanelFind placeholder="Search sounds" term={library.query} onTerm={library.setQuery} />
-          </div>
+      actions={
+        view === "sounds" && (count > 0 || (pack && onOpenInstalledMods)) ? (
+          <PageMenu>
+            {(close) => (
+              <>
+                <ContextMenuItem
+                  data-testid="deadlock-sounds-reset-all"
+                  disabled={count === 0}
+                  onSelect={() => {
+                    close();
+                    stop();
+                    setProblem(null);
+                    replace(emptyHitsoundConfig(), "all sounds");
+                  }}
+                >
+                  Use Deadlock's own for all
+                </ContextMenuItem>
+                {pack && onOpenInstalledMods ? (
+                  <ContextMenuItem
+                    data-testid="deadlock-sounds-open-mods"
+                    onSelect={() => {
+                      close();
+                      onOpenInstalledMods();
+                    }}
+                  >
+                    Show in Mods
+                  </ContextMenuItem>
+                ) : null}
+              </>
+            )}
+          </PageMenu>
         ) : null
       }
     >
       <div hidden={view !== "sounds"} data-testid="deadlock-sounds-view-sounds">
-        <PageColumns>
-          {COLUMNS.map((kinds, index) => (
-            <PageColumn key={kinds[0]}>
-              {kinds.map((kind) => (
-                <SoundSlot
-                  key={kind}
-                  api={api}
-                  meta={slotOf(kind)}
-                  slot={draft[kind]}
-                  sound={soundOf(kind)}
-                  player={player}
-                  level={level}
-                  problem={problem?.kind === kind ? problem.text : null}
-                  onChange={(slot) => set(kind, slot)}
-                  onDrop={(event) => drop(kind, event)}
-                  onBrowse={() => {
-                    setTarget(kind);
-                    focusSearch.current = true;
-                    setView("library");
-                  }}
-                />
-              ))}
-              {index === COLUMNS.length - 1 ? (
-                <>
-                  <PanelGroup title="Preview">{preview}</PanelGroup>
-                  {count > 0 || pack ? (
-                    <PanelGroup
-                      title="Sound files"
-                      action={
-                        count > 0 ? (
-                          <button
-                            type="button"
-                            className="panel-link"
-                            data-testid="deadlock-sounds-reset-all"
-                            onClick={() => {
-                              stop();
-                              setProblem(null);
-                              replace(emptyHitsoundConfig(), "all sounds");
-                            }}
-                          >
-                            Remove all
-                          </button>
-                        ) : null
-                      }
-                    >
-                      {pack && !pack.enabled ? (
-                        <p
-                          data-testid="deadlock-sounds-disabled-warning"
-                          className="panel-note text-warn"
-                        >
-                          These sounds are off in Mods, so Deadlock plays its own.
-                        </p>
-                      ) : null}
-                      <p className="panel-note">
-                        {count} of {DEADLOCK_HITSOUND_SLOTS.length} sounds are your own
-                        {pack?.pakName ? `, in ${pack.pakName}` : ""}.{" "}
-                        {pack && onOpenInstalledMods ? (
-                          <button
-                            type="button"
-                            className="panel-link"
-                            data-testid="deadlock-sounds-open-mods"
-                            onClick={onOpenInstalledMods}
-                          >
-                            Show in Mods
-                          </button>
-                        ) : null}
-                      </p>
-                    </PanelGroup>
-                  ) : null}
-                </>
-              ) : null}
-            </PageColumn>
+        {pack && !pack.enabled ? (
+          <PageLine
+            problem
+            testId="deadlock-sounds-disabled-warning"
+            actions={
+              onOpenInstalledMods ? (
+                <button type="button" className="panel-link" onClick={onOpenInstalledMods}>
+                  Show in Mods
+                </button>
+              ) : null
+            }
+          >
+            These sounds are off in Mods, so Deadlock plays its own.
+          </PageLine>
+        ) : null}
+        <fieldset className="sound-picks" aria-label="Sound to change">
+          {DEADLOCK_HITSOUND_SLOTS.map(({ kind, label, description }) => (
+            <button
+              key={kind}
+              type="button"
+              className="sound-pick"
+              aria-pressed={target === kind}
+              data-own={draft[kind].source.kind === "custom" || undefined}
+              data-setting={label}
+              data-testid={`deadlock-sounds-slot-${kind}`}
+              title={description}
+              onClick={() => {
+                setProblem(null);
+                setTarget(kind);
+              }}
+              {...dropOn(kind)}
+            >
+              <small>{label}</small>
+              <b data-testid={`deadlock-sounds-name-${kind}`}>{soundOf(kind)}</b>
+            </button>
           ))}
-        </PageColumns>
-      </div>
-      {/* biome-ignore lint/a11y/noStaticElementInteractions: files can also be chosen with Import. */}
-      <div
-        hidden={view !== "library"}
-        id="sound-library"
-        data-testid="deadlock-sounds-view-library"
-        onDragOver={(event) => event.preventDefault()}
-        onDrop={(event) => drop(target, event)}
-      >
-        <SoundLibrary
-          library={library}
-          slots={slots}
-          target={target}
-          onTarget={(kind) => {
-            setProblem(null);
-            setTarget(kind);
-          }}
-          player={player}
-          canPlay
-          filters={FILTERS}
-          preview={preview}
-          pickError={problem?.kind === target ? problem.text : null}
-          onPlay={(entry) => {
-            const pick = entry.pickFor("hit");
-            if (player.playing === JSON.stringify(pick)) stop();
-            else player.play(pick, 100);
-          }}
-          onUse={(entry) => {
-            const hash = comfigHash(entry.pickFor("hit"));
-            if (hash)
-              void add(
-                target,
-                entry.label,
-                () => api.importDeadlockComfigSound(hash, entry.label),
-                hash,
-              );
-          }}
-          onOpenCredits={() => void openLink("https://comfig.app/hits/")}
-        />
+        </fieldset>
+        {slot.source.kind === "custom" ? (
+          <SoundEditor
+            key={target}
+            api={api}
+            kind={target}
+            slot={slot}
+            sound={soundOf(target)}
+            player={player}
+            level={level}
+            onChange={(next) => set(target, next)}
+          />
+        ) : (
+          <p className="sound-empty" {...dropOn(target)}>
+            Choose a sound below or drop a file here
+          </p>
+        )}
+        {/* biome-ignore lint/a11y/noStaticElementInteractions: files can also be chosen with Import. */}
+        <div
+          data-testid="deadlock-sounds-library"
+          onDragOver={(event) => event.preventDefault()}
+          onDrop={(event) => drop(target, event)}
+        >
+          <SoundLibrary
+            library={library}
+            slots={slots}
+            target={target}
+            player={player}
+            canPlay={(entry) => entry !== DEFAULT}
+            filters={FILTERS}
+            tools={<PreviewVolume preview={preview} onChange={setPreview} />}
+            problem={problem?.kind === target ? problem.text : null}
+            importing={{
+              busy: adding !== null,
+              blocked: busy ? "Another change is saving." : null,
+              formats: "WAV, MP3 or OGG, up to 8 MB. You can also drop one on a sound.",
+              run: () => void add(target, "a file", () => api.pickDeadlockHitsoundDialog()),
+            }}
+            onPlay={(entry) => {
+              const pick = entry.pickFor("hit");
+              if (player.playing === JSON.stringify(pick)) stop();
+              else player.play(pick, 100);
+            }}
+            onUse={(entry) => {
+              if (entry === DEFAULT) {
+                stop();
+                set(target, emptyHitsoundSlot());
+                return;
+              }
+              const hash = comfigHash(entry.pickFor("hit"));
+              if (hash)
+                void add(
+                  target,
+                  entry.label,
+                  () => api.importDeadlockComfigSound(hash, entry.label),
+                  hash,
+                );
+            }}
+          />
+        </div>
       </div>
       <div hidden={view !== "mods"} data-testid="deadlock-sounds-view-mods">
         <GameBananaBrowser
@@ -413,162 +397,130 @@ export function DeadlockSoundsPane({
   );
 }
 
-/** One sound the game plays, and what it plays instead. */
-function SoundSlot({
+/** The player's own sound in one place of the game: how loud, how high and how much of it. */
+function SoundEditor({
   api,
-  meta: { kind, label, description },
+  kind,
   slot,
   sound,
   player,
   level,
-  problem,
   onChange,
-  onDrop,
-  onBrowse,
 }: {
   api: Api;
-  meta: DeadlockHitsoundSlotMeta;
+  kind: DeadlockHitsoundSlotKind;
   slot: DeadlockHitsoundSlot;
-  /** What it plays, in words. */
   sound: string;
   player: SoundPlayer;
   /** How loud previews are, 0 to 1. */
   level: number;
-  problem: string | null;
   onChange: (slot: DeadlockHitsoundSlot) => void;
-  onDrop: (event: DragEvent) => void;
-  onBrowse: () => void;
 }) {
-  const [over, setOver] = useState(false);
-  const own = slot.source.kind === "custom";
+  const { label } = slotOf(kind);
   const { waveform, failed } = useWaveform(api, slot.source);
-  const once = `slot:${kind}:once`;
-  const rapid = `slot:${kind}:rapid`;
-  const hear = (id: string, times: number) => {
-    if (player.playing === id) player.stop();
-    else
-      player.playTest(id, () =>
-        playClip(() => api.renderDeadlockHitsoundPreview(slot), {
-          level,
-          times,
-          spacingMs: RAPID_SPACING_MS,
-        }),
-      );
-  };
+  const id = `slot:${kind}`;
+  const playing = player.playing === id;
+  const silence = silenceTrim(waveform, slot);
+  const trimmed = slot.trimStartMs > 0 || slot.trimEndMs != null;
+  const slider = (
+    name: string,
+    value: number,
+    shown: string,
+    range: { min: number; max: number; step?: number },
+    change: (value: number) => void,
+  ) => (
+    <input
+      type="range"
+      className="range"
+      aria-label={`${label} ${name}`}
+      aria-valuetext={shown}
+      title={shown}
+      value={value}
+      {...range}
+      onChange={(event) => change(Number(event.target.value))}
+    />
+  );
   return (
     <section
       aria-label={label}
-      data-testid={`deadlock-sounds-slot-${kind}`}
-      className="sound-drop"
-      data-over={over || undefined}
-      onDragOver={(event) => {
-        event.preventDefault();
-        setOver(true);
-      }}
-      onDragLeave={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(false);
-      }}
-      onDrop={(event) => {
-        setOver(false);
-        onDrop(event);
-      }}
+      className="sound-strip"
+      data-testid={`deadlock-sounds-edit-${kind}`}
     >
-      <PanelGroup title={label}>
-        <div className="panel-row sound-chosen">
-          {own ? (
-            <PlayButton
-              clipName={`${sound} (${label.toLowerCase()})`}
-              playing={player.playing === once}
-              testId={`deadlock-sounds-play-${kind}`}
-              onClick={() => hear(once, 1)}
-            />
-          ) : null}
-          <span className="panel-row-text">
-            <b data-testid={`deadlock-sounds-name-${kind}`} title={sound}>
-              {sound}
-            </b>
-            <small title={description}>{description}</small>
-          </span>
-          {own ? (
-            <button
-              type="button"
-              className="panel-link"
-              data-testid={`deadlock-sounds-remove-${kind}`}
-              aria-label={`Remove the ${label.toLowerCase()} sound`}
-              onClick={() => {
-                player.stop();
-                onChange(emptyHitsoundSlot());
+      <div className="sound-name">
+        <PlayButton
+          big
+          clipName={`${sound} (${label.toLowerCase()})`}
+          playing={playing}
+          testId={`deadlock-sounds-play-${kind}`}
+          onClick={() => {
+            if (playing) player.stop();
+            else
+              player.playTest(id, () =>
+                playClip(() => api.renderDeadlockHitsoundPreview(slot), { level }),
+              );
+          }}
+        />
+        <b title={sound}>{sound}</b>
+      </div>
+      {failed ? (
+        <p role="alert" className="panel-note text-warn">
+          {failed}
+        </p>
+      ) : (
+        <SoundWave
+          waveform={waveform}
+          trimStartMs={slot.trimStartMs}
+          trimEndMs={slot.trimEndMs}
+          playing={playing}
+          rate={slot.pitchPct / 100}
+          testId={`deadlock-sounds-waveform-${kind}`}
+          onTrim={(trim) => onChange({ ...slot, ...trim })}
+        />
+      )}
+      <div className="sound-level">
+        <SpeakerHigh size={18} aria-hidden="true" />
+        {slider(
+          "volume",
+          slot.gainDb,
+          formatDb(slot.gainDb),
+          { min: DEADLOCK_HITSOUND_MIN_GAIN_DB, max: DEADLOCK_HITSOUND_MAX_GAIN_DB },
+          (gainDb) => onChange({ ...slot, gainDb }),
+        )}
+      </div>
+      <div className="sound-level">
+        <span aria-hidden="true">Pitch</span>
+        {slider(
+          "pitch",
+          slot.pitchPct,
+          slot.pitchPct === 100 ? "Normal" : `${slot.pitchPct}%`,
+          { min: DEADLOCK_HITSOUND_MIN_PITCH_PCT, max: DEADLOCK_HITSOUND_MAX_PITCH_PCT, step: 5 },
+          (pitchPct) => onChange({ ...slot, pitchPct }),
+        )}
+      </div>
+      <PageMenu label={`${label} options`}>
+        {(close) => (
+          <>
+            <ContextMenuItem
+              disabled={!silence}
+              onSelect={() => {
+                close();
+                if (silence) onChange({ ...slot, ...silence });
               }}
             >
-              Remove
-            </button>
-          ) : null}
-          <button
-            type="button"
-            className="panel-link"
-            data-testid={`deadlock-sounds-browse-${kind}`}
-            aria-label={`Browse sounds for ${label.toLowerCase()}`}
-            onClick={onBrowse}
-          >
-            Browse
-          </button>
-        </div>
-        {problem ? (
-          <p role="alert" className="panel-note text-warn">
-            {problem}
-          </p>
-        ) : null}
-        {own ? (
-          <>
-            <PanelSlide
-              label="Volume"
-              wide
-              value={slot.gainDb}
-              min={DEADLOCK_HITSOUND_MIN_GAIN_DB}
-              max={DEADLOCK_HITSOUND_MAX_GAIN_DB}
-              shown={formatDb(slot.gainDb)}
-              onChange={(gainDb) => onChange({ ...slot, gainDb })}
-            />
-            <PanelSlide
-              label="Pitch"
-              wide
-              value={slot.pitchPct}
-              min={DEADLOCK_HITSOUND_MIN_PITCH_PCT}
-              max={DEADLOCK_HITSOUND_MAX_PITCH_PCT}
-              step={5}
-              shown={slot.pitchPct === 100 ? "Normal" : `${slot.pitchPct}%`}
-              onChange={(pitchPct) => onChange({ ...slot, pitchPct })}
-            />
-            <PanelLinks label="Hear it">
-              <button
-                type="button"
-                className="panel-link"
-                data-testid={`deadlock-sounds-rapid-${kind}`}
-                aria-pressed={player.playing === rapid}
-                onClick={() => hear(rapid, RAPID_TIMES)}
-              >
-                Rapid burst ×{RAPID_TIMES}
-              </button>
-            </PanelLinks>
-            {failed ? (
-              <p role="alert" className="panel-note text-warn">
-                {failed}
-              </p>
-            ) : (
-              <WaveformTrimEditor
-                waveform={waveform}
-                trimStartMs={slot.trimStartMs}
-                trimEndMs={slot.trimEndMs}
-                plain
-                testIdPrefix={`deadlock-sounds-waveform-${kind}`}
-                onChange={({ trimStartMs, trimEndMs }) =>
-                  onChange({ ...slot, trimStartMs, trimEndMs })
-                }
-              />
-            )}
+              Trim silence
+            </ContextMenuItem>
+            <ContextMenuItem
+              disabled={!trimmed}
+              onSelect={() => {
+                close();
+                onChange({ ...slot, trimStartMs: 0, trimEndMs: undefined });
+              }}
+            >
+              Play the whole clip
+            </ContextMenuItem>
           </>
-        ) : null}
-      </PanelGroup>
+        )}
+      </PageMenu>
     </section>
   );
 }

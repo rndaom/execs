@@ -9,7 +9,7 @@ import type {
 export type DeadlockHitsoundSlotKind =
   "body" | "headshot" | "kill" | "death" | "heavyMelee" | "parry" | "soulOrb";
 
-export type DeadlockHitsoundSlotMeta = {
+type DeadlockHitsoundSlotMeta = {
   kind: DeadlockHitsoundSlotKind;
   label: string;
   description: string;

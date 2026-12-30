@@ -1,20 +1,9 @@
 import type { Api } from "./api";
-import { type HitsoundPick, isTauri } from "./bridge";
+import type { HitsoundPick } from "./bridge";
 
-export type DamagePreset = {
-  id: "chip" | "shot" | "crit";
-  label: string;
-  damage: number;
-};
-
-export const TF2_DAMAGE_TEST_PRESETS: readonly DamagePreset[] = [
-  { id: "chip", label: "Chip", damage: 15 },
-  { id: "shot", label: "Shot", damage: 65 },
-  { id: "crit", label: "Crit", damage: 150 },
-];
-
-export const RAPID_BURST_TICKS = 6;
-export const RAPID_BURST_SPACING_MS = 75;
+/** A small hit, a normal shot and a crit. */
+const SWEEP_DAMAGE = [15, 65, 150];
+const SWEEP_SPACING_MS = 320;
 
 /**
  * Exact TF2 Source engine damage-to-pitch interpolation:
@@ -31,29 +20,6 @@ export function tf2DamagePitch(
   const pitch = Math.round(pitchMin + (pitchMax - pitchMin) * t);
   const playbackRate = Math.max(0.25, Math.min(4.0, pitch / 100));
   return { pitch, playbackRate };
-}
-
-/**
- * Simulate rapid consecutive hits spaced by `spacingMs` and filter out hits
- * suppressed by `tf_dingalingaling_repeat_delay` (seconds).
- * Returns the timestamps (in ms) of the hits that actually sound.
- */
-export function rapidBurstScheduleMs(
-  ticks: number,
-  spacingMs: number,
-  repeatDelaySeconds: number,
-): number[] {
-  const delayMs = Math.max(0, repeatDelaySeconds) * 1000;
-  const played: number[] = [];
-  let lastPlayed = -Infinity;
-  for (let i = 0; i < ticks; i += 1) {
-    const t = i * spacingMs;
-    if (t - lastPlayed >= delayMs - 0.001) {
-      played.push(t);
-      lastPlayed = t;
-    }
-  }
-  return played;
 }
 
 const decodedCache = new Map<string, AudioBuffer>();
@@ -77,13 +43,10 @@ function getAudioContext(): AudioContext | null {
 const sounding = new Set<AudioScheduledSourceNode>();
 let generation = 0;
 
-/**
- * Plays a finished clip `times` in a row, each `spacingMs` after the one before
- * it. Resolves once the last one has ended or been stopped.
- */
+/** Plays a finished clip. Resolves once it has ended or been stopped. */
 export async function playClip(
   read: () => Promise<ArrayBuffer>,
-  { level, times = 1, spacingMs = 0 }: { level: number; times?: number; spacingMs?: number },
+  { level }: { level: number },
 ): Promise<void> {
   stopTestSounds();
   const request = generation;
@@ -96,22 +59,18 @@ export async function playClip(
     throw Error("Could not play that sound.");
   });
   if (request !== generation) return;
-  await Promise.all(
-    Array.from({ length: times }, (_, index) => {
-      const source = ctx.createBufferSource();
-      const amp = ctx.createGain();
-      source.buffer = buffer;
-      amp.gain.value = level;
-      source.connect(amp);
-      amp.connect(ctx.destination);
-      const ended = untilEnded(source);
-      source.start(ctx.currentTime + 0.01 + (index * spacingMs) / 1000);
-      return ended;
-    }),
-  );
+  const source = ctx.createBufferSource();
+  const amp = ctx.createGain();
+  source.buffer = buffer;
+  amp.gain.value = level;
+  source.connect(amp);
+  amp.connect(ctx.destination);
+  const ended = untilEnded(source);
+  source.start(ctx.currentTime + 0.01);
+  await ended;
 }
 
-/** Silence every test sound, including burst hits that have not started yet. */
+/** Silence every test sound, including hits that have not started yet. */
 export function stopTestSounds() {
   generation += 1;
   for (const source of sounding) source.stop();
@@ -128,34 +87,11 @@ function untilEnded(source: AudioScheduledSourceNode): Promise<void> {
   });
 }
 
-function playSynthDing(
-  ctx: AudioContext,
-  playbackRate: number,
-  gain: number,
-  delaySec = 0,
-): Promise<void> {
-  const start = ctx.currentTime + delaySec;
-  const osc = ctx.createOscillator();
-  const amp = ctx.createGain();
-  osc.type = "triangle";
-  osc.frequency.setValueAtTime(880 * playbackRate, start);
-  osc.frequency.exponentialRampToValueAtTime(660 * playbackRate, start + 0.14);
-  amp.gain.setValueAtTime(0.001, start);
-  amp.gain.linearRampToValueAtTime(Math.min(0.85, gain * 0.45), start + 0.006);
-  amp.gain.exponentialRampToValueAtTime(0.0008, start + 0.16);
-  osc.connect(amp);
-  amp.connect(ctx.destination);
-  const ended = untilEnded(osc);
-  osc.start(start);
-  osc.stop(start + 0.17);
-  return ended;
-}
-
 async function resolveAudioBuffer(
   api: Api,
   ctx: AudioContext,
   pick: HitsoundPick,
-): Promise<AudioBuffer | null> {
+): Promise<AudioBuffer> {
   const key = JSON.stringify(pick);
   if (pick.kind !== "installed") {
     const hit = decodedCache.get(key);
@@ -175,8 +111,6 @@ async function resolveAudioBuffer(
     }
     return decoded;
   } catch (reason) {
-    // Only the browser preview has no sounds to read.
-    if (!isTauri()) return null;
     throw reason instanceof DOMException ? Error("Could not play that sound.") : reason;
   }
 }
@@ -196,7 +130,7 @@ export type PitchedPlaybackOptions = {
 
 /**
  * Play one pitched preview hit (honoring volume, preview level, boost, and
- * optional trim slice). Falls back to a crisp Web Audio ding in browser preview.
+ * optional trim slice).
  * Resolves once the sound has ended or been stopped.
  */
 export async function playPitchedHitsound(opts: PitchedPlaybackOptions): Promise<void> {
@@ -204,59 +138,43 @@ export async function playPitchedHitsound(opts: PitchedPlaybackOptions): Promise
   const request = generation;
   const ctx = getAudioContext();
   if (!ctx) return;
-  const linearGain = Math.max(
-    0,
-    Math.min(1.5, (opts.volumePercent / 100) * opts.previewLevel * 10 ** (opts.boostDb / 20)),
-  );
+  const linearGain = gainOf(opts);
   if (linearGain <= 0.001) return;
 
   const buffer = await resolveAudioBuffer(opts.api, ctx, opts.pick);
   if (request !== generation) return;
-  await (buffer
-    ? scheduleBufferHit(ctx, buffer, opts, linearGain, 0)
-    : playSynthDing(ctx, opts.playbackRate, linearGain, 0));
+  await scheduleBufferHit(ctx, buffer, opts, linearGain, 0);
 }
 
 /**
- * Play a simulated rapid burst of hits spaced at 75 ms, dropping hits inside
- * `repeatDelaySeconds` so players directly hear how repeat delay behaves.
- * Resolves once the last hit has ended or been stopped.
+ * Play a small hit, a normal shot and a crit, each at the pitch TF2 gives it.
+ * Resolves once the last one has ended or been stopped.
  */
-export async function playRapidBurstHitsound(
-  opts: PitchedPlaybackOptions & {
-    pitchMin: number;
-    pitchMax: number;
-    repeatDelaySeconds: number;
-  },
+export async function playDamageSweep(
+  opts: Omit<PitchedPlaybackOptions, "playbackRate"> & { pitchMin: number; pitchMax: number },
 ): Promise<void> {
   stopTestSounds();
   const request = generation;
-  const schedule = rapidBurstScheduleMs(
-    RAPID_BURST_TICKS,
-    RAPID_BURST_SPACING_MS,
-    opts.repeatDelaySeconds,
-  );
   const ctx = getAudioContext();
-  if (!ctx) return;
-  const linearGain = Math.max(
-    0,
-    Math.min(1.5, (opts.volumePercent / 100) * opts.previewLevel * 10 ** (opts.boostDb / 20)),
-  );
-  if (linearGain <= 0.001) return;
-
+  const linearGain = gainOf(opts);
+  if (!ctx || linearGain <= 0.001) return;
   const buffer = await resolveAudioBuffer(opts.api, ctx, opts.pick);
   if (request !== generation) return;
-  const burstDamages = [18, 22, 24, 28, 35, 65];
   await Promise.all(
-    schedule.map((ms, idx) => {
-      const dmg = burstDamages[idx % burstDamages.length];
-      const { playbackRate } = tf2DamagePitch(dmg, opts.pitchMin, opts.pitchMax);
-      return buffer
-        ? scheduleBufferHit(ctx, buffer, { ...opts, playbackRate }, linearGain, ms / 1000)
-        : playSynthDing(ctx, playbackRate, linearGain, ms / 1000);
+    SWEEP_DAMAGE.map((damage, index) => {
+      const { playbackRate } = tf2DamagePitch(damage, opts.pitchMin, opts.pitchMax);
+      const delay = (index * SWEEP_SPACING_MS) / 1000;
+      return scheduleBufferHit(ctx, buffer, { ...opts, playbackRate }, linearGain, delay);
     }),
   );
 }
+
+const gainOf = ({
+  volumePercent,
+  previewLevel,
+  boostDb,
+}: Pick<PitchedPlaybackOptions, "volumePercent" | "previewLevel" | "boostDb">) =>
+  Math.max(0, Math.min(1.5, (volumePercent / 100) * previewLevel * 10 ** (boostDb / 20)));
 
 function scheduleBufferHit(
   ctx: AudioContext,

@@ -94,8 +94,6 @@ describe("boost", () => {
           hit: slot({ boost: 6 }),
           kill: slot({}),
           repeatDelay: 0,
-          gameVolume: 1,
-          musicVolume: 1,
           lines: {},
         },
         {
@@ -217,10 +215,13 @@ describe("the way back from a saved change", () => {
 
   it("names the one thing that changed", () => {
     const before = seedSoundsDraft(null, defaultGameplay());
-    expect(soundsChangeName(before, { ...before, musicVolume: 0.2 })).toBe("Music volume");
     expect(soundsChangeName(before, { ...before, repeatDelay: 0.2 })).toBe("Hit sound");
     expect(
-      soundsChangeName(before, { ...before, gameVolume: 0.2, kill: { ...before.kill, volume: 1 } }),
+      soundsChangeName(before, {
+        ...before,
+        repeatDelay: 0.2,
+        kill: { ...before.kill, volume: 1 },
+      }),
     ).toBe("sound changes");
   });
 });
