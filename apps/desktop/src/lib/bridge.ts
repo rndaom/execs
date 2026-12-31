@@ -1471,6 +1471,8 @@ export type HitsoundEntry = {
   /** Stable original source identity; older profiles may omit it. */
   token?: string | null;
   hash?: string | null;
+  /** The library's id of the GameBanana sound it is. */
+  from?: string | null;
   /** Gain baked into the file: 0, 6 or 12 dB. */
   boost?: number;
   /** Optional start of the active slice in milliseconds when trimmed. */
@@ -1493,7 +1495,8 @@ export type HitsoundPick =
   | { kind: "installed"; slot: HitsoundKind }
   | { kind: "stock"; stem: string }
   | { kind: "comfig"; hash: string; name: string }
-  | { kind: "gamebanana"; file: number; pack: string; sound: DeadlockHitsoundSlotKind };
+  | { kind: "gamebanana"; file: number; path: string }
+  | { kind: "deadlockMod"; file: number; pack: string; sound: DeadlockHitsoundSlotKind };
 
 export type HitsoundSlotChange =
   | { change: "keep" }
@@ -1537,6 +1540,24 @@ export async function hitsoundBytes(pick: HitsoundPick): Promise<ArrayBuffer> {
 
 export async function inspectTf2HitsoundWaveform(pick: HitsoundPick): Promise<Tf2HitsoundWaveform> {
   return call<Tf2HitsoundWaveform>("inspect_tf2_hitsound_waveform", { pick });
+}
+
+/** One of GameBanana's hit or kill sounds for TF2. */
+export type HitSoundMod = {
+  id: number;
+  name: string;
+  /** What tells it apart from the others of the same upload. */
+  variant?: string;
+  author: string;
+  downloads: number;
+  file: number;
+  /** Where the sound is in that file. */
+  path: string;
+  sound: HitsoundKind;
+};
+
+export async function tf2SoundMods(): Promise<HitSoundMod[]> {
+  return call<HitSoundMod[]>("tf2_sound_mods");
 }
 
 /** Stems of the stock hit/kill sounds found in the user's own sound VPK. */

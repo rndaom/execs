@@ -51,6 +51,8 @@ pub enum HitsoundPick {
     Stock { stem: String },
     /// A comfig.app hits-library entry by its opaque 128-hex object id.
     Comfig { hash: String, name: String },
+    /// A listed GameBanana sound, by its file there and its path in that file.
+    Gamebanana { file: u64, path: String },
 }
 
 fn retired_catalog_error() -> CommandError {
@@ -86,6 +88,7 @@ fn pick_bytes(
         }
         HitsoundPick::Comfig { hash, .. } => Ok(crate::hitsound_fetch::fetch_comfig_wav(hash)?),
         HitsoundPick::File { token, .. } => Ok(crate::hitsound_fetch::read_picked(token)?),
+        HitsoundPick::Gamebanana { file, path } => Ok(listed_sound(*file, path)?.1),
         HitsoundPick::Installed { slot } => {
             execs_core::stored_hitsound(&execs_core::profiles_dir(), profile_id, *slot)
                 .ok_or_else(|| CommandError::unknown("Nothing is installed in that slot."))
@@ -98,6 +101,22 @@ fn pick_bytes(
                 .ok_or_else(|| CommandError::unknown("That stock sound was not found in the VPK."))
         }
     }
+}
+
+/// A listed GameBanana sound, prepared like a file the player picked.
+fn listed_sound(
+    file: u64,
+    path: &str,
+) -> Result<(&'static crate::sound_mods::HitSound, Vec<u8>), CommandError> {
+    let (entry, clip) = crate::sound_mods::hit_sound(file, path)?;
+    let (wav, _, _) = prepare_sound_file(path, &clip[0])?;
+    Ok((entry, wav))
+}
+
+/// GameBanana's hit and kill sounds that the library lists.
+#[tauri::command]
+pub fn tf2_sound_mods() -> &'static [crate::sound_mods::HitSound] {
+    crate::sound_mods::hit_sounds()
 }
 
 /// WAV bytes for the audio element as a `Response`. Saved ADPCM sources are
@@ -232,7 +251,10 @@ pub async fn pick_hitsound_file(
 
 /// MP3 and Ogg Vorbis clips become WAVs first; everything after that is the
 /// same preparation a WAV gets. True when the bytes changed.
-fn prepare_sound_file(name: &str, raw: &[u8]) -> Result<(Vec<u8>, WavInfo, bool), CommandError> {
+pub(crate) fn prepare_sound_file(
+    name: &str,
+    raw: &[u8],
+) -> Result<(Vec<u8>, WavInfo, bool), CommandError> {
     let source = if execs_core::audio_decode::is_decoded_extension(name) {
         let extension = name.rsplit_once('.').map_or("", |(_, extension)| extension);
         execs_core::audio_decode::decode_to_wav(raw, extension)?
@@ -266,14 +288,13 @@ pub struct GameBananaSounds {
 /// The audio files of a download, named by their path below the folders they
 /// all share. Hidden files and macOS resource forks are not sounds.
 fn audio_members(entries: Vec<(String, Vec<u8>)>) -> Vec<(String, Vec<u8>)> {
-    let mut audio: Vec<_> = entries
+    let mut audio: Vec<_> = crate::sound_mods::audio_files(entries)
         .into_iter()
         .filter(|(path, _)| {
-            let lower = path.to_ascii_lowercase();
-            crate::gamebanana::is_audio_file(&lower)
-                && !lower
-                    .split('/')
-                    .any(|part| part == "__macosx" || part.starts_with('.'))
+            !path
+                .to_ascii_lowercase()
+                .split('/')
+                .any(|part| part == "__macosx" || part.starts_with('.'))
         })
         .collect();
     audio.sort_by(|a, b| a.0.cmp(&b.0));
@@ -487,6 +508,13 @@ fn resolve_change(
                         entry.token = Some(token.clone());
                         (entry, pick_bytes(root, profile_id, &pick)?)
                     }
+                    HitsoundPick::Gamebanana { file, path } => {
+                        let (listed, wav) = listed_sound(*file, path)?;
+                        let mut entry = HitsoundEntry::new(listed.title(), HitsoundSource::File);
+                        entry.token = Some(crate::hitsound_fetch::stash_picked(&wav)?);
+                        entry.from = Some(listed.origin());
+                        (entry, wav)
+                    }
                     // Re-install what is already there at a different boost or trim:
                     // the installed bytes are already processed, so go back to the source.
                     HitsoundPick::Installed { slot } => installed_source(profile_id, *slot)?,
@@ -543,6 +571,13 @@ fn installed_source(
             .as_deref()
             .and_then(|token| crate::hitsound_fetch::read_picked(token).ok())
             .or_else(installed)
+            // A profile from someone else has the sound, not the file it was made from.
+            .or_else(|| {
+                let listed = crate::sound_mods::hit_sound_from(entry.from.as_deref()?)?;
+                listed_sound(listed.file, &listed.path)
+                    .ok()
+                    .map(|(_, wav)| wav)
+            })
             .ok_or_else(|| CommandError::unknown("Pick the file again to change its boost."))?,
     };
     Ok((entry, raw))

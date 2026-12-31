@@ -4848,6 +4848,7 @@ mod tests {
                 boost: 0,
                 token: Some("private-local-stash-token".into()),
                 hash: None,
+                from: None,
                 trim_start_ms: 0,
                 trim_end_ms: None,
             }),

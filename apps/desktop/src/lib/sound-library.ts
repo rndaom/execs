@@ -1,6 +1,7 @@
 import type {
   ComfigHitsound,
   GameBananaSounds,
+  HitSoundMod,
   HitsoundEntry,
   HitsoundKind,
   HitsoundPick,
@@ -9,6 +10,7 @@ import type {
 import {
   choiceLabel,
   choiceSourceLabel,
+  gameBananaId,
   pickForChoice,
   type SoundChoice,
   STOCK_HITSOUND_EFFECTS,
@@ -187,6 +189,46 @@ export function savedEntry(entry: HitsoundEntry): SoundLibraryEntry {
   };
 }
 
+/** How the library shows a sound from GameBanana. */
+export function gameBananaTile({
+  name,
+  variant,
+  author,
+}: {
+  name: string;
+  variant?: string;
+  author: string;
+}) {
+  return {
+    label: variant ? `${name} (${variant})` : name,
+    title: name,
+    source: "gamebanana" as const,
+    by: variant ? `${variant} by ${author}` : author,
+    sourceLabel: `${author} on GameBanana`,
+  };
+}
+
+/** GameBanana's hit and kill sounds for TF2, most downloaded first. */
+export function hitSoundEntries(mods: readonly HitSoundMod[]): SoundLibraryEntry[] {
+  return mods.map((mod, order) => {
+    const tile = gameBananaTile(mod);
+    const choice: SoundChoice = {
+      kind: "gamebanana",
+      file: mod.file,
+      path: mod.path,
+      name: tile.label,
+    };
+    return {
+      ...tile,
+      id: gameBananaId(choice) ?? "",
+      madeFor: mod.sound,
+      order,
+      choiceFor: () => choice,
+      pickFor: (kind) => pickForChoice(kind, choice),
+    };
+  });
+}
+
 export function comfigEntries(index: ComfigHitsound[]): SoundLibraryEntry[] {
   return index.map((entry) => ({
     id: `comfig:${entry.hash}`,
@@ -219,9 +261,9 @@ export function soundAccessibleNames(entries: SoundLibraryEntry[]): Map<string, 
 }
 
 /**
- * Search and filter. Yours come first, then the game's own, then GameBanana's,
- * then comfig.app uploads made for the slot being chosen, then the rest, each in
- * its source's own order.
+ * Search and filter. Yours come first, then the game's own, then GameBanana's
+ * and comfig.app's made for the slot being chosen, then their others, each in its
+ * source's own order.
  */
 export function filterSoundLibrary(
   entries: SoundLibraryEntry[],
@@ -236,7 +278,8 @@ export function filterSoundLibrary(
   const { filter = "all", favorites = new Set<string>(), target = "hit" } = options;
   const needle = query.trim().toLowerCase();
   const rank = (entry: SoundLibraryEntry) =>
-    SOURCE_ORDER.indexOf(entry.source) * 2 + (entry.madeFor && entry.madeFor !== target ? 1 : 0);
+    SOURCE_ORDER.indexOf(entry.source) +
+    (entry.madeFor && entry.madeFor !== target ? SOURCE_ORDER.length : 0);
   return entries
     .filter(
       (entry) =>

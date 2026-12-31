@@ -4,6 +4,7 @@ import { repairReadyForConfirmation } from "./mods-ui";
 import {
   comfigEntries,
   filterSoundLibrary,
+  hitSoundEntries,
   ownEntry,
   ownEntryMeta,
   stockEntries,
@@ -42,6 +43,25 @@ describe("sound library", () => {
     ).toEqual(["Notes"]);
     expect(filterSoundLibrary(library, "", { filter: "favorites" })).toEqual([]);
     expect(filterSoundLibrary(library, "", { filter: "own" })).toEqual([OWN]);
+  });
+
+  it("puts what was made for the slot being chosen before the rest, GameBanana's first", () => {
+    const mod = { id: 1, author: "Ann", downloads: 1, path: "a.wav" };
+    const all = [
+      ...comfigEntries([
+        { name: "Comfig kill", hash: "c".repeat(128), kind: "kill", order: 0 },
+        { name: "Comfig hit", hash: "b".repeat(128), kind: "hit", order: 1 },
+      ]),
+      ...hitSoundEntries([
+        { ...mod, name: "Oof", file: 1, sound: "kill" },
+        { ...mod, name: "Quack", variant: "loud", file: 2, sound: "hit" },
+      ]),
+    ];
+    const names = (target: "hit" | "kill") =>
+      filterSoundLibrary(all, "", { target }).map(({ label }) => label);
+    expect(names("hit")).toEqual(["Quack (loud)", "Comfig hit", "Oof", "Comfig kill"]);
+    expect(names("kill")).toEqual(["Oof", "Comfig kill", "Quack (loud)", "Comfig hit"]);
+    expect(filterSoundLibrary(all, "ann").map(({ by }) => by)).toEqual(["loud by Ann", "Ann"]);
   });
 
   it("suggests comfig.app uploads made for the slot being chosen first, in comfig order", () => {

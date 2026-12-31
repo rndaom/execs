@@ -994,6 +994,7 @@ pub fn run() {
             commands::hitsound::hitsound_bytes,
             commands::hitsound::inspect_tf2_hitsound_waveform,
             commands::hitsound::comfig_hitsound_index,
+            commands::hitsound::tf2_sound_mods,
             commands::hitsound::list_stock_hitsounds,
             commands::hitsound::get_hitsound_sources,
             commands::hitsound::pick_hitsound_file,

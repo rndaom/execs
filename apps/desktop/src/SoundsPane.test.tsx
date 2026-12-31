@@ -898,6 +898,58 @@ it("takes a chosen sound back to the comfig.app sound it replaced", async () => 
   }
 });
 
+it("lists GameBanana's sounds with their authors and knows a saved one again", async () => {
+  const quake = {
+    id: 21865,
+    name: "Quake III Arena hit indicator",
+    author: "KillerExe_01",
+    downloads: 9,
+    file: 7,
+    path: "ui/hitsound.wav",
+    sound: "hit" as const,
+  };
+  const oof = { ...quake, id: 8, name: "Oof", author: "Ann", file: 8, sound: "kill" as const };
+  const from = "gamebanana:7:ui/hitsound.wav";
+  const saved = { name: quake.name, source: "file" as const, token: "1", from, boost: 0 };
+  const onSave = vi.fn(async (_text: string, _pack: unknown) => true);
+  const effective = { tf_dingalingaling: "1" };
+  const pane = await renderSounds(
+    { tf2SoundMods: async () => [quake, oof] },
+    { effective, onSave: saving(onSave) },
+  );
+  const card = () => pane.find("sounds-hit")?.querySelector(".sound-by");
+  try {
+    expect(pane.find(`sounds-row-${from}`)?.querySelector("i")?.textContent).toBe("KillerExe_01");
+    const other = pane.find("sounds-row-gamebanana:8:ui/hitsound.wav");
+    expect(other?.querySelector("i")?.textContent).toBe("kill sound, Ann");
+    expect(card()).toBeNull();
+    await act(async () => pane.find(`sounds-assign-hit-${from}`)?.click());
+    expect(card()?.textContent).toBe("KillerExe_01");
+    await settled();
+    expect(onSave.mock.calls[0]?.[1]).toMatchObject({
+      hit: { change: "install", pick: { kind: "gamebanana", file: 7, path: "ui/hitsound.wav" } },
+      kill: { change: "keep" },
+    });
+
+    await pane.render({ record: { hit: saved }, effective, onSave: saving(onSave) });
+    expect(pane.find("sounds-assign-hit-saved")).toBeNull();
+    expect(pane.find(`sounds-assign-hit-${from}`)?.ariaPressed).toBe("true");
+    expect(card()?.textContent).toBe("KillerExe_01");
+
+    await act(async () => pane.find(`sounds-assign-hit-comfig:${"b".repeat(128)}`)?.click());
+    await settled();
+    const bell = { name: "Bell", source: "comfig" as const, hash: "b".repeat(128), boost: 0 };
+    await pane.render({ record: { hit: bell }, effective, onSave: saving(onSave) });
+    await act(async () => void pane.undo.press());
+    await settled();
+    expect(onSave.mock.calls[2]?.[1]).toMatchObject({
+      hit: { change: "install", pick: { kind: "gamebanana", file: 7 } },
+    });
+  } finally {
+    await pane.close();
+  }
+});
+
 it("offers no Undo after a file was replaced that execs can't bring back", async () => {
   const old = { name: "old.wav", source: "file" as const, token: "1", boost: 0 };
   const effective = { tf_dingalingaling: "1" };

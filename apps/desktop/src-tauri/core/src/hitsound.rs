@@ -103,6 +103,9 @@ pub struct HitsoundEntry {
     /// comfig.app entry hash, kept for the same reason.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hash: Option<String>,
+    /// The listed GameBanana sound this is, for the library to know it again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
     /// Start of the active audio slice in milliseconds when trimmed.
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub trim_start_ms: u32,
@@ -127,6 +130,7 @@ impl HitsoundEntry {
             boost: 0,
             token: None,
             hash: None,
+            from: None,
             trim_start_ms: 0,
             trim_end_ms: None,
         }
@@ -1161,7 +1165,11 @@ fn validate_prepared_change(change: &HitsoundChange) -> Result<(), ProfileError>
             "A hit-sound name is empty, too long, or contains a control character.".into(),
         ));
     }
-    for (field, value) in [("token", &entry.token), ("hash", &entry.hash)] {
+    for (field, value) in [
+        ("token", &entry.token),
+        ("hash", &entry.hash),
+        ("origin", &entry.from),
+    ] {
         if value.as_ref().is_some_and(|value| {
             value.is_empty()
                 || value.len() > MAX_HITSOUND_SOURCE_ID_BYTES

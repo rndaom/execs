@@ -21,6 +21,22 @@ const NO_MODS: SoundLibraryEntry[] = [];
 /** Tiles to start with, and how many more come when the end is near. */
 const STEP = 60;
 
+/** GameBanana's sounds, whose list is part of the app; the rest works without it. */
+export function useSoundMods<T>(read: () => Promise<T[]>): T[] {
+  const [mods, setMods] = useState<T[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    (async () => read())().then(
+      (list) => !cancelled && setMods(list),
+      () => {},
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [read]);
+  return mods;
+}
+
 /** The library's sources, and what of it is on screen. */
 export function useSoundLibrary(
   api: Pick<Api, "listStockHitsounds" | "comfigHitsoundIndex">,
@@ -36,9 +52,9 @@ export function useSoundLibrary(
     stock?: boolean;
     /** One more sound for the slot being chosen. */
     extra?: SoundLibraryEntry | null;
-    /** What it is called on comfig.app, whose list then shows it instead. */
+    /** What its own list calls it, which then shows it instead. */
     extraId?: string | null;
-    /** GameBanana's sounds for the slot being chosen. */
+    /** GameBanana's sounds. */
     mods?: SoundLibraryEntry[];
   } = {},
 ) {
@@ -89,7 +105,8 @@ export function useSoundLibrary(
     const comfig = comfigEntries(comfigIndex ?? []);
     const listed =
       extraId !== null &&
-      ((comfigIndex === null && comfigError === null) || comfig.some(({ id }) => id === extraId));
+      ((comfigIndex === null && comfigError === null) ||
+        [...mods, ...comfig].some(({ id }) => id === extraId));
     return [
       ...(extra && !listed ? [extra] : []),
       ...picked.files.map((file) => ownEntry(file, picked.from)),

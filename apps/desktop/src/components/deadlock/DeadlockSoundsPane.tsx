@@ -1,7 +1,14 @@
 import { SpeakerHigh } from "@phosphor-icons/react";
-import { type DragEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type DragEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { ConfigDraft } from "../../deadlock-scene/panel/host";
-import { useOpenLink } from "../../hooks/useOpenLink";
 import { type SoundPlayer, useSoundPlayer } from "../../hooks/useSoundPlayer";
 import type { Api } from "../../lib/api";
 import {
@@ -12,7 +19,6 @@ import {
   type DeadlockHitsoundSource,
   type DeadlockHitsoundWaveform,
   type DeadlockProfileDetail,
-  type DeadlockSoundMod,
   type GameBananaSection,
   type HitsoundPick,
   invokeErrorMessage,
@@ -38,10 +44,11 @@ import { SOUND_FILTERS, type SoundLibraryEntry } from "../../lib/sound-library";
 import { playClip } from "../../lib/tf2-sound-tester";
 import { Page, PageLine } from "../../scene/panel/Page";
 import { PageMenu } from "../../scene/panel/PageMenu";
+import { SoundBy } from "../../sounds/SoundBy";
 import { type LibrarySlot, SoundLibrary } from "../../sounds/SoundLibrary";
 import { PlayButton, PreviewVolume, usePreviewLevel } from "../../sounds/SoundPlay";
 import { SoundWave, silenceTrim } from "../../sounds/SoundWave";
-import { type AddedSounds, useSoundLibrary } from "../../sounds/useSoundLibrary";
+import { type AddedSounds, useSoundLibrary, useSoundMods } from "../../sounds/useSoundLibrary";
 import { GameBananaBrowser } from "../GameBananaBrowser";
 import { ContextMenuItem } from "../ui/ContextMenu";
 
@@ -69,7 +76,7 @@ const NO_FILES: AddedSounds = { files: [] };
 
 /** The clip of a library sound, to play and to use. */
 function clipOf(api: Api, pick: HitsoundPick, name: string) {
-  if (pick.kind === "gamebanana") {
+  if (pick.kind === "deadlockMod") {
     const { file, pack, sound } = pick;
     return {
       bytes: () => api.previewDeadlockSoundMod(file, pack, sound),
@@ -126,19 +133,7 @@ export function DeadlockSoundsPane({
     kind: DeadlockHitsoundSlotKind;
     text: string;
   } | null>(null);
-  const openLink = useOpenLink(api.openExternal);
-  const [mods, setMods] = useState<DeadlockSoundMod[]>([]);
-  useEffect(() => {
-    let cancelled = false;
-    // The list is part of the app; without it the rest of the library still works.
-    api.deadlockSoundMods().then(
-      (list) => !cancelled && setMods(list),
-      () => {},
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [api]);
+  const mods = useSoundMods(useCallback(() => api.deadlockSoundMods(), [api]));
   const suits = slotOf(target).defaultComfigKind;
   const library = useSoundLibrary(api, NO_FILES, suits === "all" ? "hit" : suits, {
     stock: false,
@@ -357,18 +352,7 @@ export function DeadlockSoundsPane({
             kind={target}
             slot={slot}
             sound={soundOf(target)}
-            by={
-              author ? (
-                <button
-                  type="button"
-                  className="sound-by"
-                  title="Open on GameBanana"
-                  onClick={() => void openLink(`https://gamebanana.com/sounds/${author.id}`)}
-                >
-                  {author.author}
-                </button>
-              ) : null
-            }
+            by={author ? <SoundBy {...author} open={api.openExternal} /> : null}
             player={player}
             level={level}
             onChange={(next) => set(target, next)}

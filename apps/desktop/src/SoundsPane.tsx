@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CopySettings, type CopySettingsSource } from "./components/CopySettings";
 import { ContextMenuItem } from "./components/ui/ContextMenu";
 import { Modal } from "./components/ui/Modal";
@@ -25,6 +25,7 @@ import {
 } from "./lib/gameplay-ui";
 import {
   boostOf,
+  gameBananaId,
   packChangeNeeded,
   pickForChoice,
   type SlotDraft,
@@ -43,14 +44,20 @@ import {
   trimStartOf,
 } from "./lib/hitsound-ui";
 import { copySettingsBlocked } from "./lib/settings-ui";
-import { gameBananaAddedNote, type IncomingSounds, savedEntry } from "./lib/sound-library";
+import {
+  gameBananaAddedNote,
+  hitSoundEntries,
+  type IncomingSounds,
+  savedEntry,
+} from "./lib/sound-library";
 import { Page } from "./scene/panel/Page";
 import { PageMenu } from "./scene/panel/PageMenu";
+import { SoundBy } from "./sounds/SoundBy";
 import { type LibrarySlot, SoundLibrary } from "./sounds/SoundLibrary";
 import { PreviewVolume, usePreviewLevel } from "./sounds/SoundPlay";
 import { SoundProblems } from "./sounds/SoundProblems";
 import { ROLE_NOUNS, SoundSlot } from "./sounds/SoundSlot";
-import { type AddedSounds, useSoundLibrary } from "./sounds/useSoundLibrary";
+import { type AddedSounds, useSoundLibrary, useSoundMods } from "./sounds/useSoundLibrary";
 
 const KINDS = ["hit", "kill"] as const;
 const COMFIG_HITS = "https://comfig.app/hits/";
@@ -180,7 +187,14 @@ export function SoundsPane({
   // The profile's own file for this sound, unless the library has it anyway.
   const saved = record?.[target] ?? null;
   const extra = useMemo(() => (saved ? savedEntry(saved) : null), [saved]);
-  const comfigId = saved?.source === "comfig" && saved.hash ? `comfig:${saved.hash}` : null;
+  const savedId =
+    saved?.from ?? (saved?.source === "comfig" && saved.hash ? `comfig:${saved.hash}` : null);
+  const mods = useSoundMods(useCallback(() => api.tf2SoundMods(), [api]));
+  const madeBy = (choice: SoundChoice) => {
+    const id = gameBananaId(choice);
+    const mod = id && mods.find(({ file, path }) => id === `gamebanana:${file}:${path}`);
+    return mod ? <SoundBy {...mod} open={api.openExternal} /> : null;
+  };
   const library = useSoundLibrary(
     api,
     picked,
@@ -188,9 +202,10 @@ export function SoundsPane({
     useMemo(
       () => ({
         extra: picked.files.some(({ token }) => token === saved?.token) ? null : extra,
-        extraId: comfigId,
+        extraId: savedId,
+        mods: hitSoundEntries(mods),
       }),
-      [extra, picked, saved, comfigId],
+      [extra, picked, saved, savedId, mods],
     ),
   );
   const customFilesKey = useMemo(
@@ -391,6 +406,7 @@ export function SoundsPane({
             player={player}
             previewLevel={level}
             recordIdentity={JSON.stringify([profileId, record?.[kind] ?? null])}
+            by={madeBy(draft[kind].choice)}
             repeatDelay={draft.repeatDelay}
             onEveryHit={
               kind === "hit" && draft.repeatDelay > 0
@@ -428,7 +444,7 @@ export function SoundsPane({
         }}
         onPlay={(entry) => toggle(target, entry.choiceFor(target))}
         onUse={(entry) =>
-          entry === extra || entry.id === comfigId
+          entry === extra || entry.id === savedId
             ? takeSaved(target)
             : assign(target, entry.choiceFor(target))
         }

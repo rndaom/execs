@@ -7,7 +7,7 @@ import type {
   DeadlockHitsoundWaveform,
   DeadlockSoundMod,
 } from "./bridge";
-import type { SoundLibraryEntry } from "./sound-library";
+import { gameBananaTile, type SoundLibraryEntry } from "./sound-library";
 
 type DeadlockHitsoundSlotMeta = {
   kind: DeadlockHitsoundSlotKind;
@@ -134,15 +134,11 @@ export function soundModEntries(
   return mods
     .filter(({ sounds }) => sounds.includes(sound))
     .map((mod, order) => ({
+      ...gameBananaTile(mod),
       id: soundModId(mod),
-      label: mod.variant ? `${mod.name} (${mod.variant})` : mod.name,
-      title: mod.name,
-      source: "gamebanana",
-      by: mod.variant ? `${mod.variant} by ${mod.author}` : mod.author,
-      sourceLabel: `${mod.author} on GameBanana`,
       order,
       choiceFor: () => ({ kind: "stock", effect: 0 }),
-      pickFor: () => ({ kind: "gamebanana", file: mod.file, pack: mod.pack, sound }),
+      pickFor: () => ({ kind: "deadlockMod", file: mod.file, pack: mod.pack, sound }),
     }));
 }
 

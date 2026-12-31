@@ -29,7 +29,7 @@ pin is not a rights grant.
 | [unrar-ng-sys](https://github.com/ttys3/unrar.rs) and [UnRAR](https://www.rarlab.com/rar_add.htm) by Alexander Roshal | Pinned `unrar-ng-sys` 0.7.7, used as a local copy with RARLAB's stable UnRAR 7.23 in place of its bundled beta (`apps/desktop/src-tauri/vendor/unrar-ng-sys/EXECS-VENDOR.md`), for RAR extraction only. It never creates RAR archives. | The Rust binding is MIT OR Apache-2.0; the native decoder uses the separate, non-OSI UnRAR license, including its restriction on recreating RAR compression. The full vendored license is hash-verified into packaged `DEPENDENCIES.txt`; this dependency is not relicensed as MIT. |
 
 The Mods and Sounds pages browse and download from [GameBanana](https://gamebanana.com) through its public API; each mod or sound
-belongs to its author. The app holds a list of names, authors and file numbers of GameBanana's Deadlock sounds, not the
+belongs to its author. The app holds a list of names, authors and file numbers of GameBanana sounds for TF2 and Deadlock, not the
 sounds; a sound is downloaded from GameBanana when a player plays or uses it. The app also talks to GameBanana, teamfortress.tv and Dropbox to resolve HUD
 downloads linked from hud-db, links out to authors' imgur albums, and reads download and view
 counts from [tf2huds.dev](https://tf2huds.dev). The app package does not

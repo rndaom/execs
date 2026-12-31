@@ -112,7 +112,7 @@ describe("deadlock-sounds-ui", () => {
       by: "louder by Ann",
     });
     expect(entries[0].pickFor("hit")).toEqual({
-      kind: "gamebanana",
+      kind: "deadlockMod",
       file: 71,
       pack: "a/pak01_dir.vpk",
       sound: "kill",
