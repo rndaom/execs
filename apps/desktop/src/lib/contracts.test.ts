@@ -67,6 +67,7 @@ const HITSOUND_ENTRY = shape<HitsoundEntry>(
     source: true,
     token: true,
     hash: true,
+    from: true,
     boost: true,
     trimStartMs: true,
     trimEndMs: true,

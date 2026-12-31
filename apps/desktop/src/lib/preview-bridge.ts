@@ -7,6 +7,7 @@
  * bundle. Nothing here may import `@tauri-apps/*`.
  */
 import soundMods from "../../src-tauri/data/deadlock-sounds.json";
+import hitSoundMods from "../../src-tauri/data/tf2-sounds.json";
 import type { Api } from "./api";
 import { ensureAutoexecExecLine, MANAGED_EXEC_COMMENT } from "./binds-ui";
 import {
@@ -51,6 +52,7 @@ import {
   type GameBananaMod,
   type GameBananaSection,
   type GameBananaSort,
+  type HitSoundMod,
   type HitsoundPick,
   type HitsoundRecord,
   type HitsoundSlotChange,
@@ -174,6 +176,7 @@ import {
 } from "./preview-scene";
 import type { RestorePoint } from "./restore-points-ui";
 import { CROSSHAIR_SHEET, SCENE_CLASSES } from "./scene-ui";
+import { hitSoundEntries } from "./sound-library";
 import { previewViewmodelRecord } from "./viewmodel-ui";
 
 /** A tidy-up like the one on a machine that used 0.1.x and 0.2.0. */
@@ -3813,6 +3816,9 @@ export function createPreviewApi(state: PreviewState): Api {
         order,
       }));
     },
+    async tf2SoundMods() {
+      return hitSoundMods as HitSoundMod[];
+    },
     async listStockHitsounds() {
       // Every stock effect is "present" in preview; nothing can play anyway.
       const { STOCK_HITSOUND_EFFECTS } = await import("./hitsound-ui");
@@ -3826,6 +3832,12 @@ export function createPreviewApi(state: PreviewState): Api {
     },
     async applyHitsounds(hit: HitsoundSlotChange, kill: HitsoundSlotChange) {
       const next: HitsoundRecord = { ...(hitsound ?? {}) };
+      const listed = (file: number, path: string) => {
+        const mod = hitSoundEntries(hitSoundMods as HitSoundMod[]).find(
+          ({ id }) => id === `gamebanana:${file}:${path}`,
+        );
+        return { name: mod?.label ?? path, source: "file" as const, from: mod?.id };
+      };
       const apply = (slot: "hit" | "kill", change: HitsoundSlotChange) => {
         if (change.change === "install" && change.pick.kind === "community") {
           throw new BridgeError("This sound catalog is no longer offered.", "SourceUnavailable");
@@ -3851,9 +3863,11 @@ export function createPreviewApi(state: PreviewState): Api {
               ? { name: pick.name, source: "file", token: pick.token, boost, ...trim }
               : pick.kind === "comfig"
                 ? { name: pick.name, source: "comfig", hash: pick.hash, boost, ...trim }
-                : next[slot]
-                  ? { ...next[slot], boost, ...trim }
-                  : null;
+                : pick.kind === "gamebanana"
+                  ? { ...listed(pick.file, pick.path), boost, ...trim }
+                  : next[slot]
+                    ? { ...next[slot], boost, ...trim }
+                    : null;
         }
       };
       apply("hit", hit);

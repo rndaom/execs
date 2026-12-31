@@ -88,6 +88,7 @@
       "source": "file",
       "boost": 6,
       "token": "0123456789abcdef0123456789abcdef",
+      "from": "gamebanana:7:ding.wav",
       "trimStartMs": 15,
       "trimEndMs": 180
     },

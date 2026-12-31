@@ -1,5 +1,5 @@
 import { DotsThree, SpeakerHigh } from "@phosphor-icons/react";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { ContextMenuItem } from "../components/ui/ContextMenu";
 import { Switch } from "../components/ui/Switch";
 import { type SoundPlayer, soundKey } from "../hooks/useSoundPlayer";
@@ -45,6 +45,7 @@ export function SoundSlot({
   player,
   previewLevel,
   recordIdentity,
+  by,
   repeatDelay = 0,
   onEveryHit,
   onChoose,
@@ -59,6 +60,8 @@ export function SoundSlot({
   /** 0 to 1 */
   previewLevel: number;
   recordIdentity: string;
+  /** Its author, for a sound from GameBanana. */
+  by?: ReactNode;
   /** Seconds without another hit sound; kills have none. */
   repeatDelay?: number;
   onEveryHit?: () => void;
@@ -170,9 +173,12 @@ export function SoundSlot({
           testId={`sounds-${kind}-play`}
           onClick={() => hear(id, () => playPitchedHitsound({ ...sound, playbackRate: 1 }))}
         />
-        <b data-testid={`sounds-${kind}-name`} title={choiceSourceLabel(choice)}>
-          {choiceLabel(choice)}
-        </b>
+        <div>
+          <b data-testid={`sounds-${kind}-name`} title={choiceSourceLabel(choice)}>
+            {choiceLabel(choice)}
+          </b>
+          {by}
+        </div>
       </div>
       <SoundWave
         waveform={waveform}

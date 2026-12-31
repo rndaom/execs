@@ -66,6 +66,8 @@ User-facing changes only. The release workflow publishes the matching
 - Deadlock updates: when an update stops your mods from loading, Launch Deadlock in execs or To check
   turns them on again and puts your own changes that still fit into the new `gameinfo.gi`.
 - Deadlock Launch options are kept per profile and in step with Steam.
+- Sounds: the library lists GameBanana's most downloaded hit and kill sounds with their authors, to
+  hear and use with one click. A GameBanana sound packed in a VPK can be used too.
 - Sounds: trim the start and end of a hit or kill sound, cut silence with one click, and hear how
   it sounds for a small hit, a normal shot and a crit.
 - Graphics and Casual setup have before and after pictures from TF2 for presets, visual modules and

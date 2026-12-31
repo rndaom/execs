@@ -39,6 +39,7 @@ export type SoundChoice =
   | { kind: "community"; id: string }
   | { kind: "file"; picked: PickedHitsound }
   | { kind: "comfig"; hash: string; name: string }
+  | { kind: "gamebanana"; file: number; path: string; name: string }
   /** The custom file already installed in this slot — nothing to re-send. */
   | { kind: "installed"; entry: HitsoundEntry };
 
@@ -208,6 +209,8 @@ export function slotChange(
         boost,
         ...trimFields,
       };
+    case "gamebanana":
+      return { change: "install", pick: pickForChoice(kind, slot.choice), boost, ...trimFields };
     case "installed": {
       // Same file, different loudness or trim: the backend re-encodes from the source.
       const unchanged =
@@ -242,6 +245,8 @@ function sourceOf(
 ): SoundChoice | null {
   if (entry.source === "comfig" && entry.hash)
     return { kind: "comfig", hash: entry.hash, name: entry.name };
+  const [, id, path] = entry.from?.match(/^gamebanana:(\d+):(.+)$/) ?? [];
+  if (path) return { kind: "gamebanana", file: Number(id), path, name: entry.name };
   const file = entry.source === "file" && entry.token ? picked.get(entry.token) : undefined;
   return file ? { kind: "file", picked: file } : null;
 }
@@ -259,10 +264,16 @@ export function slotBefore(
   if (change.change === "keep" || !installed) return slot;
   // Only its boost or trim changes: the source stays with the profile.
   if (change.change === "install" && change.pick.kind === "installed")
-    return installed.token || installed.hash ? slot : null;
+    return installed.token || installed.hash || installed.from ? slot : null;
   if (slot.choice.kind !== "installed") return null;
   const choice = sourceOf(installed, picked);
   return choice && { ...slot, choice };
+}
+
+/** The library's id of the GameBanana sound a choice is, if it is one. */
+export function gameBananaId(choice: SoundChoice): string | null {
+  if (choice.kind === "gamebanana") return `gamebanana:${choice.file}:${choice.path}`;
+  return choice.kind === "installed" ? (choice.entry.from ?? null) : null;
 }
 
 /** The pick to audition for a slot's current choice. */
@@ -278,6 +289,8 @@ export function pickForChoice(kind: HitsoundKind, choice: SoundChoice): Hitsound
       return { kind: "file", token: choice.picked.token, name: choice.picked.name };
     case "comfig":
       return { kind: "comfig", hash: choice.hash, name: choice.name };
+    case "gamebanana":
+      return { kind: "gamebanana", file: choice.file, path: choice.path };
     default:
       return { kind: "installed", slot: kind };
   }
@@ -293,6 +306,7 @@ export function choiceLabel(choice: SoundChoice): string {
     case "file":
       return choice.picked.name;
     case "comfig":
+    case "gamebanana":
       return choice.name;
     default:
       return choice.entry.source === "community"
@@ -312,7 +326,10 @@ export function choiceSourceLabel(choice: SoundChoice): string {
       return choice.picked.converted ? "Your file · converted to 16-bit 44.1 kHz" : "Your file";
     case "comfig":
       return "comfig.app";
+    case "gamebanana":
+      return "GameBanana";
     default:
+      if (choice.entry.from) return "GameBanana · saved by execs";
       return choice.entry.source === "community"
         ? "Community pack · saved by execs"
         : choice.entry.source === "comfig"
@@ -332,6 +349,7 @@ export function sameChoice(a: SoundChoice, b: SoundChoice): boolean {
     return (
       (a.kind === "community" && entry.source === "community" && a.id === entry.name) ||
       (a.kind === "comfig" && entry.source === "comfig" && a.hash === entry.hash) ||
+      (a.kind === "gamebanana" && gameBananaId(a) === entry.from) ||
       (a.kind === "file" && entry.source === "file" && a.picked.token === entry.token)
     );
   }
@@ -347,11 +365,14 @@ export function sameChoice(a: SoundChoice, b: SoundChoice): boolean {
       return a.picked.token === (b as typeof a).picked.token;
     case "comfig":
       return a.hash === (b as typeof a).hash;
+    case "gamebanana":
+      return gameBananaId(a) === gameBananaId(b);
     default:
       return (
         a.entry.name === (b as typeof a).entry.name &&
         a.entry.source === (b as typeof a).entry.source &&
         a.entry.hash === (b as typeof a).entry.hash &&
+        a.entry.from === (b as typeof a).entry.from &&
         a.entry.token === (b as typeof a).entry.token
       );
   }
@@ -368,8 +389,11 @@ export function choiceIdentity(choice: SoundChoice): unknown[] {
       return ["file", choice.picked.token];
     case "comfig":
       return ["comfig", choice.hash];
+    case "gamebanana":
+      return [gameBananaId(choice)];
     default: {
-      const { source, name, hash, token } = choice.entry;
+      const { source, name, hash, token, from } = choice.entry;
+      if (from) return [from];
       if (source === "community") return [source, name];
       const id = source === "file" ? token : hash;
       return id ? [source, id] : ["installed", source, name];
