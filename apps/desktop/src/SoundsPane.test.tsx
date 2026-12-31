@@ -920,6 +920,8 @@ it("lists GameBanana's sounds with their authors and knows a saved one again", a
   const card = () => pane.find("sounds-hit")?.querySelector(".sound-by");
   try {
     expect(pane.find(`sounds-row-${from}`)?.querySelector("i")?.textContent).toBe("KillerExe_01");
+    const other = pane.find("sounds-row-gamebanana:8:ui/hitsound.wav");
+    expect(other?.querySelector("i")?.textContent).toBe("kill sound, Ann");
     expect(card()).toBeNull();
     await act(async () => pane.find(`sounds-assign-hit-${from}`)?.click());
     expect(card()?.textContent).toBe("KillerExe_01");

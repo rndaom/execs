@@ -304,7 +304,7 @@ mod tests {
         let found = audio_files(vec![
             ("a/quack.mp3".into(), vec![4]),
             ("a/readme.txt".into(), vec![5]),
-            ("a/quack.vpk".into(), execs_core::vpk::write_vpk_v1(&pack)),
+            ("a/quack.vpk".into(), execs_core::vpk::write_vpk_v2(&pack)),
             ("a/broken.vpk".into(), vec![6]),
         ]);
         assert_eq!(

@@ -128,6 +128,7 @@ export function SoundLibrary<Id extends string>({
               entry.id === "default"
                 ? []
                 : slots.filter((other) => other.id !== slot.id && other.has(entry));
+            const other = slot.suits !== entry.madeFor ? entry.madeFor : undefined;
             const starred = favorites.has(entry.id);
             const playable = canPlay(entry);
             return (
@@ -161,7 +162,7 @@ export function SoundLibrary<Id extends string>({
                 >
                   <span>
                     {entry.title ?? entry.label}
-                    {entry.by ? <i>{entry.by}</i> : null}
+                    {entry.by ? <i>{other ? `${other} sound, ${entry.by}` : entry.by}</i> : null}
                   </span>
                   {used.length > 2 ? (
                     <small>{used.length} sounds</small>
