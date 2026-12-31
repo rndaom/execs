@@ -7,7 +7,7 @@ import { Wordmark } from "./Wordmark";
 
 /*
  * The README's images, drawn in the app's own look: its page colour, panel,
- * Inter, the orange dot and the TF2 emblem in dots. Each sits in a rounded frame on
+ * Inter, the orange dot and the emblems in dots. Each sits in a rounded frame on
  * a transparent ground, so it reads on GitHub's light and dark themes alike.
  */
 
@@ -34,36 +34,15 @@ function Frame({ children }: { children: ReactNode }) {
   );
 }
 
-const PANES = [
-  "Profiles",
-  "Comfig",
-  "Binds",
-  "HUD",
-  "Crosshair",
-  "Viewmodels",
-  "Sounds",
-  "Mods",
-  "Files",
-  "Inventory",
-] as const;
-
 export const HEADER = { width: 1600, height: 500 } as const;
 
-/** readme-header.png: the wordmark and the promise beside the TF2 emblem in dots. */
+/** readme-header.png: the wordmark and what execs is, beside both games' emblems in dots. */
 export function ReadmeHeader() {
   return (
     <Frame>
-      <div
-        style={{
-          position: "absolute",
-          right: -110,
-          top: -70,
-          opacity: 0.8,
-          // Dissolve toward the text, as the app's backdrop does.
-          maskImage: "linear-gradient(to right, transparent 0%, black 55%)",
-        }}
-      >
-        <EmblemHalftone size={640} />
+      <div style={{ position: "absolute", right: 72, top: 95, display: "flex", gap: 28 }}>
+        <EmblemHalftone size={310} spacing={10} />
+        <EmblemHalftone size={310} spacing={10} game="deadlock" />
       </div>
       <div style={{ position: "absolute", left: 92, top: 112, display: "flex" }}>
         <Wordmark size={92} />
@@ -73,36 +52,19 @@ export function ReadmeHeader() {
           position: "absolute",
           left: 96,
           top: 250,
-          width: 820,
+          width: 760,
           fontSize: 40,
           fontWeight: 600,
           letterSpacing: "-0.025em",
           lineHeight: 1.2,
         }}
       >
-        Your Team Fortress 2 setup as profiles. Switch in one click.
+        See and change your whole setup for Team Fortress 2 and Deadlock
       </div>
       <div
-        style={{ position: "absolute", left: 96, top: 356, fontSize: 22, color: theme.inkFaint }}
+        style={{ position: "absolute", left: 96, top: 374, fontSize: 22, color: theme.inkFaint }}
       >
         Free and open source for Windows and Linux
-      </div>
-      <div
-        style={{
-          position: "absolute",
-          left: 96,
-          bottom: 44,
-          display: "flex",
-          gap: 22,
-          fontSize: 17,
-          fontWeight: 500,
-          color: theme.inkFaint,
-          letterSpacing: "0.01em",
-        }}
-      >
-        {PANES.map((pane) => (
-          <span key={pane}>{pane}</span>
-        ))}
       </div>
     </Frame>
   );
