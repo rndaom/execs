@@ -20,6 +20,8 @@ use std::time::{Duration, Instant};
 use curl::easy::SslOpt;
 use curl::easy::{Easy, List};
 
+mod ranges;
+
 /// Honest product identification. Some hosts (comfig.app's sound CDN) hand a
 /// bot challenge to empty or bare-library user agents; a product token with
 /// a contact URL is what they ask of well-behaved clients.
@@ -127,7 +129,7 @@ impl<'a> ProgressReporter<'a> {
     fn report_at(&mut self, now: Instant, downloaded: u64, total: Option<u64>, force: bool) {
         if !force
             && self.last_emit.is_some()
-            && downloaded == self.last_bytes
+            && downloaded <= self.last_bytes
             && total.is_none_or(|t| downloaded < t)
         {
             return;
@@ -768,7 +770,8 @@ struct Response {
 #[derive(Clone, Copy)]
 enum BodySink<'a> {
     Memory,
-    File(&'a Path),
+    File(&'a Path, Option<u64>),
+    Range(&'a ranges::Part<'a>),
 }
 
 #[derive(Default)]
@@ -776,13 +779,15 @@ struct TransferState {
     status: Option<u16>,
     location: Option<String>,
     content_length: Option<u64>,
+    content_range: Option<String>,
+    etag: Option<String>,
     header_bytes: usize,
     written: u64,
     body: Vec<u8>,
     file_path: Option<PathBuf>,
     file: Option<std::io::BufWriter<std::fs::File>>,
     abort_reason: Option<String>,
-    redirect_abort: bool,
+    skip_body: bool,
 }
 
 fn curl_error(err: curl::Error) -> String {
@@ -845,6 +850,8 @@ fn parse_header(state: &mut TransferState, bytes: &[u8], max_bytes: u64) -> bool
         state.status = status;
         state.location = None;
         state.content_length = None;
+        state.content_range = None;
+        state.etag = None;
         state.header_bytes = bytes.len();
     } else if let Some(separator) = bytes.iter().position(|&byte| byte == b':') {
         let (name, raw) = bytes.split_at(separator);
@@ -858,6 +865,20 @@ fn parse_header(state: &mut TransferState, bytes: &[u8], max_bytes: u64) -> bool
                 return false;
             }
             state.location = std::str::from_utf8(value).ok().map(str::to_owned);
+        } else if state.status == Some(206)
+            && (name.eq_ignore_ascii_case(b"content-range") || name.eq_ignore_ascii_case(b"etag"))
+        {
+            let field = if name.eq_ignore_ascii_case(b"etag") {
+                &mut state.etag
+            } else {
+                &mut state.content_range
+            };
+            if field.is_some() || state.written != 0 {
+                state.abort_reason =
+                    Some("The download returned conflicting range headers.".into());
+                return false;
+            }
+            *field = Some(std::str::from_utf8(value).unwrap_or_default().trim().into());
         } else if name.eq_ignore_ascii_case(b"content-length") {
             if state.content_length.is_some() {
                 state.abort_reason =
@@ -913,7 +934,7 @@ fn write_transfer_chunk(state: &mut TransferState, chunk: &[u8], max_bytes: u64)
         .status
         .is_some_and(|status| (300..400).contains(&status))
     {
-        state.redirect_abort = true;
+        state.skip_body = true;
         return false;
     }
     if state.written.saturating_add(chunk.len() as u64) > max_bytes {
@@ -1003,16 +1024,35 @@ fn transfer_one_to(
     sink: BodySink<'_>,
     mut progress: Option<&mut ProgressReporter<'_>>,
 ) -> Result<Response, TransferFailure> {
-    if client.is_cancelled() {
-        return Err(TransferFailure::fatal(CANCELLED));
-    }
-    let remaining = deadline.saturating_duration_since(Instant::now());
-    if remaining.is_zero() {
-        return Err(TransferFailure::fatal("The download timed out."));
-    }
     let host = url
         .host_str()
         .ok_or_else(|| TransferFailure::fatal("The download URL has no host."))?;
+    if let BodySink::File(path, Some(size)) = sink {
+        if is_gamebanana_shard_host(host) && (ranges::MIN_SIZE..=max_bytes).contains(&size) {
+            if let Some(response) = ranges::download(
+                client,
+                url,
+                address,
+                deadline,
+                path,
+                size,
+                progress.as_deref_mut(),
+            )? {
+                return Ok(response);
+            }
+        }
+    }
+    let part = match sink {
+        BodySink::Range(part) => Some(part),
+        _ => None,
+    };
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if client.is_cancelled() || part.is_some_and(ranges::Part::stopped) {
+        return Err(TransferFailure::fatal(CANCELLED));
+    }
+    if remaining.is_zero() {
+        return Err(TransferFailure::fatal("The download timed out."));
+    }
     let port = url.port_or_known_default().unwrap_or(443);
     let key = ConnectionKey::new(client, host, address, port);
     let mut easy = client.take_handle(&key);
@@ -1037,8 +1077,11 @@ fn transfer_one_to(
     easy.proxy_ssl_verify_host(true).map_err(curl_setup_error)?;
     // curl runs the progress callback at least once a second, also while a
     // server sends nothing.
-    easy.progress(client.cancel.is_some())
+    easy.progress(client.cancel.is_some() || part.is_some())
         .map_err(curl_setup_error)?;
+    if let Some(part) = part {
+        part.request(&mut easy).map_err(curl_setup_error)?;
+    }
     let mut destinations = List::new();
     destinations
         .append(&connect_to_entry(host, address, port))
@@ -1077,8 +1120,8 @@ fn transfer_one_to(
     }
 
     let file_path = match sink {
-        BodySink::Memory => None,
-        BodySink::File(path) => {
+        BodySink::Memory | BodySink::Range(_) => None,
+        BodySink::File(path, _) => {
             let _ = std::fs::remove_file(path);
             Some(path.to_path_buf())
         }
@@ -1095,6 +1138,14 @@ fn transfer_one_to(
         transfer
             .write_function(|chunk| {
                 let mut guard = state.borrow_mut();
+                if let Some(part) = part {
+                    if part.write(&mut guard, chunk) {
+                        guard.written += chunk.len() as u64;
+                        return Ok(chunk.len());
+                    }
+                    guard.skip_body = true;
+                    return Ok(0);
+                }
                 if write_transfer_chunk(&mut guard, chunk, max_bytes) {
                     let written = guard.written;
                     let total = guard.content_length;
@@ -1108,9 +1159,11 @@ fn transfer_one_to(
                 }
             })
             .map_err(curl_setup_error)?;
-        if let Some(cancel) = &client.cancel {
+        if client.cancel.is_some() || part.is_some() {
             transfer
-                .progress_function(|_, _, _, _| !cancel.is_cancelled())
+                .progress_function(|_, _, _, _| {
+                    !client.is_cancelled() && part.is_none_or(ranges::Part::keep_going)
+                })
                 .map_err(curl_setup_error)?;
         }
         transfer.perform()
@@ -1138,7 +1191,19 @@ fn transfer_one_to(
         return Err(TransferFailure::fatal(message));
     }
     if let Err(err) = performed {
-        if !state.redirect_abort {
+        if !state.skip_body {
+            if let Some(rest) = part.and_then(|p| p.remainder(&state, &err)) {
+                drop(easy);
+                return transfer_one_to(
+                    client,
+                    url,
+                    address,
+                    deadline,
+                    max_bytes,
+                    BodySink::Range(&rest),
+                    None,
+                );
+            }
             cleanup_transfer_file(&mut state);
             if err.is_operation_timedout() && state.status.is_some() && Instant::now() < deadline {
                 return Err(TransferFailure::fatal(STOPPED_SENDING));
@@ -1160,6 +1225,16 @@ fn transfer_one_to(
         cleanup_transfer_file(&mut state);
         TransferFailure::fatal("The download returned an invalid HTTP status.")
     })?;
+    if let BodySink::File(_, size) = sink {
+        if status.is_success()
+            && (status.as_u16() == 206 || size.is_some_and(|n| n != state.written))
+        {
+            cleanup_transfer_file(&mut state);
+            return Err(TransferFailure::fatal(
+                "The download does not match the size GameBanana lists. Try again.",
+            ));
+        }
+    }
     finish_transfer_file(&mut state, status)?;
     if status.is_success() {
         if let Some(reporter) = progress {
@@ -1532,45 +1607,17 @@ pub fn download_bytes_or_status(
 
 /// Stream a download straight to `dest_path`, keeping the `Content-Length`
 /// and running-byte caps without buffering the body in RAM.
-#[allow(dead_code)]
 pub fn download_to_file_or_status(
     url: &str,
     dest_path: &Path,
     max_bytes: u64,
-) -> Result<Result<(), reqwest::StatusCode>, String> {
-    download_to_file_or_status_inner(client()?, url, dest_path, max_bytes, None)
-}
-
-pub fn download_to_file_or_status_with_progress(
-    url: &str,
-    dest_path: &Path,
-    max_bytes: u64,
+    listed_size: Option<u64>,
+    cancel: Option<&CancelToken>,
     on_progress: &mut dyn FnMut(DownloadProgress),
 ) -> Result<Result<(), reqwest::StatusCode>, String> {
+    let mut client = client()?;
+    client.cancel = cancel.cloned();
     let mut reporter = ProgressReporter::new(on_progress);
-    download_to_file_or_status_inner(client()?, url, dest_path, max_bytes, Some(&mut reporter))
-}
-
-/// The same, and `cancel` can stop it. A stopped download leaves no file.
-pub fn download_to_file_or_status_cancellable(
-    url: &str,
-    dest_path: &Path,
-    max_bytes: u64,
-    cancel: &CancelToken,
-    on_progress: &mut dyn FnMut(DownloadProgress),
-) -> Result<Result<(), reqwest::StatusCode>, String> {
-    let mut reporter = ProgressReporter::new(on_progress);
-    let client = client()?.cancelled_by(cancel);
-    download_to_file_or_status_inner(client, url, dest_path, max_bytes, Some(&mut reporter))
-}
-
-fn download_to_file_or_status_inner(
-    client: Client,
-    url: &str,
-    dest_path: &Path,
-    max_bytes: u64,
-    progress: Option<&mut ProgressReporter<'_>>,
-) -> Result<Result<(), reqwest::StatusCode>, String> {
     let parsed = reqwest::Url::parse(url.trim())
         .map_err(|_| "The download URL is not valid.".to_string())?;
     let source = source_for_url(&parsed)
@@ -1581,8 +1628,8 @@ fn download_to_file_or_status_inner(
         source,
         Some(DOWNLOAD_TIMEOUT),
         max_bytes,
-        BodySink::File(dest_path),
-        progress,
+        BodySink::File(dest_path, listed_size),
+        Some(&mut reporter),
     )?;
     Ok(if response.status.is_success() {
         Ok(())
@@ -1793,7 +1840,7 @@ pub(crate) fn download_from_test_server(
         address,
         Instant::now() + client.total_timeout,
         max_bytes,
-        BodySink::File(dest_path),
+        BodySink::File(dest_path, None),
         Some(&mut ProgressReporter::new(on_progress)),
     )
     .map_err(|err| transport_failure(&url, RemoteSource::GameBananaDownload, err.message))?;
@@ -1809,6 +1856,8 @@ pub(crate) fn download_from_test_server(
 
 #[cfg(test)]
 mod tests {
+    mod range_downloads;
+
     #[test]
     fn a_download_is_either_cancelled_or_finished_never_both() {
         let token = CancelToken::default();
@@ -2908,7 +2957,7 @@ mod tests {
             1024
         ));
         assert!(!write_transfer_chunk(&mut redir_state, b"ignored", 1024));
-        assert!(redir_state.redirect_abort);
+        assert!(redir_state.skip_body);
         assert!(!redir_dest.exists());
 
         // Streamed overrun past max_bytes deletes any partial file and formats GB limits.

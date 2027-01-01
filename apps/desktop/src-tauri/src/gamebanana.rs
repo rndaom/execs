@@ -1469,58 +1469,19 @@ pub fn download_pick(pick: &DownloadPick) -> Result<Vec<u8>, String> {
         .map_err(|status| download_failure(&pick.file_name, status))
 }
 
-/// Streams the chosen TF2 file to `dest`, reporting byte progress, until
-/// `cancel` stops it.
-pub fn download_pick_cancellable(
-    pick: &DownloadPick,
-    dest: &Path,
-    cancel: &net::CancelToken,
-    mut on_progress: impl FnMut(net::DownloadProgress),
-) -> Result<(), String> {
-    net::download_to_file_or_status_cancellable(
-        &pick.url,
-        dest,
-        MOD_MAX_BYTES,
-        cancel,
-        &mut on_progress,
-    )?
-    .map_err(|status| download_failure(&pick.file_name, status))
-}
-
-/// Streams the chosen file directly to `dest` under `max_bytes`.
-#[allow(dead_code)]
+/// Stream the chosen file to disk, keeping the game limit and the listed size.
 pub fn download_pick_to_file(
     pick: &DownloadPick,
     dest: &Path,
     max_bytes: u64,
-) -> Result<(), String> {
-    net::download_to_file_or_status(&pick.url, dest, max_bytes)?
-        .map_err(|status| download_failure(&pick.file_name, status))
-}
-
-/// Streams the chosen file directly to `dest` under `max_bytes` while reporting byte progress.
-pub fn download_pick_to_file_with_progress(
-    pick: &DownloadPick,
-    dest: &Path,
-    max_bytes: u64,
+    cancel: Option<&net::CancelToken>,
     mut on_progress: impl FnMut(net::DownloadProgress),
 ) -> Result<(), String> {
-    net::download_to_file_or_status_with_progress(&pick.url, dest, max_bytes, &mut on_progress)?
-        .map_err(|status| download_failure(&pick.file_name, status))
-}
-
-/// The same, and `cancel` can stop it.
-pub fn download_pick_to_file_cancellable(
-    pick: &DownloadPick,
-    dest: &Path,
-    max_bytes: u64,
-    cancel: &net::CancelToken,
-    mut on_progress: impl FnMut(net::DownloadProgress),
-) -> Result<(), String> {
-    net::download_to_file_or_status_cancellable(
+    net::download_to_file_or_status(
         &pick.url,
         dest,
         max_bytes,
+        pick.size_bytes,
         cancel,
         &mut on_progress,
     )?
