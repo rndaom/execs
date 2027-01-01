@@ -152,6 +152,8 @@ Your own sounds become one mod, **execs Custom Sounds**. **Use Deadlock's own fo
 
 For large mods, execs downloads several parts of the file at once when the server supports it. If a part stalls, execs tries once to pick up where it left off. The percentage covers the whole file.
 
+After the download, execs checks your saved mods and the copies in Deadlock's folder. It can check several at once before installing them in profile order.
+
 ### Order and problems
 
 When two mods have the same files, only one of them can win. [To check](profiles.md#to-check) lists each pair: click the one that should win, also when it wins already, and execs doesn't ask about that pair again. **Details** shows the files. On this page, **Choose which wins** opens the list, and **Choose again** brings back pairs you settled. A mod you install on this page, on Sounds or on Home wins over the ones you had. The order of all other mods makes no difference.
