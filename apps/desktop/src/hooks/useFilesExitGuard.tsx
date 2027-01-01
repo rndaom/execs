@@ -4,7 +4,11 @@ import { invokeErrorMessage } from "../lib/bridge";
 import type { DirtyFileDraft, FilesDraftStore } from "../lib/files-drafts";
 import { saveFileDrafts } from "../lib/files-exit";
 import type { GameId } from "../lib/game";
-import { createSettingsDraftStore, type SettingsDraftStore } from "../lib/settings-drafts";
+import {
+  createSettingsDraftStore,
+  type PendingDownloads,
+  type SettingsDraftStore,
+} from "../lib/settings-drafts";
 import { SETTINGS_TAB_LABELS, type SettingsTab } from "../lib/settings-ui";
 import { useNativeCloseGuard } from "./useNativeCloseGuard";
 
@@ -38,10 +42,21 @@ export function useFilesExitGuard(
   /** Settings are being saved without a question; closing the window may still take over. */
   const quiet = useRef(false);
   const [open, setOpen] = useState(false);
+  const [closing, setClosing] = useState<PendingDownloads | null>(null);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
   function request(next: () => void | Promise<void>, native = false, onCancel?: () => void) {
+    const downloads = native && settings.pendingDownloads();
+    if (downloads && !saving.current) {
+      cancelled.current?.();
+      action.current = next;
+      cancelled.current = onCancel;
+      setError(null);
+      setClosing(downloads);
+      setOpen(true);
+      return;
+    }
     if (quiet.current && native) {
       cancelled.current?.();
       action.current = next;
@@ -114,8 +129,32 @@ export function useFilesExitGuard(
     if (saving.current) return;
     action.current = null;
     setOpen(false);
+    setClosing(null);
     cancelled.current?.();
     cancelled.current = undefined;
+  }
+  async function stopAndClose() {
+    const next = action.current;
+    if (!closing || !next || saving.current) return;
+    saving.current = true;
+    setWorking(true);
+    setError(null);
+    try {
+      await closing.stopAll();
+    } catch (err) {
+      setError(invokeErrorMessage(err));
+      return;
+    } finally {
+      saving.current = false;
+      setWorking(false);
+    }
+    // Run the usual draft and write checks again after the download has settled.
+    const onCancel = cancelled.current;
+    cancelled.current = undefined;
+    action.current = null;
+    setOpen(false);
+    setClosing(null);
+    request(next, true, onCancel);
   }
   async function finish(save: boolean) {
     if (saving.current || latest.current.busy || settings.isWriting()) return;
@@ -207,7 +246,16 @@ export function useFilesExitGuard(
     request,
     ready: closeGuard.ready,
     error: closeGuard.error ?? (!open ? error : null),
-    modal: (
+    modal: closing ? (
+      <CloseDuringDownload
+        downloads={closing}
+        onStop={stopAndClose}
+        onCancel={cancel}
+        working={working}
+        hasDrafts={hasDrafts}
+        error={error}
+      />
+    ) : (
       <Modal
         open={open}
         title={
@@ -313,4 +361,85 @@ export function useFilesExitGuard(
       </Modal>
     ),
   };
+}
+
+function CloseDuringDownload({
+  downloads,
+  onStop,
+  onCancel,
+  working,
+  hasDrafts,
+  error,
+}: {
+  downloads: PendingDownloads;
+  onStop: () => Promise<void>;
+  onCancel: () => void;
+  working: boolean;
+  hasDrafts: boolean;
+  error: string | null;
+}) {
+  const rows = useSyncExternalStore(downloads.subscribe, downloads.snapshot);
+  const keep = useRef<HTMLButtonElement>(null);
+  const current = rows[0];
+  const writing = current?.stage === "installing";
+  const choosing = current?.stage === "choosing";
+  const stop = choosing ? "Cancel install" : rows.length > 1 ? "Stop downloads" : "Stop download";
+  const action = !current
+    ? hasDrafts
+      ? "Continue"
+      : "Close"
+    : writing
+      ? hasDrafts
+        ? "Finish install"
+        : "Close after install"
+      : hasDrafts
+        ? stop
+        : `${stop} and close`;
+  return (
+    <Modal
+      stayOnTop
+      open
+      title={writing ? "Finish this install?" : "Close execs?"}
+      description={
+        writing ? (
+          "The current install will finish before closing."
+        ) : current ? (
+          <span className="wrap-anywhere">{current.name}</span>
+        ) : undefined
+      }
+      testId="files-exit-guard"
+      initialFocusRef={keep}
+      onClose={onCancel}
+    >
+      {rows.length > 1 ? (
+        <p className="t-body mt-3">
+          {rows.length - 1} queued {rows.length === 2 ? "download" : "downloads"} will be cancelled.
+        </p>
+      ) : null}
+      {error ? (
+        <p className="t-body mt-3" role="alert">
+          {error}
+        </p>
+      ) : null}
+      <div className="mt-5 flex justify-end gap-3">
+        <button
+          ref={keep}
+          type="button"
+          className="btn btn-ghost"
+          disabled={working}
+          onClick={onCancel}
+        >
+          {current && !writing && !choosing ? "Keep downloading" : "Keep open"}
+        </button>
+        <button
+          type="button"
+          className="btn btn-primary"
+          disabled={working}
+          onClick={() => void onStop()}
+        >
+          {working ? (writing ? "Finishing…" : "Stopping…") : action}
+        </button>
+      </div>
+    </Modal>
+  );
 }

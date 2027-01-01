@@ -1,5 +1,6 @@
 import { MagnifyingGlass, SpeakerHigh, SpeakerSlash } from "@phosphor-icons/react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { DownloadsContext } from "../deadlock-scene/downloads";
 import { useGameBananaAudioPreview } from "../hooks/useGameBananaAudioPreview";
 import { useGameBananaBrowser } from "../hooks/useGameBananaBrowser";
 import { useOpenLink } from "../hooks/useOpenLink";
@@ -137,6 +138,7 @@ export function GameBananaBrowser({
     id: number,
     fileIds: number[],
     section: GameBananaSection,
+    name: string,
   ) => Promise<ModInstallResult>;
   /**
    * Prepares a hit or kill sound upload and opens it in Sounds. Resolves true
@@ -155,6 +157,7 @@ export function GameBananaBrowser({
   onOpenHud?: () => void;
   onManageInstalled?: () => void;
 }) {
+  const downloads = useContext(DownloadsContext);
   const retryHint = "Try again is available on its card.";
   const openLink = useOpenLink();
   const browser = useGameBananaBrowser({
@@ -197,7 +200,7 @@ export function GameBananaBrowser({
   }
 
   async function prepareInstall(mod: GameBananaMod) {
-    if (installing) return;
+    if (installing || downloads?.find(mod)) return;
     const token = ++choiceToken.current;
     const key = listingKey(mod);
     setFiles(null);
@@ -231,11 +234,12 @@ export function GameBananaBrowser({
 
   async function installMod(mod: GameBananaMod, fileIds: number[]) {
     const fileId = fileIds[0];
-    if (fileId === undefined || installing) return;
+    if (fileId === undefined || installing || downloads?.find(mod)) return;
+    const token = choiceToken.current;
     const { name } = mod;
     const key = listingKey(mod);
     setFiles(null);
-    setInstall({ key, state: "installing", fileIds });
+    setInstall(downloads ? null : { key, state: "installing", fileIds });
     if (game !== "deadlock" && gameBananaSoundSlot(mod)) {
       setAnnouncement(`Preparing ${name} for Sounds.`);
       let handed: true | { failed: string } = { failed: "" };
@@ -255,18 +259,25 @@ export function GameBananaBrowser({
       return;
     }
     const hud = game !== "deadlock" && mod.route === "hud";
-    setAnnouncement(hud ? `Installing ${name} as your HUD.` : `Installing ${name}.`);
+    setAnnouncement(
+      downloads?.busy()
+        ? `Queued ${name}.`
+        : hud
+          ? `Installing ${name} as your HUD.`
+          : `Installing ${name}.`,
+    );
     let result: ModInstallResult = false;
     try {
       if (hud) result = onInstallHud ? await onInstallHud(mod, fileId) : false;
       else
         result =
           game === "deadlock" && onInstallMany
-            ? await onInstallMany(mod.id, fileIds, mod.section)
+            ? await onInstallMany(mod.id, fileIds, mod.section, mod.name)
             : await onInstall(mod.id, fileId, mod.section, mod.name);
     } catch (err) {
       result = hud && err instanceof Error ? { failed: err.message } : false;
     }
+    if (downloads && token !== choiceToken.current) return;
     if (typeof result === "object" && result.failed) {
       setInstall({ key, state: "failed", reason: result.failed, kept: result.kept, fileIds });
       setAnnouncement(`${name} could not be installed: ${result.failed}`);
@@ -394,6 +405,13 @@ export function GameBananaBrowser({
   }
 
   function cancelInstall(mod: GameBananaMod) {
+    if (install?.key === listingKey(mod) && install.state === "loading") {
+      choiceToken.current += 1;
+      setInstall(null);
+      setAnnouncement("");
+      return;
+    }
+    if (downloads) return downloads.cancel(mod);
     // Of several files, the one that is on its way now.
     const fileId = game === "deadlock" ? install?.progress?.fileId : install?.fileIds?.[0];
     if (fileId === undefined) return;
@@ -412,7 +430,7 @@ export function GameBananaBrowser({
   }, [active]);
 
   useEffect(() => {
-    if (!api.onGameBananaInstallProgress) return;
+    if (downloads || !api.onGameBananaInstallProgress) return;
     let cancelled = false;
     let stop: (() => void) | null = null;
     api
@@ -437,7 +455,7 @@ export function GameBananaBrowser({
       cancelled = true;
       stop?.();
     };
-  }, [api]);
+  }, [api, downloads]);
 
   // Only paging moves focus. Search, sort, category and mature filters leave the
   // user's current control alone so typing is never interrupted.

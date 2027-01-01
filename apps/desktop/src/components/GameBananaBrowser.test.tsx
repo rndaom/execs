@@ -596,7 +596,12 @@ describe("GameBananaBrowser presentation", () => {
     expect(submit()?.textContent).toBe("Install 2 files");
     await act(async () => submit()?.click());
     await act(async () => Promise.resolve());
-    expect(onInstallMany).toHaveBeenCalledWith(11, [112, 111], "mod");
+    expect(onInstallMany).toHaveBeenCalledWith(
+      11,
+      [112, 111],
+      "mod",
+      "A very descriptive rocket trail",
+    );
   });
 
   it("allows 710.8 MB files and shows Deadlock 4 GB instructions for files above 4 GB", async () => {

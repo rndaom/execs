@@ -1004,6 +1004,15 @@ pub fn submission_profile_for_game(
     section: GameBananaSection,
     id: u64,
 ) -> Result<GameBananaProfile, String> {
+    read_profile(&net::api_client()?, game_id, section, id)
+}
+
+fn read_profile(
+    client: &net::Client,
+    game_id: u64,
+    section: GameBananaSection,
+    id: u64,
+) -> Result<GameBananaProfile, String> {
     // ProfilePage exposes the immediate category (e.g. Training or HUDs),
     // not its root. Request the root explicitly so descendants cannot bypass
     // the same install policy applied to All and search results.
@@ -1011,9 +1020,8 @@ pub fn submission_profile_for_game(
         "{API}/{}/{id}?_csvProperties=_idRow,_sName,_sProfileUrl,_aSubmitter,_aRootCategory,_aCategory,_aGame,_tsDateUpdated",
         section.model()
     );
-    let page: ProfilePage =
-        net::get_json_for(&net::api_client()?, &url, RemoteSource::GameBananaApi)
-            .map_err(|err| format!("Could not read that GameBanana mod ({err})"))?;
+    let page: ProfilePage = net::get_json_for(client, &url, RemoteSource::GameBananaApi)
+        .map_err(|err| format!("Could not read that GameBanana mod ({err})"))?;
     profile_from_for_game(game_id, page, id, section)
 }
 
@@ -1182,10 +1190,17 @@ pub enum FileUse {
 }
 
 fn download_files(section: GameBananaSection, id: u64) -> Result<Vec<DownloadFile>, String> {
+    read_files(&net::api_client()?, section, id)
+}
+
+fn read_files(
+    client: &net::Client,
+    section: GameBananaSection,
+    id: u64,
+) -> Result<Vec<DownloadFile>, String> {
     let url = format!("{API}/{}/{id}/DownloadPage", section.model());
-    let page: DownloadPage =
-        net::get_json_for(&net::api_client()?, &url, RemoteSource::GameBananaApi)
-            .map_err(|err| format!("Could not read the GameBanana listing ({err})"))?;
+    let page: DownloadPage = net::get_json_for(client, &url, RemoteSource::GameBananaApi)
+        .map_err(|err| format!("Could not read the GameBanana listing ({err})"))?;
     Ok(page.files)
 }
 
@@ -1263,6 +1278,20 @@ fn variants_from_files_for_game(
             split_part: is_split_part(&file),
         })
         .collect())
+}
+
+/// The download can be stopped while GameBanana is still checking the listing.
+pub fn deadlock_download(
+    section: GameBananaSection,
+    id: u64,
+    file_id: u64,
+    cancel: &net::CancelToken,
+) -> Result<(GameBananaProfile, DownloadPick), String> {
+    let client = net::api_client()?.cancelled_by(cancel);
+    let profile = read_profile(&client, DEADLOCK_GAME_ID, section, id)?;
+    let files = read_files(&client, section, id)?;
+    let pick = pick_file_by_id_for_game(DEADLOCK_GAME_ID, files, file_id, FileUse::Pack)?;
+    Ok((profile, pick))
 }
 
 pub fn download_file_for_game(

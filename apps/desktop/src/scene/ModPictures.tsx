@@ -1,12 +1,14 @@
 import { X } from "@phosphor-icons/react";
 import { type ReactNode, useEffect, useState } from "react";
 import { Spinner } from "../components/ui/Spinner";
+import { useDownload } from "../deadlock-scene/downloads";
 import type { GameBananaMod } from "../lib/bridge";
 import type { GameId } from "../lib/game";
 import {
   canStopInstall,
   gameBananaVariantFacts,
   gameBananaVariantOversized,
+  INSTALL_STAGE,
 } from "../lib/gamebanana-browser-ui";
 import { keepOpenedPicture } from "../lib/pack-pictures";
 import type { SceneInstall } from "./useSceneInstall";
@@ -30,8 +32,22 @@ export function installPercent(install: SceneInstall | null): number | null {
   return totalBytes ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 100)) : null;
 }
 
+function useDisplayedInstall(local: SceneInstall | null, mod?: GameBananaMod): SceneInstall | null {
+  const download = useDownload(mod);
+  return download
+    ? { id: download.id, at: "installing", fileId: download.fileId, progress: download }
+    : local;
+}
+
 /** Work in progress, over the picture of the mod it belongs to. */
-export function InstallCover({ install }: { install: SceneInstall | null }) {
+export function InstallCover({
+  install: local,
+  mod,
+}: {
+  install: SceneInstall | null;
+  mod?: GameBananaMod;
+}) {
+  const install = useDisplayedInstall(local, mod);
   if (install?.at !== "installing" && install?.at !== "files") return null;
   const percent = installPercent(install);
   const label =
@@ -41,10 +57,12 @@ export function InstallCover({ install }: { install: SceneInstall | null }) {
         ? percent === null
           ? "Downloading"
           : `Downloading ${percent}%`
-        : "Installing";
+        : INSTALL_STAGE[install.progress?.stage ?? "installing"];
   return (
     <span className="scene-cover" role="status">
-      <Spinner size={22} />
+      {install.at === "installing" && install.progress?.stage === "queued" ? null : (
+        <Spinner size={22} />
+      )}
       <span className="tnum">{label}</span>
       {percent !== null ? <i style={{ width: `${percent}%` }} /> : null}
     </span>
@@ -54,7 +72,7 @@ export function InstallCover({ install }: { install: SceneInstall | null }) {
 /** A mod that isn't on this computer yet, by its author's own pictures. */
 export function ModPictures({
   mod,
-  install,
+  install: local,
   blocked,
   installed = false,
   action = "Install",
@@ -91,6 +109,7 @@ export function ModPictures({
   onClose?: () => void;
 }) {
   const [index, setIndex] = useState(0);
+  const install = useDisplayedInstall(local, mod);
   const pictures = picturesOf(mod);
   const working = install?.at === "installing" || install?.at === "files";
   const variants = install?.at === "choose" ? install.variants : null;
@@ -164,6 +183,15 @@ export function ModPictures({
               </button>
             ) : null}
           </>
+        ) : install?.at === "files" && game === "deadlock" && onClose ? (
+          <button
+            type="button"
+            data-testid="scene-cancel"
+            className="btn btn-ghost"
+            onClick={onClose}
+          >
+            Cancel
+          </button>
         ) : install?.at === "choose" ? null : onCancel &&
           install?.at === "installing" &&
           canStopInstall(install.progress, game) ? (

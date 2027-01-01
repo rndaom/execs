@@ -21,6 +21,12 @@ Pick a hero in the strip of portraits, with the mouse or the arrow keys. A small
 - **GameBanana** shows the skins for this hero, and the sounds with the hero's name in them. Click one to see its author's pictures, then **Install**. If there are several files, you can choose more than one. **Cancel** stops the download. A sound has a play button if its author added a preview.
 - The bin beside a mod removes it from the profile, after asking.
 
+### Downloads
+
+The list under the header shows the current speed and how much has downloaded. It follows you between heroes and pages. **Install** on another mod adds it to the queue. If an archive contains several mods, pick the ones you want and click **Install**, or click **Cancel** to skip that archive. The next download waits for your answer.
+
+Use **Cancel** beside a name to stop a download or remove it from the queue. Closing execs lets you stop all downloads and close. If execs is already writing a mod to your profile, **Close after install** lets it finish the write and skips the queue. You still get a chance to save any edits in Files.
+
 ## Your view
 
 What you see in a match: your hero from behind in Midtown with an enemy in front, and your crosshair, health bars, field of view and aspect ratio together.

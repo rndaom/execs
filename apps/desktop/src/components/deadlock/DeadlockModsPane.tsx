@@ -1,5 +1,6 @@
 import { UploadSimple } from "@phosphor-icons/react";
 import { useState } from "react";
+import { useDownloadsBusy } from "../../deadlock-scene/downloads";
 import type { DeadlockPageHost } from "../../deadlock-scene/panel/host";
 import type {
   DeadlockGameInfoCheck,
@@ -66,6 +67,7 @@ export function DeadlockModsPane({
   onSetupImportFailed?: () => void;
 }) {
   const { api, detail, mods, blocked } = host;
+  const downloading = useDownloadsBusy();
   const gameinfo = detail.gameinfoCheck ?? library?.gameinfo ?? null;
   const records = mods.list.map(deadlockModAsBrowseRecord);
   useKeptPackPictures(api, records);
@@ -78,8 +80,8 @@ export function DeadlockModsPane({
           type="button"
           data-testid="deadlock-mods-import"
           className="btn btn-ghost"
-          disabled={blocked !== null}
-          title={blocked ?? undefined}
+          disabled={blocked !== null || downloading}
+          title={blocked ?? (downloading ? "Finish or cancel the downloads first." : undefined)}
           onClick={() => void mods.importFile()}
         >
           <UploadSimple size={16} />
@@ -123,7 +125,9 @@ export function DeadlockModsPane({
           locked={blocked !== null}
           running={blocked !== null}
           onInstall={(id, fileId, section, name) => mods.install({ id, section, name }, [fileId])}
-          onInstallMany={(id, fileIds, section) => mods.install({ id, section }, fileIds)}
+          onInstallMany={(id, fileIds, section, name) =>
+            mods.install({ id, section, name }, fileIds)
+          }
           onManageInstalled={() => onTaskChange("installed")}
         />
       </div>

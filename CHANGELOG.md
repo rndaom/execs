@@ -131,6 +131,8 @@ User-facing changes only. The release workflow publishes the matching
 
 ### Fixed
 
+- Deadlock shows the current mod and every queued download, each with **Cancel**. The next mod
+  waits for you to choose files from the first. You can stop the downloads and close execs.
 - Profiles: a profile ZIP with mastercomfig in it can be imported again. execs refused it
   because mastercomfig has its own switch for turning the console off.
 - With several Steam accounts on one computer, execs uses the one you logged into last again. Current

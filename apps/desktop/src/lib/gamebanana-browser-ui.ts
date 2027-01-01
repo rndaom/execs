@@ -26,13 +26,27 @@ export const GAMEBANANA_PAGE_CACHE_MAX_ENTRIES = 32;
 export const GAMEBANANA_PAGE_CACHE_MAX_FRESH_MS = 10 * 60_000;
 export const GAMEBANANA_PAGE_CACHE_STALE_GRACE_MS = 5 * 60_000;
 
+export type InstallProgress = Omit<GameBananaInstallProgress, "stage"> & {
+  stage: GameBananaInstallProgress["stage"] | "queued" | "choosing" | "stopping";
+};
+
+export const INSTALL_STAGE = {
+  queued: "Queued",
+  downloading: "Downloading",
+  extracting: "Extracting",
+  choosing: "Choose files",
+  installing: "Installing",
+  stopping: "Stopping…",
+} satisfies Record<InstallProgress["stage"], string>;
+
 /** Whether a Cancel still helps: Deadlock's big files can also be stopped while they are unpacked. */
 export function canStopInstall(
-  progress: Pick<GameBananaInstallProgress, "stage"> | null | undefined,
+  progress: Pick<InstallProgress, "stage"> | null | undefined,
   game: GameId,
 ): boolean {
   return (
-    progress?.stage === "downloading" || (game === "deadlock" && progress?.stage === "extracting")
+    progress?.stage === "downloading" ||
+    (game === "deadlock" && (progress?.stage === "extracting" || progress?.stage === "queued"))
   );
 }
 
