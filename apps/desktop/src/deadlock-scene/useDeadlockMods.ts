@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useContext, useRef, useState } from "react";
 import { useCommitted } from "../hooks/useCommitted";
 import type { Api } from "../lib/api";
 import type {
@@ -19,6 +19,7 @@ import {
 } from "../lib/deadlock-mods-ui";
 import type { ModInstallResult } from "../lib/mods-ui";
 import { CHANGED_SINCE, nextStepId, type useSceneUndo } from "../scene/useSceneUndo";
+import { DownloadsContext } from "./downloads";
 import type { SaveDetail } from "./useConfigDraft";
 
 const REMOVED_SINCE = "It was removed since.";
@@ -43,6 +44,7 @@ export function useDeadlockMods({
   ) => Promise<ModInstallResult>;
   onImport: () => Promise<void>;
 }) {
+  const downloads = useContext(DownloadsContext);
   const latest = useRef(detail);
   latest.current = detail;
   const committed = useCommitted();
@@ -192,17 +194,26 @@ export function useDeadlockMods({
       mod: Pick<GameBananaMod, "id" | "section"> & { name?: string },
       fileIds: number[],
       hero?: string,
-    ): Promise<ModInstallResult> =>
-      arrive(
-        () => onInstall(mod.id, fileIds, mod.section),
-        (source) =>
-          source.kind === "gameBanana" &&
-          source.id === mod.id &&
-          source.section === mod.section &&
-          fileIds.includes(source.fileId),
-        mod.name,
-        hero,
-      ),
-    importFile: () => arrive(onImport, ({ kind }) => kind === "local", undefined),
+    ): Promise<ModInstallResult> => {
+      const profile = latest.current.id;
+      const run = (): Promise<ModInstallResult> => {
+        if (latest.current.id !== profile) return Promise.resolve("superseded");
+        return arrive(
+          () => onInstall(mod.id, fileIds, mod.section),
+          (source) =>
+            source.kind === "gameBanana" &&
+            source.id === mod.id &&
+            source.section === mod.section &&
+            fileIds.includes(source.fileId),
+          mod.name,
+          hero,
+        );
+      };
+      return downloads ? downloads.enqueue(mod, fileIds, run) : run();
+    },
+    importFile: () => {
+      const run = () => arrive(onImport, ({ kind }) => kind === "local", undefined);
+      return downloads ? downloads.importFile(run) : run();
+    },
   };
 }

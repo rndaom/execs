@@ -39,7 +39,7 @@ function updateStack(stack: ModalEntry[]) {
   if (doc) markOpenDialogs(doc, stack);
   stack.forEach((entry, index) => {
     const top = index === stack.length - 1;
-    // Each new scrim covers the previous dialog, regardless of JSX order.
+    // Scrims follow the stack, regardless of JSX order.
     entry.node.style.zIndex = String(51 + index * 2);
     entry.node.toggleAttribute("inert", !top);
     entry.node.setAttribute("aria-modal", String(top));
@@ -83,6 +83,7 @@ export function Modal({
   hideTitle = false,
   role = "dialog",
   scrim = true,
+  stayOnTop = false,
   testId,
   className = "",
   children,
@@ -99,6 +100,8 @@ export function Modal({
   role?: "dialog" | "alertdialog";
   /** Dim the page behind the sheet. Off for corner prompts. */
   scrim?: boolean;
+  /** A pending exit decision takes precedence over dialogs opened by a download. */
+  stayOnTop?: boolean;
   testId?: string;
   className?: string;
   children?: ReactNode;
@@ -135,7 +138,7 @@ export function Modal({
     const entry: ModalEntry = {
       node,
       scrim: scrim ? scrimRef.current : null,
-      order: order.current,
+      order: stayOnTop ? Number.MAX_SAFE_INTEGER : order.current,
       restoreTo: doc.activeElement instanceof HTMLElement ? doc.activeElement : null,
     };
     stack.push(entry);
@@ -222,7 +225,7 @@ export function Modal({
         focusFirst(top.node);
       }
     };
-  }, [open, active, scrim, initialFocusRef]);
+  }, [open, active, scrim, stayOnTop, initialFocusRef]);
 
   if (!open || !active) {
     return null;

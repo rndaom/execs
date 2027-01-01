@@ -1,5 +1,6 @@
 import { SpeakerHigh } from "@phosphor-icons/react";
 import { type DragEvent, useEffect, useMemo, useRef, useState } from "react";
+import { useDownloadsBusy } from "../../deadlock-scene/downloads";
 import type { ConfigDraft } from "../../deadlock-scene/panel/host";
 import { type SoundPlayer, useSoundPlayer } from "../../hooks/useSoundPlayer";
 import type { Api } from "../../lib/api";
@@ -95,10 +96,12 @@ export function DeadlockSoundsPane({
     id: number,
     fileIds: number[],
     section: GameBananaSection,
+    name: string,
   ) => Promise<ModInstallResult>;
   onOpenInstalledMods?: () => void;
 }) {
   const [view, setView] = useState("sounds");
+  const downloading = useDownloadsBusy();
   // The library chooses for one sound at a time.
   const [target, setTarget] = useState<DeadlockHitsoundSlotKind>("body");
   const [over, setOver] = useState<DeadlockHitsoundSlotKind | null>(null);
@@ -386,7 +389,7 @@ export function DeadlockSoundsPane({
           active={active && view === "mods"}
           installed={installed}
           installedFileIds={installedFileIds}
-          locked={running || busy}
+          locked={running || (busy && !downloading)}
           running={running}
           onInstall={onInstallGameBanana}
           onInstallMany={onInstallGameBananaMany}

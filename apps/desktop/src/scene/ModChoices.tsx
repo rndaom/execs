@@ -293,7 +293,7 @@ export function OnlineMods({
               name={mod.name}
               note={gameBananaSortFact(mod, sort)}
               image={mod.thumb}
-              cover={<InstallCover install={install?.id === mod.id ? install : null} />}
+              cover={<InstallCover mod={mod} install={install?.id === mod.id ? install : null} />}
               open={shown?.id === mod.id}
               onOpen={() => onShow(shown?.id === mod.id ? null : mod)}
             />

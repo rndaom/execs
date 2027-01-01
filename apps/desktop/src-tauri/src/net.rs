@@ -701,7 +701,7 @@ impl ConnectionKey {
 }
 
 impl Client {
-    fn cancelled_by(mut self, cancel: &CancelToken) -> Self {
+    pub(crate) fn cancelled_by(mut self, cancel: &CancelToken) -> Self {
         self.cancel = Some(cancel.clone());
         self
     }
@@ -1265,6 +1265,9 @@ fn send_get_unmapped_to(
     let mut current = validate_url_for(url, source)?;
     let deadline = Instant::now() + timeout.unwrap_or(client.total_timeout);
     for redirects in 0..=MAX_REDIRECTS {
+        if client.is_cancelled() {
+            return Err(CANCELLED.into());
+        }
         #[cfg(test)]
         let addresses = if let Some(fixture) = &client.fixture {
             let addresses = current
@@ -2542,6 +2545,26 @@ mod tests {
             }
             _ => panic!("unknown proxy fixture case"),
         }
+    }
+
+    #[test]
+    fn cancelled_listing_requests_stop_before_address_lookup() {
+        let token = CancelToken::default();
+        let mut client = api_client().unwrap().cancelled_by(&token);
+        client.fixture = Some(FixtureTransport {
+            addresses: Vec::new(),
+            addresses_by_host: HashMap::new(),
+            proxy: None,
+            no_proxy: None,
+            ca_path: None,
+        });
+        assert!(token.cancel());
+        let result = get_json_for::<serde_json::Value>(
+            &client,
+            "https://gamebanana.com/apiv11/Mod/42/DownloadPage",
+            RemoteSource::GameBananaApi,
+        );
+        assert_eq!(result.unwrap_err(), CANCELLED);
     }
 
     #[test]

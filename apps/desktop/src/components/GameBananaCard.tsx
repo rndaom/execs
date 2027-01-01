@@ -1,5 +1,6 @@
 import { Image, Pause, Play, SpeakerHigh } from "@phosphor-icons/react";
 import { useState } from "react";
+import { useDownload } from "../deadlock-scene/downloads";
 import {
   formatPreviewAudioReadout,
   type GameBananaCardAudioState,
@@ -10,6 +11,7 @@ import {
   canStopInstall,
   gameBananaOpensPictures,
   gameBananaSoundSlot,
+  INSTALL_STAGE,
 } from "../lib/gamebanana-browser-ui";
 import { formatModBytes, GAMEBANANA_MAP_NOTE, GAMEBANANA_MAPS_CATEGORY } from "../lib/mods-ui";
 import { keepListedPicture } from "../lib/pack-pictures";
@@ -36,8 +38,8 @@ export function GameBananaCard({
   locked,
   installBusy = false,
   running,
-  installState,
-  installProgress,
+  installState: localState,
+  installProgress: localProgress,
   failureReason,
   kept = false,
   audioPreview = null,
@@ -80,11 +82,16 @@ export function GameBananaCard({
   onManage?: () => void;
 }) {
   const titleId = `mods-gb-title-${mod.id}`;
+  const download = useDownload(mod);
+  const installState = download ? "installing" : localState;
+  const installProgress = download ?? localProgress;
   const failureId = `mods-gb-failure-${mod.id}`;
   const failed = installState === "failed" || installState === "load-failed";
   const installing = installState === "installing";
   const loading = installState === "loading";
   const working = installing || loading;
+  const canCancel =
+    (loading && game === "deadlock") || (installing && canStopInstall(installProgress, game));
   // Hit and kill sounds are chosen in Sounds; preparing them writes nothing to
   // TF2, so a running game does not block it.
   const soundSlot = game === "deadlock" ? null : gameBananaSoundSlot(mod);
@@ -108,9 +115,11 @@ export function GameBananaCard({
         ? percent !== null && percent > 0
           ? `Downloading ${percent}%`
           : "Downloading…"
-        : installProgress?.stage === "extracting"
-          ? "Extracting…"
-          : "Installing…"
+        : download
+          ? INSTALL_STAGE[download.stage]
+          : installProgress?.stage === "extracting"
+            ? "Extracting…"
+            : "Installing…"
     : loading
       ? "Loading files…"
       : failed
@@ -166,16 +175,12 @@ export function GameBananaCard({
             data-testid={`mods-gb-working-${mod.id}`}
             className="enter-fade absolute inset-0 flex flex-col items-center justify-center gap-2 bg-bg/80 px-4 text-center"
           >
-            <Spinner size={22} />
+            {download?.stage !== "queued" ? <Spinner size={22} /> : null}
             <span className="t-row">
               {installing
-                ? installProgress?.stage === "downloading"
-                  ? "Downloading"
-                  : installProgress?.stage === "extracting"
-                    ? "Extracting"
-                    : soundSlot
-                      ? "Preparing sounds"
-                      : "Installing"
+                ? soundSlot
+                  ? "Preparing sounds"
+                  : INSTALL_STAGE[installProgress?.stage ?? "installing"]
                 : "Loading files"}
             </span>
             {installing && installProgress?.stage === "downloading" ? (
@@ -198,12 +203,16 @@ export function GameBananaCard({
                 </span>
               ) : null
             ) : null}
-            {installing && canStopInstall(installProgress, game) && !soundSlot && onCancel ? (
+            {canCancel && !soundSlot && onCancel ? (
               <button
                 type="button"
                 data-testid={`mods-gb-cancel-${mod.id}`}
                 className="btn btn-ghost"
-                aria-label={`Cancel downloading ${mod.name}`}
+                aria-label={
+                  loading
+                    ? `Cancel loading files for ${mod.name}`
+                    : `Cancel downloading ${mod.name}`
+                }
                 onClick={onCancel}
               >
                 Cancel

@@ -33,6 +33,7 @@ import type { SettingsDraftStore } from "../lib/settings-drafts";
 import { browserStorage, type SettingsTab } from "../lib/settings-ui";
 import { nextStepId, type useSceneUndo } from "../scene/useSceneUndo";
 import { DeadlockHome } from "./DeadlockHome";
+import { type DeadlockDownloads, DownloadsContext } from "./downloads";
 import { type HomeMemory, type HomeView, readHomeMemory, writeHomeMemory } from "./memory";
 import type { DeadlockPageHost } from "./panel/host";
 import { RemoveMod } from "./RemoveMod";
@@ -296,7 +297,9 @@ export function DeadlockPages(props: DeadlockPagesProps) {
           onInstallGameBanana={(id, fileId, section, name) =>
             mods.install({ id, section, name }, [fileId])
           }
-          onInstallGameBananaMany={(id, fileIds, section) => mods.install({ id, section }, fileIds)}
+          onInstallGameBananaMany={(id, fileIds, section, name) =>
+            mods.install({ id, section, name }, fileIds)
+          }
           onOpenInstalledMods={openInstalled}
         />
       </div>
@@ -353,7 +356,11 @@ export function DeadlockPages(props: DeadlockPagesProps) {
 }
 
 /** `DeadlockPages` in the one place that keeps, saves and drops its drafts. */
-export function DeadlockSurface({ active, ...props }: DeadlockPagesProps & { active: boolean }) {
+export function DeadlockSurface({
+  active,
+  downloads,
+  ...props
+}: DeadlockPagesProps & { active: boolean; downloads: DeadlockDownloads }) {
   const open = useRef(props.onTab);
   open.current = props.onTab;
   const describe = useCallback((from: SettingsTab) => {
@@ -369,7 +376,9 @@ export function DeadlockSurface({ active, ...props }: DeadlockPagesProps & { act
       blocked={props.switching}
       describe={describe}
     >
-      <DeadlockPages {...props} />
+      <DownloadsContext.Provider value={downloads}>
+        <DeadlockPages {...props} />
+      </DownloadsContext.Provider>
     </SettingsDraftBoundary>
   );
 }

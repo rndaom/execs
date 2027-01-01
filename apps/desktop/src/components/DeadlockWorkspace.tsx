@@ -9,6 +9,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { DeadlockSurface } from "../deadlock-scene/DeadlockPages";
+import { DeadlockDownloads } from "../deadlock-scene/downloads";
 import { type HomeView, readOpen, writeOpen } from "../deadlock-scene/memory";
 import type { DeadlockPageHost } from "../deadlock-scene/panel/host";
 import type { SaveDetail } from "../deadlock-scene/useConfigDraft";
@@ -58,6 +59,7 @@ import {
   type DeadlockStagedPrompt,
   DeadlockStagedVpkModal,
 } from "./deadlock/DeadlockStagedVpkModal";
+import { DownloadBar } from "./deadlock/DownloadBar";
 import { ReadyHeader } from "./ReadyPanel/ReadyHeader";
 import { SetupPage } from "./SetupFrame";
 import { OperationError } from "./ui/OperationError";
@@ -187,6 +189,8 @@ export function DeadlockWorkspace({
   /** What goes on besides a page's own saves; a switch also takes the drafts' profile away. */
   const [going, setGoing] = useState({ others: 0, switches: 0 });
   const [localError, setLocalError] = useState<string | null>(null);
+  const [downloads] = useState(() => new DeadlockDownloads(setLocalError));
+  const downloading = useSyncExternalStore(downloads.subscribe, downloads.busy);
   const [loadFailed, setLoadFailed] = useState(false);
   const [profileMenuRequest, setProfileMenuRequest] = useState(0);
   const [setupName, setSetupName] = useState("Main");
@@ -223,8 +227,8 @@ export function DeadlockWorkspace({
   outside.current = busy;
 
   useEffect(() => {
-    onBusyChange?.(saving || stagedPrompt !== null);
-  }, [saving, stagedPrompt, onBusyChange]);
+    onBusyChange?.(saving || downloading || stagedPrompt !== null);
+  }, [saving, downloading, stagedPrompt, onBusyChange]);
 
   useEffect(() => {
     return () => {
@@ -233,13 +237,33 @@ export function DeadlockWorkspace({
   }, [onBusyChange]);
 
   useEffect(() => {
-    return drafts.registerWriteGuard(() => queue.active || stagedPromptRef.current !== null);
-  }, [drafts, queue]);
+    return drafts.registerWriteGuard(
+      () => queue.active || downloads.busy() || stagedPromptRef.current !== null,
+      downloads,
+    );
+  }, [drafts, downloads, queue]);
+
+  useEffect(() => {
+    let disposed = false;
+    let stop: (() => void) | undefined;
+    void api
+      .onGameBananaInstallProgress((event) => downloads.progress(event))
+      .then((unlisten) => {
+        if (disposed) unlisten();
+        else stop = unlisten;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      stop?.();
+    };
+  }, [api, downloads]);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      void downloads.stopAll().catch(() => {});
       const pending = stagedPromptRef.current;
       if (pending) {
         stagedPromptRef.current = null;
@@ -248,7 +272,7 @@ export function DeadlockWorkspace({
         stagedResolverRef.current = null;
       }
     };
-  }, []);
+  }, [downloads]);
 
   const readLaunchSync = useCallback(
     async (active: boolean) => {
@@ -792,8 +816,9 @@ export function DeadlockWorkspace({
     const prompt = stagedPromptRef.current;
     if (!prompt || stagedInFlightRef.current) return;
     stagedInFlightRef.current = true;
+    downloads.phase("installing");
     setLocalError(null);
-    toast.startSave("deadlock:mod-install", "Installing selected mods…");
+    if (!downloads.busy()) toast.startSave("deadlock:mod-install", "Installing selected mods…");
     try {
       const next = await step(async (profileId) => {
         const installed = await api.confirmDeadlockStagedMod(
@@ -824,6 +849,10 @@ export function DeadlockWorkspace({
       }
     } finally {
       stagedInFlightRef.current = false;
+      if (stagedPromptRef.current) {
+        if (downloads.cancelled) void handleCancelStaged();
+        else downloads.phase("choosing", handleCancelStaged);
+      }
     }
   }
 
@@ -884,37 +913,30 @@ export function DeadlockWorkspace({
     let installedCount = 0;
     try {
       for (let index = 0; index < fileIds.length; index += 1) {
-        if (!mountedRef.current) return true;
-        toast.startSave(
-          "deadlock:mod-install",
-          fileIds.length > 1 ? `Installing ${index + 1} of ${fileIds.length}…` : "Installing mod…",
-        );
+        if (!mountedRef.current || downloads.cancelled) break;
+        const fileId = fileIds[index];
+        downloads.file(fileId, index);
         const outcome = await step(async (profileId) => {
-          const done = await api.installDeadlockGameBananaMod(
-            id,
-            fileIds[index],
-            section,
-            profileId,
-          );
+          if (downloads.cancelled) return { kind: "cancelled" } as const;
+          downloads.phase("downloading", () => api.cancelDeadlockDownload(id, fileId, section));
+          const done = await api.installDeadlockGameBananaMod(id, fileId, section, profileId);
           if (done.kind === "installed") setDetail(done.detail);
           return done;
         }, profile);
-        if (!mountedRef.current) {
+        if (!mountedRef.current || (downloads.cancelled && outcome.kind === "chooseVpks")) {
           if (outcome.kind === "chooseVpks") {
-            void apiRef.current.cancelDeadlockStagedMod(outcome.stagingId).catch(() => {});
+            await apiRef.current.cancelDeadlockStagedMod(outcome.stagingId).catch(() => {});
           }
-          return true;
+          break;
         }
-        toast.cancelSave("deadlock:mod-install");
-        if (outcome.kind === "cancelled") {
-          if (installedCount > 0) await refreshState();
-          return "superseded";
-        }
+        if (outcome.kind === "cancelled") break;
         if (outcome.kind === "installed") {
+          downloads.phase("installing");
           installKeptRef.current ??= keptMessage(outcome.detail);
           installedCount += 1;
           continue;
         }
+        downloads.phase("choosing", handleCancelStaged);
         const picked = await waitForStagedPrompt(outcome, profile);
         if (!mountedRef.current) return true;
         if (picked === "installed") {
@@ -925,6 +947,7 @@ export function DeadlockWorkspace({
         }
       }
       if (!mountedRef.current) return true;
+      downloads.phase("installing");
       if (installedCount > 0) {
         await refreshState();
         toast.finishSave(
@@ -1055,8 +1078,9 @@ export function DeadlockWorkspace({
   // What only waits for its moment is saved by the launch itself.
   const needsReview = unsaved.some(({ save }) => !save || save.failed);
   const savingItself = unsaved.some(({ save }) => save?.saving);
-  const launchBlock =
-    launchWaits || (saving && !savingItself)
+  const launchBlock = downloading
+    ? "Finish or cancel the downloads first."
+    : launchWaits || (saving && !savingItself)
       ? "Saving…"
       : busy
         ? "Wait for the current operation to finish."
@@ -1124,7 +1148,7 @@ export function DeadlockWorkspace({
             library={library}
             loadFailed={loadFailed}
             running={running}
-            busy={combinedBusy}
+            busy={combinedBusy || downloading}
             openRequest={profileMenuRequest}
             onSwitch={handleSwitchProfile}
             onCapture={handleCaptureProfile}
@@ -1140,6 +1164,7 @@ export function DeadlockWorkspace({
         }
       />
 
+      <DownloadBar downloads={downloads} />
       <SaveAlertSlot />
       <OperationError message={combinedError} onDismiss={clearErrors} />
 
@@ -1198,6 +1223,7 @@ export function DeadlockWorkspace({
               >
                 <div className="settings-profile" hidden={appSettingsOpen}>
                   <DeadlockSurface
+                    downloads={downloads}
                     active={!appSettingsOpen}
                     api={api}
                     store={drafts}
@@ -1239,7 +1265,8 @@ export function DeadlockWorkspace({
                 {appSettingsOpen ? appSettingsContent : null}
               </GameFrame>
               <DeadlockStagedVpkModal
-                open={!appSettingsOpen}
+                open={downloading || !appSettingsOpen}
+                queued={<DownloadBar downloads={downloads} queuedOnly />}
                 prompt={stagedPrompt}
                 locked={combinedBusy}
                 running={running}

@@ -244,6 +244,80 @@ describe("DeadlockWorkspace", () => {
     ).toBe(false);
   });
 
+  it.each(["install", "dismiss"])(
+    "holds the next download until the first archive's choices close (%s)",
+    async (answer) => {
+      const api = createPreviewApi("deadlock-browse");
+      const install = vi.spyOn(api, "installDeadlockGameBananaMod");
+      let ready = () => {};
+      install.mockImplementationOnce(async () => {
+        await new Promise<void>((resolve) => {
+          ready = resolve;
+        });
+        return {
+          kind: "chooseVpks",
+          stagingId: "first",
+          archiveName: "variants.zip",
+          displayName: "Clean Minimap Icons",
+          entries: ["Blue", "Red"].map((title) => ({
+            title,
+            archivePath: `${title}.vpk`,
+            bytes: 200,
+            filesCount: 1,
+          })),
+        };
+      });
+      install.mockResolvedValue({ kind: "cancelled" });
+      const cancel = vi.spyOn(api, "cancelDeadlockDownload");
+      const profile = await api.getDeadlockProfileDetail();
+      if (!profile) throw new Error("Missing preview profile");
+      const confirm = vi.spyOn(api, "confirmDeadlockStagedMod").mockResolvedValue(profile);
+      const dismiss = vi.spyOn(api, "cancelDeadlockStagedMod").mockResolvedValue(undefined);
+      await show(api, { initialTab: "mods", initialModsTask: "browse" });
+      await click('[data-testid="mods-gb-install-900002"]');
+      expect(install).toHaveBeenCalledOnce();
+      expect(button("Cancel Clean Minimap Icons")?.disabled).toBe(false);
+      await click('[data-testid="mods-gb-install-900005"]');
+      await click('[data-testid="mods-gb-install-900006"]');
+      const queue = () => box.querySelector('[data-testid="deadlock-downloads"]');
+      expect(queue()?.querySelectorAll("li")).toHaveLength(3);
+      expect(box.querySelector('[data-testid="mods-gb-working-900005"]')?.textContent).toContain(
+        "Queued",
+      );
+      await click('[data-testid="mods-gb-cancel-900005"]');
+      expect(queue()?.textContent).not.toContain("Minimal Hero Portraits");
+      await click('[data-testid="mods-gb-install-900007"]');
+      expect(cancel).not.toHaveBeenCalled();
+      expect(install).toHaveBeenCalledOnce();
+      await act(async () => ready());
+      await pass(100);
+      const modal = document.querySelector('[data-testid="deadlock-vpk-choice"]');
+      await click('[data-testid="deadlock-queued"] [aria-label="Cancel Sharp Tactical Cursor"]');
+      expect(queue()?.querySelectorAll("li")).toHaveLength(2);
+      expect(cancel).not.toHaveBeenCalled();
+      const dismissButton = [...(modal?.querySelectorAll("button") ?? [])].find(
+        (b) => b.textContent === "Cancel" && !b.hasAttribute("aria-label"),
+      );
+      expect(dismissButton?.disabled).toBe(false);
+      await click('[data-testid="deadlock-vpk-entry-0"]');
+      expect(
+        modal?.querySelector('[data-testid="deadlock-vpk-entry-0"]')?.getAttribute("aria-pressed"),
+      ).toBe("true");
+      expect(install).toHaveBeenCalledOnce();
+      if (answer === "install") {
+        await click('[data-testid="deadlock-vpk-install-selected"]');
+        expect(confirm).toHaveBeenCalledWith("first", ["Blue.vpk"], "dl-main");
+      } else {
+        await act(async () => dismissButton?.click());
+        expect(dismiss).toHaveBeenCalledWith("first");
+      }
+      await pass(200);
+      expect(install).toHaveBeenCalledTimes(2);
+      expect(install).toHaveBeenLastCalledWith(900_006, 9_000_061, "mod", "dl-main");
+      expect(queue()).toBeNull();
+    },
+  );
+
   it("prompts for .vpk selection when an imported Deadlock archive contains multiple .vpk files", async () => {
     const api = createPreviewApi("deadlock-mods");
     vi.spyOn(api, "importDeadlockModDialog").mockResolvedValue({

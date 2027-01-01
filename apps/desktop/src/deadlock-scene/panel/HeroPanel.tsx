@@ -14,11 +14,12 @@ import {
   sceneModsNow,
 } from "../../lib/deadlock-mods-ui";
 import { deadlockModAsBrowseRecord } from "../../lib/deadlock-ui";
-import { gameBananaSortFact } from "../../lib/gamebanana-browser-ui";
+import { gameBananaSortFact, INSTALL_STAGE } from "../../lib/gamebanana-browser-ui";
 import { useKeptPackPictures, usePackPictures } from "../../lib/pack-pictures";
 import { OnlineMods } from "../../scene/ModChoices";
 import { Panel, PanelRow, PanelRows } from "../../scene/panel/Panel";
 import { PlayButton } from "../../sounds/SoundPlay";
+import { useDownload } from "../downloads";
 import { useModOffer } from "../useModOffer";
 import type { DeadlockPanelHost } from "./host";
 
@@ -173,6 +174,11 @@ function HeroMods({ host, part }: { host: DeadlockPanelHost; part: HeroPart }) {
   );
 }
 
+function SoundNote({ mod, note }: { mod: GameBananaMod; note: string }) {
+  const download = useDownload(mod);
+  return <small>{download ? INSTALL_STAGE[download.stage] : note}</small>;
+}
+
 /** GameBanana sorts its sounds by kind, so a hero's are found by name; each can be heard first. */
 function OnlineSounds(
   props: Omit<Parameters<typeof OnlineMods>[0], "section" | "category" | "list"> & {
@@ -217,7 +223,7 @@ function OnlineSounds(
                 >
                   <span className="panel-row-text">
                     <b>{mod.name}</b>
-                    <small>{noteOf(mod, sort)}</small>
+                    <SoundNote mod={mod} note={noteOf(mod, sort)} />
                   </span>
                 </button>
               </li>

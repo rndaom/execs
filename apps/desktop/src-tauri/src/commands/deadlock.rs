@@ -548,21 +548,6 @@ async fn download_and_install(
         let app = app.clone();
         let job = Arc::clone(job);
         move || {
-            let profile =
-                gamebanana::submission_profile_for_game(gamebanana::DEADLOCK_GAME_ID, section, id)?;
-            let pick = gamebanana::download_file_for_game(
-                gamebanana::DEADLOCK_GAME_ID,
-                section,
-                id,
-                file_id,
-                FileUse::Pack,
-            )?;
-            let scratch =
-                execs_core::create_deadlock_download_scratch().map_err(map_deadlock_err)?;
-            if let Some(size) = pick.size_bytes {
-                execs_core::disk_space::ensure_space(scratch.path(), size)
-                    .map_err(map_deadlock_err)?;
-            }
             let emit = |stage, downloaded_bytes, total_bytes| {
                 let _ = app.emit(
                     gamebanana::INSTALL_PROGRESS_EVENT,
@@ -576,6 +561,16 @@ async fn download_and_install(
                     },
                 );
             };
+            emit("downloading", 0, None);
+            let (profile, pick) =
+                gamebanana::deadlock_download(section, id, file_id, job.cancel_token())?;
+            job.ensure_wanted()?;
+            let scratch =
+                execs_core::create_deadlock_download_scratch().map_err(map_deadlock_err)?;
+            if let Some(size) = pick.size_bytes {
+                execs_core::disk_space::ensure_space(scratch.path(), size)
+                    .map_err(map_deadlock_err)?;
+            }
             emit("downloading", 0, pick.size_bytes);
             let mut last_downloaded = 0u64;
             let mut last_total = pick.size_bytes;

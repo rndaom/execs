@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import type { DeadlockArchiveVpkEntry } from "../../lib/bridge";
 import { formatDeadlockBytes } from "../../lib/deadlock-ui";
 import { Modal } from "../ui/Modal";
@@ -17,6 +17,7 @@ export function DeadlockStagedVpkModal({
   prompt,
   locked,
   running = false,
+  queued,
   onConfirm,
   onCancel,
 }: {
@@ -24,6 +25,7 @@ export function DeadlockStagedVpkModal({
   prompt: DeadlockStagedPrompt | null;
   locked: boolean;
   running?: boolean;
+  queued?: ReactNode;
   onConfirm: (selectedPaths: string[]) => Promise<void>;
   onCancel: () => Promise<void>;
 }) {
@@ -101,6 +103,7 @@ export function DeadlockStagedVpkModal({
               );
             })}
           </ul>
+          {queued}
           <div className="mt-5 flex items-center justify-end gap-2">
             {running ? (
               <p className="panel-note mt-0! flex-1">Close Deadlock to install them.</p>

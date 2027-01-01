@@ -8,6 +8,12 @@ export type PendingSave = {
   locked: boolean;
 };
 
+export type PendingDownloads = {
+  snapshot: () => readonly { name: string; stage: string }[];
+  subscribe: (listener: () => void) => () => void;
+  stopAll: () => Promise<void>;
+};
+
 export type SettingsDraft = {
   id: string;
   owner: string;
@@ -27,6 +33,7 @@ export function createSettingsDraftStore() {
   const listeners = new Set<() => void>();
   const owners = new Map<string, () => void>();
   let writing = () => false;
+  let downloads: PendingDownloads | undefined;
   function publish(next: readonly SettingsDraft[]) {
     snapshot = next;
     for (const listener of listeners) listener();
@@ -40,10 +47,15 @@ export function createSettingsDraftStore() {
     },
     getSnapshot: () => snapshot,
     isWriting: () => writing(),
-    registerWriteGuard(check: () => boolean) {
+    pendingDownloads: () => (downloads?.snapshot().length ? downloads : undefined),
+    registerWriteGuard(check: () => boolean, pending?: PendingDownloads) {
       writing = check;
+      downloads = pending;
       return () => {
-        if (writing === check) writing = () => false;
+        if (writing === check) {
+          writing = () => false;
+          downloads = undefined;
+        }
       };
     },
     register(owner: string, discard: () => void) {

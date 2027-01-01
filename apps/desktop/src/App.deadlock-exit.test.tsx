@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { pass } from "./clock-test-helpers";
+import type { GameBananaInstallProgress } from "./lib/bridge";
 import { createPreviewApi } from "./lib/preview-bridge";
 
 const native = vi.hoisted(() => ({ listen: vi.fn(), destroy: vi.fn() }));
@@ -22,6 +23,7 @@ let root: Root;
 let box: HTMLDivElement;
 let api: ReturnType<typeof createPreviewApi>;
 let tellRunning: (running: boolean) => void;
+let progress: (event: GameBananaInstallProgress) => void;
 let close: (event: { preventDefault: () => void }) => void;
 
 beforeEach(async () => {
@@ -50,6 +52,10 @@ beforeEach(async () => {
     return () => {};
   });
   vi.spyOn(api, "launchDeadlock").mockResolvedValue(undefined);
+  vi.spyOn(api, "onGameBananaInstallProgress").mockImplementation(async (handler) => {
+    progress = handler;
+    return () => {};
+  });
   await act(async () => root.render(<App api={api} preview="deadlock-ready" />));
   await act(async () => vi.dynamicImportSettled());
   await pass(40);
@@ -75,6 +81,158 @@ const question = () => byId("files-exit-guard");
 const invert = () => box.querySelector<HTMLButtonElement>('button[data-setting="Invert look"]');
 const flip = () => act(async () => invert()?.click());
 const active = async () => (await api.getDeadlockLibrary()).activeProfileId;
+
+async function startDownload() {
+  type Outcome = Awaited<ReturnType<typeof api.installDeadlockGameBananaMod>>;
+  let finish: (result: Outcome) => void;
+  const install = vi.spyOn(api, "installDeadlockGameBananaMod").mockImplementation(
+    () =>
+      new Promise<Outcome>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const cancel = vi.spyOn(api, "cancelDeadlockDownload").mockResolvedValue(undefined);
+  await clickId("deadlock-tab-mods");
+  const browse = Array.from(byId("deadlock-settings-mods")?.querySelectorAll("button") ?? []).find(
+    (button) => button.textContent === "Browse",
+  );
+  await act(async () => browse?.click());
+  await pass(60);
+  await clickId("mods-gb-install-900002");
+  expect(install).toHaveBeenCalledOnce();
+  return {
+    cancel,
+    install,
+    finish: async (result: Outcome = { kind: "cancelled" }) => {
+      await act(async () => finish(result));
+      await pass(80);
+    },
+  };
+}
+
+async function choose(label: string) {
+  const button = Array.from(question()?.querySelectorAll("button") ?? []).find(
+    (item) => item.textContent === label,
+  );
+  expect(button?.disabled, label).toBe(false);
+  await act(async () => button?.click());
+  await pass(20);
+}
+
+it("can keep downloading or stop and close before the first progress event", async () => {
+  const { install, cancel, finish } = await startDownload();
+  await clickId("mods-gb-install-900005");
+  await clickId("deadlock-tab-gameplay");
+  expect(byId("deadlock-downloads")?.textContent).toContain("Minimal Hero Portraits");
+  const preventDefault = vi.fn();
+  await act(async () => close({ preventDefault }));
+  expect(preventDefault).toHaveBeenCalledOnce();
+  expect(question()?.textContent).not.toContain("Finish current operation");
+  await choose("Keep downloading");
+  expect(cancel).not.toHaveBeenCalled();
+  await act(async () => close({ preventDefault }));
+  await choose("Stop downloads and close");
+  expect(cancel).toHaveBeenCalledWith(900_002, 9_000_021, "mod");
+  expect(native.destroy).not.toHaveBeenCalled();
+  await finish();
+  expect(install).toHaveBeenCalledOnce();
+  expect(native.destroy).toHaveBeenCalledOnce();
+});
+
+it("shows the received bytes and a rate that drops to zero during a stall", async () => {
+  const { finish } = await startDownload();
+  await act(async () =>
+    progress({
+      id: 900_002,
+      section: "mod",
+      fileId: 9_000_021,
+      stage: "downloading",
+      downloadedBytes: 2 * 1024 * 1024,
+      totalBytes: 8 * 1024 * 1024,
+    }),
+  );
+  await pass(2000);
+  const bar = () => byId("deadlock-downloads")?.textContent;
+  expect(bar()).toContain("Downloading 25%");
+  expect(bar()).toContain("2.0 MB / 8.0 MB");
+  expect(bar()).toContain("1.0 MB/s");
+  await pass(2000);
+  expect(bar()).toContain("0 B/s");
+  await finish();
+});
+
+it("keeps the close question in front when the first mod's file choices arrive", async () => {
+  const dismiss = vi.spyOn(api, "cancelDeadlockStagedMod").mockResolvedValue(undefined);
+  const { install, cancel, finish } = await startDownload();
+  await clickId("mods-gb-install-900005");
+  await act(async () => close({ preventDefault: vi.fn() }));
+  await finish({
+    kind: "chooseVpks",
+    stagingId: "icons",
+    displayName: "Clean Minimap Icons",
+    archiveName: "icons.zip",
+    entries: ["Blue", "Red"].map((title) => ({
+      title,
+      archivePath: `${title}.vpk`,
+      bytes: 1200,
+      filesCount: 2,
+    })),
+  });
+  expect(question()?.getAttribute("aria-modal")).toBe("true");
+  expect(byId("deadlock-vpk-choice")?.hasAttribute("inert")).toBe(true);
+  await choose("Keep open");
+  expect(byId("deadlock-vpk-choice")?.hasAttribute("inert")).toBe(false);
+  await act(async () => close({ preventDefault: vi.fn() }));
+  await choose("Cancel install and close");
+  expect(cancel).not.toHaveBeenCalled();
+  expect(dismiss).toHaveBeenCalledWith("icons");
+  expect(install).toHaveBeenCalledOnce();
+  expect(native.destroy).toHaveBeenCalledOnce();
+});
+
+it("finishes the current file write and drops the queue before closing", async () => {
+  const detail = await api.getDeadlockProfileDetail();
+  if (!detail) throw new Error("Missing preview profile");
+  const { install, cancel, finish } = await startDownload();
+  await clickId("mods-gb-install-900005");
+  await act(async () =>
+    progress({
+      id: 900_002,
+      section: "mod",
+      fileId: 9_000_021,
+      stage: "installing",
+      downloadedBytes: 200,
+      totalBytes: 200,
+    }),
+  );
+  await act(async () => close({ preventDefault: vi.fn() }));
+  await choose("Close after install");
+  expect(cancel).not.toHaveBeenCalled();
+  expect(native.destroy).not.toHaveBeenCalled();
+  await finish({ kind: "installed", detail });
+  expect(install).toHaveBeenCalledOnce();
+  expect(native.destroy).toHaveBeenCalledOnce();
+});
+
+it("keeps unsaved Files edits when stopping a download to close", async () => {
+  await clickId("deadlock-tab-files");
+  const { path } = (await api.getDeadlockCfgFiles())[0];
+  await clickId(`deadlock-file-${path}`);
+  const editor = EditorView.findFromDOM(
+    box.querySelector<HTMLElement>(".cm-editor") as HTMLElement,
+  );
+  await act(async () => editor?.dispatch({ changes: { from: 0, insert: "// keep this\n" } }));
+  const { cancel, finish } = await startDownload();
+  await act(async () => close({ preventDefault: vi.fn() }));
+  await choose("Stop download");
+  expect(cancel).toHaveBeenCalledOnce();
+  await finish();
+  expect(native.destroy).not.toHaveBeenCalled();
+  expect(question()?.textContent).toContain("Discard and continue");
+  await choose("Cancel");
+  await clickId("deadlock-tab-files");
+  expect(editor?.state.doc.toString()).toContain("// keep this");
+});
 
 /** Holds the next save back until told. */
 function holdSave() {
