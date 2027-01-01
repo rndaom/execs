@@ -292,13 +292,19 @@ pub(super) fn fetch_pick(
 ) -> Result<Vec<u8>, CommandError> {
     slot.fetch(job, &data_dir()?, pick.size_bytes, |path, cancel| {
         emit("downloading", 0, pick.size_bytes);
-        gamebanana::download_pick_cancellable(pick, path, cancel, |progress| {
-            emit(
-                "downloading",
-                progress.downloaded,
-                progress.total.or(pick.size_bytes),
-            );
-        })
+        gamebanana::download_pick_to_file(
+            pick,
+            path,
+            gamebanana::MOD_MAX_BYTES,
+            Some(cancel),
+            |progress| {
+                emit(
+                    "downloading",
+                    progress.downloaded,
+                    progress.total.or(pick.size_bytes),
+                );
+            },
+        )
     })
 }
 

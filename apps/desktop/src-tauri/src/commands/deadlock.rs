@@ -580,11 +580,11 @@ async fn download_and_install(
             let mut last_downloaded = 0u64;
             let mut last_total = pick.size_bytes;
             let scratch = fetch_archive(&job, scratch, |path, cancel| {
-                gamebanana::download_pick_to_file_cancellable(
+                gamebanana::download_pick_to_file(
                     &pick,
                     path,
                     DEADLOCK_MAX_MOD_BYTES,
-                    cancel,
+                    Some(cancel),
                     |progress| {
                         let total = progress.total.or(pick.size_bytes);
                         last_downloaded = progress.downloaded;
@@ -1708,10 +1708,11 @@ pub async fn apply_deadlock_setup_import(
                             execs_core::disk_space::ensure_space(scratch.path(), size)
                                 .map_err(|err| err.message().to_string())?;
                         }
-                        gamebanana::download_pick_to_file_with_progress(
+                        gamebanana::download_pick_to_file(
                             &pick,
                             scratch.path(),
                             DEADLOCK_MAX_MOD_BYTES,
+                            None,
                             |_| {},
                         )?;
                         let _ = app.emit(
