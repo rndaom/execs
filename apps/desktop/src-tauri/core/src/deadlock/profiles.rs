@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -20,7 +20,7 @@ use crate::game::GameId;
 use crate::hash::{
     copy_verified_atomic_within, create_dir_all_within, metadata_is_link, read_small_file_bounded,
     read_small_text_bounded, remove_file_force_within, remove_tree_within, sha256_file, sha256_hex,
-    validate_dir_within, validate_file_within, write_atomic_within, PART_SUFFIX,
+    some_at_once, validate_dir_within, validate_file_within, write_atomic_within, PART_SUFFIX,
 };
 use crate::launch::{
     pick_steam_account_for_app_from, read_steam_launch_options_for_app_from,
@@ -1147,6 +1147,29 @@ where
     ))
 }
 
+/// Read independent VPKs together, keeping the results in slot order. All checks
+/// finish before the caller can use the results to change the profile or game.
+fn check_mods<T: Sync, R: Send + Sync>(
+    items: impl IntoIterator<Item = T>,
+    check: impl Fn(&T) -> Result<R, ProfileError> + Sync,
+) -> Result<Vec<R>, ProfileError> {
+    let jobs: Vec<_> = items
+        .into_iter()
+        .map(|item| (item, OnceLock::new()))
+        .collect();
+    // Leave room for the window on machines with few cores.
+    let readers = std::thread::available_parallelism()
+        .map_or(1, |count| count.get().saturating_sub(1).clamp(1, 4));
+    some_at_once(readers, &jobs, |(item, result)| {
+        let _ = result.set(check(item)?);
+        Ok::<_, ProfileError>(())
+    })?;
+    Ok(jobs
+        .into_iter()
+        .map(|(_, result)| result.into_inner().expect("every mod was checked"))
+        .collect())
+}
+
 fn write_live_deadlock<F, I, S>(
     data_dir: &Path,
     root: &Path,
@@ -1181,8 +1204,7 @@ where
     }
 
     let blobs_dir = deadlock_blobs_dir(data_dir);
-    let mut staged_blobs: Vec<(u8, String, PathBuf)> = Vec::with_capacity(enabled_mods.len());
-    for (idx, record) in enabled_mods.iter().enumerate() {
+    let staged_blobs = check_mods(enabled_mods.into_iter().enumerate(), |&(idx, record)| {
         if !is_valid_token(&record.blob_sha256) {
             return Err(ProfileError::Io(format!(
                 "Mod {} has an invalid stored digest.",
@@ -1201,8 +1223,8 @@ where
             )));
         }
         let slot = (idx + 1) as u8;
-        staged_blobs.push((slot, record.blob_sha256.clone(), blob_path));
-    }
+        Ok((slot, record.blob_sha256.clone(), blob_path))
+    })?;
 
     // Work out gameinfo.gi before touching live files.
     let side = Side::of(data_dir, target.clone())?;
@@ -1233,15 +1255,18 @@ where
         .map(|(slot, _, _)| format_pak_slot_name(*slot))
         .collect();
 
-    let mut pending_copies: Vec<(&PathBuf, PathBuf, &str, Option<String>)> = Vec::new();
-    let mut needed_bytes: u64 = 0;
-    for (slot, sha, blob_path) in &staged_blobs {
+    let destinations = check_mods(&staged_blobs, |(slot, _, _)| {
         let dest = addons.join(format_pak_slot_name(*slot));
         let replaced = if dest.exists() && validate_file_within(root, &dest).is_ok() {
             Some(sha256_file(&dest).map_err(io_err)?)
         } else {
             None
         };
+        Ok((dest, replaced))
+    })?;
+    let mut pending_copies: Vec<(&PathBuf, PathBuf, &str, Option<String>)> = Vec::new();
+    let mut needed_bytes: u64 = 0;
+    for ((_, sha, blob_path), (dest, replaced)) in staged_blobs.iter().zip(destinations) {
         if replaced.as_ref() != Some(sha) {
             let len = fs::metadata(blob_path)
                 .map_err(|err| ProfileError::Io(err.to_string()))?
@@ -2120,19 +2145,16 @@ struct LiveMod {
 }
 
 fn hash_live_mods(root: &Path) -> Result<Vec<LiveMod>, ProfileError> {
-    scan_live_addon_slots(root)?
-        .into_iter()
-        .map(|(slot, file_name, path)| {
-            let sha = sha256_file(&path)
-                .map_err(|err| could_not_save(&file_name, &ProfileError::Io(err.to_string())))?;
-            Ok(LiveMod {
-                slot,
-                file_name,
-                path,
-                sha,
-            })
+    check_mods(scan_live_addon_slots(root)?, |(slot, file_name, path)| {
+        let sha = sha256_file(path)
+            .map_err(|err| could_not_save(file_name, &ProfileError::Io(err.to_string())))?;
+        Ok(LiveMod {
+            slot: *slot,
+            file_name: file_name.clone(),
+            path: path.clone(),
+            sha,
         })
-        .collect()
+    })
 }
 
 /// Digests of live mods that a profile already holds or that execs put there itself.
@@ -9458,6 +9480,41 @@ mod tests {
         assert!(matches!(running, Err(ProfileError::DeadlockRunning)));
         assert_eq!(fx.mods(&main), changed);
         assert_eq!(fx.live(), slots(&["Three", "Two"]));
+    }
+
+    #[test]
+    fn mod_checks_keep_slot_order_and_refuse_a_damaged_later_copy() {
+        let fx = KeepFixture::new();
+        let names = ["One", "Two", "Three", "Four", "Five", "Six"];
+        for (slot, name) in (1..).zip(names) {
+            fx.drop_in(slot, name);
+        }
+        let library =
+            capture_deadlock_profile_in(&fx.data_dir, &fx.root, &[], "Main", no_processes())
+                .unwrap();
+        let main = library.active_profile_id.unwrap();
+        let mods = load_manifest(&fx.data_dir, &main).unwrap().mods;
+        let order: Vec<_> = mods.iter().rev().map(|m| m.id.clone()).collect();
+        let reverse =
+            || reorder_deadlock_mods_in(&fx.data_dir, &fx.root, &main, &order, no_processes());
+        let last = blob_path(&fx.data_dir, &mods[0].blob_sha256).unwrap();
+        let mut bytes = fs::read(&last).unwrap();
+        bytes[0] ^= 1;
+        fs::write(&last, &bytes).unwrap();
+        let before = files_under(&fx.root);
+        assert!(
+            matches!(reverse(), Err(ProfileError::Io(message)) if message.contains("checksum"))
+        );
+        assert_eq!(files_under(&fx.root), before);
+        assert_eq!(load_manifest(&fx.data_dir, &main).unwrap().mods, mods);
+
+        bytes[0] ^= 1;
+        fs::write(&last, bytes).unwrap();
+        reverse().unwrap();
+        assert_eq!(
+            fx.live(),
+            slots(&["Six", "Five", "Four", "Three", "Two", "One"])
+        );
     }
 
     #[test]

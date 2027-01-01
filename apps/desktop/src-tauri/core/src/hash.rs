@@ -1013,7 +1013,7 @@ pub(crate) fn at_once<T: Sync, E: Send>(
     some_at_once(AT_ONCE, items, work)
 }
 
-fn some_at_once<T: Sync, E: Send>(
+pub(crate) fn some_at_once<T: Sync, E: Send>(
     workers: usize,
     items: &[T],
     work: impl Fn(&T) -> Result<(), E> + Sync,
