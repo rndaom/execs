@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { DeadlockSceneLook } from "../lib/bridge";
+import { SceneMotion, wantsStill } from "../scene/motion";
 import { readPack, unpack } from "../scene/pack";
 import type { AmbientCube } from "../scene/yard";
 import { Figure, keyLight, picking } from "./figure";
@@ -65,10 +66,6 @@ const KEPT_PLACES = 1;
 /** How long a new place may keep the last picture up when there is another to use instead. */
 const PATIENCE_MS = 1000;
 
-/** Full speed while someone is here, then slower, then still. */
-const BUSY_MS = 1500;
-const CALM_MS = 6000;
-const SLOW_FRAME_MS = 40;
 const WIPE_MS = 420;
 const DISSOLVE_MS = 260;
 const TRAVEL_MS = 460;
@@ -82,7 +79,6 @@ const easeOut = (t: number) => 1 - (1 - t) ** 3;
 const easeBoth = (t: number) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2);
 const near = (v: number, to: number, step: number) =>
   Math.abs(to - v) <= step ? to : v + Math.sign(to - v) * step;
-const wantsStill = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 export function lookKey(look: DeadlockSceneLook): string {
   if (look.kind === "mod") return `mod ${look.id}`;
@@ -188,11 +184,15 @@ export class Stage {
   private again: { work: Promise<void>; done: () => void; fail: (reason: unknown) => void } | null =
     null;
   private gone = false;
-  private seen = 0;
-  private last = 0;
-  private pace = 1;
-  private frame = 0;
-  private timer = 0;
+  private readonly motion = new SceneMotion(
+    () => this.busy,
+    (dt, live, still) => {
+      this.step(dt, live, still);
+      this.draw();
+      this.frames++;
+      this.onFrame?.();
+    },
+  );
 
   constructor(
     readonly canvas: HTMLCanvasElement,
@@ -388,7 +388,7 @@ export class Stage {
     if (active === this.active) return;
     this.active = active;
     if (active) this.wake();
-    else this.pause();
+    else this.motion.pause();
   }
 
   /** A quiet line around whatever the pointer is on. */
@@ -461,8 +461,8 @@ export class Stage {
   }
 
   wake(): void {
-    this.seen = performance.now();
-    this.run();
+    if (!this.shown || !this.active || this.lost || this.gone || document.hidden) return;
+    this.motion.wake();
   }
 
   dispose(): void {
@@ -471,7 +471,7 @@ export class Stage {
     this.life++;
     this.turn++;
     this.again?.done();
-    this.pause();
+    this.motion.pause();
     const { canvas } = this;
     canvas.removeEventListener("webglcontextlost", this.whenLost);
     canvas.removeEventListener("webglcontextrestored", this.whenBack);
@@ -509,7 +509,7 @@ export class Stage {
 
   private readonly whenLost = () => {
     this.lost = true;
-    this.pause();
+    this.motion.pause();
     // Pictures and shapes were only on the graphics card, so all of it is read again later.
     this.life++;
     this.turn++;
@@ -547,7 +547,7 @@ export class Stage {
     );
   };
   private readonly whenShown = () => {
-    if (document.hidden) this.pause();
+    if (document.hidden) this.motion.pause();
     else this.wake();
   };
 
@@ -709,7 +709,7 @@ export class Stage {
     this.darkIn = 0;
     this.compile();
     this.tidy();
-    this.last = performance.now();
+    this.motion.pause();
     this.scene.updateMatrixWorld();
     this.step(0);
     this.draw();
@@ -864,46 +864,8 @@ export class Stage {
     );
   }
 
-  private run() {
-    if (this.frame || !this.shown || !this.active || this.lost || this.gone || document.hidden)
-      return;
-    clearTimeout(this.timer);
-    this.timer = 0;
-    this.last = performance.now();
-    this.frame = requestAnimationFrame(this.tick);
-  }
-  private pause() {
-    cancelAnimationFrame(this.frame);
-    clearTimeout(this.timer);
-    this.frame = this.timer = 0;
-  }
-
-  private readonly tick = (time: number) => {
-    this.frame = 0;
-    const { busy } = this;
-    const idle = busy ? 0 : performance.now() - this.seen;
-    const dt = Math.min(0.1, Math.max(0, time - this.last) / 1000);
-    this.last = time;
-    const still = wantsStill();
-    // Breathing slows to a stop when nobody is around, and picks up again just as gently.
-    this.pace = still && !busy ? 0 : near(this.pace, idle > CALM_MS ? 0 : 1, dt / 1.6);
-    this.step(dt);
-    this.draw();
-    this.frames++;
-    this.onFrame?.();
-    if (this.pace === 0 && idle > (still ? 400 : CALM_MS)) return;
-    if (idle > BUSY_MS) {
-      this.timer = window.setTimeout(() => {
-        this.timer = 0;
-        if (!this.frame) this.frame = requestAnimationFrame(this.tick);
-      }, SLOW_FRAME_MS - 12);
-    } else this.frame = requestAnimationFrame(this.tick);
-  };
-
-  private step(dt: number) {
+  private step(dt: number, live = 0, still = wantsStill()) {
     const ms = dt * 1000;
-    const live = dt * this.pace;
-    const still = wantsStill();
     this.cast.hero?.update(live);
     this.cast.enemy?.update(live);
     for (const { from } of this.wipes) from.update(live);
