@@ -11,7 +11,7 @@ unrar-ng-sys = { path = "vendor/unrar-ng-sys" }
 
 [package]
 name = "execs"
-version = "0.3.0"
+version = "0.4.0"
 description = "TF2 and Deadlock desktop companion"
 authors = ["rndaom"]
 edition = "2021"
