@@ -1162,7 +1162,7 @@ fn transfer_one_to(
         if client.cancel.is_some() || part.is_some() {
             transfer
                 .progress_function(|_, _, _, _| {
-                    !client.is_cancelled() && !part.is_some_and(ranges::Part::stopped)
+                    !client.is_cancelled() && part.is_none_or(ranges::Part::keep_going)
                 })
                 .map_err(curl_setup_error)?;
         }
@@ -1192,6 +1192,18 @@ fn transfer_one_to(
     }
     if let Err(err) = performed {
         if !state.skip_body {
+            if let Some(rest) = part.and_then(|p| p.remainder(&state, &err)) {
+                drop(easy);
+                return transfer_one_to(
+                    client,
+                    url,
+                    address,
+                    deadline,
+                    max_bytes,
+                    BodySink::Range(&rest),
+                    None,
+                );
+            }
             cleanup_transfer_file(&mut state);
             if err.is_operation_timedout() && state.status.is_some() && Instant::now() < deadline {
                 return Err(TransferFailure::fatal(STOPPED_SENDING));

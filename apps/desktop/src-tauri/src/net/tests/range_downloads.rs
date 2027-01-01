@@ -129,6 +129,49 @@ fn uneven_ranges_finish_out_of_order_as_one_file() {
 }
 
 #[test]
+fn a_dropped_part_resumes_only_the_missing_bytes_with_the_same_tag() {
+    let bytes = fetch("resume", SIZE, |listener, _| {
+        for (mut stream, start, end) in together(&listener) {
+            // The first range sent one byte and then disconnected.
+            if start == 0 {
+                continue;
+            }
+            range(&mut stream, start, end, "\"one\"");
+            stream.write_all(&vec![42; (end - start) as usize]).unwrap();
+        }
+        let (mut retry, headers) = request(&listener);
+        assert!(headers.contains(&format!("Range: bytes=1-{}\r\n", SIZE / 4 - 1)));
+        assert!(headers.contains("If-Range: \"one\"\r\n"));
+        range(&mut retry, 1, SIZE / 4, "\"one\"");
+        retry.write_all(&vec![42; (SIZE / 4 - 1) as usize]).unwrap();
+    })
+    .unwrap();
+    assert_eq!(bytes.len(), SIZE as usize);
+    assert_eq!(bytes[0], 0);
+    assert!(bytes[1..].iter().all(|&n| n == 42));
+}
+
+#[test]
+fn a_second_disconnect_drops_the_partial_file() {
+    let error = fetch("dropped-twice", SIZE, |listener, _| {
+        let mut parts = together(&listener);
+        let (mut last, start, end) = parts.pop().unwrap();
+        range(&mut last, start, end, "\"one\"");
+        last.write_all(&[42]).unwrap();
+        drop(last);
+        let (mut retry, headers) = request(&listener);
+        assert!(headers.contains(&format!("Range: bytes={}-{}\r\n", start + 1, end - 1)));
+        assert!(headers.contains("If-Range: \"one\"\r\n"));
+        range(&mut retry, start + 1, end, "\"one\"");
+        retry.write_all(&[42]).unwrap();
+        drop(retry);
+        assert!(accept_within(&listener, Duration::from_millis(300)).is_none());
+    })
+    .unwrap_err();
+    assert!(!error.is_empty());
+}
+
+#[test]
 fn small_files_and_servers_ignoring_range_use_one_request() {
     for size in [1234, SIZE] {
         let bytes = fetch("whole", size, move |listener, _| {

@@ -14,7 +14,7 @@ Listings and files come from [GameBanana](https://gamebanana.com/games/297); eve
 
 Click a mod to see its author's pictures without leaving execs. **Install** starts at once when there is one file execs can use. Otherwise the files are listed under the pictures with their sizes and dates, and you click the one you want. Split uploads (part 1, part 2…) are listed there too, but execs can't join them; follow the author's instructions and use **Import mod…** with the extracted files.
 
-For large mods, execs downloads several parts of the file at once when the server supports it. **Cancel** stops the whole download. A download that stops moving ends by itself after a minute. If TF2 is open when a download finishes, execs keeps the file until you close execs: close TF2 and install the mod again without another download.
+For large mods, execs downloads several parts of the file at once when the server supports it. If a part stalls, execs tries once to pick up where it left off. **Cancel** stops the whole download. If TF2 is open when a download finishes, execs keeps the file until you close execs. Close TF2 and install the mod again without another download.
 
 ## Installing and importing
 

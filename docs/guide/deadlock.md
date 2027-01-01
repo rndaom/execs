@@ -144,7 +144,7 @@ Your own sounds become one mod, **execs Custom Sounds**. **Use Deadlock's own fo
 
 **Browse** installs mods and sounds from GameBanana, up to 4 GB each. When a mod has several files, such as colors or extras, you can pick more than one and get the others later. **Import mod…** installs a VPK, ZIP, 7z or RAR you already have.
 
-For large mods, execs downloads several parts of the file at once when the server supports it. The percentage covers the whole file.
+For large mods, execs downloads several parts of the file at once when the server supports it. If a part stalls, execs tries once to pick up where it left off. The percentage covers the whole file.
 
 ### Order and problems
 

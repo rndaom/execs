@@ -5,15 +5,17 @@ use super::{
     CANCELLED, MIB,
 };
 use curl::easy::{Easy, List};
+use std::cell::Cell;
 use std::io::{Seek, SeekFrom, Write};
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{sync_channel, SyncSender};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub(super) const MIN_SIZE: u64 = 2 * MIB;
 const CONNECTIONS: u64 = 4;
+const RESUME_AFTER: Duration = Duration::from_secs(12);
 
 enum Update {
     StartRest(String, SyncSender<Update>),
@@ -29,11 +31,50 @@ pub(super) struct Part<'a> {
     tag: Option<String>,
     sender: SyncSender<Update>,
     stop: &'a AtomicBool,
+    last_chunk: Cell<Option<Instant>>,
+    resumed: bool,
 }
 
 impl Part<'_> {
     pub(super) fn stopped(&self) -> bool {
         self.stop.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn keep_going(&self) -> bool {
+        !self.stopped()
+            && self
+                .last_chunk
+                .get()
+                .is_none_or(|t| t.elapsed() < RESUME_AFTER)
+    }
+
+    /// Reopen a dropped or silent range once, keeping only bytes whose version
+    /// and position were checked. Never repeat a status error or a cancellation.
+    pub(super) fn remainder(&self, state: &TransferState, err: &curl::Error) -> Option<Self> {
+        if self.resumed
+            || self.stopped()
+            || state.status != Some(206)
+            || state.written == 0
+            || self.start + state.written >= self.end
+            || !self.matches(state)
+            || !(err.is_partial_file()
+                || err.is_recv_error()
+                || err.is_http2_stream_error()
+                || err.is_operation_timedout()
+                || err.is_aborted_by_callback())
+        {
+            return None;
+        }
+        Some(Self {
+            start: self.start + state.written,
+            end: self.end,
+            size: self.size,
+            tag: state.etag.clone(),
+            sender: self.sender.clone(),
+            stop: self.stop,
+            last_chunk: Cell::new(None),
+            resumed: true,
+        })
     }
 
     pub(super) fn request(&self, easy: &mut Easy) -> Result<(), curl::Error> {
@@ -86,6 +127,9 @@ impl Part<'_> {
                         }
                     }
                 }
+                if !self.resumed {
+                    self.last_chunk.set(Some(Instant::now()));
+                }
                 self.end - self.start
             }
             Some(200) => {
@@ -128,6 +172,8 @@ pub(super) fn download(
                 tag,
                 sender,
                 stop: &stop,
+                last_chunk: Cell::new(None),
+                resumed: false,
             };
             std::thread::Builder::new()
                 .spawn_scoped(scope, move || {
