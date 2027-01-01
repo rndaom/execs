@@ -67,6 +67,8 @@ pub struct PlaceState {
     pub id: &'static str,
     pub name: &'static str,
     pub kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
 }
 
 impl State {
@@ -89,6 +91,7 @@ impl State {
                     id: place.id,
                     name: place.name,
                     kind: place.kind.name(),
+                    revision: None,
                 })
                 .collect(),
         }
@@ -189,7 +192,17 @@ impl Source<'_> {
         if heroes.is_empty() {
             return Ok(State::default());
         }
-        let mods = self.mods()?.unwrap_or_default();
+        let mods = self.mods()?;
+        let enabled = self.paths(&Look::Profile, &mods)?;
+        let cache = Cache::new(self.data_dir.join("deadlock/caches/scene"));
+        let mut state = State::of_game(&heroes);
+        for (entry, place) in state.places.iter_mut().zip(PLACES) {
+            let name = format!("deadlock {BUILDER_VERSION} place {}", place.id);
+            entry.revision = cache.revision(&name, || {
+                files::with_mods(self.game(Some(place.map)), &enabled)
+            });
+        }
+        let mods = mods.unwrap_or_default();
         let own: Vec<&DeadlockModRecord> = mods
             .iter()
             .filter(|record| !is_own_pack(&record.source))
@@ -218,7 +231,7 @@ impl Source<'_> {
                     shares,
                 })
                 .collect(),
-            ..State::of_game(&heroes)
+            ..state
         })
     }
 
@@ -421,6 +434,45 @@ mod tests {
         let addons = game.root().join("game/citadel/addons");
         fs::write(addons.join("pak01_dir.vpk"), vpk(&[(MODEL, b"by hand")])).unwrap();
         assert_eq!(game.drawn(&Look::Profile).unwrap(), "one");
+    }
+
+    #[test]
+    fn places_follow_only_the_files_they_used() {
+        let game = Fixture::new();
+        let (root, data_dir) = (game.root(), game.data());
+        let source = Source {
+            root: &root,
+            data_dir: &data_dir,
+        };
+        let cache = Cache::new(data_dir.join("deadlock/caches/scene"));
+        let revisions = || {
+            source
+                .state()
+                .unwrap()
+                .places
+                .into_iter()
+                .map(|place| place.revision)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(revisions(), vec![None; PLACES.len()]);
+        for (place, path) in PLACES.iter().zip([heroes::SOURCES[1], MODEL]) {
+            source
+                .draw(
+                    &cache,
+                    &Look::Profile,
+                    &format!("place {}", place.id),
+                    Some(place.map),
+                    || false,
+                    |files| Ok(pack_of(&files.read(path).unwrap())),
+                )
+                .unwrap();
+        }
+        let before = revisions();
+        assert!(before[0].is_some() && before[1].is_some());
+        game.set(0, false);
+        let after = revisions();
+        assert_eq!(before[0], after[0]);
+        assert_ne!(before[1], after[1]);
     }
 
     #[test]

@@ -3226,7 +3226,13 @@ export type DeadlockSceneMod = {
 };
 
 /** `kind`: in `hero` one hero stands in full, `view` is seen over your hero's shoulder. */
-export type DeadlockScenePlace = { id: string; name: string; kind: "hero" | "view" };
+export type DeadlockScenePlace = {
+  id: string;
+  name: string;
+  kind: "hero" | "view";
+  /** Only the files used by the last drawing of this place. */
+  revision?: string;
+};
 
 export type DeadlockSceneState = {
   /** False when Deadlock's files cannot be read. */

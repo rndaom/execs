@@ -129,9 +129,10 @@ export function DeadlockHome({
     heroes.find(({ id }) => id !== heroId)?.id ??
     heroId;
   const places = placesOf(state, inEye ? "view" : "hero");
-  const placeId = chosen(places, inEye ? memory.places.view : memory.places.hero)?.id ?? "";
+  const selected = chosen(places, inEye ? memory.places.view : memory.places.hero);
+  const placeId = selected?.id ?? "";
   // The hero's place is loaded already, so it can stand in for one that isn't.
-  const instead = chosen(placesOf(state, "hero"), memory.places.hero)?.id;
+  const fallback = chosen(placesOf(state, "hero"), memory.places.hero);
 
   const [hover, setHover] = useState<Thing | null>(null);
   const [play, setPlay] = useState<ScenePlay | null>(null);
@@ -203,10 +204,14 @@ export function DeadlockHome({
   useEffect(() => {
     const box = frame.current;
     if (!box) return;
+    let width = 0;
+    let height = 0;
     const measure = () => {
       const w = box.clientWidth;
       const h = box.clientHeight;
-      if (!w || !h) return;
+      if (!w || !h || (width === w && height === h)) return;
+      width = w;
+      height = h;
       stage?.resize(w, h);
       setSize({ w, h });
     };
@@ -240,12 +245,22 @@ export function DeadlockHome({
   const { rev } = read.current;
   const shows = useRef(0);
   useEffect(() => {
-    if (!stage || !heroId || !placeId) return;
+    if (!active || !stage || !heroId || !placeId) return;
     const turn = ++shows.current;
     const at = inEye ? "eye" : "hero";
     track(
       "scene",
-      stage.show({ view: { at }, hero: heroId, look, enemy, place: placeId, instead, rev }),
+      stage.show({
+        view: { at },
+        hero: heroId,
+        look,
+        enemy,
+        place: placeId,
+        placeRev: selected?.revision,
+        instead: fallback?.id,
+        insteadRev: fallback?.revision,
+        rev,
+      }),
     )
       .then(() => {
         if (turn !== shows.current) return;
@@ -262,7 +277,20 @@ export function DeadlockHome({
     return () => {
       shows.current += 1;
     };
-  }, [stage, inEye, heroId, look, enemy, placeId, instead, rev, track]);
+  }, [
+    active,
+    stage,
+    inEye,
+    heroId,
+    look,
+    enemy,
+    placeId,
+    selected?.revision,
+    fallback?.id,
+    fallback?.revision,
+    rev,
+    track,
+  ]);
 
   // Nothing is drawn behind another page, or while the game runs and nobody is here.
   const [near, setNear] = useState(true);

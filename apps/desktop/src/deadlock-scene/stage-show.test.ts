@@ -66,6 +66,23 @@ afterEach(() => {
 const loses = () => canvas.dispatchEvent(new Event("webglcontextlost"));
 const returns = () => canvas.dispatchEvent(new Event("webglcontextrestored"));
 
+it("keeps the same place across skin changes and reloads it when its files change", async () => {
+  const first = { ...setup, placeRev: "one" };
+  await stage.show(first);
+  await stage.show({ ...first, rev: 1 });
+  expect(hero).toHaveBeenCalledTimes(2);
+  expect(place).toHaveBeenCalledTimes(1);
+  await stage.show({ ...first, rev: 1, placeRev: "two" });
+  expect(hero).toHaveBeenCalledTimes(2);
+  expect(place).toHaveBeenCalledTimes(2);
+});
+
+it("checks the place again when its files are unknown", async () => {
+  await stage.show(setup);
+  await stage.show({ ...setup, rev: 1 });
+  expect(place).toHaveBeenCalledTimes(2);
+});
+
 it("waits for the graphics card when it lets go while a hero is read", async () => {
   let arrive = (_: ArrayBuffer) => {};
   hero.mockImplementationOnce(() => new Promise((done) => (arrive = done)));
@@ -155,8 +172,11 @@ describe("a place with another to use instead", () => {
 
   it("is never read where its pictures would have to be unpacked", async () => {
     Object.assign(stage, { bptc: false });
-    await stage.show(eye);
-    expect(places).toEqual(["hideout"]);
+    await stage.show({ ...eye, insteadRev: "one" });
+    await stage.show({ ...eye, rev: 1, insteadRev: "one" });
     expect(place.mock.calls.map(([id]) => id)).toEqual(["hideout"]);
+    await stage.show({ ...eye, rev: 1, insteadRev: "two" });
+    expect(places).toEqual(["hideout", "hideout", "hideout"]);
+    expect(place.mock.calls.map(([id]) => id)).toEqual(["hideout", "hideout"]);
   });
 });

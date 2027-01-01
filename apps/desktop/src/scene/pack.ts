@@ -117,7 +117,9 @@ function spaced(
   const bytes = new Uint8Array(array.buffer);
   for (let i = 0; i < items; i++) {
     const from = skip + i * step;
-    bytes.set(data.subarray(from, from + width * each), i * wide * each);
+    const to = i * wide * each;
+    // Avoid allocating a view for every vertex in a map.
+    for (let j = 0; j < width * each; j++) bytes[to + j] = data[from + j] ?? 0;
   }
   return { array, width: wide };
 }

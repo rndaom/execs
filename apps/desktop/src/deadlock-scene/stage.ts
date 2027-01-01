@@ -35,8 +35,10 @@ export type Setup = {
   look: DeadlockSceneLook;
   enemy: string;
   place: string;
+  placeRev?: string;
   /** The place to use while that one takes long, and where it can't be had. */
   instead?: string;
+  insteadRev?: string;
   /** Raised when the same names stand for other files, such as after an install. */
   rev: number;
 };
@@ -90,9 +92,19 @@ export function lookKey(look: DeadlockSceneLook): string {
 }
 /** Two setups with the same key look the same on screen. */
 export function setupKey(setup: Setup): string {
-  const { view, hero, look, enemy, place, instead, rev } = setup;
+  const { view, hero, look, enemy, place, placeRev, instead, insteadRev, rev } = setup;
   const other = view.at === "eye" ? enemy : "";
-  return JSON.stringify([view.at, hero, lookKey(look), other, place, instead, rev]);
+  return JSON.stringify([
+    view.at,
+    hero,
+    lookKey(look),
+    other,
+    place,
+    placeRev,
+    instead,
+    insteadRev,
+    rev,
+  ]);
 }
 
 const COPY = /* glsl */ `
@@ -253,7 +265,7 @@ export class Stage {
       enemy: view.at === "eye" ? `enemy ${enemy} profile ${rev}` : "",
     };
     const { now, later } = this.placeFor(setup);
-    this.wanted = new Set([keys.hero, keys.enemy, `${setup.place} ${rev}`]);
+    this.wanted = new Set([keys.hero, keys.enemy, `${setup.place} ${setup.placeRev ?? rev}`]);
     try {
       const [{ placeId, place }, own, other] = await Promise.all([
         now,
@@ -279,7 +291,14 @@ export class Stage {
   }
 
   /** The place to draw now, and the one asked for when that may come after it. */
-  private placeFor({ view, place: id, instead, rev }: Setup): {
+  private placeFor({
+    view,
+    place: id,
+    instead,
+    rev,
+    placeRev = String(rev),
+    insteadRev = String(rev),
+  }: Setup): {
     now: Promise<{ placeId: string; place: Place }>;
     later?: Promise<Place>;
   } {
@@ -288,14 +307,14 @@ export class Stage {
       placeId,
       place: await orPlain(place),
     });
-    const key = `${id} ${rev}`;
+    const key = `${id} ${placeRev}`;
     const { shown, life } = this;
-    if (this.places.has(key)) return { now: only(id, this.fetchPlace(id, rev)) };
+    if (this.places.has(key)) return { now: only(id, this.fetchPlace(id, placeRev)) };
     const other = instead !== id && instead;
     // Without these formats a second place takes several times the memory.
     if (other && (!this.bptc || this.failed.has(key)))
-      return { now: only(other, this.fetchPlace(other, rev)) };
-    const later = this.fetchPlace(id, rev);
+      return { now: only(other, this.fetchPlace(other, insteadRev)) };
+    const later = this.fetchPlace(id, placeRev);
     later.catch(() => {
       if (life === this.life) this.failed.add(key);
     });
@@ -308,7 +327,7 @@ export class Stage {
       new Promise<null>((done) => setTimeout(done, waits, null)),
     ])
       .catch(() => null)
-      .then((ready) => ready ?? only(other, this.fetchPlace(other, rev)));
+      .then((ready) => ready ?? only(other, this.fetchPlace(other, insteadRev)));
     return { now, later };
   }
 
@@ -597,7 +616,7 @@ export class Stage {
     return figure;
   }
 
-  private async fetchPlace(id: string, rev: number): Promise<Place> {
+  private async fetchPlace(id: string, rev: string): Promise<Place> {
     const key = `${id} ${rev}`;
     let place = this.places.get(key);
     if (!place) {

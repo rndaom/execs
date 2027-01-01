@@ -470,14 +470,24 @@ export class Place {
     if (box && (x < box.min.x - 2 || x > box.max.x + 2 || z < box.min.z - 2 || z > box.max.z + 2))
       return;
     const corners = index ? index.count : count;
+    // Most of a map is out of reach. Keep its triangles in the original buffers.
+    const side = (a: number, b: number, c: number, to: number, room: number) => {
+      const low = Math.min(array[a] ?? 0, array[b] ?? 0, array[c] ?? 0);
+      const high = Math.max(array[a] ?? 0, array[b] ?? 0, array[c] ?? 0);
+      return low - to <= room && high - to >= -room;
+    };
+    const keep = (at: number) => {
+      this.floor.push(array[at] ?? 0, array[at + 1] ?? 0, array[at + 2] ?? 0);
+    };
     for (let i = 0; i + 2 < corners; i += 3) {
-      const near = [0, 1, 2].map((k) => (index ? index.getX(i + k) : i + k) * 3);
-      const side = (axis: number, to: number, room: number) => {
-        const [a = 0, b = 0, c = 0] = near.map((at) => (array[at + axis] ?? 0) - to);
-        return Math.min(a, b, c) <= room && Math.max(a, b, c) >= -room;
-      };
-      if (side(0, x, 1.6) && side(2, z, 1.6) && side(1, y, 0.9))
-        for (const at of near) this.floor.push(...array.slice(at, at + 3));
+      const a = (index ? index.getX(i) : i) * 3;
+      const b = (index ? index.getX(i + 1) : i + 1) * 3;
+      const c = (index ? index.getX(i + 2) : i + 2) * 3;
+      if (!side(a, b, c, x, 1.6) || !side(a + 2, b + 2, c + 2, z, 1.6)) continue;
+      if (!side(a + 1, b + 1, c + 1, y, 0.9)) continue;
+      keep(a);
+      keep(b);
+      keep(c);
     }
   }
 

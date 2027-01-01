@@ -45,6 +45,7 @@ const CLOSE_DEADLOCK = "Close Deadlock to change this.";
 
 export type DeadlockPagesProps = {
   api: Api;
+  active: boolean;
   store: SettingsDraftStore;
   install: DeadlockInstall;
   library: DeadlockLibrary;
@@ -201,8 +202,8 @@ export function DeadlockPages(props: DeadlockPagesProps) {
   });
 
   const panel = deadlockPanel(tab);
-  const onHome = tab === "home" || panel !== null;
-  const scene = useDeadlockScene(api, onHome || tab === "mods", detail);
+  const onHome = props.active && (tab === "home" || panel !== null);
+  const scene = useDeadlockScene(api, onHome || (props.active && tab === "mods"), detail);
   const mods = useDeadlockMods({
     api,
     detail,
@@ -360,7 +361,7 @@ export function DeadlockSurface({
   active,
   downloads,
   ...props
-}: DeadlockPagesProps & { active: boolean; downloads: DeadlockDownloads }) {
+}: DeadlockPagesProps & { downloads: DeadlockDownloads }) {
   const open = useRef(props.onTab);
   open.current = props.onTab;
   const describe = useCallback((from: SettingsTab) => {
@@ -377,7 +378,7 @@ export function DeadlockSurface({
       describe={describe}
     >
       <DownloadsContext.Provider value={downloads}>
-        <DeadlockPages {...props} />
+        <DeadlockPages {...props} active={active} />
       </DownloadsContext.Provider>
     </SettingsDraftBoundary>
   );

@@ -68,6 +68,7 @@ describe("what counts as another picture", () => {
 
   it("notices other files under the same names", () => {
     expect(setupKey({ ...setup, rev: 1 })).not.toBe(setupKey(setup));
+    expect(setupKey({ ...setup, placeRev: "changed" })).not.toBe(setupKey(setup));
     expect(setupKey({ ...setup, look: { kind: "mod", id: "a" } })).not.toBe(setupKey(setup));
   });
 
@@ -279,6 +280,23 @@ describe("a place", () => {
     expect(place.heightAt(0.2, 0.1, 0.4)).toBeCloseTo(0.5);
     expect(place.heightAt(0.8, 0, 0.4)).toBeNull();
     expect(place.heightAt(0.2, 0.1, -0.5)).toBeCloseTo(-0.5);
+  });
+
+  it("finds the floor around a second spot in a map without indices", () => {
+    const meta = {
+      ...SPOT,
+      duel: { hero: SPOT.hero, enemy: { pos: [8, 0.4, 0], yaw: 0 } },
+    };
+    const { made, meshes } = pack({ meta }, [{ group: "world", material: {} }]);
+    const shape = meshes[0]?.geometry;
+    shape?.setIndex(null);
+    shape?.setAttribute(
+      "position",
+      new THREE.Float32BufferAttribute([7, 0, -1, 9, 0, -1, 8, 1, 1, 7, 1, 0], 3),
+    );
+    const place = new Place(made);
+    expect(place.heightAt(8, 0, 0.4)).toBeCloseTo(0.5);
+    expect(place.heightAt(0, 0, 0)).toBeNull();
   });
 
   it("adds the lamp's light only where its shadows were stored", () => {
