@@ -10,6 +10,8 @@ execs opens Deadlock on Home: a hero and your own view, drawn from your Deadlock
 
 Undoing an install removes only what that install brought. Removing a mod can't be undone, so execs asks first. Importing a setup, launch options, changes to `gameinfo.gi` and cleaning up `video.txt` aren't in **Undo** either.
 
+After a mod changes, Home reuses the scenery when its files are unchanged. If you install a mod on another page, the 3D preview updates when you return to Home.
+
 If one hero can't be drawn, their portrait and name stand in their place.
 
 ## Hero

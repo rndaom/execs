@@ -73,6 +73,16 @@ impl Cache {
         Self { dir, limit }
     }
 
+    /// The last picture's inputs as they are now, without reading the pack.
+    /// An unknown list leaves the caller to ask for the picture as usual.
+    pub(crate) fn revision(&self, name: &str, files: impl FnOnce() -> GameFiles) -> Option<String> {
+        let lists = read_lists(&self.list(name))?;
+        let paths = lists.first()?;
+        let files = files();
+        let marks = paths.iter().map(|path| (path.as_str(), files.mark(path)));
+        Some(Self::key(name, marks))
+    }
+
     /// The picture called `name` as these files draw it, built when none here
     /// was drawn from the same ones. One that cannot be stored is still returned.
     pub fn get_or(
@@ -153,13 +163,17 @@ impl Cache {
     }
 
     fn pack<'a>(&self, name: &str, marks: impl Iterator<Item = (&'a str, u64)>) -> PathBuf {
+        self.dir.join(Self::key(name, marks))
+    }
+
+    fn key<'a>(name: &str, marks: impl Iterator<Item = (&'a str, u64)>) -> String {
         let mut key = name.as_bytes().to_vec();
         for (path, mark) in marks {
             key.extend(path.len().to_le_bytes());
             key.extend(path.as_bytes());
             key.extend(mark.to_le_bytes());
         }
-        self.dir.join(sha256_hex(&key))
+        sha256_hex(&key)
     }
 
     fn trim(&self, newest: &Path) {
@@ -261,12 +275,17 @@ pub(super) mod tests {
             (String::from_utf8(text).unwrap(), built)
         };
         let got = |text: &str, built: bool| (text.to_string(), built);
+        assert_eq!(cache.revision("scout", open), None);
         assert_eq!(draw("scout"), got("scout", true));
         assert_eq!(draw("heavy"), got("heavy", true));
         assert_eq!(draw("scout"), got("scout", false));
+        let scout = cache.revision("scout", open).unwrap();
+        let heavy = cache.revision("heavy", open).unwrap();
 
         // The skin was missing before; adding it still counts as a change.
         write(&game, "tf/custom/mod/scout.vmt", "+skin");
+        assert_ne!(cache.revision("scout", open).unwrap(), scout);
+        assert_eq!(cache.revision("heavy", open).unwrap(), heavy);
         assert_eq!(draw("scout"), got("scout+skin", true));
         assert_eq!(draw("heavy"), got("heavy", false));
         write(&game, "tf/custom/mod/scout.mdl", "bunny");
@@ -275,6 +294,7 @@ pub(super) mod tests {
 
         // Turned off again, the first pack still fits.
         std::fs::remove_dir_all(game.join("tf/custom/mod")).unwrap();
+        assert_eq!(cache.revision("scout", open).unwrap(), scout);
         assert_eq!(draw("scout"), got("scout", false));
         assert_eq!(draw("heavy"), got("heavy", false));
     }

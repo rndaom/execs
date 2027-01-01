@@ -301,6 +301,7 @@ it("reads entries that lie apart from each other", () => {
   const { scene } = readPack(pack(4, 2)).gltf;
   const mesh = scene.getObjectsByProperty("isMesh", true)[0] as THREE.Mesh;
   const normal = mesh.geometry.getAttribute("normal");
+  expect([...normal.array]).toEqual([127, 0, 0, 0, 0, -127, 0, 0]);
   expect([normal.getX(0), normal.getY(0), normal.getX(1), normal.getY(1)]).toEqual([1, 0, 0, -1]);
   expect(() => readPack(pack(4, 3))).toThrow("could not be read");
   expect(() => readPack(pack(2, 2))).toThrow("could not be read");

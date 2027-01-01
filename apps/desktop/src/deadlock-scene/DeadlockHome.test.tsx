@@ -499,3 +499,20 @@ it("draws nothing behind a page", async () => {
   await press("Hero");
   expect(drawn.active.at(-1)).toBe(true);
 });
+
+it("waits to load the scene when the app opens on Mods", async () => {
+  sessionStorage.setItem("execs:deadlock-open", JSON.stringify({ tab: "mods" }));
+  await show({
+    ...SCENE,
+    places: SCENE.places.map((place) => ({ ...place, revision: `files-${place.id}` })),
+  });
+  expect(drawn.active.at(-1)).toBe(false);
+  expect(drawn.shows).toEqual([]);
+  await press("Your view");
+  expect(last()).toMatchObject({
+    place: "lane",
+    placeRev: "files-lane",
+    instead: "yard",
+    insteadRev: "files-yard",
+  });
+});

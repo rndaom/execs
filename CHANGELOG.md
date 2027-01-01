@@ -83,6 +83,7 @@ User-facing changes only. The release workflow publishes the matching
 
 ### Changed
 
+- Deadlock Home loads faster and keeps the scenery in place when a skin changes only the hero.
 - Large GameBanana mods for TF2 and Deadlock download faster when the server can send several
   parts of the same file at once. If a part stalls, execs tries to resume it once.
 - Crosshair and weapon choices save on their own, like everything else. There is no Apply changes bar
