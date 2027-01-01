@@ -133,6 +133,8 @@ User-facing changes only. The release workflow publishes the matching
 
 ### Fixed
 
+- Home in both games moves smoothly until it comes to rest. Switching between Team and Your view
+  in TF2 no longer makes execs draw the same frame several times or keep drawing behind other pages.
 - Deadlock shows the current mod and every queued download, each with **Cancel**. The next mod
   waits for you to choose files from the first. You can stop the downloads and close execs.
 - Profiles: a profile ZIP with mastercomfig in it can be imported again. execs refused it

@@ -2,6 +2,7 @@ import * as THREE from "three";
 import type { SceneLook as Look } from "../lib/bridge";
 import { BUILDINGS } from "./buildings";
 import { Actor, type Arms, castUniforms, type Stance } from "./cast";
+import { SceneMotion, wantsStill } from "./motion";
 import { readPack } from "./pack";
 import { type AmbientCube, Place, QUALITY, type Quality, type Setting, type Spot } from "./yard";
 
@@ -104,10 +105,6 @@ const KEPT_FIGURES = 4;
 const KEPT_HANDS = 3;
 const KEPT_ARMS = 3;
 
-/** Full speed while someone is here, then slower, then still. */
-const BUSY_MS = 1500;
-const CALM_MS = 6000;
-const SLOW_FRAME_MS = 40;
 /** How long your own view takes to make room for a panel. */
 const INSET_MS = 260;
 
@@ -118,7 +115,6 @@ const near = (v: number, to: number, step: number) =>
 /** The game counts its field of view across a 4:3 screen. */
 const vertical = (fov: number) =>
   2 * THREE.MathUtils.radToDeg(Math.atan(Math.tan(THREE.MathUtils.degToRad(fov) / 2) * 0.75));
-const wantsStill = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const asSet = (ids: string[]) => [...new Set(ids)].sort();
 function lookKey(look: Look): string {
   if (look.kind === "with") return JSON.stringify(["with", asSet(look.on), asSet(look.off)]);
@@ -454,11 +450,15 @@ export class Stage {
   private held = false;
   private lost = false;
   private gone = false;
-  private seen = 0;
-  private last = 0;
-  private pace = 1;
-  private frame = 0;
-  private timer = 0;
+  private readonly motion = new SceneMotion(
+    () => this.busy,
+    (dt, live, still) => {
+      this.step(dt, live, still);
+      this.draw();
+      this.frames++;
+      this.onFrame?.();
+    },
+  );
 
   constructor(
     readonly canvas: HTMLCanvasElement,
@@ -526,7 +526,7 @@ export class Stage {
     this.ready = true;
     this.fadeTo = 0;
     if (wantsStill()) this.fade = 0;
-    this.last = performance.now();
+    this.motion.pause();
     this.step(0);
     this.draw();
     this.wake();
@@ -818,13 +818,13 @@ export class Stage {
   }
 
   wake(): void {
-    this.seen = performance.now();
-    this.run();
+    if (!this.ready || this.held || this.lost || this.gone || document.hidden) return;
+    this.motion.wake();
   }
   /** Draws nothing until `start`, for while the game runs. A hidden window stops by itself. */
   stop(): void {
     this.held = true;
-    this.pause();
+    this.motion.pause();
   }
   start(): void {
     this.held = false;
@@ -833,7 +833,7 @@ export class Stage {
 
   dispose(): void {
     this.gone = true;
-    this.pause();
+    this.motion.pause();
     this.canvas.removeEventListener("webglcontextlost", this.whenLost);
     this.canvas.removeEventListener("webglcontextrestored", this.whenBack);
     document.removeEventListener("visibilitychange", this.whenShown);
@@ -871,7 +871,7 @@ export class Stage {
   private readonly whenLost = () => {
     this.lost = true;
     this.ready = false;
-    this.pause();
+    this.motion.pause();
     // Pictures and shapes were only on the graphics card, so all of it is read again later.
     this.clear();
     this.disposeTargets();
@@ -890,7 +890,7 @@ export class Stage {
     );
   };
   private readonly whenShown = () => {
-    if (document.hidden) this.pause();
+    if (document.hidden) this.motion.pause();
     else this.wake();
   };
 
@@ -1380,44 +1380,8 @@ export class Stage {
     return view.at === "eye" && (this.hands?.actor.acting ?? false);
   }
 
-  private run() {
-    if (this.frame || !this.ready || this.held || this.lost || this.gone || document.hidden) return;
-    clearTimeout(this.timer);
-    this.timer = 0;
-    this.last = performance.now();
-    this.frame = requestAnimationFrame(this.tick);
-  }
-  private pause() {
-    cancelAnimationFrame(this.frame);
-    clearTimeout(this.timer);
-    this.frame = this.timer = 0;
-  }
-
-  private readonly tick = (time: number) => {
-    this.frame = 0;
-    const { busy } = this;
-    const idle = busy ? 0 : performance.now() - this.seen;
-    const dt = Math.min(0.1, Math.max(0, time - this.last) / 1000);
-    this.last = time;
-    const still = wantsStill();
-    // Breathing slows to a stop when nobody is around, and picks up again just as gently.
-    this.pace = still && !busy ? 0 : near(this.pace, idle > CALM_MS ? 0 : 1, dt / 1.6);
-    this.step(dt);
-    this.draw();
-    this.frames++;
-    this.onFrame?.();
-    if (this.pace === 0 && idle > (still ? 400 : CALM_MS)) return;
-    if (idle > BUSY_MS) {
-      this.timer = window.setTimeout(() => {
-        this.timer = 0;
-        if (!this.frame) this.frame = requestAnimationFrame(this.tick);
-      }, SLOW_FRAME_MS - 12);
-    } else this.frame = requestAnimationFrame(this.tick);
-  };
-
-  private step(dt: number) {
+  private step(dt: number, live = 0, still = wantsStill()) {
     const ms = dt * 1000;
-    const live = dt * this.pace;
     const { view } = this;
     this.place?.step(live);
     const portrait = view.at === "eye" && this.portrait ? this.setup?.hands.cls : undefined;
@@ -1447,7 +1411,7 @@ export class Stage {
       now.shift = THREE.MathUtils.lerp(from.shift, to.shift, k);
     }
     if (this.moved >= 1 && this.eyeFov !== this.worldFov) {
-      this.eyeFov = near(this.eyeFov, this.worldFov, wantsStill() ? 180 : ms * 0.06);
+      this.eyeFov = near(this.eyeFov, this.worldFov, still ? 180 : ms * 0.06);
       this.jump();
     }
     if (this.insetAt < 1) {
@@ -1472,16 +1436,16 @@ export class Stage {
         actor.setFront(view.at === "team" && this.edgeOn > 0 && this.edgeFor === cls);
       }
     }
-    this.lean.lerp(this.leanTo, wantsStill() ? 0 : 1 - Math.exp(-dt * 5));
+    this.lean.lerp(this.leanTo, still ? 0 : 1 - Math.exp(-dt * 5));
     for (let i = this.wipes.length - 1; i >= 0; i--) {
       const wipe = this.wipes[i];
       if (wipe && this.stepWipe(wipe, dt)) this.wipes.splice(i, 1);
     }
-    this.clearTheWay(ms);
+    this.clearTheWay(ms, still);
   }
 
   /** Thins out whoever stands between the camera and the chosen class. */
-  private clearTheWay(ms: number) {
+  private clearTheWay(ms: number, still: boolean) {
     const { view, setting } = this;
     if (!setting || view.at === "eye") return;
     const inWay = new Set<string>();
@@ -1521,17 +1485,17 @@ export class Stage {
     const aside = this.page === "weapon" ? 0.07 : 0.22;
     for (const { cls, actor } of this.figures.values()) {
       if (!setting.spots.some((s) => s.class === cls)) continue;
-      const keep = near(actor.keep, inWay.has(cls) ? 0 : 1, wantsStill() ? 1 : ms / 260);
+      const keep = near(actor.keep, inWay.has(cls) ? 0 : 1, still ? 1 : ms / 260);
       if (keep !== actor.keep) actor.keep = keep;
       const lit = view.at !== "class" || view.cls === cls ? 1 : aside;
       const chosen = view.at === "class" && view.cls === cls ? 1 : 0;
       const turn = this.turnOf(cls, actor);
       if (turn !== actor.turn) {
-        actor.turn = wantsStill() ? turn : THREE.MathUtils.damp(actor.turn, turn, 9, ms / 1000);
+        actor.turn = still ? turn : THREE.MathUtils.damp(actor.turn, turn, 9, ms / 1000);
         if (Math.abs(turn - actor.turn) < 0.002) actor.turn = turn;
       }
-      actor.outline = near(actor.outline, chosen, wantsStill() ? 1 : ms / 500);
-      actor.lit = near(actor.lit, lit, wantsStill() ? 1 : ms / 500);
+      actor.outline = near(actor.outline, chosen, still ? 1 : ms / 500);
+      actor.lit = near(actor.lit, lit, still ? 1 : ms / 500);
       actor.root.visible = keep > 0;
     }
   }
@@ -1712,7 +1676,7 @@ export class Stage {
       this.lost ||
       document.hidden ||
       this.busy ||
-      performance.now() - this.seen < 300;
+      this.motion.idleMs < 300;
     while (!this.gone && wait()) await new Promise((next) => setTimeout(next, 100));
     if (this.gone) throw new Error("The scene was closed.");
   }

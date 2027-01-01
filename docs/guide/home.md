@@ -4,6 +4,8 @@ execs opens each game on Home, drawn from your own game files with everything yo
 
 This page describes what both games share, and then TF2's Team and Your view. Deadlock's are in [Deadlock](deadlock.md#hero).
 
+In both games the scene comes to rest after a few seconds. Move the pointer over it to start it again. Opening another page stops the scene while you're away.
+
 The row at the bottom is always there: **Team** and **Your view**, then **HUD**, **Crosshair**, **Weapon** and **Graphics**, which open beside your view, one at a time. In Deadlock, **Hero** takes the place of Team and **Camera** the place of Weapon. **All settings** lists those and every other page, with a search on top: type the name of a setting, an everyday word for it or its console command, then click a result to go straight to that setting. Enter takes the first one. A dot in the list marks changes that aren't saved yet. Escape goes back a step: it closes what is open beside your view, or leaves a page as its arrow does.
 
 ## Team
